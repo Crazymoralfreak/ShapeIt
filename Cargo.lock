@@ -4626,6 +4626,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shapeit-assets",
+ "shapeit-chat",
  "shapeit-commands",
  "shapeit-core",
  "shapeit-document",
@@ -4634,6 +4635,7 @@ dependencies = [
  "shapeit-mcp",
  "shapeit-redact",
  "shapeit-render",
+ "shapeit-secrets",
  "shapeit-settings",
  "shapeit-system",
  "shapeit-ui-kit",
@@ -4650,6 +4652,15 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+]
+
+[[package]]
+name = "shapeit-chat"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+ "shapeit-redact",
+ "ureq",
 ]
 
 [[package]]

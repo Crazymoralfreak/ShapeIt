@@ -11,6 +11,14 @@ Add ShapeIt to the agent's MCP servers with the command `shapeit mcp`.
 
 The window listens only on this computer, and an agent needs the one-time secret the window writes into your data folder.
 
+## Chat
+
+*View → Chat* (Ctrl+L) opens the chat beside the view. It needs a model: in *Settings* enter the address of an OpenAI-compatible API (a local server such as Ollama or LM Studio works), the model's name and its key. The key is kept in the system keyring.
+
+- **Pin selection** tells the model what you selected, so you can say "round this edge" without ids.
+- The model reads the document with the same tools as an agent, at most 24 calls an answer.
+- Before a request leaves the computer, keys, your home folder and user name are removed from it.
+
 ## Proposals
 
 What an agent changes in an open window is a **proposal**: your document stays as it is until you decide.

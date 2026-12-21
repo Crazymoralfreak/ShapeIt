@@ -845,7 +845,7 @@ impl Server {
                 proposal: None,
                 ..window.state.clone()
             },
-            String::new(),
+            shapeit_document::proposal::Author::Chat,
         );
         let before = totals(&mut base);
         let after = totals(session);

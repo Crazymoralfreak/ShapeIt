@@ -10,7 +10,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 use eframe::egui;
 use shapeit_document::commands::{Part, body_id};
@@ -30,25 +30,45 @@ pub enum Event {
 
 pub struct Bridge {
     shared: Arc<Mutex<WindowState>>,
+    sender: mpsc::Sender<Event>,
     events: mpsc::Receiver<Event>,
-    session_file: PathBuf,
+    /// Set by the first frame, so other threads can wake the window.
+    ctx: Arc<OnceLock<egui::Context>>,
+    /// The session file while the window listens.
+    session_file: Option<PathBuf>,
+}
+
+impl Default for Bridge {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Bridge {
+    /// The window's state for clients, without listening yet.
+    pub fn new() -> Self {
+        let (sender, events) = mpsc::channel();
+        Self {
+            shared: Arc::new(Mutex::new(WindowState {
+                name: String::new(),
+                document: shapeit_document::Document::new(),
+                proposal: None,
+                selection: Vec::new(),
+                read_only: false,
+                accept_allowed: false,
+            })),
+            sender,
+            events,
+            ctx: Arc::new(OnceLock::new()),
+            session_file: None,
+        }
+    }
+
     /// Starts listening and writes the session file under `data`.
-    pub fn start(data: &std::path::Path, ctx: egui::Context) -> std::io::Result<Self> {
+    pub fn listen(&mut self, data: &std::path::Path) -> std::io::Result<()> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         let secret = live::new_secret()?;
-        let shared = Arc::new(Mutex::new(WindowState {
-            name: String::new(),
-            document: shapeit_document::Document::new(),
-            proposal: None,
-            selection: Vec::new(),
-            read_only: false,
-            accept_allowed: false,
-        }));
-        let (sender, events) = mpsc::channel();
         let session_file = live::write_session(
             &live::sessions_dir(data),
             &SessionFile {
@@ -58,28 +78,41 @@ impl Bridge {
                 document: String::new(),
             },
         )?;
-        let state = shared.clone();
+        let link = self.link();
         std::thread::Builder::new()
             .name("shapeit-mcp-listen".into())
             .spawn(move || {
                 for stream in listener.incoming().flatten() {
-                    let (state, sender, ctx, secret) =
-                        (state.clone(), sender.clone(), ctx.clone(), secret.clone());
+                    let (link, secret) = (link.clone(), secret.clone());
                     let _ = std::thread::Builder::new()
                         .name("shapeit-mcp-client".into())
-                        .spawn(move || serve_client(stream, &secret, &state, &sender, &ctx));
+                        .spawn(move || serve_client(stream, &secret, &link));
                 }
             })?;
-        Ok(Self {
-            shared,
-            events,
-            session_file,
-        })
+        self.session_file = Some(session_file);
+        Ok(())
+    }
+
+    fn link(&self) -> Link {
+        Link {
+            shared: self.shared.clone(),
+            sender: self.sender.clone(),
+            ctx: self.ctx.clone(),
+        }
+    }
+
+    /// The tools of the window's own chat.
+    pub fn chat_host(&self) -> ChatHost {
+        ChatHost {
+            server: Server::for_chat(),
+            link: self.link(),
+        }
     }
 
     /// Shares the window's state with the clients; cheap when nothing
     /// changed.
-    pub fn publish(&self, workspace: &Workspace, accept_allowed: bool) {
+    pub fn publish(&self, ctx: &egui::Context, workspace: &Workspace, accept_allowed: bool) {
+        let _ = self.ctx.set(ctx.clone());
         let Ok(mut state) = self.shared.lock() else {
             return;
         };
@@ -107,12 +140,70 @@ impl Bridge {
 
 impl Drop for Bridge {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.session_file);
+        if let Some(file) = &self.session_file {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// What a client's thread needs of the window.
+#[derive(Clone)]
+struct Link {
+    shared: Arc<Mutex<WindowState>>,
+    sender: mpsc::Sender<Event>,
+    ctx: Arc<OnceLock<egui::Context>>,
+}
+
+impl Link {
+    /// Runs `work` on `server` with the window's state as it is now, then
+    /// hands what it changed to the window.
+    fn exchange<T>(&self, server: &mut Server, work: impl FnOnce(&mut Server) -> T) -> Option<T> {
+        let snapshot = self.shared.lock().ok()?.clone();
+        server.sync_window(snapshot);
+        let out = work(server);
+        let (proposal, outcome) = server.take_window_changes();
+        let mut changed = false;
+        if let Some(proposal) = proposal {
+            // Later requests, of this client or another, see it at once.
+            if let Ok(mut s) = self.shared.lock() {
+                s.proposal = proposal.clone();
+            }
+            changed |= self
+                .sender
+                .send(Event::Proposal(proposal.map(Box::new)))
+                .is_ok();
+        }
+        if let Some(outcome) = outcome {
+            changed |= self.sender.send(Event::Outcome(outcome)).is_ok();
+        }
+        if changed && let Some(ctx) = self.ctx.get() {
+            ctx.request_repaint();
+        }
+        Some(out)
+    }
+}
+
+/// The chat's tools: an MCP server on the window's state, run on the
+/// chat's thread.
+pub struct ChatHost {
+    server: Server,
+    link: Link,
+}
+
+impl shapeit_chat::ToolHost for ChatHost {
+    fn tools(&self) -> Vec<(&'static str, &'static str, serde_json::Value)> {
+        Server::chat_tools()
+    }
+
+    fn call(&mut self, name: &str, arguments: &serde_json::Value) -> (String, bool) {
+        let link = self.link.clone();
+        link.exchange(&mut self.server, |server| server.call_tool(name, arguments))
+            .unwrap_or_else(|| ("window_gone: the window closed".into(), true))
     }
 }
 
 /// The selection as MCP names it: bodies, and picked parts after them.
-fn selection_ids(workspace: &Workspace) -> Vec<String> {
+pub(crate) fn selection_ids(workspace: &Workspace) -> Vec<String> {
     let mut ids: Vec<String> = workspace
         .selection
         .iter()
@@ -131,13 +222,7 @@ fn selection_ids(workspace: &Workspace) -> Vec<String> {
     ids
 }
 
-fn serve_client(
-    stream: TcpStream,
-    secret: &str,
-    state: &Mutex<WindowState>,
-    events: &mpsc::Sender<Event>,
-    ctx: &egui::Context,
-) {
+fn serve_client(stream: TcpStream, secret: &str, link: &Link) {
     let Ok(mut output) = stream.try_clone() else {
         return;
     };
@@ -150,27 +235,9 @@ fn serve_client(
         let Ok(line) = line else {
             return;
         };
-        let snapshot = match state.lock() {
-            Ok(s) => s.clone(),
-            Err(_) => return,
+        let Some(answer) = link.exchange(&mut server, |server| server.handle_line(&line)) else {
+            return;
         };
-        server.sync_window(snapshot);
-        let answer = server.handle_line(&line);
-        let (proposal, outcome) = server.take_window_changes();
-        let mut changed = false;
-        if let Some(proposal) = proposal {
-            // Later requests, of this client or another, see it at once.
-            if let Ok(mut s) = state.lock() {
-                s.proposal = proposal.clone();
-            }
-            changed |= events.send(Event::Proposal(proposal.map(Box::new))).is_ok();
-        }
-        if let Some(outcome) = outcome {
-            changed |= events.send(Event::Outcome(outcome)).is_ok();
-        }
-        if changed {
-            ctx.request_repaint();
-        }
         if let Some(answer) = answer {
             let sent = output
                 .write_all(answer.as_bytes())

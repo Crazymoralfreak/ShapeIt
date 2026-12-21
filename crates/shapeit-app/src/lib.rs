@@ -11,6 +11,7 @@ use shapeit_settings::{LoadNotice, Paths, Settings};
 use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
 
 mod bridge;
+mod chat;
 mod document;
 mod examples;
 mod help_window;
@@ -183,8 +184,15 @@ struct ShapeItApp {
     examples: Option<Result<examples::Examples, String>>,
     /// The title last sent to the window.
     title: String,
-    /// MCP clients of this window.
-    bridge: Option<bridge::Bridge>,
+    /// MCP clients of this window, and its chat's tools.
+    bridge: bridge::Bridge,
+    chat: chat::ChatPanel,
+    /// Where keys are kept: the system keyring, or memory in tests.
+    secrets: std::sync::Arc<dyn shapeit_secrets::SecretStore>,
+    /// The chat key as typed, until it is saved.
+    chat_key: String,
+    /// Whether a chat key is saved, read once.
+    chat_key_saved: Option<bool>,
 }
 
 impl ShapeItApp {
@@ -238,7 +246,11 @@ impl ShapeItApp {
             assets: startup.assets,
             examples: None,
             title: String::new(),
-            bridge: None,
+            bridge: bridge::Bridge::new(),
+            chat: chat::ChatPanel::default(),
+            secrets: std::sync::Arc::new(shapeit_secrets::SystemStore),
+            chat_key: String::new(),
+            chat_key_saved: None,
             measuring: startup.measure.clone().map(measure::Measuring::new),
         }
     }
@@ -570,6 +582,7 @@ impl ShapeItApp {
         }
         match id {
             CommandId::OpenSettings => self.settings_open = true,
+            CommandId::ToggleChat => self.chat.open = !self.chat.open,
             CommandId::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             CommandId::CheckUpdates => {
                 let skipped = self.settings.updates.skipped_version.clone();
@@ -781,6 +794,32 @@ impl ShapeItApp {
                             .changed();
                         ui.end_row();
 
+                        let label = ui.label(self.tr.tr("settings-chat-address"));
+                        changed_updates |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut self.settings.chat.address)
+                                    .hint_text("https://api.openai.com/v1")
+                                    .desired_width(260.0),
+                            )
+                            .labelled_by(label.id)
+                            .on_hover_text(self.tr.tr("settings-chat-address-hint"))
+                            .changed();
+                        ui.end_row();
+
+                        let label = ui.label(self.tr.tr("settings-chat-model"));
+                        changed_updates |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut self.settings.chat.model)
+                                    .desired_width(260.0),
+                            )
+                            .labelled_by(label.id)
+                            .changed();
+                        ui.end_row();
+
+                        let label = ui.label(self.tr.tr("settings-chat-key"));
+                        self.chat_key_row(ui, label.id);
+                        ui.end_row();
+
                         ui.label(self.tr.tr("settings-mcp"));
                         changed_updates |= ui
                             .checkbox(
@@ -861,12 +900,16 @@ impl ShapeItApp {
         if self.start_closed {
             return;
         }
+        // The card stays inside the 3D view, never over the side panels.
+        let width = (rect.width() - 48.0).clamp(120.0, 360.0);
         egui::Area::new(egui::Id::unique("start-card"))
             .fixed_pos(rect.left_top() + egui::vec2(16.0, 16.0))
+            .constrain_to(rect)
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
+                ui.set_clip_rect(rect);
                 egui::Frame::window(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(360.0);
+                    ui.set_max_width(width);
                     self.start_screen(ui);
                     ui.add_space(8.0);
                     if ui.button(self.tr.tr("start-close")).clicked() {
@@ -980,7 +1023,7 @@ impl ShapeItApp {
             self.frame_after_build = false;
             self.viewport.frame_all(self.workspace.bounds());
         }
-        self.serve_clients();
+        self.serve_clients(&ctx);
         let title = self.workspace.title();
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -1004,6 +1047,12 @@ impl ShapeItApp {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.bodies_panel(ui));
             });
+        if self.chat.open {
+            egui::Panel::right("chat")
+                .resizable(true)
+                .default_size(320.0)
+                .show(ui, |ui| self.chat_panel(ui));
+        }
         let mut viewport_rect = egui::Rect::NOTHING;
         let mut actions = Vec::new();
         egui::CentralPanel::default()

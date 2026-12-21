@@ -22,12 +22,14 @@ shapeit-help = { path = "../shapeit-help" }
 shapeit-render = { path = "../shapeit-render" }
 shapeit-i18n.workspace = true
 shapeit-redact = { path = "../shapeit-redact" }
+shapeit-secrets = { path = "../shapeit-secrets" }
 shapeit-settings.workspace = true
 shapeit-system = { path = "../shapeit-system" }
 shapeit-ui-kit.workspace = true
 shapeit-update.workspace = true
 toml = "1.2.3"
 memory-stats = "1.2.0"
+shapeit-chat.workspace = true
 shapeit-core.workspace = true
 shapeit-mcp.workspace = true
 shapeit-document.workspace = true

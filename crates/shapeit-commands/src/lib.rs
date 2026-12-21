@@ -218,6 +218,7 @@ pub enum CommandId {
     ViewBottom,
     ViewIsometric,
     ViewProjection,
+    ToggleChat,
 }
 
 impl CommandId {
@@ -257,6 +258,7 @@ impl CommandId {
             CommandId::ViewBottom => "view.bottom",
             CommandId::ViewIsometric => "view.isometric",
             CommandId::ViewProjection => "view.projection",
+            CommandId::ToggleChat => "view.chat",
         }
     }
 }
@@ -436,6 +438,12 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::View,
         label_key: "cmd-view-projection",
         shortcut: Some(Shortcut::key(Key::Num5)),
+    },
+    Command {
+        id: CommandId::ToggleChat,
+        menu: Menu::View,
+        label_key: "cmd-view-chat",
+        shortcut: Some(Shortcut::command(Key::L)),
     },
     Command {
         id: CommandId::Help,

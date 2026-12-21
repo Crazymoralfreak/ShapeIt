@@ -112,6 +112,19 @@ pub struct Settings {
     /// MCP clients of the open window may accept their own proposals.
     /// Off: the person accepts in the window.
     pub accept_external: bool,
+    pub chat: ChatSettings,
+}
+
+/// The chat model. Its key is in the keyring, never here.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatSettings {
+    /// Base address of an OpenAI-compatible API, such as
+    /// `https://api.openai.com/v1` or `http://localhost:11434/v1`. Empty:
+    /// no chat model.
+    pub address: String,
+    /// The model's name at that address.
+    pub model: String,
 }
 
 /// How many recent documents are kept.
@@ -138,6 +151,7 @@ impl Default for Settings {
             crash_seen: None,
             recent: Vec::new(),
             accept_external: false,
+            chat: ChatSettings::default(),
         }
     }
 }

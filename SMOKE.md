@@ -25,6 +25,7 @@ The manual checks before every release, on top of the automated install, launch,
 - [ ] `tests/corpus/shapeit/newer-readable.shapeit` opens to view only, names "ShapeIt 3.1.0" and offers to check for updates.
 - [ ] `shapeit mcp <file>` in an MCP client (Claude Desktop or the Inspector): `run` makes a box, `viewport_image` shows it, the file changes on disk.
 - [ ] With the window open, `shapeit mcp` (no file) in an MCP client: `run` makes a sphere; the window shows "Proposal from <client>" with blue, purple and orange faces and the volume change; **Accept** adds one step, **Undo** takes it back; the client's `accept` is refused until Settings → MCP clients allows it.
+- [ ] Ctrl+L opens the chat; without an address it explains the setup. With a local model (Ollama) and a body selected: **Pin selection**, "make it 10 mm taller" → a proposal from the chat; the key saved in Settings is in the system keyring, not in `settings.toml`.
 - [ ] Light and dark themes switch without a restart.
 - [ ] The interface switches between Russian and English.
 

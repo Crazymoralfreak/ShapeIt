@@ -213,6 +213,8 @@ pub struct Server {
     session: Option<session::Session>,
     /// The client's own name, from `initialize`.
     client: Option<String>,
+    /// The chat of the window, not an outside client.
+    chat: bool,
 }
 
 impl Default for Server {
@@ -227,7 +229,43 @@ impl Server {
             session_version: None,
             session: None,
             client: None,
+            chat: false,
         }
+    }
+
+    /// The server the window's own chat calls tools of: its proposals are
+    /// the chat's.
+    pub fn for_chat() -> Self {
+        Self {
+            chat: true,
+            ..Self::new()
+        }
+    }
+
+    /// The tools the chat may call, as name, description and JSON schema of
+    /// the arguments. Opening files, accepting, rejecting and pictures are
+    /// the person's.
+    pub fn chat_tools() -> Vec<(&'static str, &'static str, Value)> {
+        TOOLS
+            .iter()
+            .filter(|t| {
+                !matches!(
+                    t.name,
+                    "open" | "accept" | "reject" | "viewport_image" | "redo"
+                )
+            })
+            .map(|t| (t.name, t.description, (t.input_schema)()))
+            .collect()
+    }
+
+    /// Calls tool `name` as `tools/call` would; returns its text and
+    /// whether it failed.
+    pub fn call_tool(&mut self, name: &str, arguments: &Value) -> (String, bool) {
+        let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
+            return (format!("unknown_tool: there is no tool \"{name}\""), true);
+        };
+        let result = (tool.call)(self, arguments);
+        (result.text, result.error)
     }
 
     /// Who the client says it is, for the proposals it makes.
@@ -239,7 +277,11 @@ impl Server {
 
     /// Works on the document of an open window, as it is now.
     pub fn sync_window(&mut self, state: WindowState) {
-        let author = self.client_name();
+        let author = if self.chat {
+            shapeit_document::proposal::Author::Chat
+        } else {
+            shapeit_document::proposal::Author::External(self.client_name())
+        };
         match &mut self.session {
             Some(session) if session.window.is_some() => session.sync(state, author),
             _ => self.session = Some(session::Session::for_window(state, author)),

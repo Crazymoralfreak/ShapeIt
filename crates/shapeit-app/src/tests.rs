@@ -11,7 +11,7 @@ fn app_in(dir: &std::path::Path) -> ShapeItApp {
         language: "en".into(),
         ..Settings::default()
     };
-    ShapeItApp::new(
+    let mut app = ShapeItApp::new(
         Localizer::new(Language::English),
         Startup {
             paths: Some(Paths::portable_in(dir)),
@@ -21,7 +21,10 @@ fn app_in(dir: &std::path::Path) -> ShapeItApp {
             measure: None,
             assets: Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")),
         },
-    )
+    );
+    // Tests never touch the keyring of the machine.
+    app.secrets = std::sync::Arc::new(shapeit_secrets::MemoryStore::default());
+    app
 }
 
 fn harness(app: ShapeItApp) -> Harness<'static, ShapeItApp> {
@@ -779,4 +782,108 @@ fn an_mcp_client_of_the_window_proposes_and_the_person_decides() {
     // The session file goes with the window.
     drop(h);
     assert!(shapeit_mcp::live::sessions(&sessions).is_empty());
+}
+
+/// A chat model that answers from a script.
+struct ScriptedModel {
+    replies: std::sync::Mutex<Vec<serde_json::Value>>,
+    sent: std::sync::Mutex<Vec<serde_json::Value>>,
+}
+
+impl shapeit_chat::Transport for ScriptedModel {
+    fn complete(
+        &self,
+        _endpoint: &shapeit_chat::Endpoint,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, shapeit_chat::ChatError> {
+        self.sent.lock().unwrap().push(body.clone());
+        let mut replies = self.replies.lock().unwrap();
+        if replies.is_empty() {
+            return Err(shapeit_chat::ChatError::BadReply("script ran out".into()));
+        }
+        Ok(replies.remove(0))
+    }
+}
+
+#[test]
+fn without_a_model_the_chat_explains_how_to_set_it_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    h.run();
+    h.get_by_label("No chat model yet");
+    h.get_by_label("Open settings").click();
+    h.run();
+    assert!(h.state().settings_open);
+    h.get_by_label("Chat model address");
+}
+
+#[test]
+fn the_chat_proposes_what_the_model_asks_for() {
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    app.settings.chat.address = "http://localhost:1/v1".into();
+    app.settings.chat.model = "test".into();
+    let model = std::sync::Arc::new(ScriptedModel {
+        replies: std::sync::Mutex::new(vec![
+            json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "run",
+                 "arguments": "{\"command\":\"model.sphere\",\"arguments\":{\"radius\":5}}"}}]}}]}),
+            json!({"choices": [{"message": {"role": "assistant", "content": "Added a sphere, b2."}}]}),
+        ]),
+        sent: std::sync::Mutex::new(Vec::new()),
+    });
+    app.chat = chat::ChatPanel::with_transport(model.clone());
+    app.chat.open = true;
+    let mut h = harness(app);
+    h.state_mut().workspace.change("Box", |d| {
+        d.push(shapeit_document::Operation::Primitive {
+            primitive: shapeit_core::Primitive::Box {
+                size: [10.0, 10.0, 10.0],
+            },
+            at: [0.0, 0.0, 0.0],
+        })
+    });
+    settle(&mut h);
+    h.state_mut()
+        .workspace
+        .select(Some(shapeit_document::StepId(1)), false);
+    h.get_by_label("Pin selection").click();
+    h.run();
+    h.state_mut().chat.set_input("add a ball");
+    h.get_by_label("Send").click();
+    h.step();
+    h.step();
+    h.state_mut().chat.wait();
+    settle(&mut h);
+    settle(&mut h);
+
+    // The model saw the pinned selection and the tools; its change waits.
+    let sent = model.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(
+        sent[0]["messages"][1]["content"],
+        "[selected: b1]\nadd a ball"
+    );
+    let tools: Vec<&str> = sent[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        tools.contains(&"run") && !tools.contains(&"accept"),
+        "{tools:?}"
+    );
+    h.get_by_label("Added a sphere, b2.");
+    h.get_by_label("Proposal from the chat");
+    h.get_by_label("The chat proposes changes:");
+    let workspace = &h.state().workspace;
+    assert_eq!(workspace.document().steps.len(), 1);
+    assert_eq!(
+        workspace.proposal.as_ref().unwrap().author,
+        shapeit_document::proposal::Author::Chat
+    );
 }

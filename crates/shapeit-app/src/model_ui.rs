@@ -671,13 +671,7 @@ impl ShapeItApp {
             reject = ui.button(self.tr.tr("proposal-reject")).clicked();
         });
         if accept {
-            if self.refuse_read_only() {
-                return;
-            }
-            let label = self.tr.tr("proposal-undo-label");
-            if self.workspace.accept_proposal(&label).is_err() {
-                self.notices.push(self.tr.tr("proposal-stale"));
-            }
+            self.accept_proposal();
         } else if replay {
             if let Err(e) = self.workspace.replay_proposal() {
                 self.notices.push(self.tr.tr_args(
@@ -696,26 +690,23 @@ impl ShapeItApp {
 
 impl ShapeItApp {
     /// Lets MCP clients work on this window (`shapeit mcp` finds it).
-    pub(crate) fn start_bridge(&mut self, ctx: &egui::Context) {
+    pub(crate) fn start_bridge(&mut self, _ctx: &egui::Context) {
         let Some(paths) = &self.paths else {
             return;
         };
-        match crate::bridge::Bridge::start(&paths.data, ctx.clone()) {
-            Ok(bridge) => self.bridge = Some(bridge),
-            Err(e) => self.notices.push(
+        if let Err(e) = self.bridge.listen(&paths.data) {
+            self.notices.push(
                 self.tr
                     .tr_args("mcp-bridge-failed", &[("reason", &e.to_string())]),
-            ),
+            );
         }
     }
 
     /// Shares the document with MCP clients and takes what they did.
-    pub(crate) fn serve_clients(&mut self) {
-        let Some(bridge) = &self.bridge else {
-            return;
-        };
-        bridge.publish(&self.workspace, self.settings.accept_external);
-        for event in bridge.take_events() {
+    pub(crate) fn serve_clients(&mut self, ctx: &egui::Context) {
+        self.bridge
+            .publish(ctx, &self.workspace, self.settings.accept_external);
+        for event in self.bridge.take_events() {
             match event {
                 crate::bridge::Event::Proposal(Some(proposal)) => {
                     self.workspace.proposal = Some(*proposal);
@@ -736,5 +727,122 @@ impl ShapeItApp {
                 }
             }
         }
+    }
+}
+
+impl ShapeItApp {
+    /// Makes the open proposal one step of the document.
+    pub(crate) fn accept_proposal(&mut self) {
+        if self.refuse_read_only() {
+            return;
+        }
+        let label = self.tr.tr("proposal-undo-label");
+        if self.workspace.accept_proposal(&label).is_err() {
+            self.notices.push(self.tr.tr("proposal-stale"));
+        }
+    }
+
+    /// The chat beside the viewport.
+    pub(crate) fn chat_panel(&mut self, ui: &mut egui::Ui) {
+        self.chat.poll();
+        let chat_proposal = self
+            .workspace
+            .proposal
+            .as_ref()
+            .is_some_and(|p| p.author == Author::Chat);
+        let mut send = false;
+        let action = self
+            .chat
+            .ui(ui, &self.tr, &self.settings.chat, chat_proposal, &mut send);
+        if send {
+            let key = match self.secrets.get(&shapeit_secrets::SecretId::ChatKey) {
+                Ok(key) => key,
+                Err(e) => {
+                    let (message, next) = e.message_keys();
+                    self.notices
+                        .push(format!("{} {}", self.tr.tr(message), self.tr.tr(next)));
+                    None
+                }
+            };
+            let endpoint = shapeit_chat::Endpoint {
+                address: self.settings.chat.address.trim().to_owned(),
+                model: self.settings.chat.model.trim().to_owned(),
+                key,
+            };
+            let host = self.bridge.chat_host();
+            // The chat reads the window as it is now.
+            self.bridge
+                .publish(ui.ctx(), &self.workspace, self.settings.accept_external);
+            self.chat.send(ui.ctx(), endpoint, host);
+        }
+        match action {
+            Some(crate::chat::ChatAction::OpenSettings) => self.settings_open = true,
+            Some(crate::chat::ChatAction::PinSelection) => {
+                for id in crate::bridge::selection_ids(&self.workspace) {
+                    if !self.chat.pinned.contains(&id) {
+                        self.chat.pinned.push(id);
+                    }
+                }
+            }
+            Some(crate::chat::ChatAction::Accept) => self.accept_proposal(),
+            Some(crate::chat::ChatAction::Reject) => self.workspace.reject_proposal(),
+            None => {}
+        }
+    }
+
+    /// The chat model's key in the settings: saved to the keyring only.
+    pub(crate) fn chat_key_row(&mut self, ui: &mut egui::Ui, label: egui::Id) {
+        let saved = *self.chat_key_saved.get_or_insert_with(|| {
+            matches!(
+                self.secrets.get(&shapeit_secrets::SecretId::ChatKey),
+                Ok(Some(_))
+            )
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.chat_key)
+                    .password(true)
+                    .hint_text(self.tr.tr("settings-chat-key-hint"))
+                    .desired_width(180.0),
+            )
+            .labelled_by(label);
+            let mut outcome = None;
+            if ui
+                .add_enabled(
+                    !self.chat_key.trim().is_empty(),
+                    egui::Button::new(self.tr.tr("settings-chat-key-save")),
+                )
+                .clicked()
+            {
+                let key = std::mem::take(&mut self.chat_key);
+                outcome = Some(
+                    self.secrets
+                        .set(&shapeit_secrets::SecretId::ChatKey, key.trim())
+                        .map(|()| true),
+                );
+            }
+            if saved && ui.button(self.tr.tr("settings-chat-key-remove")).clicked() {
+                outcome = Some(
+                    self.secrets
+                        .delete(&shapeit_secrets::SecretId::ChatKey)
+                        .map(|()| false),
+                );
+            }
+            match outcome {
+                Some(Ok(now)) => self.chat_key_saved = Some(now),
+                Some(Err(e)) => {
+                    let (message, next) = e.message_keys();
+                    self.notices
+                        .push(format!("{} {}", self.tr.tr(message), self.tr.tr(next)));
+                }
+                None => {}
+            }
+            let status = if self.chat_key_saved == Some(true) {
+                self.tr.tr("settings-chat-key-saved")
+            } else {
+                self.tr.tr("settings-chat-key-none")
+            };
+            ui.weak(status);
+        });
     }
 }

@@ -42,7 +42,7 @@ pub enum Outcome {
 pub struct Window {
     pub state: WindowState,
     /// Who the client is, as its proposals name it.
-    pub author: String,
+    pub author: Author,
     /// The proposal changed since the window last took it.
     pub proposal_changed: bool,
     pub outcome: Option<Outcome>,
@@ -110,7 +110,7 @@ impl Session {
     }
 
     /// A session on the document of an open window.
-    pub fn for_window(state: WindowState, author: String) -> Self {
+    pub fn for_window(state: WindowState, author: Author) -> Self {
         let mut session = Self {
             path: PathBuf::from(&state.name),
             editor: Editor::new(Document::new()),
@@ -126,7 +126,7 @@ impl Session {
 
     /// Takes the window's state as it is now. The tools read the proposal
     /// if there is one: what the client changed is what it sees.
-    pub fn sync(&mut self, state: WindowState, author: String) {
+    pub fn sync(&mut self, state: WindowState, author: Author) {
         let shown = state
             .proposal
             .as_ref()
@@ -165,7 +165,7 @@ impl Session {
             return Err(("no_window".into(), "there is no window".into()));
         };
         let base = window.state.document.clone();
-        let author = Author::External(window.author.clone());
+        let author = window.author.clone();
         let proposal = window
             .state
             .proposal

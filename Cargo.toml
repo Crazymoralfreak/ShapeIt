@@ -4,6 +4,7 @@ members = [
   "crates/shapeit",
   "crates/shapeit-app",
   "crates/shapeit-assets",
+  "crates/shapeit-chat",
   "crates/shapeit-commands",
   "crates/shapeit-core",
   "crates/shapeit-document",
@@ -35,6 +36,7 @@ repository = "https://github.com/Crazymoralfreak/ShapeIt"
 
 [workspace.dependencies]
 shapeit-app = { path = "crates/shapeit-app" }
+shapeit-chat = { path = "crates/shapeit-chat" }
 shapeit-commands = { path = "crates/shapeit-commands" }
 shapeit-core = { path = "crates/shapeit-core" }
 shapeit-document = { path = "crates/shapeit-document" }
