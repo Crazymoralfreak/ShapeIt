@@ -1,0 +1,401 @@
+//! The 3D view in the window: the drawn texture, the camera under mouse,
+//! touchpad and touch, the orientation cube, and the note shown when the
+//! picture comes from software rendering.
+
+use eframe::egui;
+use eframe::egui_wgpu;
+use shapeit_i18n::Localizer;
+use shapeit_render::camera::{Camera, StandardView};
+use shapeit_render::glam::{DVec2, DVec3};
+use shapeit_render::viewport::{Scene, Style, Viewport};
+use shapeit_ui_kit::Palette;
+
+/// The texture handed to egui and the renderer that draws it.
+struct Gpu {
+    viewport: Viewport,
+    texture: Option<(egui::TextureId, u64)>,
+    software: bool,
+}
+
+#[derive(Default)]
+pub struct ViewportPanel {
+    pub camera: Camera,
+    gpu: Option<Gpu>,
+    /// The software-rendering note was closed for this session.
+    software_note_closed: bool,
+}
+
+/// What the panel asks the window to do.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ViewportAction {
+    None,
+    /// Open help about the viewport.
+    Help,
+}
+
+/// The size of the scene shown when there is nothing to frame.
+const EMPTY_RADIUS: f64 = 100.0;
+
+impl ViewportPanel {
+    pub fn set_view(&mut self, view: StandardView) {
+        self.camera.set_view(view);
+    }
+
+    /// Fits what is in the document into the view.
+    pub fn frame_all(&mut self) {
+        self.camera.frame(DVec3::ZERO, EMPTY_RADIUS);
+    }
+
+    pub fn toggle_projection(&mut self) {
+        self.camera.toggle_projection();
+    }
+
+    fn style(palette: &Palette) -> Style {
+        let v = palette.viewport;
+        Style {
+            background_top: v.background_top,
+            background_bottom: v.background_bottom,
+            grid_minor: v.grid_minor,
+            grid_major: v.grid_major,
+            axis_x: v.axis_x,
+            axis_y: v.axis_y,
+            axis_z: v.axis_z,
+            high_contrast: palette.high_contrast,
+        }
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        render: Option<&egui_wgpu::RenderState>,
+        palette: &Palette,
+        tr: &Localizer,
+    ) -> ViewportAction {
+        let rect = ui.available_rect_before_wrap();
+        let response = ui
+            .allocate_rect(rect, egui::Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::Default);
+        let label = tr.tr("viewport-label");
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, label.clone()));
+        self.navigate(ui, &response, rect);
+
+        let ppp = ui.ctx().pixels_per_point();
+        let scene = Scene {
+            camera: self.camera,
+            style: Self::style(palette),
+            width: (rect.width() * ppp).round().max(1.0) as u32,
+            height: (rect.height() * ppp).round().max(1.0) as u32,
+            pixels_per_point: ppp,
+        };
+        match render.and_then(|r| self.texture(r, &scene)) {
+            Some(id) => {
+                egui::Image::new((id, rect.size())).paint_at(ui, rect);
+            }
+            // Without a GPU (tests, `serve` before its renderer exists) the
+            // background alone is drawn.
+            None => {
+                ui.painter()
+                    .rect_filled(rect, 0.0, palette.viewport.background_bottom);
+            }
+        }
+
+        self.orientation_cube(ui, rect, palette, tr);
+        let mut action = ViewportAction::None;
+        if self.gpu.as_ref().is_some_and(|g| g.software) && !self.software_note_closed {
+            action = self.software_note(ui, rect, palette, tr);
+        }
+        action
+    }
+
+    fn texture(
+        &mut self,
+        render: &egui_wgpu::RenderState,
+        scene: &Scene,
+    ) -> Option<egui::TextureId> {
+        let gpu = self.gpu.get_or_insert_with(|| Gpu {
+            viewport: Viewport::new(&render.device),
+            texture: None,
+            software: render.adapter.get_info().device_type == egui_wgpu::wgpu::DeviceType::Cpu,
+        });
+        gpu.viewport.render(&render.device, &render.queue, scene);
+        let generation = gpu.viewport.generation();
+        let view = gpu.viewport.view()?;
+        let filter = egui_wgpu::wgpu::FilterMode::Nearest;
+        let mut renderer = render.renderer.write();
+        match gpu.texture {
+            Some((id, seen)) if seen == generation => Some(id),
+            Some((id, _)) => {
+                renderer.update_egui_texture_from_wgpu_texture(&render.device, view, filter, id);
+                gpu.texture = Some((id, generation));
+                Some(id)
+            }
+            None => {
+                let id = renderer.register_native_texture(&render.device, view, filter);
+                gpu.texture = Some((id, generation));
+                Some(id)
+            }
+        }
+    }
+
+    /// Right drag turns the view, middle drag or Shift + right drag moves
+    /// it, the wheel and pinch zoom to the pointer.
+    fn navigate(&mut self, ui: &egui::Ui, response: &egui::Response, rect: egui::Rect) {
+        let height = f64::from(rect.height());
+        let shift = ui.input(|i| i.modifiers.shift);
+        let delta = response.drag_delta();
+        let delta = DVec2::new(f64::from(delta.x), f64::from(delta.y));
+        if response.dragged_by(egui::PointerButton::Middle)
+            || (shift && response.dragged_by(egui::PointerButton::Secondary))
+        {
+            self.camera.pan(delta, height);
+        } else if response.dragged_by(egui::PointerButton::Secondary) {
+            self.camera.orbit(delta);
+        }
+
+        if let Some(touch) = ui.input(|i| i.multi_touch()) {
+            let t = touch.translation_delta;
+            self.camera
+                .pan(DVec2::new(f64::from(t.x), f64::from(t.y)), height);
+            let centre = touch.start_pos - rect.center();
+            self.zoom(f64::from(touch.zoom_delta), centre, height);
+            return;
+        }
+        if response.hovered() {
+            let (scroll, pinch, pointer) = ui.input(|i| {
+                (
+                    i.smooth_scroll_delta.y,
+                    i.zoom_delta(),
+                    i.pointer.hover_pos(),
+                )
+            });
+            let at = pointer.map_or(egui::Vec2::ZERO, |p| p - rect.center());
+            let factor = (f64::from(scroll) * 0.0015).exp() * f64::from(pinch);
+            self.zoom(factor, at, height);
+        }
+    }
+
+    fn zoom(&mut self, factor: f64, at: egui::Vec2, height: f64) {
+        if (factor - 1.0).abs() > 1e-6 {
+            self.camera
+                .zoom(factor, DVec2::new(f64::from(at.x), f64::from(at.y)), height);
+        }
+    }
+
+    /// The cube in the top right corner; a click on a face turns the view
+    /// to it.
+    fn orientation_cube(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        palette: &Palette,
+        tr: &Localizer,
+    ) {
+        const SIZE: f32 = 128.0;
+        let area = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - SIZE - 12.0, rect.top() + 12.0),
+            egui::vec2(SIZE, SIZE),
+        );
+        if !rect.contains_rect(area) {
+            return;
+        }
+        let response = ui.interact(
+            area,
+            ui.make_persistent_id("orientation-cube"),
+            egui::Sense::click(),
+        );
+        let label = tr.tr("viewcube-label");
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+        let (right, up) = self.camera.right_up();
+        let back = self.camera.back();
+        let centre = area.center();
+        let scale = f64::from(SIZE) * 0.40;
+        let project = |p: DVec3| {
+            egui::pos2(
+                centre.x + (p.dot(right) * scale) as f32,
+                centre.y - (p.dot(up) * scale) as f32,
+            )
+        };
+        let faces = [
+            (DVec3::NEG_Y, StandardView::Front, "cmd-view-front"),
+            (DVec3::Y, StandardView::Back, "cmd-view-back"),
+            (DVec3::X, StandardView::Right, "cmd-view-right"),
+            (DVec3::NEG_X, StandardView::Left, "cmd-view-left"),
+            (DVec3::Z, StandardView::Top, "cmd-view-top"),
+            (DVec3::NEG_Z, StandardView::Bottom, "cmd-view-bottom"),
+        ];
+        let pointer = response.hover_pos();
+        let mut clicked = None;
+        let mut hovered_name = None;
+        let painter = ui.painter_at(area);
+        // Axes from the cube's corner, coloured like the grid's; drawn
+        // first so the cube hides what is behind it.
+        let origin = DVec3::splat(-0.5);
+        let v = palette.viewport;
+        for (axis, color) in [
+            (DVec3::X, v.axis_x),
+            (DVec3::Y, v.axis_y),
+            (DVec3::Z, v.axis_z),
+        ] {
+            painter.line_segment(
+                [project(origin), project(origin + axis * 1.25)],
+                egui::Stroke::new(2.0, color),
+            );
+        }
+        for (normal, view, key) in faces {
+            let facing = normal.dot(back);
+            if facing <= 1e-3 {
+                continue;
+            }
+            // Two axes across the face.
+            let a = if normal.z.abs() > 0.5 {
+                DVec3::X
+            } else {
+                DVec3::Z
+            };
+            let b = normal.cross(a);
+            let c = normal * 0.5;
+            let corners: Vec<egui::Pos2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                .iter()
+                .map(|(s, t)| project(c + a * (0.5 * s) + b * (0.5 * t)))
+                .collect();
+            let hovered = pointer.is_some_and(|p| inside(&corners, p));
+            let fill = if hovered {
+                hovered_name = Some(tr.tr(key));
+                palette.accent
+            } else {
+                // Faces turned to the viewer are a little lighter.
+                palette
+                    .surface_raised
+                    .lerp_to_gamma(palette.text, 0.04 + 0.10 * facing as f32)
+            };
+            painter.add(egui::Shape::convex_polygon(
+                corners.clone(),
+                fill,
+                egui::Stroke::new(1.0, palette.border),
+            ));
+            if facing > 0.35 {
+                let text = if hovered {
+                    palette.on_accent
+                } else {
+                    palette.text
+                };
+                // The label must fit inside the face as it is seen: the
+                // smaller font is tried, and no label beats an overlap.
+                let room = width_through_centre(&corners, project(c)) * 0.85;
+                for size in [12.0, 10.0] {
+                    let galley =
+                        painter.layout_no_wrap(tr.tr(key), egui::FontId::proportional(size), text);
+                    if galley.size().x <= room {
+                        let at = project(c) - galley.size() / 2.0;
+                        painter.galley(at, galley, text);
+                        break;
+                    }
+                }
+            }
+            if hovered && response.clicked() {
+                clicked = Some(view);
+            }
+        }
+        if let Some(name) = hovered_name {
+            response.on_hover_text(name);
+        }
+        if let Some(view) = clicked {
+            self.set_view(view);
+        }
+    }
+
+    fn software_note(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        palette: &Palette,
+        tr: &Localizer,
+    ) -> ViewportAction {
+        let mut action = ViewportAction::None;
+        let note = egui::Rect::from_min_size(
+            rect.left_top() + egui::vec2(12.0, 12.0),
+            egui::vec2((rect.width() - 140.0).clamp(200.0, 560.0), 0.0),
+        );
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(note));
+        egui::Frame::new()
+            .fill(palette.surface_raised)
+            .stroke(egui::Stroke::new(1.0, palette.border))
+            .corner_radius(6.0)
+            .inner_margin(10.0)
+            .show(&mut child, |ui| {
+                ui.label(tr.tr("render-software-note"));
+                ui.horizontal(|ui| {
+                    if ui.button(tr.tr("render-software-help")).clicked() {
+                        action = ViewportAction::Help;
+                    }
+                    if ui.button(tr.tr("render-software-hide")).clicked() {
+                        self.software_note_closed = true;
+                    }
+                });
+            });
+        action
+    }
+}
+
+/// The horizontal width of the convex polygon `corners` on the line
+/// through `centre`.
+fn width_through_centre(corners: &[egui::Pos2], centre: egui::Pos2) -> f32 {
+    let mut xs = Vec::new();
+    for i in 0..corners.len() {
+        let a = corners[i];
+        let b = corners[(i + 1) % corners.len()];
+        if (a.y - centre.y) * (b.y - centre.y) <= 0.0 && (a.y - b.y).abs() > f32::EPSILON {
+            let t = (centre.y - a.y) / (b.y - a.y);
+            xs.push(a.x + t * (b.x - a.x));
+        }
+    }
+    let min = xs.iter().copied().fold(f32::INFINITY, f32::min);
+    let max = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    if max > min { max - min } else { 0.0 }
+}
+
+/// Whether `p` is inside the convex polygon `corners`, in either winding.
+fn inside(corners: &[egui::Pos2], p: egui::Pos2) -> bool {
+    let mut sign = 0.0f32;
+    for i in 0..corners.len() {
+        let a = corners[i];
+        let b = corners[(i + 1) % corners.len()];
+        let cross = (b - a).x * (p - a).y - (b - a).y * (p - a).x;
+        if cross.abs() < f32::EPSILON {
+            continue;
+        }
+        if sign == 0.0 {
+            sign = cross.signum();
+        } else if cross.signum() != sign {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inside_works_in_both_windings() {
+        let square = [
+            egui::pos2(0.0, 0.0),
+            egui::pos2(10.0, 0.0),
+            egui::pos2(10.0, 10.0),
+            egui::pos2(0.0, 10.0),
+        ];
+        assert!(inside(&square, egui::pos2(5.0, 5.0)));
+        assert!(!inside(&square, egui::pos2(15.0, 5.0)));
+        let reversed: Vec<_> = square.iter().rev().copied().collect();
+        assert!(inside(&reversed, egui::pos2(5.0, 5.0)));
+        assert!((width_through_centre(&square, egui::pos2(5.0, 5.0)) - 10.0).abs() < 1e-4);
+        let diamond = [
+            egui::pos2(0.0, 5.0),
+            egui::pos2(5.0, 0.0),
+            egui::pos2(10.0, 5.0),
+            egui::pos2(5.0, 10.0),
+        ];
+        assert!((width_through_centre(&diamond, egui::pos2(5.0, 7.5)) - 5.0).abs() < 1e-4);
+    }
+}

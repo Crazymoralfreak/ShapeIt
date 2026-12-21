@@ -9,6 +9,7 @@ members = [
   "crates/shapeit-i18n",
   "crates/shapeit-numbers",
   "crates/shapeit-redact",
+  "crates/shapeit-render",
   "crates/shapeit-secrets",
   "crates/shapeit-settings",
   "crates/shapeit-system",

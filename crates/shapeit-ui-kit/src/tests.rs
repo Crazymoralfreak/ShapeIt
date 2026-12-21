@@ -121,3 +121,19 @@ fn contrast_of_black_and_white_is_21() {
     let r = contrast_ratio(Color32::BLACK, Color32::WHITE);
     assert!((r - 21.0).abs() < 0.01);
 }
+
+#[test]
+fn every_built_in_theme_has_viewport_colours() {
+    for theme in builtin_themes() {
+        assert!(theme.viewport.is_some(), "{} has no [viewport]", theme.id);
+    }
+}
+
+#[test]
+fn old_user_themes_get_viewport_colours() {
+    let mut theme = builtin_themes()[1].clone();
+    theme.viewport = None;
+    let palette = Palette::resolve(&theme, "blue").unwrap();
+    let dark = Palette::resolve(&builtin_themes()[1], "blue").unwrap();
+    assert_eq!(palette.viewport, dark.viewport);
+}

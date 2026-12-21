@@ -152,16 +152,18 @@ pub struct Command {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Menu {
     File,
+    View,
     Help,
 }
 
 impl Menu {
-    pub const ALL: [Menu; 2] = [Menu::File, Menu::Help];
+    pub const ALL: [Menu; 3] = [Menu::File, Menu::View, Menu::Help];
 
     /// Fluent key of the menu title.
     pub fn label_key(self) -> &'static str {
         match self {
             Menu::File => "menu-file",
+            Menu::View => "menu-view",
             Menu::Help => "menu-help",
         }
     }
@@ -178,6 +180,15 @@ pub enum CommandId {
     ReportProblem,
     ExportSettings,
     ImportSettings,
+    ViewFrame,
+    ViewFront,
+    ViewBack,
+    ViewRight,
+    ViewLeft,
+    ViewTop,
+    ViewBottom,
+    ViewIsometric,
+    ViewProjection,
 }
 
 impl CommandId {
@@ -192,6 +203,15 @@ impl CommandId {
             CommandId::ReportProblem => "app.report-problem",
             CommandId::ExportSettings => "app.export-settings",
             CommandId::ImportSettings => "app.import-settings",
+            CommandId::ViewFrame => "view.frame",
+            CommandId::ViewFront => "view.front",
+            CommandId::ViewBack => "view.back",
+            CommandId::ViewRight => "view.right",
+            CommandId::ViewLeft => "view.left",
+            CommandId::ViewTop => "view.top",
+            CommandId::ViewBottom => "view.bottom",
+            CommandId::ViewIsometric => "view.isometric",
+            CommandId::ViewProjection => "view.projection",
         }
     }
 }
@@ -223,6 +243,60 @@ pub const COMMANDS: &[Command] = &[
         shortcut: Some(Shortcut::command(Key::Q)),
     },
     Command {
+        id: CommandId::ViewFrame,
+        menu: Menu::View,
+        label_key: "cmd-view-frame",
+        shortcut: Some(Shortcut::key(Key::F)),
+    },
+    Command {
+        id: CommandId::ViewFront,
+        menu: Menu::View,
+        label_key: "cmd-view-front",
+        shortcut: Some(Shortcut::key(Key::Num1)),
+    },
+    Command {
+        id: CommandId::ViewBack,
+        menu: Menu::View,
+        label_key: "cmd-view-back",
+        shortcut: Some(Shortcut::command(Key::Num1)),
+    },
+    Command {
+        id: CommandId::ViewRight,
+        menu: Menu::View,
+        label_key: "cmd-view-right",
+        shortcut: Some(Shortcut::key(Key::Num3)),
+    },
+    Command {
+        id: CommandId::ViewLeft,
+        menu: Menu::View,
+        label_key: "cmd-view-left",
+        shortcut: Some(Shortcut::command(Key::Num3)),
+    },
+    Command {
+        id: CommandId::ViewTop,
+        menu: Menu::View,
+        label_key: "cmd-view-top",
+        shortcut: Some(Shortcut::key(Key::Num7)),
+    },
+    Command {
+        id: CommandId::ViewBottom,
+        menu: Menu::View,
+        label_key: "cmd-view-bottom",
+        shortcut: Some(Shortcut::command(Key::Num7)),
+    },
+    Command {
+        id: CommandId::ViewIsometric,
+        menu: Menu::View,
+        label_key: "cmd-view-isometric",
+        shortcut: Some(Shortcut::key(Key::Num0)),
+    },
+    Command {
+        id: CommandId::ViewProjection,
+        menu: Menu::View,
+        label_key: "cmd-view-projection",
+        shortcut: Some(Shortcut::key(Key::Num5)),
+    },
+    Command {
         id: CommandId::Help,
         menu: Menu::Help,
         label_key: "cmd-help",
@@ -252,8 +326,22 @@ pub fn find(id: CommandId) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.id == id)
 }
 
+impl Shortcut {
+    /// Whether the shortcut still works while text is being typed: only
+    /// those with Ctrl/⌘ or Alt, and function keys.
+    pub fn works_while_typing(&self) -> bool {
+        let function_key = self
+            .key
+            .name()
+            .strip_prefix('F')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        self.command || self.alt || function_key
+    }
+}
+
 /// The commands whose shortcuts were pressed in this frame, by physical key.
-pub fn triggered(input: &egui::InputState) -> Vec<CommandId> {
+/// While `typing` in a text field, keys that type text are left to it.
+pub fn triggered(input: &egui::InputState, typing: bool) -> Vec<CommandId> {
     let mut out = Vec::new();
     for event in &input.events {
         if let egui::Event::Key {
@@ -269,8 +357,11 @@ pub fn triggered(input: &egui::InputState) -> Vec<CommandId> {
                 COMMANDS
                     .iter()
                     .filter(|c| {
-                        c.shortcut
-                            .is_some_and(|s| s.key == physical && s.matches_modifiers(*modifiers))
+                        c.shortcut.is_some_and(|s| {
+                            s.key == physical
+                                && s.matches_modifiers(*modifiers)
+                                && (!typing || s.works_while_typing())
+                        })
                     })
                     .map(|c| c.id),
             );
@@ -320,7 +411,7 @@ mod tests {
         // With the Russian layout the key of Q types Й. egui-winit cannot
         // name Й, so it reports the physical key as the key too.
         let input = press(Key::Q, Some(Key::Q), Modifiers::COMMAND);
-        assert_eq!(triggered(&input), vec![CommandId::Quit]);
+        assert_eq!(triggered(&input, false), vec![CommandId::Quit]);
     }
 
     #[test]
@@ -328,17 +419,17 @@ mod tests {
         // On AZERTY the key in the place of Q types A: Ctrl on that key is
         // Quit, Ctrl on the key that types Q is not.
         let input = press(Key::A, Some(Key::Q), Modifiers::COMMAND);
-        assert_eq!(triggered(&input), vec![CommandId::Quit]);
+        assert_eq!(triggered(&input, false), vec![CommandId::Quit]);
         let input = press(Key::Q, Some(Key::A), Modifiers::COMMAND);
-        assert!(triggered(&input).is_empty());
+        assert!(triggered(&input, false).is_empty());
     }
 
     #[test]
     fn modifiers_must_match_exactly() {
         let input = press(Key::Q, Some(Key::Q), Modifiers::COMMAND | Modifiers::SHIFT);
-        assert!(triggered(&input).is_empty());
+        assert!(triggered(&input, false).is_empty());
         let input = press(Key::Q, Some(Key::Q), Modifiers::NONE);
-        assert!(triggered(&input).is_empty());
+        assert!(triggered(&input, false).is_empty());
     }
 
     #[test]
@@ -384,5 +475,27 @@ mod tests {
         let s = Shortcut::command(Key::Q);
         assert_eq!(s.label(false), "Ctrl+Q");
         assert_eq!(s.label(true), "⌘Q");
+    }
+
+    #[test]
+    fn typing_keeps_plain_keys_for_the_text_field() {
+        let press = |key, modifiers| {
+            let mut input = egui::InputState::default();
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers,
+            });
+            input
+        };
+        let f = press(Key::F, Modifiers::NONE);
+        assert_eq!(triggered(&f, false), vec![CommandId::ViewFrame]);
+        assert!(triggered(&f, true).is_empty());
+        let f1 = press(Key::F1, Modifiers::NONE);
+        assert_eq!(triggered(&f1, true), vec![CommandId::Help]);
+        let quit = press(Key::Q, Modifiers::COMMAND);
+        assert_eq!(triggered(&quit, true), vec![CommandId::Quit]);
     }
 }

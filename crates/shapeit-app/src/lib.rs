@@ -6,6 +6,7 @@
 use eframe::egui;
 use shapeit_commands::{COMMANDS, CommandId, LayoutMap, Menu};
 use shapeit_i18n::{Language, Localizer};
+use shapeit_render::camera::StandardView;
 use shapeit_settings::{LoadNotice, Paths, Settings};
 use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
 
@@ -14,9 +15,11 @@ mod report;
 mod theme_editor;
 mod transfer;
 mod updates;
+mod viewport;
 
 use help_window::HelpWindow;
 use report::ReportWindow;
+use viewport::{ViewportAction, ViewportPanel};
 
 use theme_editor::{EditorAction, ThemeEditor};
 
@@ -104,6 +107,7 @@ fn run_window(startup: Startup, software: bool, fell_back: bool) -> eframe::Resu
         options,
         Box::new(move |cc| {
             let mut app = ShapeItApp::new(tr, startup);
+            app.render = cc.wgpu_render_state.clone();
             if fell_back {
                 app.notices.push(app.tr.tr("render-fell-back"));
             }
@@ -136,6 +140,11 @@ struct ShapeItApp {
     layout: LayoutMap,
     help: Option<HelpWindow>,
     report: Option<ReportWindow>,
+    viewport: ViewportPanel,
+    /// The window's GPU; `None` in tests.
+    render: Option<eframe::egui_wgpu::RenderState>,
+    /// The start card was closed.
+    start_closed: bool,
 }
 
 impl ShapeItApp {
@@ -179,6 +188,36 @@ impl ShapeItApp {
             layout: LayoutMap::default(),
             help: None,
             report: None,
+            viewport: ViewportPanel::default(),
+            render: None,
+            start_closed: false,
+        }
+    }
+
+    /// The palette on screen, like [`Self::apply_theme`].
+    fn palette(&self, ctx: &egui::Context) -> shapeit_ui_kit::Palette {
+        match &self.theme_editor {
+            Some(editor) => shapeit_ui_kit::active_palette(
+                ctx,
+                &editor.draft.id,
+                &self.settings.accent,
+                self.system_look,
+                std::slice::from_ref(&editor.draft),
+            ),
+            None => shapeit_ui_kit::active_palette(
+                ctx,
+                &self.settings.theme,
+                &self.settings.accent,
+                self.system_look,
+                &self.user_themes,
+            ),
+        }
+    }
+
+    fn open_help(&mut self, article: &'static str) {
+        match &mut self.help {
+            Some(help) => help.article = article,
+            None => self.help = Some(HelpWindow::new(article)),
         }
     }
 
@@ -202,6 +241,8 @@ impl ShapeItApp {
             "settings"
         } else if self.updater.is_checking() {
             "updates"
+        } else if self.start_closed {
+            "viewport"
         } else {
             shapeit_help::DEFAULT
         }
@@ -460,13 +501,16 @@ impl ShapeItApp {
                 self.updater.check(ctx, skipped, true);
             }
             CommandId::About => self.about_open = true,
-            CommandId::Help => {
-                let article = self.context_article();
-                match &mut self.help {
-                    Some(help) => help.article = article,
-                    None => self.help = Some(HelpWindow::new(article)),
-                }
-            }
+            CommandId::Help => self.open_help(self.context_article()),
+            CommandId::ViewFrame => self.viewport.frame_all(),
+            CommandId::ViewFront => self.viewport.set_view(StandardView::Front),
+            CommandId::ViewBack => self.viewport.set_view(StandardView::Back),
+            CommandId::ViewRight => self.viewport.set_view(StandardView::Right),
+            CommandId::ViewLeft => self.viewport.set_view(StandardView::Left),
+            CommandId::ViewTop => self.viewport.set_view(StandardView::Top),
+            CommandId::ViewBottom => self.viewport.set_view(StandardView::Bottom),
+            CommandId::ViewIsometric => self.viewport.set_view(StandardView::Isometric),
+            CommandId::ViewProjection => self.viewport.toggle_projection(),
             CommandId::ReportProblem => self.open_report(),
             CommandId::ExportSettings => self.export_settings(),
             CommandId::ImportSettings => self.import_settings(ctx),
@@ -698,6 +742,26 @@ impl ShapeItApp {
         self.about_open = open;
     }
 
+    /// The start card over the 3D view until it is closed.
+    fn start_card(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        if self.start_closed {
+            return;
+        }
+        egui::Area::new(egui::Id::unique("start-card"))
+            .fixed_pos(rect.left_top() + egui::vec2(16.0, 16.0))
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                egui::Frame::window(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(360.0);
+                    self.start_screen(ui);
+                    ui.add_space(8.0);
+                    if ui.button(self.tr.tr("start-close")).clicked() {
+                        self.start_closed = true;
+                    }
+                });
+            });
+    }
+
     fn start_screen(&self, ui: &mut egui::Ui) {
         ui.heading(self.tr.tr("start-heading"));
         ui.add_space(12.0);
@@ -729,14 +793,28 @@ impl ShapeItApp {
         }
         self.focused = focused;
         ctx.input(|i| self.layout.observe(&i.events));
-        for id in ctx.input(shapeit_commands::triggered) {
+        let typing = ctx.egui_wants_keyboard_input();
+        for id in ctx.input(|i| shapeit_commands::triggered(i, typing)) {
             self.run_command(&ctx, id);
         }
         egui::Panel::top("menu").show(ui, |ui| {
             self.menu_bar(ui);
             self.notices(ui);
         });
-        egui::CentralPanel::default().show(ui, |ui| self.start_screen(ui));
+        let palette = self.palette(&ctx);
+        let mut viewport_rect = egui::Rect::NOTHING;
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                viewport_rect = ui.max_rect();
+                let action = self
+                    .viewport
+                    .show(ui, self.render.as_ref(), &palette, &self.tr);
+                if action == ViewportAction::Help {
+                    self.open_help("viewport");
+                }
+            });
+        self.start_card(&ctx, viewport_rect);
         self.settings_window(&ctx);
         self.about_window(&ctx);
         self.theme_editor(&ctx);

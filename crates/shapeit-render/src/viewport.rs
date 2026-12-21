@@ -1,0 +1,644 @@
+//! The viewport drawn into a texture: the window shows it as an image, and
+//! without a window the same texture is read back into pixels.
+
+use egui::Color32;
+use egui_wgpu::wgpu;
+use glam::{DVec3, Mat4};
+
+use crate::camera::{Camera, Projection};
+
+/// The texture the viewport is drawn into: sRGB, so the shader blends in
+/// linear colour.
+pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// How egui sees the same texture: egui expects colours that are already
+/// gamma-encoded in a plain `Rgba8Unorm` texture.
+pub const DISPLAY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+/// Colours and line weights of the viewport, from the theme.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+    pub background_top: Color32,
+    pub background_bottom: Color32,
+    pub grid_minor: Color32,
+    pub grid_major: Color32,
+    pub axis_x: Color32,
+    pub axis_y: Color32,
+    pub axis_z: Color32,
+    /// Thicker lines.
+    pub high_contrast: bool,
+}
+
+/// What a frame shows; a frame is drawn again only when this changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scene {
+    pub camera: Camera,
+    pub style: Style,
+    /// Size in physical pixels.
+    pub width: u32,
+    pub height: u32,
+    pub pixels_per_point: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Uniforms {
+    inv_view_proj: [f32; 16],
+    view_proj: [f32; 16],
+    eye: [f32; 4],
+    grid_origin: [f32; 4],
+    forward: [f32; 4],
+    pixel: [f32; 4],
+    grid: [f32; 4],
+    bg_top: [f32; 4],
+    bg_bottom: [f32; 4],
+    grid_minor: [f32; 4],
+    grid_major: [f32; 4],
+    axis_x: [f32; 4],
+    axis_y: [f32; 4],
+    axis_z: [f32; 4],
+}
+
+fn linear(c: Color32) -> [f32; 4] {
+    fn channel(v: u8) -> f32 {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    [channel(c.r()), channel(c.g()), channel(c.b()), 1.0]
+}
+
+/// The closest the finest grid lines come, in points, before they are gone.
+const GRID_MIN_POINTS: f64 = 6.0;
+
+/// The finest grid spacing for a camera, and how far it has faded. Its
+/// lines are between 6 and 60 points apart and fade out as they close in;
+/// every level is ten times the one below.
+pub fn grid_spacing(camera: &Camera, height_points: f64) -> (f64, f64) {
+    let raw = (camera.units_per_point(height_points) * GRID_MIN_POINTS).max(1e-9);
+    let level = raw.log10();
+    let floor = level.floor();
+    (10f64.powf(floor + 1.0), level - floor)
+}
+
+fn uniforms(scene: &Scene) -> Uniforms {
+    let camera = &scene.camera;
+    let width = f64::from(scene.width.max(1));
+    let height = f64::from(scene.height.max(1));
+    let ppp = f64::from(scene.pixels_per_point.max(0.1));
+    let aspect = width / height;
+    let rotated = camera.projection_matrix(aspect) * camera.view_rotation();
+    let view_proj: Mat4 = rotated.as_mat4();
+    let inv_view_proj: Mat4 = rotated.inverse().as_mat4();
+    let eye = camera.eye();
+    let (spacing, faded) = grid_spacing(camera, height / ppp);
+    let period = spacing * 1000.0;
+    let target = camera.target - eye;
+    let forward = -camera.back();
+    let pixel = match camera.projection {
+        Projection::Perspective { fov_y } => [(2.0 * (fov_y / 2.0).tan() / height) as f32, 0.0],
+        Projection::Orthographic => [0.0, (camera.view_height() / height) as f32],
+    };
+    let reach = camera.distance.max(camera.view_height());
+    let s = &scene.style;
+    Uniforms {
+        inv_view_proj: inv_view_proj.to_cols_array(),
+        view_proj: view_proj.to_cols_array(),
+        eye: [eye.x as f32, eye.y as f32, eye.z as f32, 0.0],
+        grid_origin: [
+            eye.x.rem_euclid(period) as f32,
+            eye.y.rem_euclid(period) as f32,
+            target.x as f32,
+            target.y as f32,
+        ],
+        forward: [forward.x as f32, forward.y as f32, forward.z as f32, 0.0],
+        pixel: [
+            pixel[0],
+            pixel[1],
+            ppp as f32,
+            if s.high_contrast { 1.0 } else { 0.0 },
+        ],
+        grid: [
+            spacing as f32,
+            faded as f32,
+            (reach * 3.0) as f32,
+            (reach * 12.0) as f32,
+        ],
+        bg_top: linear(s.background_top),
+        bg_bottom: linear(s.background_bottom),
+        grid_minor: linear(s.grid_minor),
+        grid_major: linear(s.grid_major),
+        axis_x: linear(s.axis_x),
+        axis_y: linear(s.axis_y),
+        axis_z: linear(s.axis_z),
+    }
+}
+
+struct Target {
+    width: u32,
+    height: u32,
+    color: wgpu::Texture,
+    color_view: wgpu::TextureView,
+    display_view: wgpu::TextureView,
+    depth_view: wgpu::TextureView,
+}
+
+/// Draws the viewport into a texture of its own.
+pub struct Viewport {
+    background: wgpu::RenderPipeline,
+    grid: wgpu::RenderPipeline,
+    uniforms: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    target: Option<Target>,
+    drawn: Option<Scene>,
+    /// Changes whenever the texture is made anew, so the window knows to
+    /// hand the new one to egui.
+    generation: u64,
+}
+
+impl Viewport {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shapeit-grid"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("grid.wgsl").into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("shapeit-grid"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shapeit-grid"),
+            size: std::mem::size_of::<Uniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shapeit-grid"),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("shapeit-grid"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline =
+            |entry: &str, blend: Option<wgpu::BlendState>, depth: wgpu::DepthStencilState| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(entry),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("vs"),
+                        buffers: &[],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: Some(depth),
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some(entry),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: COLOR_FORMAT,
+                            blend,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+        let background = pipeline(
+            "fs_background",
+            None,
+            wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            },
+        );
+        // The grid is drawn after solid bodies: it is hidden behind them
+        // and seen through where they are not.
+        let grid = pipeline(
+            "fs_grid",
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            },
+        );
+        Self {
+            background,
+            grid,
+            uniforms,
+            bind_group,
+            target: None,
+            drawn: None,
+            generation: 0,
+        }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The texture of the last frame, as egui should be given it.
+    pub fn view(&self) -> Option<&wgpu::TextureView> {
+        self.target.as_ref().map(|t| &t.display_view)
+    }
+
+    pub fn texture(&self) -> Option<&wgpu::Texture> {
+        self.target.as_ref().map(|t| &t.color)
+    }
+
+    fn ensure_target(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|t| t.width == width && t.height == height)
+        {
+            return;
+        }
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let color = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shapeit-viewport"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[DISPLAY_FORMAT],
+        });
+        let depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shapeit-viewport-depth"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        self.target = Some(Target {
+            width,
+            height,
+            color_view: color.create_view(&wgpu::TextureViewDescriptor::default()),
+            display_view: color.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(DISPLAY_FORMAT),
+                ..Default::default()
+            }),
+            depth_view: depth.create_view(&wgpu::TextureViewDescriptor::default()),
+            color,
+        });
+        self.generation += 1;
+        self.drawn = None;
+    }
+
+    /// Draws `scene` unless the texture already shows it. Returns whether
+    /// anything was drawn.
+    pub fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene) -> bool {
+        let width = scene
+            .width
+            .clamp(1, device.limits().max_texture_dimension_2d);
+        let height = scene
+            .height
+            .clamp(1, device.limits().max_texture_dimension_2d);
+        self.ensure_target(device, width, height);
+        if self.drawn.as_ref() == Some(scene) {
+            return false;
+        }
+        let Some(target) = &self.target else {
+            return false;
+        };
+        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms(scene)));
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("shapeit-viewport"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shapeit-viewport"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target.color_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &target.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                occlusion_query_set: None,
+                timestamp_writes: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_pipeline(&self.background);
+            pass.draw(0..3, 0..1);
+            pass.set_pipeline(&self.grid);
+            pass.draw(0..3, 0..1);
+        }
+        queue.submit([encoder.finish()]);
+        self.drawn = Some(*scene);
+        true
+    }
+}
+
+/// Why an image could not be drawn without a window.
+#[derive(Debug)]
+pub enum RenderError {
+    NoAdapter,
+    Device(String),
+    Readback(String),
+}
+
+impl std::fmt::Display for RenderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RenderError::NoAdapter => write!(f, "no graphics adapter, not even a software one"),
+            RenderError::Device(e) => write!(f, "the graphics device could not be opened: {e}"),
+            RenderError::Readback(e) => write!(f, "the image could not be read back: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for RenderError {}
+
+/// A graphics device without a window, for `viewport_image` and tests. A
+/// software adapter is taken when there is no other.
+pub struct Headless {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    viewport: Viewport,
+}
+
+impl Headless {
+    pub fn new() -> Result<Self, RenderError> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::all(),
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        }))
+        .or_else(|_| {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                force_fallback_adapter: true,
+                compatible_surface: None,
+                apply_limit_buckets: false,
+            }))
+        })
+        .map_err(|_| RenderError::NoAdapter)?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("shapeit-headless"),
+            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            ..Default::default()
+        }))
+        .map_err(|e| RenderError::Device(e.to_string()))?;
+        let viewport = Viewport::new(&device);
+        Ok(Self {
+            device,
+            queue,
+            viewport,
+        })
+    }
+
+    /// Draws `scene` and returns its pixels as sRGB RGBA rows, top first.
+    pub fn image(&mut self, scene: &Scene) -> Result<Vec<u8>, RenderError> {
+        self.viewport.render(&self.device, &self.queue, scene);
+        let Some(texture) = self.viewport.texture() else {
+            return Err(RenderError::Readback("no texture".into()));
+        };
+        let (width, height) = (texture.width(), texture.height());
+        let unpadded = width * 4;
+        let padded = unpadded.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shapeit-readback"),
+            size: u64::from(padded) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            texture.size(),
+        );
+        let submission = self.queue.submit([encoder.finish()]);
+        let slice = buffer.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        self.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: None,
+            })
+            .map_err(|e| RenderError::Readback(e.to_string()))?;
+        receiver
+            .recv()
+            .map_err(|e| RenderError::Readback(e.to_string()))?
+            .map_err(|e| RenderError::Readback(e.to_string()))?;
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|e| RenderError::Readback(e.to_string()))?;
+        let mut pixels = Vec::with_capacity((unpadded * height) as usize);
+        for row in mapped.chunks(padded as usize) {
+            pixels.extend_from_slice(&row[..unpadded as usize]);
+        }
+        Ok(pixels)
+    }
+}
+
+/// The world point at the centre of a scene: the camera target.
+pub fn centre(scene: &Scene) -> DVec3 {
+    scene.camera.target
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::camera::StandardView;
+
+    fn style() -> Style {
+        Style {
+            background_top: Color32::from_rgb(200, 210, 220),
+            background_bottom: Color32::from_rgb(100, 110, 120),
+            grid_minor: Color32::from_rgb(150, 150, 150),
+            grid_major: Color32::from_rgb(60, 60, 60),
+            axis_x: Color32::from_rgb(220, 30, 30),
+            axis_y: Color32::from_rgb(30, 160, 30),
+            axis_z: Color32::from_rgb(30, 60, 220),
+            high_contrast: false,
+        }
+    }
+
+    #[test]
+    fn grid_spacing_follows_zoom_in_powers_of_ten() {
+        let mut camera = Camera::default();
+        let (s1, f1) = grid_spacing(&camera, 600.0);
+        assert!((s1.log10() - s1.log10().round()).abs() < 1e-9);
+        assert!((0.0..1.0).contains(&f1));
+        camera.distance *= 10.0;
+        let (s2, f2) = grid_spacing(&camera, 600.0);
+        assert!((s2 / s1 - 10.0).abs() < 1e-6, "{s1} {s2}");
+        assert!((f1 - f2).abs() < 1e-9);
+    }
+
+    fn pixel(image: &[u8], width: u32, x: u32, y: u32) -> [u8; 3] {
+        let i = ((y * width + x) * 4) as usize;
+        [image[i], image[i + 1], image[i + 2]]
+    }
+
+    fn headless() -> Option<Headless> {
+        match Headless::new() {
+            Ok(h) => Some(h),
+            Err(e) => {
+                // Machines without any adapter cannot run this test; CI
+                // runners have a software one.
+                eprintln!("skipped: {e}");
+                None
+            }
+        }
+    }
+
+    #[test]
+    fn draws_background_axes_and_grid() {
+        let Some(mut gpu) = headless() else { return };
+        let (w, h) = (160, 120);
+        let mut camera = Camera::default();
+        camera.set_view(StandardView::Top);
+        let scene = Scene {
+            camera,
+            style: style(),
+            width: w,
+            height: h,
+            pixels_per_point: 1.0,
+        };
+        let image = gpu.image(&scene).unwrap();
+        assert_eq!(image.len(), (w * h * 4) as usize);
+
+        // Seen from the top, the X axis runs right from the centre.
+        let x_axis = pixel(&image, w, w / 2 + 30, h / 2);
+        assert!(x_axis[0] > 150 && x_axis[1] < 90, "{x_axis:?}");
+        // The Y axis runs up from the centre.
+        let y_axis = pixel(&image, w, w / 2, h / 2 - 30);
+        assert!(y_axis[1] > 120 && y_axis[0] < 90, "{y_axis:?}");
+        // Somewhere between the lines the background shows.
+        let mut background = 0;
+        for x in (w / 2 + 3)..(w / 2 + 40) {
+            let p = pixel(&image, w, x, h / 2 + 7);
+            if p[0] > 110 && p[0] < 215 && p[0].abs_diff(p[2]) > 5 {
+                background += 1;
+            }
+        }
+        assert!(background > 0);
+    }
+
+    #[test]
+    fn the_same_scene_is_not_drawn_twice() {
+        let Some(mut gpu) = headless() else { return };
+        let scene = Scene {
+            camera: Camera::default(),
+            style: style(),
+            width: 64,
+            height: 48,
+            pixels_per_point: 1.0,
+        };
+        assert!(gpu.viewport.render(&gpu.device, &gpu.queue, &scene));
+        assert!(!gpu.viewport.render(&gpu.device, &gpu.queue, &scene));
+        let generation = gpu.viewport.generation();
+        let bigger = Scene { width: 80, ..scene };
+        assert!(gpu.viewport.render(&gpu.device, &gpu.queue, &bigger));
+        assert_ne!(gpu.viewport.generation(), generation);
+    }
+
+    #[test]
+    fn far_from_the_origin_the_grid_stays_put() {
+        let Some(mut gpu) = headless() else { return };
+        let (w, h) = (96, 64);
+        let mut camera = Camera::default();
+        camera.set_view(StandardView::Top);
+        camera.distance = 200.0;
+        let near = Scene {
+            camera,
+            style: style(),
+            width: w,
+            height: h,
+            pixels_per_point: 1.0,
+        };
+        let a = gpu.image(&near).unwrap();
+        // Move by a whole number of the largest grid period: the grid looks
+        // the same, but the axes are far away.
+        let mut far = near;
+        let (spacing, _) = grid_spacing(&camera, f64::from(h));
+        far.camera.target = DVec3::new(spacing * 1000.0 * 1000.0, spacing * 1000.0 * 2000.0, 0.0);
+        let b = gpu.image(&far).unwrap();
+        let mut same = 0;
+        let mut total = 0;
+        for y in 0..h {
+            for x in 0..w {
+                if x.abs_diff(w / 2) < 4 || y.abs_diff(h / 2) < 4 {
+                    continue; // where the axes were
+                }
+                total += 1;
+                let (p, q) = (pixel(&a, w, x, y), pixel(&b, w, x, y));
+                if p.iter().zip(q).all(|(a, b)| a.abs_diff(b) <= 24) {
+                    same += 1;
+                }
+            }
+        }
+        assert!(same * 10 >= total * 9, "{same} of {total}");
+    }
+}

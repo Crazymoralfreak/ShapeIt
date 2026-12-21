@@ -1833,6 +1833,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.34.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
+
+[[package]]
 name = "glifo"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4128,6 +4134,7 @@ dependencies = [
  "shapeit-help",
  "shapeit-i18n",
  "shapeit-redact",
+ "shapeit-render",
  "shapeit-settings",
  "shapeit-system",
  "shapeit-ui-kit",
@@ -4179,6 +4186,17 @@ name = "shapeit-redact"
 version = "0.0.1"
 dependencies = [
  "regex",
+]
+
+[[package]]
+name = "shapeit-render"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "glam",
+ "pollster",
 ]
 
 [[package]]

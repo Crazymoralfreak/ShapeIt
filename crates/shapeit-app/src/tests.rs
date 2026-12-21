@@ -177,3 +177,43 @@ fn report_a_problem_shows_a_redacted_report() {
     assert!(h.state().report.is_some());
     h.get_by_label("Copy");
 }
+
+#[test]
+fn view_commands_turn_the_camera() {
+    use shapeit_render::camera::{Projection, StandardView};
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.get_by_label("3D view");
+    h.get_by_label("View").click();
+    h.run();
+    h.get_by_label_contains("Top").click();
+    h.run();
+    let mut top = shapeit_render::camera::Camera::default();
+    top.set_view(StandardView::Top);
+    assert_eq!(h.state().viewport.camera.pitch, top.pitch);
+
+    h.key_press(Key::Num1);
+    h.run();
+    let mut front = shapeit_render::camera::Camera::default();
+    front.set_view(StandardView::Front);
+    assert_eq!(h.state().viewport.camera.yaw, front.yaw);
+
+    h.key_press(Key::Num5);
+    h.run();
+    assert_eq!(
+        h.state().viewport.camera.projection,
+        Projection::Orthographic
+    );
+}
+
+#[test]
+fn the_start_card_can_be_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(h.query_by_label("Start").is_none());
+    h.key_press(Key::F1);
+    h.run();
+    assert_eq!(h.state().help.as_ref().map(|w| w.article), Some("viewport"));
+}

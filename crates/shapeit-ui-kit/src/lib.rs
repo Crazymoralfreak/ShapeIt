@@ -45,6 +45,81 @@ pub struct ThemeSpec {
     pub dark: bool,
     pub high_contrast: bool,
     pub colors: ThemeColors,
+    /// Colours of the 3D view. Themes written before it existed get the
+    /// ones of the built-in light or dark theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<ViewportColors>,
+}
+
+/// The colour tokens of the 3D view, as `#RRGGBB`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ViewportColors {
+    pub background_top: String,
+    pub background_bottom: String,
+    pub grid_minor: String,
+    pub grid_major: String,
+    pub axis_x: String,
+    pub axis_y: String,
+    pub axis_z: String,
+    pub edges: String,
+    pub faces: String,
+}
+
+/// The resolved colours of the 3D view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewportPalette {
+    pub background_top: Color32,
+    pub background_bottom: Color32,
+    pub grid_minor: Color32,
+    pub grid_major: Color32,
+    pub axis_x: Color32,
+    pub axis_y: Color32,
+    pub axis_z: Color32,
+    pub edges: Color32,
+    pub faces: Color32,
+    /// Selected things: the accent.
+    pub selection: Color32,
+}
+
+/// Minimal contrast of the major grid lines with the background; the minor
+/// lines are only a hint and have no minimum.
+pub const GRID_CONTRAST: f32 = 1.6;
+
+impl ViewportColors {
+    /// The viewport colours of the built-in light or dark theme.
+    pub fn fallback(dark: bool) -> Self {
+        let id = if dark { "dark" } else { "light" };
+        builtin_themes()
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.viewport.clone())
+            .unwrap_or_else(|| Self {
+                background_top: "#808080".into(),
+                background_bottom: "#808080".into(),
+                grid_minor: "#909090".into(),
+                grid_major: "#C0C0C0".into(),
+                axis_x: "#FF0000".into(),
+                axis_y: "#00A000".into(),
+                axis_z: "#0000FF".into(),
+                edges: "#000000".into(),
+                faces: "#C0C0C0".into(),
+            })
+    }
+
+    fn resolve(&self, selection: Color32) -> Option<ViewportPalette> {
+        Some(ViewportPalette {
+            background_top: parse_hex(&self.background_top)?,
+            background_bottom: parse_hex(&self.background_bottom)?,
+            grid_minor: parse_hex(&self.grid_minor)?,
+            grid_major: parse_hex(&self.grid_major)?,
+            axis_x: parse_hex(&self.axis_x)?,
+            axis_y: parse_hex(&self.axis_y)?,
+            axis_z: parse_hex(&self.axis_z)?,
+            edges: parse_hex(&self.edges)?,
+            faces: parse_hex(&self.faces)?,
+            selection,
+        })
+    }
 }
 
 /// The colour tokens of a theme file, as `#RRGGBB`.
@@ -124,6 +199,7 @@ pub struct Palette {
     pub diff_added: Color32,
     pub diff_removed: Color32,
     pub diff_changed: Color32,
+    pub viewport: ViewportPalette,
 }
 
 impl Palette {
@@ -164,6 +240,10 @@ impl Palette {
             TEXT_CONTRAST
         };
         let (accent, on_accent) = color::fit_accent(base_accent, &surfaces, theme.dark, min);
+        let viewport = match &theme.viewport {
+            Some(v) => v.resolve(accent)?,
+            None => ViewportColors::fallback(theme.dark).resolve(accent)?,
+        };
 
         Some(Self {
             dark: theme.dark,
@@ -182,6 +262,7 @@ impl Palette {
             diff_added: parse_hex(&c.diff_added)?,
             diff_removed: parse_hex(&c.diff_removed)?,
             diff_changed: parse_hex(&c.diff_changed)?,
+            viewport,
         })
     }
 
@@ -278,6 +359,42 @@ pub fn contrast_problems(p: &Palette) -> Vec<ContrastProblem> {
             }
         }
     }
+    let v = &p.viewport;
+    let grid_min = if p.high_contrast {
+        UI_CONTRAST
+    } else {
+        GRID_CONTRAST
+    };
+    for (background, bg) in [
+        ("background_top", v.background_top),
+        ("background_bottom", v.background_bottom),
+    ] {
+        for (foreground, fg, minimum) in [
+            ("axis_x", v.axis_x, UI_CONTRAST),
+            ("axis_y", v.axis_y, UI_CONTRAST),
+            ("axis_z", v.axis_z, UI_CONTRAST),
+            ("grid_major", v.grid_major, grid_min),
+        ] {
+            let ratio = contrast_ratio(fg, bg);
+            if ratio < minimum {
+                problems.push(ContrastProblem {
+                    foreground,
+                    background,
+                    ratio,
+                    minimum,
+                });
+            }
+        }
+    }
+    let ratio = contrast_ratio(v.edges, v.faces);
+    if ratio < UI_CONTRAST {
+        problems.push(ContrastProblem {
+            foreground: "edges",
+            background: "faces",
+            ratio,
+            minimum: UI_CONTRAST,
+        });
+    }
     let ratio = contrast_ratio(p.on_accent, p.accent);
     if ratio < text_min {
         problems.push(ContrastProblem {
@@ -347,6 +464,71 @@ pub fn apply(
             }
             ctx.set_theme(ThemePreference::System);
         }
+    }
+}
+
+/// The palette in use: that of `theme_id`, or for the `system` theme the
+/// light or dark one egui currently shows. Same arguments as [`apply`].
+pub fn active_palette(
+    ctx: &egui::Context,
+    theme_id: &str,
+    accent_id: &str,
+    system: SystemLook,
+    extra: &[ThemeSpec],
+) -> Palette {
+    let find = |id: &str| extra.iter().chain(builtin_themes()).find(|t| t.id == id);
+    let palette =
+        |id: &str| find(id).and_then(|t| Palette::resolve_with(t, accent_id, system.accent));
+    if theme_id != SYSTEM_THEME
+        && let Some(p) = palette(theme_id)
+    {
+        return p;
+    }
+    let dark = ctx.theme() == Theme::Dark;
+    let id = match (system.high_contrast, dark) {
+        (true, true) => "high-contrast-dark",
+        (true, false) => "high-contrast-light",
+        (false, true) => "dark",
+        (false, false) => "light",
+    };
+    palette(id)
+        .or_else(|| palette("light"))
+        .unwrap_or_else(fallback_palette)
+}
+
+/// Only reached if the built-in themes failed to load, which the tests
+/// rule out; keeps the window drawable anyway.
+fn fallback_palette() -> Palette {
+    let grey = Color32::from_gray;
+    Palette {
+        dark: false,
+        high_contrast: false,
+        surface: grey(250),
+        surface_sunken: grey(240),
+        surface_raised: grey(255),
+        border: grey(110),
+        text: grey(20),
+        text_muted: grey(70),
+        accent: grey(40),
+        on_accent: grey(255),
+        danger: grey(20),
+        warning: grey(20),
+        success: grey(20),
+        diff_added: grey(20),
+        diff_removed: grey(20),
+        diff_changed: grey(20),
+        viewport: ViewportPalette {
+            background_top: grey(235),
+            background_bottom: grey(215),
+            grid_minor: grey(200),
+            grid_major: grey(150),
+            axis_x: grey(60),
+            axis_y: grey(60),
+            axis_z: grey(60),
+            edges: grey(20),
+            faces: grey(190),
+            selection: grey(40),
+        },
     }
 }
 

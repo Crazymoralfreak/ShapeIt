@@ -34,6 +34,7 @@ pub const ARTICLES: &[Article] = &[
     article!("settings"),
     article!("themes"),
     article!("updates"),
+    article!("viewport"),
 ];
 
 /// The article opened when nothing more specific fits.

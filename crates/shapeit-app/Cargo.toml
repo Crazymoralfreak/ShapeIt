@@ -18,6 +18,7 @@ rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 shapeit-commands.workspace = true
 shapeit-help = { path = "../shapeit-help" }
+shapeit-render = { path = "../shapeit-render" }
 shapeit-i18n.workspace = true
 shapeit-redact = { path = "../shapeit-redact" }
 shapeit-settings.workspace = true
