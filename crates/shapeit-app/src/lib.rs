@@ -17,12 +17,15 @@ use theme_editor::{EditorAction, ThemeEditor};
 use updates::{Decision, Updater};
 
 /// What the window starts with.
+#[derive(Clone)]
 pub struct Startup {
     /// `None` when the folders of the user are unknown: the window works,
     /// settings are not saved.
     pub paths: Option<Paths>,
     pub settings: Settings,
     pub load_notice: Option<LoadNotice>,
+    /// `--software-render` on the command line.
+    pub software_render: bool,
 }
 
 /// The language a setting selects: `ru`, `en`, or the system's.
@@ -40,8 +43,43 @@ fn window_icon() -> egui::IconData {
         .unwrap_or_default()
 }
 
-/// Opens the window and returns when it is closed.
+/// Picks the software rasteriser of the system if there is one, else any
+/// adapter: WARP on Windows, llvmpipe or lavapipe on Linux.
+fn software_adapter(
+    adapters: &[eframe::wgpu::Adapter],
+    _surface: Option<&eframe::wgpu::Surface<'_>>,
+) -> Result<eframe::wgpu::Adapter, String> {
+    adapters
+        .iter()
+        .find(|a| a.get_info().device_type == eframe::wgpu::DeviceType::Cpu)
+        .or_else(|| adapters.first())
+        .cloned()
+        .ok_or_else(|| "no graphics adapter, not even a software one".to_owned())
+}
+
+fn wgpu_options(software: bool) -> eframe::egui_wgpu::WgpuConfiguration {
+    let mut options = eframe::egui_wgpu::WgpuConfiguration::default();
+    if software && let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
+        setup.instance_descriptor.backends = eframe::wgpu::Backends::all();
+        setup.native_adapter_selector = Some(std::sync::Arc::new(software_adapter));
+    }
+    options
+}
+
+/// Opens the window and returns when it is closed. If the graphics card
+/// cannot be used, the window opens again with software rendering.
 pub fn run(startup: Startup) -> eframe::Result {
+    let software = startup.software_render || startup.settings.software_render;
+    if software {
+        return run_window(startup, true, false);
+    }
+    match run_window(startup.clone(), false, false) {
+        Err(eframe::Error::Wgpu(_)) => run_window(startup, true, true),
+        other => other,
+    }
+}
+
+fn run_window(startup: Startup, software: bool, fell_back: bool) -> eframe::Result {
     let tr = Localizer::new(language_of(&startup.settings));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -49,6 +87,7 @@ pub fn run(startup: Startup) -> eframe::Result {
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 480.0])
             .with_icon(window_icon()),
+        wgpu_options: wgpu_options(software),
         ..Default::default()
     };
     eframe::run_native(
@@ -56,6 +95,9 @@ pub fn run(startup: Startup) -> eframe::Result {
         options,
         Box::new(move |cc| {
             let mut app = ShapeItApp::new(tr, startup);
+            if fell_back {
+                app.notices.push(app.tr.tr("render-fell-back"));
+            }
             app.read_system_look();
             app.apply_theme(&cc.egui_ctx);
             app.start_update_check(&cc.egui_ctx);
@@ -451,6 +493,16 @@ impl ShapeItApp {
                                     .changed();
                             }
                         });
+                        ui.end_row();
+
+                        ui.label(self.tr.tr("settings-graphics"));
+                        changed_updates |= ui
+                            .checkbox(
+                                &mut self.settings.software_render,
+                                self.tr.tr("settings-software-render"),
+                            )
+                            .on_hover_text(self.tr.tr("settings-software-render-hint"))
+                            .changed();
                         ui.end_row();
 
                         ui.label(self.tr.tr("menu-help"));

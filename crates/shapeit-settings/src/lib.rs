@@ -102,6 +102,9 @@ pub struct Settings {
     /// `ru`, `en`, or empty for the language of the system.
     pub language: String,
     pub updates: UpdateSettings,
+    /// Draw without the graphics card, with the software rasteriser of the
+    /// system (WARP, llvmpipe). Slower; for machines whose driver fails.
+    pub software_render: bool,
 }
 
 impl Default for Settings {
@@ -111,6 +114,7 @@ impl Default for Settings {
             accent: "blue".to_owned(),
             language: String::new(),
             updates: UpdateSettings::default(),
+            software_render: false,
         }
     }
 }
@@ -137,7 +141,7 @@ impl Default for UpdateSettings {
 }
 
 /// What happened while loading the settings, for the window to tell.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadNotice {
     /// The file could not be read as settings; it was moved to this path
     /// and the defaults are used.

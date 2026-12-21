@@ -15,6 +15,9 @@ use shapeit_i18n::Localizer;
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
+    /// Help text comes from the .ftl files, see `localized_cli`.
+    #[arg(long, global = true)]
+    software_render: bool,
 }
 
 #[derive(Subcommand)]
@@ -63,6 +66,7 @@ fn main() -> ExitCode {
             paths,
             settings,
             load_notice,
+            software_render: cli.software_render,
         }) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -93,6 +97,7 @@ fn localized_cli(tr: &Localizer) -> clap::Command {
         .mut_subcommand("serve", |c| c.about(tr.tr("cli-serve")))
         .mut_subcommand("run", |c| c.about(tr.tr("cli-run")))
         .mut_subcommand("export", |c| c.about(tr.tr("cli-export")))
+        .mut_arg("software_render", |a| a.help(tr.tr("cli-software-render")))
 }
 
 #[cfg(windows)]

@@ -118,3 +118,10 @@ theme-color-diff-removed = Удалено
 theme-color-diff-changed = Изменено
 theme-color-accent = Акцент
 theme-color-on-accent = Текст на акценте
+
+# Отрисовка
+render-fell-back = Видеокарту использовать не удалось, поэтому ShapeIt рисует программно. Всё работает, но медленнее; обычно помогает обновление видеодрайвера.
+settings-graphics = Графика
+settings-software-render = Программная отрисовка
+settings-software-render-hint = Рисовать без видеокарты. Медленнее; для компьютеров, где сбоит видеодрайвер. Действует после перезапуска.
+cli-software-render = Рисовать без видеокарты, программным растеризатором системы

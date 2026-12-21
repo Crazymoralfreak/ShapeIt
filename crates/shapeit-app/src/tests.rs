@@ -17,6 +17,7 @@ fn app_in(dir: &std::path::Path) -> ShapeItApp {
             paths: Some(Paths::portable_in(dir)),
             settings,
             load_notice: None,
+            software_render: false,
         },
     )
 }
@@ -85,6 +86,7 @@ fn a_set_aside_settings_file_is_reported() {
             paths: app.paths.clone(),
             settings: app.settings.clone(),
             load_notice: Some(LoadNotice::SetAside("settings.toml.bak".into())),
+            software_render: false,
         },
     );
     let mut h = harness(app);

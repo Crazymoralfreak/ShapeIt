@@ -118,3 +118,10 @@ theme-color-diff-removed = Removed
 theme-color-diff-changed = Changed
 theme-color-accent = Accent
 theme-color-on-accent = Text on accent
+
+# Rendering
+render-fell-back = The graphics card could not be used, so ShapeIt draws in software. It works, but more slowly; updating the graphics driver usually helps.
+settings-graphics = Graphics
+settings-software-render = Software rendering
+settings-software-render-hint = Draw without the graphics card. Slower; for machines whose graphics driver fails. Takes effect after a restart.
+cli-software-render = Draw without the graphics card, with the software rasteriser of the system
