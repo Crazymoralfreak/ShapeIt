@@ -351,6 +351,10 @@ impl ShapeItApp {
                     .change(&label, |d| d.look_mut(body).name = name.trim().to_owned());
             }
         });
+        if self.workspace.built.faceted.contains(&body) {
+            ui.label(egui::RichText::new(self.tr.tr("body-faceted")).small())
+                .on_hover_text(self.tr.tr("body-faceted-why"));
+        }
         // Parameters of the step that made the body.
         let Some(Operation::Primitive { primitive, at }) = self
             .workspace

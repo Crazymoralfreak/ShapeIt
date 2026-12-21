@@ -18,6 +18,8 @@ pub struct Built {
     pub meshes: BTreeMap<StepId, Mesh>,
     pub mass: BTreeMap<StepId, MassProperties>,
     pub errors: Vec<(StepId, CoreError)>,
+    /// Bodies that are meshes, not exact surfaces.
+    pub faceted: std::collections::BTreeSet<StepId>,
     /// The rebuild was stopped; the model is behind the document.
     pub cancelled: bool,
 }
@@ -72,6 +74,9 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
     };
     for (id, body) in model.bodies() {
         // Tessellation is kernel code too: isolated like the operations.
+        if !body.is_exact() {
+            built.faceted.insert(id);
+        }
         let meshed = body.clone();
         let mesh = isolate::run(isolate::DEFAULT_LIMIT, cancel, move || {
             Ok((

@@ -2,7 +2,7 @@
 
 use monstertruck_meshing::prelude::*;
 
-use crate::body::Body;
+use crate::body::{Body, Shape};
 
 /// Chord tolerance of the display mesh, in millimetres.
 pub const DISPLAY_TOLERANCE: f64 = 0.05;
@@ -46,7 +46,11 @@ impl Mesh {
 impl Body {
     /// The display mesh at `tolerance` millimetres.
     pub fn mesh(&self, tolerance: f64) -> Mesh {
-        let meshed = self.solid.robust_triangulation(tolerance);
+        let solid = match &self.shape {
+            Shape::Exact(solid) => solid,
+            Shape::Faceted(f) => return f.mesh(),
+        };
+        let meshed = solid.robust_triangulation(tolerance);
         let mut mesh = Mesh::default();
         for face in meshed.face_iter() {
             let start = mesh.triangle_count() as u32;
@@ -101,7 +105,11 @@ impl Body {
     /// Mass properties from a fine mesh (`tolerance` millimetres): signed
     /// tetrahedra from the origin for volume and centroid.
     pub fn mass_properties(&self, tolerance: f64) -> MassProperties {
-        let polygon = self.solid.robust_triangulation(tolerance).to_polygon();
+        let solid = match &self.shape {
+            Shape::Exact(solid) => solid,
+            Shape::Faceted(f) => return f.mass_properties(),
+        };
+        let polygon = solid.robust_triangulation(tolerance).to_polygon();
         let positions = polygon.positions();
         let (mut volume, mut area) = (0.0, 0.0);
         let mut moment = [0.0; 3];

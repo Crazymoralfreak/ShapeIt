@@ -1,0 +1,340 @@
+//! Faceted bodies: a closed triangle mesh that stands in for a body when the
+//! kernel cannot do a boolean exactly (curved faces crossing, bodies that
+//! touch along a face, one body inside another). The booleans on meshes come
+//! from `boolmesh`, a pure Rust port of Manifold. Each triangle remembers the
+//! face of the body it came from, so faces stay pickable and edges are drawn
+//! where faces meet, not along every triangle.
+
+use std::collections::HashMap;
+
+use boolmesh::prelude::{Manifold, OpType, compute_boolean};
+
+use crate::body::Boolean;
+use crate::error::{CoreError, ErrorKind, Result};
+use crate::mesh::{MassProperties, Mesh};
+
+/// Chord tolerance of the facets, relative to the size of the bodies of a
+/// boolean, and its floor in millimetres. 0.0002 of a 50 mm part is 0.01 mm:
+/// below what a printer or a mill makes.
+pub(crate) const RELATIVE_TOLERANCE: f64 = 0.0002;
+pub(crate) const MIN_TOLERANCE: f64 = 0.001;
+
+/// Above this angle between the normals of two triangles of one face the
+/// shading keeps a crease instead of smoothing it.
+const CREASE_COS: f64 = 0.5;
+
+/// Points closer than this share a vertex, relative to the size of a mesh.
+const WELD: f64 = 1e-9;
+
+/// A closed, manifold triangle mesh with a face id per triangle.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Facets {
+    pub(crate) positions: Vec<[f64; 3]>,
+    /// Counter-clockwise seen from outside.
+    pub(crate) triangles: Vec<[u32; 3]>,
+    /// The face of each triangle, `0..face_count`.
+    pub(crate) faces: Vec<u32>,
+    pub(crate) face_count: u32,
+}
+
+impl Facets {
+    /// Welds points closer than [`WELD`] of the size of the mesh (the ends of
+    /// a seam of a revolved face differ in the last digits) and drops
+    /// triangles that collapse.
+    pub(crate) fn from_triangles(points: &[[f64; 3]], triangles: &[([usize; 3], u32)]) -> Facets {
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for p in points {
+            for i in 0..3 {
+                min[i] = min[i].min(p[i]);
+                max[i] = max[i].max(p[i]);
+            }
+        }
+        let size = (0..3)
+            .map(|i| (max[i] - min[i]).max(0.0))
+            .fold(0.0, f64::max);
+        let eps = (size * WELD).max(f64::MIN_POSITIVE);
+        let cell = |p: &[f64; 3]| p.map(|v| (v / eps).floor() as i64);
+        let mut grid: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
+        let mut map = Vec::with_capacity(points.len());
+        let mut positions: Vec<[f64; 3]> = Vec::new();
+        for p in points {
+            let c = cell(p);
+            let mut found = None;
+            'search: for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        let near = [c[0] + dx, c[1] + dy, c[2] + dz];
+                        for &i in grid.get(&near).map_or(&[][..], Vec::as_slice) {
+                            let q = positions[i as usize];
+                            if (0..3).all(|k| (q[k] - p[k]).abs() <= eps) {
+                                found = Some(i);
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+            }
+            let i = found.unwrap_or_else(|| {
+                positions.push(*p);
+                let i = positions.len() as u32 - 1;
+                grid.entry(c).or_default().push(i);
+                i
+            });
+            map.push(i);
+        }
+        let mut out = Facets {
+            positions,
+            ..Facets::default()
+        };
+        let mut renumber = HashMap::new();
+        for (corners, face) in triangles {
+            let t = corners.map(|c| map[c]);
+            if t[0] == t[1] || t[1] == t[2] || t[2] == t[0] {
+                continue;
+            }
+            let next = renumber.len() as u32;
+            let face = *renumber.entry(*face).or_insert(next);
+            out.triangles.push(t);
+            out.faces.push(face);
+        }
+        out.face_count = renumber.len() as u32;
+        out
+    }
+
+    /// `self` combined with `other`; faces of `other` follow those of `self`.
+    pub(crate) fn boolean(&self, operation: Boolean, other: &Facets) -> Result<Facets> {
+        let a = self.manifold(0)?;
+        let b = other.manifold(self.face_count)?;
+        let op = match operation {
+            Boolean::Union => OpType::Add,
+            Boolean::Difference => OpType::Subtract,
+            Boolean::Intersection => OpType::Intersect,
+        };
+        let result = compute_boolean(&a, &b, op)
+            .map_err(|e| CoreError::new(ErrorKind::Unsupported, format!("mesh boolean: {e}")))?;
+        let points: Vec<[f64; 3]> = result.ps.iter().map(|p| [p.x, p.y, p.z]).collect();
+        let triangles: Vec<([usize; 3], u32)> = result
+            .hs
+            .chunks(3)
+            .enumerate()
+            .filter(|(_, h)| h.len() == 3 && h.iter().all(|h| h.tail < points.len()))
+            .map(|(t, h)| {
+                let face = result
+                    .vals
+                    .get(3 * t)
+                    .copied()
+                    .unwrap_or(0.0)
+                    .round()
+                    .max(0.0) as u32;
+                ([h[0].tail, h[1].tail, h[2].tail], face)
+            })
+            .collect();
+        if triangles.is_empty() {
+            return Err(match operation {
+                Boolean::Intersection => {
+                    CoreError::new(ErrorKind::InvalidInput, "the bodies have nothing in common")
+                }
+                _ => CoreError::new(ErrorKind::InvalidResult, "the result is empty"),
+            });
+        }
+        let facets = Facets::from_triangles(&points, &triangles);
+        facets.check()?;
+        Ok(facets)
+    }
+
+    /// Every edge is shared by exactly two triangles running opposite ways.
+    pub(crate) fn check(&self) -> Result<()> {
+        let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+        for t in &self.triangles {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *edges.entry((a, b)).or_default() += 1;
+            }
+        }
+        let open = edges
+            .iter()
+            .any(|(&(a, b), &n)| n != 1 || edges.get(&(b, a)) != Some(&1));
+        if open || self.triangles.is_empty() {
+            return Err(CoreError::new(
+                ErrorKind::InvalidResult,
+                "the mesh is not closed and manifold",
+            ));
+        }
+        Ok(())
+    }
+
+    fn manifold(&self, face_offset: u32) -> Result<Manifold<f64>> {
+        let positions: Vec<f64> = self.positions.iter().flatten().copied().collect();
+        let indices: Vec<usize> = self
+            .triangles
+            .iter()
+            .flatten()
+            .map(|&i| i as usize)
+            .collect();
+        let values: Vec<f64> = self
+            .faces
+            .iter()
+            .flat_map(|&f| [f64::from(f + face_offset); 3])
+            .collect();
+        Manifold::new_with_values(&positions, &indices, &values)
+            .map_err(|e| CoreError::new(ErrorKind::InvalidResult, format!("mesh: {e}")))
+    }
+
+    /// The points moved by `m`, a 3×4 affine matrix by rows.
+    pub(crate) fn transformed(&self, m: [[f64; 4]; 3]) -> Facets {
+        let mut out = self.clone();
+        for p in &mut out.positions {
+            let q = *p;
+            *p = [0, 1, 2].map(|r| m[r][0] * q[0] + m[r][1] * q[1] + m[r][2] * q[2] + m[r][3]);
+        }
+        out
+    }
+
+    pub(crate) fn bounds(&self) -> ([f64; 3], [f64; 3]) {
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for p in &self.positions {
+            for i in 0..3 {
+                min[i] = min[i].min(p[i]);
+                max[i] = max[i].max(p[i]);
+            }
+        }
+        (min, max)
+    }
+
+    fn normal(&self, t: &[u32; 3]) -> [f64; 3] {
+        let [a, b, c] = t.map(|i| self.positions[i as usize]);
+        cross(sub(b, a), sub(c, a))
+    }
+
+    /// The display mesh: triangles grouped by face, normals smoothed within
+    /// a face except across creases, edges where faces meet.
+    pub(crate) fn mesh(&self) -> Mesh {
+        let normals: Vec<[f64; 3]> = self
+            .triangles
+            .iter()
+            .map(|t| unit(self.normal(t)))
+            .collect();
+        // Area-weighted normal of each point within each face.
+        let mut smooth: HashMap<(u32, u32), [f64; 3]> = HashMap::new();
+        for (i, t) in self.triangles.iter().enumerate() {
+            let n = self.normal(t);
+            for &p in t {
+                let s = smooth.entry((p, self.faces[i])).or_default();
+                *s = [s[0] + n[0], s[1] + n[1], s[2] + n[2]];
+            }
+        }
+        let mut order: Vec<usize> = (0..self.triangles.len()).collect();
+        order.sort_by_key(|&i| self.faces[i]);
+        let mut mesh = Mesh::default();
+        let mut face = None;
+        for i in order {
+            if face != Some(self.faces[i]) {
+                let end = mesh.triangle_count() as u32;
+                if face.is_some()
+                    && let Some(last) = mesh.faces.last_mut()
+                {
+                    last.1 = end;
+                }
+                // Faces without triangles keep their number with an empty run.
+                let next = face.map_or(0, |f| f + 1);
+                for _ in next..self.faces[i] {
+                    let at = mesh.triangle_count() as u32;
+                    mesh.faces.push((at, at));
+                }
+                mesh.faces.push((mesh.triangle_count() as u32, 0));
+                face = Some(self.faces[i]);
+            }
+            for &p in &self.triangles[i] {
+                let s = unit(
+                    smooth
+                        .get(&(p, self.faces[i]))
+                        .copied()
+                        .unwrap_or(normals[i]),
+                );
+                let n = if dot(s, normals[i]) < CREASE_COS {
+                    normals[i]
+                } else {
+                    s
+                };
+                let q = self.positions[p as usize];
+                mesh.indices.push(mesh.positions.len() as u32);
+                mesh.positions.push(q.map(|v| v as f32));
+                mesh.normals.push(n.map(|v| v as f32));
+            }
+        }
+        let end = mesh.triangle_count() as u32;
+        if let Some(last) = mesh.faces.last_mut() {
+            last.1 = end;
+        }
+        while (mesh.faces.len() as u32) < self.face_count {
+            let at = mesh.triangle_count() as u32;
+            mesh.faces.push((at, at));
+        }
+        // Edges: where the faces on the two sides differ.
+        let mut side: HashMap<(u32, u32), u32> = HashMap::new();
+        for (i, t) in self.triangles.iter().enumerate() {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                side.insert((a, b), self.faces[i]);
+            }
+        }
+        for (&(a, b), &f) in &side {
+            if a < b && side.get(&(b, a)).is_some_and(|&g| g != f) {
+                mesh.edges.push(vec![
+                    self.positions[a as usize].map(|v| v as f32),
+                    self.positions[b as usize].map(|v| v as f32),
+                ]);
+            }
+        }
+        mesh
+    }
+
+    pub(crate) fn mass_properties(&self) -> MassProperties {
+        let (min, max) = self.bounds();
+        let (mut volume, mut area) = (0.0, 0.0);
+        let mut moment = [0.0; 3];
+        for t in &self.triangles {
+            let [a, b, c] = t.map(|i| self.positions[i as usize]);
+            let n = cross(sub(b, a), sub(c, a));
+            area += dot(n, n).sqrt() / 2.0;
+            let tetra = dot(a, cross(b, c)) / 6.0;
+            volume += tetra;
+            for i in 0..3 {
+                moment[i] += tetra * (a[i] + b[i] + c[i]) / 4.0;
+            }
+        }
+        let centroid = if volume.abs() > 0.0 {
+            moment.map(|m| m / volume)
+        } else {
+            [0.0; 3]
+        };
+        MassProperties {
+            volume,
+            area,
+            centroid,
+            min,
+            max,
+        }
+    }
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn unit(a: [f64; 3]) -> [f64; 3] {
+    let l = dot(a, a).sqrt();
+    if l > 0.0 { a.map(|v| v / l) } else { a }
+}

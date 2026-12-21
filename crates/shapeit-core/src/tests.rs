@@ -1,6 +1,9 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use std::f64::consts::PI;
 
 use super::*;
+use crate::mesh::DISPLAY_TOLERANCE;
 
 /// Fine enough that mesh volumes match exact ones to well under 1 %.
 const FINE: f64 = 0.005;
@@ -207,4 +210,139 @@ fn bodies_apart_combine_without_the_kernel() {
     // A sphere's box is its full size, not its poles.
     let (min, max) = ball.bounding_box();
     assert!(min[0] < 25.01 && max[0] > 34.99, "{min:?} {max:?}");
+}
+
+/// Booleans the kernel cannot do exactly come out faceted, with the right
+/// volume (exact formulas) and closed.
+#[test]
+fn what_the_kernel_cannot_do_comes_out_faceted() {
+    let cube = |at: [f64; 3]| {
+        Primitive::Box {
+            size: [10.0, 10.0, 10.0],
+        }
+        .build(at)
+        .unwrap()
+    };
+    let sphere = |r: f64, at: [f64; 3]| Primitive::Sphere { radius: r }.build(at).unwrap();
+    let ball = |r: f64| Primitive::Sphere { radius: r }.exact_volume();
+    let cylinder = Primitive::Cylinder {
+        radius: 3.0,
+        height: 20.0,
+    };
+    let upright = cylinder.build([0.0, 0.0, -10.0]).unwrap();
+    let across = cylinder
+        .build([0.0, 0.0, -10.0])
+        .unwrap()
+        .rotated([0.0; 3], [1.0, 0.0, 0.0], 90.0)
+        .unwrap();
+    // Two cylinders crossing share a Steinmetz solid of 16/3 r³.
+    let steinmetz = 2.0 * cylinder.exact_volume() - 16.0 / 3.0 * 27.0;
+    let cases = [
+        (
+            "side by side",
+            cube([0.0; 3]),
+            cube([10.0, 0.0, 0.0]),
+            Boolean::Union,
+            2000.0,
+        ),
+        (
+            "corner",
+            cube([0.0; 3]),
+            sphere(4.0, [10.0; 3]),
+            Boolean::Difference,
+            1000.0 - ball(4.0) / 8.0,
+        ),
+        (
+            "face",
+            cube([0.0; 3]),
+            sphere(4.0, [5.0, 5.0, 10.0]),
+            Boolean::Difference,
+            1000.0 - ball(4.0) / 2.0,
+        ),
+        (
+            "inside",
+            cube([0.0; 3]),
+            sphere(2.0, [5.0; 3]),
+            Boolean::Difference,
+            1000.0 - ball(2.0),
+        ),
+        (
+            "inside, common",
+            cube([0.0; 3]),
+            sphere(2.0, [5.0; 3]),
+            Boolean::Intersection,
+            ball(2.0),
+        ),
+        ("cross", upright, across, Boolean::Union, steinmetz),
+    ];
+    for (name, a, b, op, volume) in cases {
+        let result = a
+            .boolean(op, &b)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert!(!result.is_exact(), "{name}");
+        let got = result.mass_properties(FINE).volume;
+        assert!(
+            relative_error(got, volume) < 0.003,
+            "{name}: {got} vs {volume}"
+        );
+        let mesh = result.mesh(DISPLAY_TOLERANCE);
+        assert!(!mesh.edges.is_empty(), "{name}: edges where faces meet");
+        assert_eq!(mesh.faces.len(), result.face_count(), "{name}");
+    }
+}
+
+/// Faceted bodies move, turn and take part in further booleans.
+#[test]
+fn faceted_bodies_move_turn_and_combine() {
+    let cube = Primitive::Box {
+        size: [10.0, 10.0, 10.0],
+    }
+    .build([0.0; 3])
+    .unwrap();
+    let ball = Primitive::Sphere { radius: 4.0 }.build([10.0; 3]).unwrap();
+    let cut = cube.boolean(Boolean::Difference, &ball).unwrap();
+    let volume = cut.mass_properties(FINE).volume;
+
+    let moved = cut.translated([5.0, 0.0, 0.0]);
+    let p = moved.mass_properties(FINE);
+    assert!(relative_error(p.volume, volume) < 1e-9);
+    assert!((p.min[0] - 5.0).abs() < 1e-9);
+
+    // A quarter turn about z through the origin: x becomes y.
+    let turned = cut.rotated([0.0; 3], [0.0, 0.0, 1.0], 90.0).unwrap();
+    let t = turned.mass_properties(FINE);
+    assert!(relative_error(t.volume, volume) < 1e-9);
+    assert!(
+        (t.max[0] - 0.0).abs() < 1e-9 && (t.min[0] + 10.0).abs() < 1e-9,
+        "{t:?}"
+    );
+
+    // A hole through the faceted body.
+    let pin = Primitive::Cylinder {
+        radius: 1.0,
+        height: 20.0,
+    }
+    .build([3.0, 3.0, -5.0])
+    .unwrap();
+    let drilled = cut.boolean(Boolean::Difference, &pin).unwrap();
+    let hole = PI * 10.0;
+    assert!(relative_error(drilled.mass_properties(FINE).volume, volume - hole) < 0.003);
+}
+
+/// Exact booleans stay exact.
+#[test]
+fn exact_booleans_stay_exact() {
+    let cube = Primitive::Box {
+        size: [10.0, 10.0, 10.0],
+    }
+    .build([0.0; 3])
+    .unwrap();
+    let pocket = Primitive::Box {
+        size: [4.0, 4.0, 5.0],
+    }
+    .build([3.0, 3.0, 5.0])
+    .unwrap();
+    let flush = cube.boolean(Boolean::Difference, &pocket).unwrap();
+    assert!(flush.is_exact());
+    assert!(relative_error(flush.mass_properties(FINE).volume, 920.0) < 1e-6);
 }

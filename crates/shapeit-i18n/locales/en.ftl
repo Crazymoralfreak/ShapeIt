@@ -242,3 +242,5 @@ core-error-timed-out = The step took longer than allowed and was stopped.
 core-hint-timed-out = Simplify the operation or raise the time limit in the settings.
 core-error-cancelled = The step was stopped.
 core-hint-cancelled = Press Rebuild to carry on.
+body-faceted = Mesh body: exact surfaces were not kept.
+body-faceted-why = The kernel could not do the boolean exactly, so it was done on a fine mesh (off by at most 0.0002 of the size). Volume and shape are right, but STEP gets the body as triangles.

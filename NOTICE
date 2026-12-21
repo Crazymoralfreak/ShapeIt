@@ -11,6 +11,10 @@ License, Version 2.0 (kernel/LICENSE). Copyright of the original code
 remains with the truck and monstertruck authors. kernel/README.md names the
 upstream commit; files ShapeIt changes there carry a notice saying so.
 
+Booleans the kernel cannot do exactly run on meshes with boolmesh
+(https://github.com/komietty/boolmesh), used unchanged from crates.io under
+the Mozilla Public License 2.0; its source is available there.
+
 The third-party libraries ShapeIt is built from keep their own licences;
 they are listed in the SBOM shipped with every build and on the "About"
 page of the application. Assets shipped in assets/ are listed with their

@@ -5,6 +5,7 @@
 
 pub mod body;
 pub mod error;
+mod facets;
 pub mod isolate;
 pub mod mesh;
 

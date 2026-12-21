@@ -9,6 +9,7 @@ use monstertruck_modeling::*;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, ErrorKind, Result};
+use crate::facets::{Facets, MIN_TOLERANCE, RELATIVE_TOLERANCE};
 
 /// Tolerances the boolean operations try, finest first, relative to the
 /// size of the two bodies. The kernel's booleans work only in a window of
@@ -39,7 +40,17 @@ pub enum Primitive {
 /// A solid body.
 #[derive(Clone, Debug)]
 pub struct Body {
-    pub(crate) solid: Solid,
+    pub(crate) shape: Shape,
+}
+
+/// What a body is made of.
+#[derive(Clone, Debug)]
+pub(crate) enum Shape {
+    /// Exact surfaces from the kernel.
+    Exact(Solid),
+    /// A closed mesh: the result of a boolean the kernel could not do
+    /// exactly, and every operation on such a body after it.
+    Faceted(Facets),
 }
 
 /// The boolean operations.
@@ -130,36 +141,109 @@ impl Body {
                 "the result is empty",
             ));
         }
-        Ok(Self { solid })
+        Ok(Self {
+            shape: Shape::Exact(solid),
+        })
     }
 
-    /// `self` combined with `other`.
+    /// Whether the body has exact surfaces. A body is faceted after a
+    /// boolean the kernel could not do exactly; it is then a fine mesh, and
+    /// exports as one.
+    pub fn is_exact(&self) -> bool {
+        matches!(self.shape, Shape::Exact(_))
+    }
+
+    /// `self` combined with `other`: exactly when the kernel can, otherwise
+    /// on fine meshes.
     pub fn boolean(&self, operation: Boolean, other: &Body) -> Result<Body> {
-        // Bodies that are apart: the kernel cannot combine them (it needs
-        // surfaces that cross), and the answer needs no kernel.
-        if !overlap(self.bounding_box(), other.bounding_box()) {
-            return match operation {
-                Boolean::Difference => Ok(self.clone()),
-                Boolean::Union => {
-                    let mut shells = self.solid.boundaries().clone();
-                    shells.extend(other.solid.boundaries().iter().cloned());
-                    Body::checked(Solid::new(shells))
-                }
-                Boolean::Intersection => Err(CoreError::new(
-                    ErrorKind::InvalidInput,
-                    "the bodies do not touch, so they have nothing in common",
-                )),
-            };
+        let mut exact_error = None;
+        if let (Shape::Exact(a), Shape::Exact(b)) = (&self.shape, &other.shape) {
+            // Bodies that are apart: the kernel cannot combine them (it
+            // needs surfaces that cross), and the answer needs no kernel.
+            if !overlap(self.bounding_box(), other.bounding_box()) {
+                return match operation {
+                    Boolean::Difference => Ok(self.clone()),
+                    Boolean::Union => {
+                        let mut shells = a.boundaries().clone();
+                        shells.extend(b.boundaries().iter().cloned());
+                        Body::checked(Solid::new(shells))
+                    }
+                    Boolean::Intersection => Err(CoreError::new(
+                        ErrorKind::InvalidInput,
+                        "the bodies do not touch, so they have nothing in common",
+                    )),
+                };
+            }
+            match exact_boolean(a, b, operation) {
+                Ok(body) => return Ok(body),
+                Err(e) => exact_error = Some(e),
+            }
         }
+        let (a_min, a_max) = self.bounding_box();
+        let (b_min, b_max) = other.bounding_box();
+        let size = (0..3)
+            .map(|i| (a_max[i].max(b_max[i]) - a_min[i].min(b_min[i])).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        let tolerance = (size * RELATIVE_TOLERANCE).max(MIN_TOLERANCE);
+        let result = self
+            .facets(tolerance)
+            .and_then(|a| Ok((a, other.facets(tolerance)?)))
+            .and_then(|(a, b)| a.boolean(operation, &b));
+        match (result, exact_error) {
+            (Ok(facets), _) => Ok(Body {
+                shape: Shape::Faceted(facets),
+            }),
+            (Err(e), Some(exact)) if e.kind != ErrorKind::InvalidInput => Err(CoreError::new(
+                exact.kind,
+                format!("{}; then {}", exact.detail, e.detail),
+            )),
+            (Err(e), _) => Err(e),
+        }
+    }
+
+    /// The body as a closed mesh at `tolerance` millimetres.
+    pub(crate) fn facets(&self, tolerance: f64) -> Result<Facets> {
+        use monstertruck_meshing::prelude::*;
+        let solid = match &self.shape {
+            Shape::Faceted(f) => return Ok(f.clone()),
+            Shape::Exact(solid) => solid,
+        };
+        let meshed = solid.robust_triangulation(tolerance);
+        let mut points = Vec::new();
+        let mut triangles = Vec::new();
+        for (face_index, face) in meshed.face_iter().enumerate() {
+            let Some(polygon) = face.surface() else {
+                continue;
+            };
+            let base = points.len();
+            points.extend(polygon.positions().iter().map(|p| [p.x, p.y, p.z]));
+            for triangle in polygon.faces().triangle_iter() {
+                let mut corners = triangle.map(|v| base + v.pos);
+                if !face.orientation() {
+                    corners.swap(1, 2);
+                }
+                triangles.push((corners, face_index as u32));
+            }
+        }
+        let facets = Facets::from_triangles(&points, &triangles);
+        facets.check()?;
+        Ok(facets)
+    }
+}
+
+/// `a` combined with `b` by the kernel.
+fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean) -> Result<Body> {
+    {
         // Unit size around the common centre.
-        let (min, max) = bounds([&self.solid, &other.solid]);
+        let (min, max) = bounds([a, b]);
         let centre = Point3::from_vec((min.to_vec() + max.to_vec()) / 2.0);
         let size = (max - min).magnitude().max(MIN_SIZE);
         let to_unit = |solid: &Solid| {
             let moved = builder::translated(solid, -centre.to_vec());
             builder::scaled(&moved, Point3::origin(), Vector3::new(1.0, 1.0, 1.0) / size)
         };
-        let (a, b) = (to_unit(&self.solid), to_unit(&other.solid));
+        let (a, b) = (to_unit(a), to_unit(b));
         let mut last = String::new();
         for tol in BOOLEAN_TOLERANCES {
             let result = match operation {
@@ -171,27 +255,33 @@ impl Body {
                 .map_err(|e| e.to_string())
                 .and_then(|solid| Body::checked(solid).map_err(|e| e.detail))
             {
-                Ok(body) => {
-                    let back = builder::scaled(
-                        &body.solid,
-                        Point3::origin(),
-                        Vector3::new(size, size, size),
-                    );
+                Ok(Body {
+                    shape: Shape::Exact(solid),
+                }) => {
+                    let back =
+                        builder::scaled(&solid, Point3::origin(), Vector3::new(size, size, size));
                     return Body::checked(builder::translated(&back, centre.to_vec()));
                 }
+                Ok(_) => {}
                 Err(e) => last = e,
             }
         }
         Err(CoreError::new(ErrorKind::Unsupported, last))
     }
+}
 
+impl Body {
     /// The box around the body, from a coarse mesh: vertices alone miss
     /// curved faces (a sphere's are its poles).
     pub fn bounding_box(&self) -> ([f64; 3], [f64; 3]) {
         use monstertruck_meshing::prelude::*;
-        let (lo, hi) = bounds([&self.solid]);
+        let solid = match &self.shape {
+            Shape::Faceted(f) => return f.bounds(),
+            Shape::Exact(solid) => solid,
+        };
+        let (lo, hi) = bounds([solid]);
         let tolerance = ((hi - lo).magnitude() * 0.005).max(MIN_SIZE);
-        let polygon = self.solid.robust_triangulation(tolerance).to_polygon();
+        let polygon = solid.robust_triangulation(tolerance).to_polygon();
         let mut min = [f64::INFINITY; 3];
         let mut max = [f64::NEG_INFINITY; 3];
         for p in polygon.positions() {
@@ -207,14 +297,72 @@ impl Body {
 
     /// How many faces the body has.
     pub fn face_count(&self) -> usize {
-        self.solid.boundaries().iter().map(|s| s.len()).sum()
+        match &self.shape {
+            Shape::Exact(solid) => solid.boundaries().iter().map(|s| s.len()).sum(),
+            Shape::Faceted(f) => f.face_count as usize,
+        }
     }
 
     /// The body moved by `offset`.
     pub fn translated(&self, offset: [f64; 3]) -> Body {
-        Body {
-            solid: builder::translated(&self.solid, Vector3::new(offset[0], offset[1], offset[2])),
+        let shape = match &self.shape {
+            Shape::Exact(solid) => Shape::Exact(builder::translated(
+                solid,
+                Vector3::new(offset[0], offset[1], offset[2]),
+            )),
+            Shape::Faceted(f) => Shape::Faceted(f.transformed([
+                [1.0, 0.0, 0.0, offset[0]],
+                [0.0, 1.0, 0.0, offset[1]],
+                [0.0, 0.0, 1.0, offset[2]],
+            ])),
+        };
+        Body { shape }
+    }
+
+    /// The body turned by `degrees` about the line through `about` along
+    /// `axis` (right-hand rule).
+    pub fn rotated(&self, about: [f64; 3], axis: [f64; 3], degrees: f64) -> Result<Body> {
+        let axis = Vector3::new(axis[0], axis[1], axis[2]);
+        let length = axis.magnitude();
+        if !length.is_finite() || length <= 1e-12 || !degrees.is_finite() {
+            return Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                "rotation needs an axis and a finite angle",
+            ));
         }
+        let axis = axis.normalize();
+        let shape = match &self.shape {
+            Shape::Exact(solid) => Shape::Exact(builder::rotated(
+                solid,
+                Point3::new(about[0], about[1], about[2]),
+                axis,
+                Rad(degrees.to_radians()),
+            )),
+            Shape::Faceted(f) => {
+                // Rodrigues: R = cI + s[k]x + (1 - c)kk^T, then about the
+                // point: p' = R(p - a) + a.
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                let k = [axis.x, axis.y, axis.z];
+                let mut r = [[0.0; 3]; 3];
+                for (i, row) in r.iter_mut().enumerate() {
+                    for (j, value) in row.iter_mut().enumerate() {
+                        *value = (1.0 - cos) * k[i] * k[j] + if i == j { cos } else { 0.0 };
+                    }
+                }
+                r[0][1] -= sin * k[2];
+                r[0][2] += sin * k[1];
+                r[1][0] += sin * k[2];
+                r[1][2] -= sin * k[0];
+                r[2][0] -= sin * k[1];
+                r[2][1] += sin * k[0];
+                let m = [0, 1, 2].map(|i| {
+                    let t = about[i] - (0..3).map(|j| r[i][j] * about[j]).sum::<f64>();
+                    [r[i][0], r[i][1], r[i][2], t]
+                });
+                Shape::Faceted(f.transformed(m))
+            }
+        };
+        Ok(Body { shape })
     }
 }
 
