@@ -3,3 +3,4 @@
 *.ico binary
 assets/** -text
 assets/catalog.json text eol=lf
+crates/shapeit/nsis/*.nsh -text

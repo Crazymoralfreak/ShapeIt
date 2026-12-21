@@ -50,6 +50,7 @@ installer-mode = "currentUser"
 appdata-paths = ["$APPDATA/ShapeIt", "$LOCALAPPDATA/ShapeIt/data", "$LOCALAPPDATA/ShapeIt/cache"]
 installer-icon = "icons/icon.ico"
 languages = ["English", "Russian"]
+custom-language-file = { Russian = "nsis/Russian.nsh" }
 
 [package.metadata.packager.macos]
 minimum-system-version = "13.0"
