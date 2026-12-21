@@ -1,6 +1,6 @@
 //! The MCP server of ShapeIt: JSON-RPC 2.0, one message per line, over
-//! stdin and stdout (`shapeit mcp`) or later over a local socket of the
-//! open window.
+//! stdin and stdout (`shapeit mcp`), on a file or relayed to an open
+//! window (see [`live`]).
 //!
 //! Both kinds of client are served: those of the current protocol, which
 //! send the version with every request and may ask `server/discover`, and
@@ -13,8 +13,11 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 
 pub mod files;
+pub mod live;
 mod session;
 mod tools;
+
+pub use session::{Outcome, WindowState};
 
 use serde_json::{Value, json};
 use shapeit_commands::COMMANDS;
@@ -34,7 +37,9 @@ pub mod code {
 
 const INSTRUCTIONS: &str = "ShapeIt CAD. `open` a .shapeit file (or start with one), \
     read it with `document_summary`, `list`, `inspect`, `measure`; change it with `run` \
-    (commands lists them) and `undo`. Ids: bodies b<n>, faces b<n>.f<k>, steps s<n>; mm.";
+    (commands lists them) and `undo`. Ids: bodies b<n>, faces b<n>.f<k>, steps s<n>; mm. \
+    Connected to an open window, `run` adds to a proposal the person accepts or \
+    rejects there; `proposal` shows it.";
 
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const SERVER_INFO_KEY: &str = "io.modelcontextprotocol/serverInfo";
@@ -166,6 +171,29 @@ const TOOLS: &[Tool] = &[
         call: Server::tool_redo,
     },
     Tool {
+        name: "proposal",
+        title: "Proposal",
+        description: "The open proposal of the window: who made it, its changes, how \
+                      volume and size change, whether it is out of date.",
+        input_schema: no_arguments,
+        call: Server::tool_proposal,
+    },
+    Tool {
+        name: "accept",
+        title: "Accept the proposal",
+        description: "Makes the proposal part of the document, one step of undo. Only \
+                      if the person allowed clients to accept in Settings.",
+        input_schema: no_arguments,
+        call: Server::tool_accept,
+    },
+    Tool {
+        name: "reject",
+        title: "Reject the proposal",
+        description: "Drops the proposal; the document stays as it is.",
+        input_schema: no_arguments,
+        call: Server::tool_reject,
+    },
+    Tool {
         name: "viewport_image",
         title: "View image",
         description: "A picture of the bodies, 256 px unless `size` asks for more \
@@ -181,8 +209,10 @@ pub struct Server {
     /// The version agreed by `initialize`, for clients that do not send
     /// it with every request.
     session_version: Option<String>,
-    /// The document open without a window.
+    /// The document: a file, or an open window's.
     session: Option<session::Session>,
+    /// The client's own name, from `initialize`.
+    client: Option<String>,
 }
 
 impl Default for Server {
@@ -196,7 +226,40 @@ impl Server {
         Self {
             session_version: None,
             session: None,
+            client: None,
         }
+    }
+
+    /// Who the client says it is, for the proposals it makes.
+    pub fn client_name(&self) -> String {
+        self.client
+            .clone()
+            .unwrap_or_else(|| "an MCP client".into())
+    }
+
+    /// Works on the document of an open window, as it is now.
+    pub fn sync_window(&mut self, state: WindowState) {
+        let author = self.client_name();
+        match &mut self.session {
+            Some(session) if session.window.is_some() => session.sync(state, author),
+            _ => self.session = Some(session::Session::for_window(state, author)),
+        }
+    }
+
+    /// What the client did to the window's proposal since the last call:
+    /// the proposal as it is now (if changed), and an accept or reject.
+    pub fn take_window_changes(
+        &mut self,
+    ) -> (
+        Option<Option<shapeit_document::proposal::Proposal>>,
+        Option<Outcome>,
+    ) {
+        let Some(window) = self.session.as_mut().and_then(|s| s.window.as_mut()) else {
+            return (None, None);
+        };
+        let proposal =
+            std::mem::take(&mut window.proposal_changed).then(|| window.state.proposal.clone());
+        (proposal, window.outcome.take())
     }
 
     /// A server with `file` open, as `shapeit mcp <file>` starts it.
@@ -289,6 +352,11 @@ impl Server {
                     SUPPORTED_VERSIONS[1]
                 };
                 self.session_version = Some(version.to_owned());
+                self.client = params
+                    .get("clientInfo")
+                    .and_then(|c| c.get("title").or_else(|| c.get("name")))
+                    .and_then(Value::as_str)
+                    .map(|n| n.chars().take(60).collect());
                 return Ok(json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": {} },

@@ -29,6 +29,7 @@ shapeit-update.workspace = true
 toml = "1.2.3"
 memory-stats = "1.2.0"
 shapeit-core.workspace = true
+shapeit-mcp.workspace = true
 shapeit-document.workspace = true
 serde_json = "1.0.157"
 

@@ -11,7 +11,7 @@ use shapeit_document::commands::{self, Part, body_id, parse_id, parse_ref, step_
 
 use shapeit_core::FaceInfo;
 
-use crate::session::{Session, dot, sub};
+use crate::session::{self, Session, WindowState, dot, sub};
 use crate::{Server, ToolResult};
 
 /// Points an answer lists by default, and at most.
@@ -38,6 +38,24 @@ fn point(p: [f64; 3]) -> [f64; 3] {
 fn show(p: [f64; 3]) -> String {
     let p = point(p);
     format!("({}, {}, {})", p[0], p[1], p[2])
+}
+
+/// Volume and overall size of all bodies of `session`.
+fn totals(session: &mut Session) -> (f64, [f64; 3]) {
+    let mut volume = 0.0;
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    let ids: Vec<StepId> = session.bodies().keys().copied().collect();
+    for id in ids {
+        if let Some((_, mass)) = session.mesh(id) {
+            volume += mass.volume;
+            for i in 0..3 {
+                lo[i] = lo[i].min(mass.min[i]);
+                hi[i] = hi[i].max(mass.max[i]);
+            }
+        }
+    }
+    (volume, [0, 1, 2].map(|i| (hi[i] - lo[i]).max(0.0)))
 }
 
 fn no_document() -> ToolResult {
@@ -771,12 +789,141 @@ impl Server {
     }
 
     pub(crate) fn tool_selection(&mut self, _arguments: &Value) -> ToolResult {
-        if self.session.is_none() {
+        let Some(session) = &self.session else {
             return no_document();
-        }
+        };
+        let Some(selection) = session.selection() else {
+            return ToolResult::ok(
+                "nothing is selected: a file opened without a window has no selection; name bodies and faces by id".into(),
+                json!({ "selection": [], "more": 0 }),
+            );
+        };
+        const SHOWN: usize = 16;
+        let shown: Vec<&String> = selection.iter().take(SHOWN).collect();
+        let more = selection.len().saturating_sub(SHOWN);
+        let text = if shown.is_empty() {
+            "nothing is selected in the window".to_owned()
+        } else {
+            format!(
+                "selected: {}{}",
+                shown
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if more > 0 {
+                    format!(", {more} more")
+                } else {
+                    String::new()
+                }
+            )
+        };
+        ToolResult::ok(text, json!({ "selection": shown, "more": more }))
+    }
+
+    pub(crate) fn tool_proposal(&mut self, _arguments: &Value) -> ToolResult {
+        let Some(session) = &mut self.session else {
+            return no_document();
+        };
+        let Some(window) = &session.window else {
+            return ToolResult::ok(
+                "no proposal: without a window `run` writes the file at once".into(),
+                json!({ "proposal": null }),
+            );
+        };
+        let Some(proposal) = window.state.proposal.clone() else {
+            return ToolResult::ok("no open proposal".into(), json!({ "proposal": null }));
+        };
+        let stale = proposal.is_stale(&window.state.document);
+        let who = match &proposal.author {
+            shapeit_document::proposal::Author::Chat => "the chat".to_owned(),
+            shapeit_document::proposal::Author::External(name) => name.clone(),
+        };
+        // Volume and size of all bodies, before and after.
+        let mut base = Session::for_window(
+            WindowState {
+                proposal: None,
+                ..window.state.clone()
+            },
+            String::new(),
+        );
+        let before = totals(&mut base);
+        let after = totals(session);
+        let size = |s: [f64; 3]| format!("{}×{}×{}", mm(s[0]), mm(s[1]), mm(s[2]));
+        let text = format!(
+            "proposal from {who}: {}; volume {} → {} mm³; size {} → {} mm{}",
+            proposal.summary(),
+            mm(before.0),
+            mm(after.0),
+            size(before.1),
+            size(after.1),
+            if stale {
+                "; out of date: the document changed, the person plays it again or rejects it"
+            } else {
+                ""
+            }
+        );
         ToolResult::ok(
-            "nothing is selected: a file opened without a window has no selection; name bodies and faces by id".into(),
-            json!({ "selection": [], "more": 0 }),
+            text,
+            json!({
+                "author": who,
+                "changes": proposal.changes.iter().map(|c| c.command.clone()).collect::<Vec<_>>(),
+                "volume": [before.0, after.0],
+                "size": [before.1, after.1],
+                "stale": stale,
+            }),
+        )
+    }
+
+    pub(crate) fn tool_accept(&mut self, _arguments: &Value) -> ToolResult {
+        let Some(window) = self.session.as_mut().and_then(|s| s.window.as_mut()) else {
+            return ToolResult::error(
+                "no_proposal",
+                "without a window there is no proposal: `run` writes the file at once",
+            );
+        };
+        if window.state.proposal.is_none() {
+            return ToolResult::error("no_proposal", "there is no open proposal");
+        }
+        if !window.state.accept_allowed {
+            return ToolResult::error(
+                "accept_by_person",
+                "the person accepts or rejects the proposal in the window; Settings can let clients accept",
+            );
+        }
+        if window.state.read_only {
+            return ToolResult::error("read_only", "the window's file is open read-only");
+        }
+        if window
+            .state
+            .proposal
+            .as_ref()
+            .is_some_and(|p| p.is_stale(&window.state.document))
+        {
+            return ToolResult::error(
+                "stale_proposal",
+                "the document changed after the proposal; the person plays it again in the window",
+            );
+        }
+        window.outcome = Some(session::Outcome::Accept);
+        ToolResult::ok(
+            "accepted: the window adds it as one step".into(),
+            json!({ "accepted": true }),
+        )
+    }
+
+    pub(crate) fn tool_reject(&mut self, _arguments: &Value) -> ToolResult {
+        let Some(window) = self.session.as_mut().and_then(|s| s.window.as_mut()) else {
+            return ToolResult::error("no_proposal", "without a window there is no proposal");
+        };
+        if window.state.proposal.is_none() {
+            return ToolResult::error("no_proposal", "there is no open proposal");
+        }
+        window.outcome = Some(session::Outcome::Reject);
+        window.state.proposal = None;
+        ToolResult::ok(
+            "rejected: the document stays as it is".into(),
+            json!({ "rejected": true }),
         )
     }
 
@@ -811,9 +958,14 @@ impl Server {
                             .map(|(_, m)| format!("{} volume {} mm³", body_id(*id), mm(m.volume)))
                     })
                     .collect();
+                let where_ = if session.window.is_some() {
+                    "in the proposal; the person accepts it in the window"
+                } else {
+                    "saved"
+                };
                 ToolResult::ok(
                     format!(
-                        "{} {command}: {}{}; saved",
+                        "{} {command}: {}{}; {where_}",
                         step_id(done.step),
                         parts.join("; "),
                         if volume.is_empty() {
@@ -849,7 +1001,12 @@ impl Server {
         let word = if redo { "redid" } else { "undid" };
         match session.undo(redo) {
             Ok(Some(label)) => {
-                ToolResult::ok(format!("{word} {label}; saved"), json!({ word: label }))
+                let where_ = if session.window.is_some() {
+                    "in the proposal"
+                } else {
+                    "saved"
+                };
+                ToolResult::ok(format!("{word} {label}; {where_}"), json!({ word: label }))
             }
             Ok(None) => ToolResult::ok(
                 format!("nothing to {}", if redo { "redo" } else { "undo" }),

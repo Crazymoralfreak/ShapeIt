@@ -897,7 +897,10 @@ mod tests {
             .map(|x| pixel(&image, w, x, h / 2)[2])
             .collect();
         let (lo, hi) = (row.iter().min().unwrap(), row.iter().max().unwrap());
-        assert!(*hi > 150 && u32::from(*lo) * 4 < u32::from(*hi) * 3, "{row:?}");
+        assert!(
+            *hi > 150 && u32::from(*lo) * 4 < u32::from(*hi) * 3,
+            "{row:?}"
+        );
     }
 
     /// Tests draw one at a time: the software adapter of the Windows ARM64

@@ -10,6 +10,7 @@ use shapeit_render::camera::StandardView;
 use shapeit_settings::{LoadNotice, Paths, Settings};
 use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
 
+mod bridge;
 mod document;
 mod examples;
 mod help_window;
@@ -136,6 +137,7 @@ fn run_window(startup: Startup, software: bool, fell_back: bool) -> eframe::Resu
             // A measurement must not depend on the network.
             if app.measuring.is_none() {
                 app.start_update_check(&cc.egui_ctx);
+                app.start_bridge(&cc.egui_ctx);
             }
             Ok(Box::new(app))
         }),
@@ -181,6 +183,8 @@ struct ShapeItApp {
     examples: Option<Result<examples::Examples, String>>,
     /// The title last sent to the window.
     title: String,
+    /// MCP clients of this window.
+    bridge: Option<bridge::Bridge>,
 }
 
 impl ShapeItApp {
@@ -234,6 +238,7 @@ impl ShapeItApp {
             assets: startup.assets,
             examples: None,
             title: String::new(),
+            bridge: None,
             measuring: startup.measure.clone().map(measure::Measuring::new),
         }
     }
@@ -776,6 +781,16 @@ impl ShapeItApp {
                             .changed();
                         ui.end_row();
 
+                        ui.label(self.tr.tr("settings-mcp"));
+                        changed_updates |= ui
+                            .checkbox(
+                                &mut self.settings.accept_external,
+                                self.tr.tr("settings-accept-external"),
+                            )
+                            .on_hover_text(self.tr.tr("settings-accept-external-hint"))
+                            .changed();
+                        ui.end_row();
+
                         ui.label(self.tr.tr("menu-help"));
                         changed_updates |= ui
                             .checkbox(
@@ -965,6 +980,7 @@ impl ShapeItApp {
             self.frame_after_build = false;
             self.viewport.frame_all(self.workspace.bounds());
         }
+        self.serve_clients();
         let title = self.workspace.title();
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));

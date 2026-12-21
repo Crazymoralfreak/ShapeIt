@@ -110,6 +110,25 @@ fn main() -> ExitCode {
             }
         },
         Some(Command::Mcp { file }) => {
+            // Without a file, work on the open window if there is one.
+            if file.is_none()
+                && let Ok(paths) = shapeit_settings::Paths::detect()
+                && let Some((_, stream)) =
+                    shapeit_mcp::live::find_window(&shapeit_mcp::live::sessions_dir(&paths.data))
+            {
+                let stdin = std::io::BufReader::new(std::io::stdin());
+                let stdout = std::io::stdout().lock();
+                return match shapeit_mcp::live::relay(stream, stdin, stdout) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!(
+                            "{}",
+                            tr.tr_args("cli-mcp-failed", &[("reason", &error.to_string())])
+                        );
+                        ExitCode::FAILURE
+                    }
+                };
+            }
             let server = match file {
                 None => shapeit_mcp::Server::new(),
                 Some(file) => match shapeit_mcp::Server::with_file(&file) {

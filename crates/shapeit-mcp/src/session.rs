@@ -1,14 +1,52 @@
-//! A `.shapeit` file opened by MCP without a window: its history, the model
-//! rebuilt from it, and the answers the tools give about it. There is no one
-//! to confirm a change here, so `run`, `undo` and `redo` write the file at
-//! once (atomically, with a `.bak` of what it replaces).
+//! The document MCP works on: a `.shapeit` file opened without a window, or
+//! the document of an open window. Its history, the model rebuilt from it,
+//! and the answers the tools give about it.
+//!
+//! Without a window there is no one to confirm a change, so `run`, `undo`
+//! and `redo` write the file at once (atomically, with a `.bak` of what it
+//! replaces). With a window, changes go into a proposal the person accepts
+//! or rejects there, and the tools read the proposal's state.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use shapeit_core::{Body, Cancel, FaceInfo, MassProperties, Mesh, isolate};
 use shapeit_document::commands::{self, body_id};
+use shapeit_document::proposal::{Author, Proposal};
 use shapeit_document::{Document, Editor, FileError, Lock, Model, Operation, StepId, file};
+
+/// What an open window shares with an MCP client.
+#[derive(Clone, Debug)]
+pub struct WindowState {
+    /// The window's document: its file name, or a name for an unsaved one.
+    pub name: String,
+    pub document: Document,
+    /// The open proposal, whoever made it.
+    pub proposal: Option<Proposal>,
+    /// Ids of what is selected: `b1`, `b1.f3`.
+    pub selection: Vec<String>,
+    /// The window cannot write its file.
+    pub read_only: bool,
+    /// The person allowed clients to accept their own proposals.
+    pub accept_allowed: bool,
+}
+
+/// What a client decided about the proposal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Accept,
+    Reject,
+}
+
+/// The link of a session to an open window.
+pub struct Window {
+    pub state: WindowState,
+    /// Who the client is, as its proposals name it.
+    pub author: String,
+    /// The proposal changed since the window last took it.
+    pub proposal_changed: bool,
+    pub outcome: Option<Outcome>,
+}
 
 /// Chord tolerance of the meshes faces are measured on, in mm.
 const TOLERANCE: f64 = 0.05;
@@ -36,6 +74,8 @@ pub struct Session {
     model: Model,
     _lock: Option<Lock>,
     pub read_only: bool,
+    /// Set when the document is a window's.
+    pub window: Option<Window>,
     /// Meshes of the bodies, made when an answer needs them.
     meshes: BTreeMap<StepId, (Mesh, MassProperties)>,
 }
@@ -62,10 +102,138 @@ impl Session {
             model: Model::new(),
             _lock: lock,
             read_only,
+            window: None,
             meshes: BTreeMap::new(),
         };
         session.rebuild();
         Ok(session)
+    }
+
+    /// A session on the document of an open window.
+    pub fn for_window(state: WindowState, author: String) -> Self {
+        let mut session = Self {
+            path: PathBuf::from(&state.name),
+            editor: Editor::new(Document::new()),
+            model: Model::new(),
+            _lock: None,
+            read_only: state.read_only,
+            window: None,
+            meshes: BTreeMap::new(),
+        };
+        session.sync(state, author);
+        session
+    }
+
+    /// Takes the window's state as it is now. The tools read the proposal
+    /// if there is one: what the client changed is what it sees.
+    pub fn sync(&mut self, state: WindowState, author: String) {
+        let shown = state
+            .proposal
+            .as_ref()
+            .map_or(&state.document, |p| &p.document)
+            .clone();
+        self.path = PathBuf::from(&state.name);
+        self.read_only = state.read_only;
+        let (proposal_changed, outcome) = self
+            .window
+            .take()
+            .map_or((false, None), |w| (w.proposal_changed, w.outcome));
+        self.window = Some(Window {
+            state,
+            author,
+            proposal_changed,
+            outcome,
+        });
+        if *self.editor.document() != shown {
+            self.editor = Editor::new(shown);
+            self.rebuild();
+        }
+    }
+
+    /// The window's selection, if this is a window's document.
+    pub fn selection(&self) -> Option<&[String]> {
+        self.window.as_ref().map(|w| w.state.selection.as_slice())
+    }
+
+    /// A command of a window's client goes into the proposal.
+    fn run_in_proposal(
+        &mut self,
+        name: &str,
+        args: &serde_json::Value,
+    ) -> Result<RunResult, (String, String)> {
+        let Some(window) = &mut self.window else {
+            return Err(("no_window".into(), "there is no window".into()));
+        };
+        let base = window.state.document.clone();
+        let author = Author::External(window.author.clone());
+        let proposal = window
+            .state
+            .proposal
+            .get_or_insert_with(|| Proposal::new(base, author));
+        let step = proposal
+            .run(name, args)
+            .map_err(|e| (e.code.to_owned(), e.message))?;
+        let operation = proposal.document.steps.last().map(|s| s.operation.clone());
+        let shown = proposal.document.clone();
+        self.editor = Editor::new(shown);
+        self.rebuild();
+        if let Some((_, error)) = self.errors().into_iter().find(|(id, _)| *id == step) {
+            if let Some(window) = &mut self.window {
+                if let Some(proposal) = &mut window.state.proposal {
+                    proposal.undo();
+                    if proposal.changes.is_empty() {
+                        window.state.proposal = None;
+                    }
+                }
+                let back = window
+                    .state
+                    .proposal
+                    .as_ref()
+                    .map_or(&window.state.document, |p| &p.document)
+                    .clone();
+                self.editor = Editor::new(back);
+                self.rebuild();
+            }
+            return Err(step_failed(&error));
+        }
+        if let Some(window) = &mut self.window {
+            window.proposal_changed = true;
+        }
+        let (created, changed, deleted) = match &operation {
+            Some(op) => commands::effect(op, step),
+            None => (Vec::new(), Vec::new(), Vec::new()),
+        };
+        Ok(RunResult {
+            step,
+            created,
+            changed,
+            deleted,
+        })
+    }
+
+    /// Takes back the client's last change to the proposal.
+    fn undo_in_proposal(&mut self) -> Result<Option<String>, (String, String)> {
+        let Some(window) = &mut self.window else {
+            return Ok(None);
+        };
+        let Some(proposal) = &mut window.state.proposal else {
+            return Ok(None);
+        };
+        let label = proposal.changes.last().map(|c| c.command.clone());
+        proposal.undo();
+        if proposal.changes.is_empty() {
+            window.state.proposal = None;
+        }
+        window.proposal_changed = true;
+        let back = window
+            .state
+            .proposal
+            .as_ref()
+            .map_or(&window.state.document, |p| &p.document)
+            .clone();
+        self.editor = Editor::new(back);
+        self.rebuild();
+        Ok(label)
     }
 
     pub fn document(&self) -> &Document {
@@ -149,6 +317,9 @@ impl Session {
         name: &str,
         args: &serde_json::Value,
     ) -> Result<RunResult, (String, String)> {
+        if self.window.is_some() {
+            return self.run_in_proposal(name, args);
+        }
         if self.read_only {
             return Err(read_only());
         }
@@ -178,17 +349,7 @@ impl Session {
         if let Some((_, error)) = self.errors().into_iter().find(|(id, _)| *id == step) {
             self.editor.undo();
             self.rebuild();
-            return Err((
-                format!(
-                    "step_failed_{}",
-                    error
-                        .kind
-                        .message_key()
-                        .trim_start_matches("core-error-")
-                        .replace('-', "_")
-                ),
-                format!("{}; nothing was changed", error.detail),
-            ));
+            return Err(step_failed(&error));
         }
         self.save()?;
         Ok(RunResult {
@@ -201,6 +362,15 @@ impl Session {
 
     /// Takes back the last step (`redo` false) or puts it back.
     pub fn undo(&mut self, redo: bool) -> Result<Option<String>, (String, String)> {
+        if self.window.is_some() {
+            if redo {
+                return Err((
+                    "redo_unavailable".into(),
+                    "with a window, undo takes back a change of the proposal and there is no redo; run the command again".into(),
+                ));
+            }
+            return self.undo_in_proposal();
+        }
         if self.read_only {
             return Err(read_only());
         }
@@ -229,6 +399,20 @@ pub struct RunResult {
     pub created: Vec<StepId>,
     pub changed: Vec<StepId>,
     pub deleted: Vec<StepId>,
+}
+
+fn step_failed(error: &shapeit_core::CoreError) -> (String, String) {
+    (
+        format!(
+            "step_failed_{}",
+            error
+                .kind
+                .message_key()
+                .trim_start_matches("core-error-")
+                .replace('-', "_")
+        ),
+        format!("{}; nothing was changed", error.detail),
+    )
 }
 
 fn read_only() -> (String, String) {

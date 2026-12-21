@@ -109,6 +109,9 @@ pub struct Settings {
     pub crash_seen: Option<u64>,
     /// Documents opened or saved lately, newest first.
     pub recent: Vec<String>,
+    /// MCP clients of the open window may accept their own proposals.
+    /// Off: the person accepts in the window.
+    pub accept_external: bool,
 }
 
 /// How many recent documents are kept.
@@ -134,6 +137,7 @@ impl Default for Settings {
             software_render: false,
             crash_seen: None,
             recent: Vec::new(),
+            accept_external: false,
         }
     }
 }

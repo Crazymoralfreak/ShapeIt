@@ -391,3 +391,122 @@ fn edges_and_vertices_are_named_and_measured() {
         .collect();
     assert!(kinds.contains(&"closed") || kinds.contains(&"curve"), "{t}");
 }
+
+fn window_state(document: shapeit_document::Document) -> WindowState {
+    WindowState {
+        name: "part.shapeit".into(),
+        document,
+        proposal: None,
+        selection: vec!["b1".into(), "b1.f2".into()],
+        read_only: false,
+        accept_allowed: false,
+    }
+}
+
+#[test]
+fn with_a_window_run_goes_into_a_proposal_the_person_accepts() {
+    let mut s = Server::new();
+    call(
+        &mut s,
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "protocolVersion":"2025-06-18","capabilities":{},
+            "clientInfo":{"name":"claude-desktop","title":"Claude Desktop","version":"1"}}}),
+    );
+    let mut document = shapeit_document::Document::new();
+    document.push(shapeit_document::Operation::Primitive {
+        primitive: shapeit_core::Primitive::Box {
+            size: [20.0, 20.0, 10.0],
+        },
+        at: [0.0; 3],
+    });
+    s.sync_window(window_state(document.clone()));
+
+    let selection = tool(&mut s, "selection", json!({}));
+    assert_eq!(
+        selection["structuredContent"]["selection"],
+        json!(["b1", "b1.f2"])
+    );
+
+    let run = tool(
+        &mut s,
+        "run",
+        json!({"command":"model.sphere","arguments":{"radius":3,"at":[10,10,10]}}),
+    );
+    assert_eq!(run["isError"], false, "{run}");
+    let text = run["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("in the proposal"), "{text}");
+    // The client sees its own change; the window gets the proposal.
+    let list = tool(&mut s, "document_summary", json!({}));
+    assert_eq!(list["structuredContent"]["bodies"], 2);
+    let (proposal, outcome) = s.take_window_changes();
+    let proposal = proposal.unwrap().unwrap();
+    assert_eq!(proposal.summary(), "sphere");
+    assert!(matches!(
+        &proposal.author,
+        shapeit_document::proposal::Author::External(n) if n == "Claude Desktop"
+    ));
+    assert_eq!(outcome, None);
+    assert_eq!(s.take_window_changes(), (None, None));
+
+    // The window shows it; the client reads it, and may not accept it.
+    let mut state = window_state(document.clone());
+    state.proposal = Some(proposal.clone());
+    s.sync_window(state.clone());
+    let p = tool(&mut s, "proposal", json!({}));
+    let text = p["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("proposal from Claude Desktop: sphere"),
+        "{text}"
+    );
+    assert!(
+        p["structuredContent"]["volume"][1].as_f64().unwrap()
+            > p["structuredContent"]["volume"][0].as_f64().unwrap()
+    );
+    let refused = tool(&mut s, "accept", json!({}));
+    assert_eq!(refused["isError"], true);
+    assert!(
+        refused["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("accept_by_person")
+    );
+
+    // Once the person allows it, accept is passed to the window.
+    state.accept_allowed = true;
+    s.sync_window(state);
+    let accepted = tool(&mut s, "accept", json!({}));
+    assert_eq!(accepted["isError"], false, "{accepted}");
+    assert_eq!(s.take_window_changes().1, Some(Outcome::Accept));
+}
+
+#[test]
+fn with_a_window_undo_takes_back_the_proposal_and_failures_leave_nothing() {
+    let mut s = Server::new();
+    s.sync_window(window_state(shapeit_document::Document::new()));
+    let failed = tool(
+        &mut s,
+        "run",
+        json!({"command":"model.subtract","arguments":{"target":"b9","tools":["b8"]}}),
+    );
+    assert_eq!(failed["isError"], true);
+    assert_eq!(s.take_window_changes(), (None, None));
+
+    tool(
+        &mut s,
+        "run",
+        json!({"command":"model.sphere","arguments":{"radius":3}}),
+    );
+    let undo = tool(&mut s, "undo", json!({}));
+    assert!(
+        undo["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("in the proposal")
+    );
+    // Undoing the only change closes the proposal.
+    assert_eq!(s.take_window_changes(), (Some(None), None));
+    let redo = tool(&mut s, "redo", json!({}));
+    assert_eq!(redo["isError"], true);
+    let none = tool(&mut s, "proposal", json!({}));
+    assert_eq!(none["structuredContent"]["proposal"], Value::Null);
+}

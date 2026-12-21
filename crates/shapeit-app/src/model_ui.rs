@@ -693,3 +693,48 @@ impl ShapeItApp {
         }
     }
 }
+
+impl ShapeItApp {
+    /// Lets MCP clients work on this window (`shapeit mcp` finds it).
+    pub(crate) fn start_bridge(&mut self, ctx: &egui::Context) {
+        let Some(paths) = &self.paths else {
+            return;
+        };
+        match crate::bridge::Bridge::start(&paths.data, ctx.clone()) {
+            Ok(bridge) => self.bridge = Some(bridge),
+            Err(e) => self.notices.push(
+                self.tr
+                    .tr_args("mcp-bridge-failed", &[("reason", &e.to_string())]),
+            ),
+        }
+    }
+
+    /// Shares the document with MCP clients and takes what they did.
+    pub(crate) fn serve_clients(&mut self) {
+        let Some(bridge) = &self.bridge else {
+            return;
+        };
+        bridge.publish(&self.workspace, self.settings.accept_external);
+        for event in bridge.take_events() {
+            match event {
+                crate::bridge::Event::Proposal(Some(proposal)) => {
+                    self.workspace.proposal = Some(*proposal);
+                    self.workspace.rebuild_proposal();
+                }
+                crate::bridge::Event::Proposal(None) => self.workspace.reject_proposal(),
+                crate::bridge::Event::Outcome(shapeit_mcp::Outcome::Accept) => {
+                    if self.workspace.read_only {
+                        continue;
+                    }
+                    let label = self.tr.tr("proposal-undo-label");
+                    if self.workspace.accept_proposal(&label).is_err() {
+                        self.notices.push(self.tr.tr("proposal-stale"));
+                    }
+                }
+                crate::bridge::Event::Outcome(shapeit_mcp::Outcome::Reject) => {
+                    self.workspace.reject_proposal();
+                }
+            }
+        }
+    }
+}

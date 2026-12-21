@@ -248,7 +248,7 @@ start-recent = Recent
 start-recent-missing = The file is no longer there.
 start-examples = Examples
 start-examples-missing = Examples not found: the assets folder is damaged or missing. Reinstall or repair the program.
-cli-mcp-file = The .shapeit file to work on; it is made if there is none.
+cli-mcp-file = The .shapeit file to work on; it is made if there is none. Without it, the open ShapeIt window, if there is one.
 file-newer-opened = This file was saved in ShapeIt { $version }. Update the program to edit it; until then it is open to view only, and what this version does not know is not shown.
 file-newer-schema = schema
 file-newer-check = Check for updates
@@ -302,3 +302,9 @@ proposal-replay = Play again
 proposal-stale = The document changed after this proposal was made.
 proposal-replay-failed = Change { $number } of the proposal cannot be played again: { $reason }
 proposal-undo-label = Accept proposal
+
+## MCP clients of the window
+settings-mcp = MCP clients
+settings-accept-external = Let clients accept their own proposals
+settings-accept-external-hint = Off: what Claude Desktop, Cursor and other clients change waits in a proposal for you to accept or reject.
+mcp-bridge-failed = MCP clients cannot connect to this window: { $reason }

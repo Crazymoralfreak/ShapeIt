@@ -4631,6 +4631,7 @@ dependencies = [
  "shapeit-document",
  "shapeit-help",
  "shapeit-i18n",
+ "shapeit-mcp",
  "shapeit-redact",
  "shapeit-render",
  "shapeit-settings",
@@ -4712,6 +4713,7 @@ name = "shapeit-mcp"
 version = "0.0.1"
 dependencies = [
  "base64",
+ "getrandom 0.3.4",
  "png",
  "serde",
  "serde_json",

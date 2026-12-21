@@ -709,3 +709,74 @@ fn a_stale_proposal_is_played_again_and_a_rejected_one_leaves_nothing() {
     assert_eq!(h.state().workspace.document().steps.len(), 1);
     assert_eq!(h.state().workspace.built.meshes.len(), 1);
 }
+
+#[test]
+fn an_mcp_client_of_the_window_proposes_and_the_person_decides() {
+    use std::io::{BufRead, Write};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().start_bridge(&ctx);
+    h.state_mut().workspace.change("Box", |d| {
+        d.push(shapeit_document::Operation::Primitive {
+            primitive: shapeit_core::Primitive::Box {
+                size: [20.0, 20.0, 10.0],
+            },
+            at: [0.0, 0.0, 0.0],
+        })
+    });
+    settle(&mut h);
+
+    // `shapeit mcp` finds the window by its session file.
+    let data = Paths::portable_in(dir.path()).data;
+    let sessions = shapeit_mcp::live::sessions_dir(&data);
+    let (file, stream) = shapeit_mcp::live::find_window(&sessions).unwrap();
+    assert_eq!(file.pid, std::process::id());
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(60)))
+        .unwrap();
+    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+    let mut writer = stream;
+    let mut ask = |message: serde_json::Value| -> serde_json::Value {
+        writeln!(writer, "{message}").unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+    ask(
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-06-18","capabilities":{},
+        "clientInfo":{"name":"tester","version":"1"}}}),
+    );
+    let call = |name: &str, arguments: serde_json::Value| {
+        serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+            "params":{"name":name,"arguments":arguments}})
+    };
+    let run = ask(call(
+        "run",
+        serde_json::json!({"command":"model.sphere","arguments":{"radius":4,"at":[10,10,10]}}),
+    ));
+    assert_eq!(run["result"]["isError"], false, "{run}");
+
+    // The window shows the proposal; the document waits.
+    settle(&mut h);
+    settle(&mut h);
+    h.get_by_label("Proposal from tester");
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+
+    // The client may not accept until the person allows it.
+    let refused = ask(call("accept", serde_json::json!({})));
+    assert_eq!(refused["result"]["isError"], true);
+    h.state_mut().settings.accept_external = true;
+    settle(&mut h);
+    let accepted = ask(call("accept", serde_json::json!({})));
+    assert_eq!(accepted["result"]["isError"], false, "{accepted}");
+    settle(&mut h);
+    assert!(h.state().workspace.proposal.is_none());
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+
+    // The session file goes with the window.
+    drop(h);
+    assert!(shapeit_mcp::live::sessions(&sessions).is_empty());
+}

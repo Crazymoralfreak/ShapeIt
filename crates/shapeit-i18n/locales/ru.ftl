@@ -248,7 +248,7 @@ start-recent = Недавние
 start-recent-missing = Файла больше нет на этом месте.
 start-examples = Примеры
 start-examples-missing = Примеры не найдены: папка assets повреждена или отсутствует. Переустановите или восстановите программу.
-cli-mcp-file = Файл .shapeit, с которым работать; если его нет, он будет создан.
+cli-mcp-file = Файл .shapeit, с которым работать; если его нет, он будет создан. Без него — открытое окно ShapeIt, если оно есть.
 file-newer-opened = Файл сохранён в ShapeIt { $version }. Обновите программу, чтобы его редактировать; пока он открыт только для просмотра, и то, чего эта версия не знает, не показано.
 file-newer-schema = схема
 file-newer-check = Проверить обновления
@@ -302,3 +302,9 @@ proposal-replay = Проиграть заново
 proposal-stale = Документ изменился после того, как предложение было сделано.
 proposal-replay-failed = Изменение { $number } предложения не проигрывается заново: { $reason }
 proposal-undo-label = Принять предложение
+
+## MCP-клиенты окна
+settings-mcp = MCP-клиенты
+settings-accept-external = Разрешить клиентам принимать свои предложения
+settings-accept-external-hint = Выключено: изменения Claude Desktop, Cursor и других клиентов ждут в предложении, пока вы не примете или не отклоните их.
+mcp-bridge-failed = MCP-клиенты не могут подключиться к этому окну: { $reason }
