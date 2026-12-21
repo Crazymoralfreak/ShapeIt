@@ -18,6 +18,9 @@ struct Cli {
     /// Help text comes from the .ftl files, see `localized_cli`.
     #[arg(long, global = true)]
     software_render: bool,
+    /// For CI: measure start and idle, write them to this file, close.
+    #[arg(long, hide = true, value_name = "FILE")]
+    measure: Option<std::path::PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -41,6 +44,7 @@ impl Command {
 }
 
 fn main() -> ExitCode {
+    let started = std::time::Instant::now();
     // `mcp` talks over the pipes its client gave it; attaching to a console
     // could take them away.
     let first = std::env::args_os().nth(1);
@@ -70,6 +74,9 @@ fn main() -> ExitCode {
             settings,
             load_notice,
             software_render: cli.software_render,
+            measure: cli
+                .measure
+                .map(|out| shapeit_app::measure::Measure { out, started }),
         }) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

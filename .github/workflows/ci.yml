@@ -148,6 +148,17 @@ jobs:
           cargo build --release --locked -p shapeit
           cargo packager --release --formats nsis -p shapeit
 
+      - name: Installer size
+        shell: bash
+        run: |
+          mkdir -p budget
+          cargo xtask measure-size installer_size "$(find dist -name '*-setup.exe' | head -n1)" budget/installer.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: budget-installer
+          path: budget/
+
       - name: Install, start, uninstall
         shell: pwsh
         run: |
@@ -172,3 +183,151 @@ jobs:
             Get-ChildItem $dir -Recurse | ForEach-Object { $_.FullName }
             throw 'files left after uninstall'
           }
+
+  # BUDGET.toml (MY-82 rule 22): start time, idle wake-ups and memory of the
+  # window, measured by the program itself (`--measure`), and its size. The
+  # runners have no graphics card, so the window draws in software
+  # everywhere; Windows gives the numbers, macOS and Linux must start, draw
+  # and stay idle too.
+  bench:
+    name: Start and idle (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+          - name: Linux
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux libraries and a software Vulkan
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev mesa-vulkan-drivers xvfb
+
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bench
+
+      - name: Build
+        run: cargo build --release --locked -p shapeit
+
+      # A portable copy in a folder with a space and Cyrillic letters, so the
+      # measurement leaves nothing in the runner's profile.
+      - name: Measure
+        shell: bash
+        run: |
+          dir="$RUNNER_TEMP/Тест ShapeIt"
+          mkdir -p "$dir" budget
+          exe=shapeit; [ "$RUNNER_OS" = Windows ] && exe=shapeit.exe
+          cp "target/release/$exe" "$dir/"
+          touch "$dir/portable"
+          run() { if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "$@"; else "$@"; fi; }
+          for i in 1 2 3; do
+            run "$dir/$exe" --software-render --measure "$dir/run-$i.json"
+            cat "$dir/run-$i.json"
+          done
+          # The best of three: the runners are shared and noisy.
+          py=python3; command -v python3 >/dev/null 2>&1 || py=python
+          $py - "$dir" budget/run.json <<'PY'
+          import json, sys, glob
+          runs = [json.load(open(f)) for f in sorted(glob.glob(sys.argv[1] + '/run-*.json'))]
+          best = {k: min(r[k] for r in runs) for k in runs[0]}
+          json.dump(best, open(sys.argv[2], 'w'))
+          print(best)
+          PY
+          cargo xtask measure-size binary_size "target/release/$exe" budget/size.json
+          test "$($py -c "import json; print(json.load(open('budget/run.json'))['idle_wakeups'])")" = "0.0"
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          name: budget-bench
+          path: budget/
+
+  budget:
+    name: Budgets
+    needs: [bench, installer]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: budget-*
+          path: budget
+          merge-multiple: true
+
+      # Rule 23: no more than regression_pct worse than master.
+      - name: Numbers of master
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list -R "$GITHUB_REPOSITORY" -w CI -b master -s success -L 1 --json databaseId -q '.[0].databaseId')
+          [ -n "$id" ] && gh run download "$id" -R "$GITHUB_REPOSITORY" -n budget -D budget/baseline
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: budget
+
+      - name: Check
+        run: cargo xtask budget budget
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: budget
+          path: |
+            budget/*.json
+
+  # MY-82 rule 25: everything works without a network. The tests run again
+  # in a network namespace with no interfaces but loopback.
+  offline:
+    name: Tests without network
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux libraries of the window
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: offline
+
+      - name: Build the tests
+        run: cargo test --workspace --locked --no-run
+
+      - name: Run them offline
+        run: |
+          sudo unshare --net -- sudo -u "$USER" env "PATH=$PATH" HOME="$HOME" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
+            cargo test --workspace --locked --offline

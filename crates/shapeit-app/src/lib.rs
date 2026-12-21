@@ -11,6 +11,7 @@ use shapeit_settings::{LoadNotice, Paths, Settings};
 use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
 
 mod help_window;
+pub mod measure;
 mod report;
 mod theme_editor;
 mod transfer;
@@ -35,6 +36,8 @@ pub struct Startup {
     pub load_notice: Option<LoadNotice>,
     /// `--software-render` on the command line.
     pub software_render: bool,
+    /// `--measure <file>`: measure start and idle, then close.
+    pub measure: Option<measure::Measure>,
 }
 
 /// The language a setting selects: `ru`, `en`, or the system's.
@@ -114,7 +117,10 @@ fn run_window(startup: Startup, software: bool, fell_back: bool) -> eframe::Resu
             app.tell_about_crash();
             app.read_system_look();
             app.apply_theme(&cc.egui_ctx);
-            app.start_update_check(&cc.egui_ctx);
+            // A measurement must not depend on the network.
+            if app.measuring.is_none() {
+                app.start_update_check(&cc.egui_ctx);
+            }
             Ok(Box::new(app))
         }),
     )
@@ -138,6 +144,8 @@ struct ShapeItApp {
     focused: bool,
     /// Characters of the current keyboard layout, for shortcut labels.
     layout: LayoutMap,
+    /// `--measure`: the measurement under way.
+    measuring: Option<measure::Measuring>,
     help: Option<HelpWindow>,
     report: Option<ReportWindow>,
     viewport: ViewportPanel,
@@ -191,6 +199,7 @@ impl ShapeItApp {
             viewport: ViewportPanel::default(),
             render: None,
             start_closed: false,
+            measuring: startup.measure.clone().map(measure::Measuring::new),
         }
     }
 
@@ -786,6 +795,13 @@ impl ShapeItApp {
     /// can drive it without a real window.
     fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if let Some(done) = self.measuring.as_mut().and_then(|m| m.frame(&ctx)) {
+            let (out, results) = done;
+            if let Err(e) = std::fs::write(&out, results.to_json()) {
+                eprintln!("{}: {e}", out.display());
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
         if focused && !self.focused {
             self.read_system_look();
