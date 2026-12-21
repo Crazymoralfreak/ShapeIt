@@ -661,7 +661,7 @@ impl Screen {
             viewport.focused = Some(true);
         }
         self.due = None;
-        let output = ctx.run_ui(raw, |ui| app.draw(ui));
+        let mut output = ctx.run_ui(raw, |ui| app.draw(ui));
         let mut closing = false;
         if let Some(viewport) = output.viewport_output.get(&egui::ViewportId::ROOT) {
             if viewport.repaint_delay < Duration::from_secs(3600) {
@@ -680,7 +680,10 @@ impl Screen {
             }
         }
         self.platform(&output.platform_output);
-        match paint(&self.render, ctx, &output, self.size) {
+        let painted = paint(&self.render, ctx, &output, self.size);
+        // Applied by `paint`, or lost with a failed frame: egui must hear so.
+        output.textures_delta.clear();
+        match painted {
             Ok(pixels) if pixels != self.last_pixels => {
                 if let Ok(frame) = png(&pixels, self.size.pixels()) {
                     let frame = Arc::new(frame);
@@ -813,7 +816,15 @@ fn mirror(
     let labels: std::collections::HashMap<accesskit::NodeId, &str> = update
         .nodes
         .iter()
-        .filter_map(|(id, node)| node.label().map(|l| (*id, l)))
+        .filter_map(|(id, node)| {
+            node.label()
+                .or_else(|| {
+                    (node.role() == accesskit::Role::Label)
+                        .then(|| node.value())
+                        .flatten()
+                })
+                .map(|l| (*id, l))
+        })
         .collect();
     let mut nodes = Vec::new();
     let mut bounds = std::collections::HashMap::new();
@@ -822,6 +833,10 @@ fn mirror(
             continue;
         };
         let mut name = node.label().map(str::to_owned).unwrap_or_default();
+        // egui puts the text of a label in its value.
+        if name.is_empty() && node.role() == accesskit::Role::Label {
+            name = node.value().map(str::to_owned).unwrap_or_default();
+        }
         if name.is_empty() {
             name = node
                 .labelled_by()
@@ -861,7 +876,7 @@ fn mirror(
         if let Some(toggled) = node.toggled() {
             entry["checked"] = (toggled == accesskit::Toggled::True).into();
         }
-        if let Some(value) = node.value() {
+        if let Some(value) = node.value().filter(|_| role != "text") {
             entry["value"] = value.into();
         }
         bounds.insert(key, rect);

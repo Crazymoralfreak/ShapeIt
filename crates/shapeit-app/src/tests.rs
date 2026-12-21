@@ -918,6 +918,10 @@ fn ws_connect(port: u16, path: &str, origin: Option<&str>) -> Result<Socket, Str
             .insert("Origin", origin.parse().unwrap());
     }
     let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    // A server that died must fail the test, not hang it.
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(120)))
+        .unwrap();
     tungstenite::client(request, stream)
         .map(|(socket, _)| socket)
         .map_err(|e| e.to_string())
@@ -964,7 +968,6 @@ fn click(socket: &mut Socket, node: &serde_json::Value) {
 }
 
 #[test]
-#[ignore = "not yet run to the end; cargo test -- --ignored serve_shows"]
 fn serve_shows_the_window_in_a_browser_and_takes_its_input() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
