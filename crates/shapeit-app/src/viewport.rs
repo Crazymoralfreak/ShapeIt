@@ -4,15 +4,20 @@
 
 use eframe::egui;
 use eframe::egui_wgpu;
+use shapeit_document::StepId;
 use shapeit_i18n::Localizer;
 use shapeit_render::camera::{Camera, StandardView};
 use shapeit_render::glam::{DVec2, DVec3};
-use shapeit_render::viewport::{Scene, Style, Viewport};
+use shapeit_render::viewport::{MeshData, Scene, Style, Vertex, Viewport, linear_colour};
 use shapeit_ui_kit::Palette;
+
+use crate::document::Workspace;
 
 /// The texture handed to egui and the renderer that draws it.
 struct Gpu {
     viewport: Viewport,
+    /// The `content` of the meshes uploaded.
+    uploaded: u64,
     texture: Option<(egui::TextureId, u64)>,
     software: bool,
 }
@@ -31,6 +36,12 @@ pub enum ViewportAction {
     None,
     /// Open help about the viewport.
     Help,
+    /// A click picked this body and face, or empty space; `add` when Shift
+    /// or Ctrl was held.
+    Pick {
+        hit: Option<(StepId, usize)>,
+        add: bool,
+    },
 }
 
 /// The size of the scene shown when there is nothing to frame.
@@ -41,9 +52,77 @@ impl ViewportPanel {
         self.camera.set_view(view);
     }
 
-    /// Fits what is in the document into the view.
-    pub fn frame_all(&mut self) {
-        self.camera.frame(DVec3::ZERO, EMPTY_RADIUS);
+    /// Fits `bounds` (or an empty scene) into the view.
+    pub fn frame_all(&mut self, bounds: Option<(DVec3, DVec3)>) {
+        match bounds {
+            Some((lo, hi)) => self
+                .camera
+                .frame((lo + hi) / 2.0, ((hi - lo).length() / 2.0).max(1.0)),
+            None => self.camera.frame(DVec3::ZERO, EMPTY_RADIUS),
+        }
+    }
+
+    /// The meshes of `workspace` as the viewport draws them, and a key that
+    /// changes whenever they would look different.
+    fn meshes(workspace: &Workspace, palette: &Palette) -> (Vec<MeshData>, u64) {
+        use std::hash::{Hash, Hasher};
+        let document = workspace.document();
+        let mut key = std::collections::hash_map::DefaultHasher::new();
+        workspace.content.hash(&mut key);
+        workspace.selection.hash(&mut key);
+        workspace.face.hash(&mut key);
+        let v = &palette.viewport;
+        v.faces.hash(&mut key);
+        v.edges.hash(&mut key);
+        v.selection.hash(&mut key);
+        let mut out = Vec::new();
+        for (id, mesh) in &workspace.built.meshes {
+            let hidden = document.looks.get(id).is_some_and(|l| l.hidden);
+            hidden.hash(&mut key);
+            if hidden {
+                continue;
+            }
+            let selected = workspace.selection.contains(id);
+            let base = if selected {
+                v.faces.lerp_to_gamma(v.selection, 0.45)
+            } else {
+                v.faces
+            };
+            let picked_face = workspace.face.filter(|(b, _)| b == id).map(|(_, f)| f);
+            let mut data = MeshData::default();
+            for (face, &(start, end)) in mesh.faces.iter().enumerate() {
+                let colour = if picked_face == Some(face) {
+                    linear_colour(v.selection)
+                } else {
+                    linear_colour(base)
+                };
+                for t in start..end {
+                    for k in 0..3 {
+                        let i = mesh.indices[t as usize * 3 + k] as usize;
+                        data.indices.push(data.vertices.len() as u32);
+                        data.vertices.push(Vertex {
+                            position: mesh.positions[i],
+                            normal: mesh.normals[i],
+                            colour,
+                        });
+                    }
+                }
+            }
+            let edge = linear_colour(if selected { v.selection } else { v.edges });
+            for line in &mesh.edges {
+                for pair in line.windows(2) {
+                    for &position in pair {
+                        data.edges.push(Vertex {
+                            position,
+                            normal: [0.0; 3],
+                            colour: edge,
+                        });
+                    }
+                }
+            }
+            out.push(data);
+        }
+        (out, key.finish())
     }
 
     pub fn toggle_projection(&mut self) {
@@ -70,6 +149,7 @@ impl ViewportPanel {
         render: Option<&egui_wgpu::RenderState>,
         palette: &Palette,
         tr: &Localizer,
+        workspace: &Workspace,
     ) -> ViewportAction {
         let rect = ui.available_rect_before_wrap();
         let response = ui
@@ -78,7 +158,24 @@ impl ViewportPanel {
         let label = tr.tr("viewport-label");
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, label.clone()));
         self.navigate(ui, &response, rect);
+        let mut action = ViewportAction::None;
+        if response.clicked_by(egui::PointerButton::Primary)
+            && let Some(at) = response.interact_pointer_pos()
+        {
+            let local = at - rect.center();
+            let (origin, direction) = self.camera.ray(
+                DVec2::new(f64::from(local.x), f64::from(local.y)),
+                f64::from(rect.width()),
+                f64::from(rect.height()),
+            );
+            let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+            action = ViewportAction::Pick {
+                hit: workspace.pick(origin, direction),
+                add,
+            };
+        }
 
+        let (meshes, content) = Self::meshes(workspace, palette);
         let ppp = ui.ctx().pixels_per_point();
         let scene = Scene {
             camera: self.camera,
@@ -86,8 +183,9 @@ impl ViewportPanel {
             width: (rect.width() * ppp).round().max(1.0) as u32,
             height: (rect.height() * ppp).round().max(1.0) as u32,
             pixels_per_point: ppp,
+            content,
         };
-        match render.and_then(|r| self.texture(r, &scene)) {
+        match render.and_then(|r| self.texture(r, &scene, &meshes)) {
             Some(id) => {
                 egui::Image::new((id, rect.size())).paint_at(ui, rect);
             }
@@ -100,7 +198,6 @@ impl ViewportPanel {
         }
 
         self.orientation_cube(ui, rect, palette, tr);
-        let mut action = ViewportAction::None;
         if self.gpu.as_ref().is_some_and(|g| g.software) && !self.software_note_closed {
             action = self.software_note(ui, rect, palette, tr);
         }
@@ -111,12 +208,18 @@ impl ViewportPanel {
         &mut self,
         render: &egui_wgpu::RenderState,
         scene: &Scene,
+        meshes: &[MeshData],
     ) -> Option<egui::TextureId> {
         let gpu = self.gpu.get_or_insert_with(|| Gpu {
             viewport: Viewport::new(&render.device),
+            uploaded: 0,
             texture: None,
             software: render.adapter.get_info().device_type == egui_wgpu::wgpu::DeviceType::Cpu,
         });
+        if gpu.uploaded != scene.content {
+            gpu.viewport.set_meshes(&render.device, meshes);
+            gpu.uploaded = scene.content;
+        }
         gpu.viewport.render(&render.device, &render.queue, scene);
         let generation = gpu.viewport.generation();
         let view = gpu.viewport.view()?;

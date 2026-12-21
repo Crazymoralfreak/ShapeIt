@@ -1,0 +1,15 @@
+//! The ShapeIt document: a history of steps, the model rebuilt from it,
+//! undo and redo, and `.shapeit` files.
+
+pub mod file;
+pub mod history;
+pub mod model;
+pub mod regen;
+
+pub use file::{FileError, Lock};
+pub use history::Editor;
+pub use model::{BodyLook, Document, Operation, Reference, SCHEMA, Step, StepId};
+pub use regen::{Bodies, Model, StepState};
+
+#[cfg(test)]
+mod tests;

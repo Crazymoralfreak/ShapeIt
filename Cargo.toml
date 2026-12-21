@@ -5,6 +5,8 @@ members = [
   "crates/shapeit-app",
   "crates/shapeit-assets",
   "crates/shapeit-commands",
+  "crates/shapeit-core",
+  "crates/shapeit-document",
   "crates/shapeit-help",
   "crates/shapeit-i18n",
   "crates/shapeit-kernel-probe",
@@ -34,6 +36,8 @@ repository = "https://github.com/Crazymoralfreak/ShapeIt"
 [workspace.dependencies]
 shapeit-app = { path = "crates/shapeit-app" }
 shapeit-commands = { path = "crates/shapeit-commands" }
+shapeit-core = { path = "crates/shapeit-core" }
+shapeit-document = { path = "crates/shapeit-document" }
 shapeit-i18n = { path = "crates/shapeit-i18n" }
 shapeit-mcp = { path = "crates/shapeit-mcp" }
 shapeit-settings = { path = "crates/shapeit-settings" }

@@ -1,0 +1,81 @@
+//! Unlimited undo and redo (FR 4.3.4): every change keeps the document as
+//! it was. Documents hold steps, not geometry, so a snapshot is small.
+
+use crate::model::Document;
+
+/// A document with its undo and redo stacks.
+#[derive(Clone, Debug, Default)]
+pub struct Editor {
+    document: Document,
+    undo: Vec<(String, Document)>,
+    redo: Vec<(String, Document)>,
+    /// Changes since the last save.
+    dirty: bool,
+}
+
+impl Editor {
+    pub fn new(document: Document) -> Self {
+        Self {
+            document,
+            ..Self::default()
+        }
+    }
+
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
+    /// Changes the document as one undoable step called `label`. A change
+    /// that leaves the document as it was is not recorded.
+    pub fn change<T>(&mut self, label: &str, edit: impl FnOnce(&mut Document) -> T) -> T {
+        let before = self.document.clone();
+        let result = edit(&mut self.document);
+        if self.document != before {
+            self.undo.push((label.to_owned(), before));
+            self.redo.clear();
+            self.dirty = true;
+        }
+        result
+    }
+
+    /// Undoes the last change; returns its label.
+    pub fn undo(&mut self) -> Option<String> {
+        let (label, before) = self.undo.pop()?;
+        let now = std::mem::replace(&mut self.document, before);
+        self.redo.push((label.clone(), now));
+        self.dirty = true;
+        Some(label)
+    }
+
+    /// Redoes the last undone change; returns its label.
+    pub fn redo(&mut self) -> Option<String> {
+        let (label, after) = self.redo.pop()?;
+        let now = std::mem::replace(&mut self.document, after);
+        self.undo.push((label.clone(), now));
+        self.dirty = true;
+        Some(label)
+    }
+
+    pub fn undo_label(&self) -> Option<&str> {
+        self.undo.last().map(|(l, _)| l.as_str())
+    }
+
+    pub fn redo_label(&self) -> Option<&str> {
+        self.redo.last().map(|(l, _)| l.as_str())
+    }
+
+    /// How a body looks (hidden, folder), changed outside the history:
+    /// showing a body is not something to undo. It still needs saving.
+    pub fn look_mut(&mut self, body: crate::StepId) -> &mut crate::BodyLook {
+        self.dirty = true;
+        self.document.look_mut(body)
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.dirty = false;
+    }
+}

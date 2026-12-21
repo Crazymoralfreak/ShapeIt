@@ -4609,6 +4609,8 @@ dependencies = [
  "rfd",
  "serde",
  "shapeit-commands",
+ "shapeit-core",
+ "shapeit-document",
  "shapeit-help",
  "shapeit-i18n",
  "shapeit-redact",
@@ -4636,6 +4638,28 @@ name = "shapeit-commands"
 version = "0.0.1"
 dependencies = [
  "egui",
+]
+
+[[package]]
+name = "shapeit-core"
+version = "0.0.1"
+dependencies = [
+ "monstertruck-meshing",
+ "monstertruck-modeling",
+ "monstertruck-solid",
+ "monstertruck-topology",
+ "serde",
+]
+
+[[package]]
+name = "shapeit-document"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shapeit-core",
+ "tempfile",
+ "zip",
 ]
 
 [[package]]

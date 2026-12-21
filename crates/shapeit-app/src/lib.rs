@@ -10,8 +10,10 @@ use shapeit_render::camera::StandardView;
 use shapeit_settings::{LoadNotice, Paths, Settings};
 use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
 
+mod document;
 mod help_window;
 pub mod measure;
+mod model_ui;
 mod report;
 mod theme_editor;
 mod transfer;
@@ -158,6 +160,15 @@ struct ShapeItApp {
     render: Option<eframe::egui_wgpu::RenderState>,
     /// The start card was closed.
     start_closed: bool,
+    workspace: document::Workspace,
+    /// What waits for the answer to "Save changes?".
+    unsaved: Option<model_ui::Pending>,
+    /// The user chose to close without saving: let the window go.
+    quitting: bool,
+    /// Fit the view to the bodies once the next rebuild arrives.
+    frame_after_build: bool,
+    /// The title last sent to the window.
+    title: String,
 }
 
 impl ShapeItApp {
@@ -204,6 +215,11 @@ impl ShapeItApp {
             viewport: ViewportPanel::default(),
             render: None,
             start_closed: false,
+            workspace: document::Workspace::new(),
+            unsaved: None,
+            quitting: false,
+            frame_after_build: false,
+            title: String::new(),
             measuring: startup.measure.clone().map(measure::Measuring::new),
         }
     }
@@ -507,6 +523,9 @@ impl ShapeItApp {
     }
 
     fn run_command(&mut self, ctx: &egui::Context, id: CommandId) {
+        if self.run_document_command(ctx, id) {
+            return;
+        }
         match id {
             CommandId::OpenSettings => self.settings_open = true,
             CommandId::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -516,7 +535,7 @@ impl ShapeItApp {
             }
             CommandId::About => self.about_open = true,
             CommandId::Help => self.open_help(self.context_article()),
-            CommandId::ViewFrame => self.viewport.frame_all(),
+            CommandId::ViewFrame => self.viewport.frame_all(self.workspace.bounds()),
             CommandId::ViewFront => self.viewport.set_view(StandardView::Front),
             CommandId::ViewBack => self.viewport.set_view(StandardView::Back),
             CommandId::ViewRight => self.viewport.set_view(StandardView::Right),
@@ -528,6 +547,8 @@ impl ShapeItApp {
             CommandId::ReportProblem => self.open_report(),
             CommandId::ExportSettings => self.export_settings(),
             CommandId::ImportSettings => self.import_settings(ctx),
+            // The document's commands, handled above.
+            _ => {}
         }
     }
 
@@ -776,16 +797,27 @@ impl ShapeItApp {
             });
     }
 
-    fn start_screen(&self, ui: &mut egui::Ui) {
+    fn start_screen(&mut self, ui: &mut egui::Ui) {
         ui.heading(self.tr.tr("start-heading"));
         ui.add_space(12.0);
         ui.label(self.tr.tr("start-empty"));
         ui.add_space(12.0);
-        ui.add_enabled(
-            false,
-            egui::Button::new(self.tr.tr("start-new-document")).min_size(egui::vec2(160.0, 44.0)),
-        )
-        .on_disabled_hover_text(self.tr.tr("start-new-document-unavailable"));
+        let size = egui::vec2(160.0, 44.0);
+        ui.horizontal(|ui| {
+            if ui
+                .add(egui::Button::new(self.tr.tr("start-new-document")).min_size(size))
+                .clicked()
+            {
+                self.start_closed = true;
+            }
+            if ui
+                .add(egui::Button::new(self.tr.tr("cmd-open")).min_size(size))
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                self.run_command(&ctx, CommandId::Open);
+            }
+        });
     }
 }
 
@@ -814,6 +846,16 @@ impl ShapeItApp {
         }
         self.focused = focused;
         ctx.input(|i| self.layout.observe(&i.events));
+        self.guard_close(&ctx);
+        if self.workspace.poll(&ctx) && self.frame_after_build && !self.workspace.busy() {
+            self.frame_after_build = false;
+            self.viewport.frame_all(self.workspace.bounds());
+        }
+        let title = self.workspace.title();
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
         let typing = ctx.egui_wants_keyboard_input();
         for id in ctx.input(|i| shapeit_commands::triggered(i, typing)) {
             self.run_command(&ctx, id);
@@ -822,20 +864,37 @@ impl ShapeItApp {
             self.menu_bar(ui);
             self.notices(ui);
         });
+        egui::Panel::bottom("status").show(ui, |ui| self.status_line(ui));
+        egui::Panel::left("bodies")
+            .resizable(true)
+            .default_size(240.0)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.bodies_panel(ui));
+            });
         let palette = self.palette(&ctx);
         let mut viewport_rect = egui::Rect::NOTHING;
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 viewport_rect = ui.max_rect();
-                let action = self
-                    .viewport
-                    .show(ui, self.render.as_ref(), &palette, &self.tr);
-                if action == ViewportAction::Help {
-                    self.open_help("viewport");
+                let action = self.viewport.show(
+                    ui,
+                    self.render.as_ref(),
+                    &palette,
+                    &self.tr,
+                    &self.workspace,
+                );
+                match action {
+                    ViewportAction::Help => self.open_help("viewport"),
+                    ViewportAction::Pick { hit, add } => {
+                        self.workspace.select(hit.map(|(body, _)| body), add);
+                        self.workspace.face = hit;
+                    }
+                    ViewportAction::None => {}
                 }
             });
         self.start_card(&ctx, viewport_rect);
+        self.unsaved_dialog(&ctx);
         self.settings_window(&ctx);
         self.about_window(&ctx);
         self.theme_editor(&ctx);

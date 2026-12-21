@@ -1,0 +1,17 @@
+//! The facade of ShapeIt over its geometry kernel (`kernel/`, a fork of
+//! monstertruck). The rest of the program sees bodies, operations, meshes
+//! and errors, never kernel types; every kernel call is meant to go through
+//! [`isolate::run`] (plan, Д-33).
+
+pub mod body;
+pub mod error;
+pub mod isolate;
+pub mod mesh;
+
+pub use body::{Body, Boolean, Primitive};
+pub use error::{CoreError, ErrorKind, Result};
+pub use isolate::Cancel;
+pub use mesh::{MassProperties, Mesh};
+
+#[cfg(test)]
+mod tests;

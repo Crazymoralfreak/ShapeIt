@@ -43,6 +43,15 @@ impl Shortcut {
         }
     }
 
+    pub const fn command_shift(key: Key) -> Self {
+        Self {
+            command: true,
+            shift: true,
+            alt: false,
+            key,
+        }
+    }
+
     /// Whether `modifiers` match exactly.
     pub fn matches_modifiers(&self, modifiers: Modifiers) -> bool {
         modifiers.command == self.command
@@ -152,17 +161,21 @@ pub struct Command {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Menu {
     File,
+    Edit,
+    Model,
     View,
     Help,
 }
 
 impl Menu {
-    pub const ALL: [Menu; 3] = [Menu::File, Menu::View, Menu::Help];
+    pub const ALL: [Menu; 5] = [Menu::File, Menu::Edit, Menu::Model, Menu::View, Menu::Help];
 
     /// Fluent key of the menu title.
     pub fn label_key(self) -> &'static str {
         match self {
             Menu::File => "menu-file",
+            Menu::Edit => "menu-edit",
+            Menu::Model => "menu-model",
             Menu::View => "menu-view",
             Menu::Help => "menu-help",
         }
@@ -172,6 +185,22 @@ impl Menu {
 /// Ids of the commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CommandId {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Undo,
+    Redo,
+    Delete,
+    Cancel,
+    AddBox,
+    AddCylinder,
+    AddSphere,
+    AddCone,
+    AddTorus,
+    Union,
+    Subtract,
+    Intersect,
     OpenSettings,
     Quit,
     CheckUpdates,
@@ -195,6 +224,22 @@ impl CommandId {
     /// The stable name used by MCP, scripts and keymap files.
     pub fn name(self) -> &'static str {
         match self {
+            CommandId::New => "file.new",
+            CommandId::Open => "file.open",
+            CommandId::Save => "file.save",
+            CommandId::SaveAs => "file.save-as",
+            CommandId::Undo => "edit.undo",
+            CommandId::Redo => "edit.redo",
+            CommandId::Delete => "edit.delete",
+            CommandId::Cancel => "edit.cancel",
+            CommandId::AddBox => "model.box",
+            CommandId::AddCylinder => "model.cylinder",
+            CommandId::AddSphere => "model.sphere",
+            CommandId::AddCone => "model.cone",
+            CommandId::AddTorus => "model.torus",
+            CommandId::Union => "model.union",
+            CommandId::Subtract => "model.subtract",
+            CommandId::Intersect => "model.intersect",
             CommandId::OpenSettings => "app.settings",
             CommandId::Quit => "app.quit",
             CommandId::CheckUpdates => "app.check-updates",
@@ -219,6 +264,30 @@ impl CommandId {
 /// All commands, in menu order.
 pub const COMMANDS: &[Command] = &[
     Command {
+        id: CommandId::New,
+        menu: Menu::File,
+        label_key: "cmd-new",
+        shortcut: Some(Shortcut::command(Key::N)),
+    },
+    Command {
+        id: CommandId::Open,
+        menu: Menu::File,
+        label_key: "cmd-open",
+        shortcut: Some(Shortcut::command(Key::O)),
+    },
+    Command {
+        id: CommandId::Save,
+        menu: Menu::File,
+        label_key: "cmd-save",
+        shortcut: Some(Shortcut::command(Key::S)),
+    },
+    Command {
+        id: CommandId::SaveAs,
+        menu: Menu::File,
+        label_key: "cmd-save-as",
+        shortcut: Some(Shortcut::command_shift(Key::S)),
+    },
+    Command {
         id: CommandId::OpenSettings,
         menu: Menu::File,
         label_key: "cmd-settings",
@@ -241,6 +310,78 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::File,
         label_key: "cmd-quit",
         shortcut: Some(Shortcut::command(Key::Q)),
+    },
+    Command {
+        id: CommandId::Undo,
+        menu: Menu::Edit,
+        label_key: "cmd-undo",
+        shortcut: Some(Shortcut::command(Key::Z)),
+    },
+    Command {
+        id: CommandId::Redo,
+        menu: Menu::Edit,
+        label_key: "cmd-redo",
+        shortcut: Some(Shortcut::command_shift(Key::Z)),
+    },
+    Command {
+        id: CommandId::Delete,
+        menu: Menu::Edit,
+        label_key: "cmd-delete",
+        shortcut: Some(Shortcut::key(Key::Delete)),
+    },
+    Command {
+        id: CommandId::Cancel,
+        menu: Menu::Edit,
+        label_key: "cmd-cancel",
+        shortcut: Some(Shortcut::key(Key::Escape)),
+    },
+    Command {
+        id: CommandId::AddBox,
+        menu: Menu::Model,
+        label_key: "cmd-add-box",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::AddCylinder,
+        menu: Menu::Model,
+        label_key: "cmd-add-cylinder",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::AddSphere,
+        menu: Menu::Model,
+        label_key: "cmd-add-sphere",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::AddCone,
+        menu: Menu::Model,
+        label_key: "cmd-add-cone",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::AddTorus,
+        menu: Menu::Model,
+        label_key: "cmd-add-torus",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::Union,
+        menu: Menu::Model,
+        label_key: "cmd-union",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::Subtract,
+        menu: Menu::Model,
+        label_key: "cmd-subtract",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::Intersect,
+        menu: Menu::Model,
+        label_key: "cmd-intersect",
+        shortcut: None,
     },
     Command {
         id: CommandId::ViewFrame,

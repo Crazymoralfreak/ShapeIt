@@ -1,0 +1,171 @@
+//! Rebuilding the model from the steps. Every kernel call is isolated
+//! (Д-33): a step that fails is marked with its error and the model keeps
+//! the state before it; later steps still run.
+//!
+//! The rebuild starts at the first step that changed: the bodies after each
+//! step are cached with the step they came from.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use shapeit_core::{Body, Cancel, CoreError, ErrorKind, isolate};
+
+use crate::model::{Document, Operation, Step, StepId};
+
+/// Bodies of the model, by the step that made them.
+pub type Bodies = BTreeMap<StepId, Body>;
+
+/// What one step did.
+#[derive(Clone, Debug)]
+pub struct StepState {
+    pub step: StepId,
+    /// `None`: done or suppressed.
+    pub error: Option<CoreError>,
+}
+
+struct Cached {
+    step: Step,
+    bodies: Bodies,
+    error: Option<CoreError>,
+}
+
+/// The model of a document, rebuilt as its steps change.
+#[derive(Default)]
+pub struct Model {
+    cache: Vec<Cached>,
+}
+
+impl Model {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Rebuilds `document` from its first changed step. Each operation has
+    /// `limit` and stops on `cancel`; on cancel the rest is left undone and
+    /// rebuilt next time.
+    pub fn rebuild(&mut self, document: &Document, limit: Duration, cancel: &Cancel) {
+        let same = self
+            .cache
+            .iter()
+            .zip(&document.steps)
+            .take_while(|(cached, step)| cached.step == **step)
+            .count();
+        self.cache.truncate(same);
+        for step in &document.steps[same..] {
+            if cancel.is_cancelled() {
+                return;
+            }
+            let before = self
+                .cache
+                .last()
+                .map(|c| c.bodies.clone())
+                .unwrap_or_default();
+            let (bodies, error) = if step.suppressed {
+                (before, None)
+            } else {
+                match apply(step, &before, limit, cancel) {
+                    Ok(after) => (after, None),
+                    Err(e) if e.kind == ErrorKind::Cancelled => return,
+                    Err(e) => (before, Some(e)),
+                }
+            };
+            self.cache.push(Cached {
+                step: step.clone(),
+                bodies,
+                error,
+            });
+        }
+    }
+
+    /// Rebuilds with the default limit and no cancel.
+    pub fn rebuild_all(&mut self, document: &Document) {
+        self.rebuild(document, isolate::DEFAULT_LIMIT, &Cancel::new());
+    }
+
+    /// The bodies after the last step.
+    pub fn bodies(&self) -> Bodies {
+        self.cache
+            .last()
+            .map(|c| c.bodies.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn states(&self) -> Vec<StepState> {
+        self.cache
+            .iter()
+            .map(|c| StepState {
+                step: c.step.id,
+                error: c.error.clone(),
+            })
+            .collect()
+    }
+
+    /// Steps that failed.
+    pub fn errors(&self) -> Vec<(StepId, CoreError)> {
+        self.cache
+            .iter()
+            .filter_map(|c| c.error.clone().map(|e| (c.step.id, e)))
+            .collect()
+    }
+}
+
+fn missing(body: StepId) -> CoreError {
+    CoreError::new(
+        ErrorKind::InvalidInput,
+        format!("body {} does not exist at this step", body.0),
+    )
+}
+
+fn apply(
+    step: &Step,
+    before: &Bodies,
+    limit: Duration,
+    cancel: &Cancel,
+) -> Result<Bodies, CoreError> {
+    let mut after = before.clone();
+    match &step.operation {
+        Operation::Primitive { primitive, at } => {
+            let (primitive, at) = (primitive.clone(), *at);
+            let body = isolate::run(limit, cancel, move || primitive.build(at))?;
+            after.insert(step.id, body);
+        }
+        Operation::Boolean {
+            operation,
+            target,
+            tools,
+            keep_tools,
+        } => {
+            let mut body = before
+                .get(target)
+                .cloned()
+                .ok_or_else(|| missing(*target))?;
+            for tool in tools {
+                if tool == target {
+                    return Err(CoreError::new(
+                        ErrorKind::InvalidInput,
+                        "a body cannot be its own tool",
+                    ));
+                }
+                let other = before.get(tool).cloned().ok_or_else(|| missing(*tool))?;
+                let operation = *operation;
+                body = isolate::run(limit, cancel, move || body.boolean(operation, &other))?;
+                if !keep_tools {
+                    after.remove(tool);
+                }
+            }
+            after.insert(*target, body);
+        }
+        Operation::Move { bodies, offset } => {
+            for id in bodies {
+                let body = before.get(id).ok_or_else(|| missing(*id))?;
+                after.insert(*id, body.translated(*offset));
+            }
+        }
+        Operation::Delete { bodies } => {
+            for id in bodies {
+                after.remove(id).ok_or_else(|| missing(*id))?;
+            }
+        }
+    }
+    Ok(after)
+}

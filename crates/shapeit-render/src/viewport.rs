@@ -38,6 +38,42 @@ pub struct Scene {
     pub width: u32,
     pub height: u32,
     pub pixels_per_point: f32,
+    /// Changes whenever the meshes given to `set_meshes` change.
+    pub content: u64,
+}
+
+/// A vertex of a body mesh: world millimetres, a unit normal and a linear
+/// colour with alpha. Edge vertices use the same layout.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub colour: [f32; 4],
+}
+
+/// The mesh of one body as the viewport draws it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MeshData {
+    pub vertices: Vec<Vertex>,
+    /// Three per triangle.
+    pub indices: Vec<u32>,
+    /// Edge segments: two vertices each.
+    pub edges: Vec<Vertex>,
+}
+
+/// A colour of the theme as the body shader wants it: linear, with alpha.
+pub fn linear_colour(c: Color32) -> [f32; 4] {
+    let [r, g, b, _] = linear(c);
+    [r, g, b, f32::from(c.a()) / 255.0]
+}
+
+struct GpuMeshes {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    index_count: u32,
+    edges: wgpu::Buffer,
+    edge_count: u32,
 }
 
 #[repr(C)]
@@ -150,6 +186,9 @@ struct Target {
 pub struct Viewport {
     background: wgpu::RenderPipeline,
     grid: wgpu::RenderPipeline,
+    faces: wgpu::RenderPipeline,
+    edges: wgpu::RenderPipeline,
+    meshes: Option<GpuMeshes>,
     uniforms: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     target: Option<Target>,
@@ -249,9 +288,74 @@ impl Viewport {
                 bias: wgpu::DepthBiasState::default(),
             },
         );
+        let body_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shapeit-body"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("body.wgsl").into()),
+        });
+        let vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
+        };
+        let body_pipeline =
+            |entry: &str, topology: wgpu::PrimitiveTopology, bias: wgpu::DepthBiasState| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(entry),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &body_module,
+                        entry_point: Some("vs_body"),
+                        buffers: &[Some(vertex_layout.clone())],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
+                    primitive: wgpu::PrimitiveState {
+                        topology,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH_FORMAT,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: wgpu::StencilState::default(),
+                        bias,
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &body_module,
+                        entry_point: Some(entry),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: COLOR_FORMAT,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+        // Faces are pushed back a little so their own edges, at the same
+        // depth, are drawn over them.
+        let faces = body_pipeline(
+            "fs_body",
+            wgpu::PrimitiveTopology::TriangleList,
+            wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 1.0,
+                clamp: 0.0,
+            },
+        );
+        let edges = body_pipeline(
+            "fs_edge",
+            wgpu::PrimitiveTopology::LineList,
+            wgpu::DepthBiasState::default(),
+        );
         Self {
             background,
             grid,
+            faces,
+            edges,
+            meshes: None,
             uniforms,
             bind_group,
             target: None,
@@ -271,6 +375,51 @@ impl Viewport {
 
     pub fn texture(&self) -> Option<&wgpu::Texture> {
         self.target.as_ref().map(|t| &t.color)
+    }
+
+    /// Replaces the meshes drawn. Bump `Scene::content` with it so the next
+    /// frame is drawn again.
+    pub fn set_meshes(&mut self, device: &wgpu::Device, meshes: &[MeshData]) {
+        let mut vertices: Vec<Vertex> = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
+        let mut edges: Vec<Vertex> = Vec::new();
+        for mesh in meshes {
+            let base = vertices.len() as u32;
+            vertices.extend_from_slice(&mesh.vertices);
+            indices.extend(mesh.indices.iter().map(|i| i + base));
+            edges.extend_from_slice(&mesh.edges);
+        }
+        if indices.is_empty() && edges.is_empty() {
+            self.meshes = None;
+            return;
+        }
+        let buffer = |label: &str, contents: &[u8], usage: wgpu::BufferUsages| {
+            use wgpu::util::DeviceExt;
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        self.meshes = Some(GpuMeshes {
+            vertices: buffer(
+                "shapeit-vertices",
+                bytemuck::cast_slice(&vertices),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: buffer(
+                "shapeit-indices",
+                bytemuck::cast_slice(&indices),
+                wgpu::BufferUsages::INDEX,
+            ),
+            index_count: indices.len() as u32,
+            edges: buffer(
+                "shapeit-edges",
+                bytemuck::cast_slice(&edges),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            edge_count: edges.len() as u32,
+        });
     }
 
     fn ensure_target(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -370,6 +519,19 @@ impl Viewport {
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_pipeline(&self.background);
             pass.draw(0..3, 0..1);
+            if let Some(meshes) = &self.meshes {
+                if meshes.index_count > 0 {
+                    pass.set_pipeline(&self.faces);
+                    pass.set_vertex_buffer(0, meshes.vertices.slice(..));
+                    pass.set_index_buffer(meshes.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..meshes.index_count, 0, 0..1);
+                }
+                if meshes.edge_count > 0 {
+                    pass.set_pipeline(&self.edges);
+                    pass.set_vertex_buffer(0, meshes.edges.slice(..));
+                    pass.draw(0..meshes.edge_count, 0..1);
+                }
+            }
             pass.set_pipeline(&self.grid);
             pass.draw(0..3, 0..1);
         }
@@ -440,6 +602,11 @@ impl Headless {
             queue,
             viewport,
         })
+    }
+
+    /// Replaces the meshes drawn, like [`Viewport::set_meshes`].
+    pub fn set_meshes(&mut self, meshes: &[MeshData]) {
+        self.viewport.set_meshes(&self.device, meshes);
     }
 
     /// Draws `scene` and returns its pixels as sRGB RGBA rows, top first.
@@ -541,6 +708,51 @@ mod tests {
         [image[i], image[i + 1], image[i + 2]]
     }
 
+    #[test]
+    fn draws_a_body_over_the_grid() {
+        let Some(mut gpu) = headless() else { return };
+        let (w, h) = (160, 120);
+        let mut camera = Camera::default();
+        camera.set_view(StandardView::Top);
+        let green = [0.0, 1.0, 0.0, 1.0];
+        let corner = |x: f32, y: f32| Vertex {
+            position: [x, y, 1.0],
+            normal: [0.0, 0.0, 1.0],
+            colour: green,
+        };
+        // A square around the origin, above the grid.
+        let square = MeshData {
+            vertices: vec![
+                corner(-30.0, -30.0),
+                corner(30.0, -30.0),
+                corner(30.0, 30.0),
+                corner(-30.0, 30.0),
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            edges: Vec::new(),
+        };
+        gpu.set_meshes(&[square]);
+        let scene = Scene {
+            camera,
+            style: style(),
+            width: w,
+            height: h,
+            pixels_per_point: 1.0,
+            content: 1,
+        };
+        let image = gpu.image(&scene).unwrap();
+        // The square hides the axes and the grid at the centre, lit from
+        // the camera.
+        let centre = pixel(&image, w, w / 2 + 3, h / 2 + 3);
+        assert!(
+            centre[1] > 200 && centre[0] < 40 && centre[2] < 40,
+            "{centre:?}"
+        );
+        // Outside it the axis still shows.
+        let far = pixel(&image, w, w - 4, h / 2);
+        assert!(far[1] < 200 || far[0] > 40, "{far:?}");
+    }
+
     fn headless() -> Option<Headless> {
         match Headless::new() {
             Ok(h) => Some(h),
@@ -565,6 +777,7 @@ mod tests {
             width: w,
             height: h,
             pixels_per_point: 1.0,
+            content: 0,
         };
         let image = gpu.image(&scene).unwrap();
         assert_eq!(image.len(), (w * h * 4) as usize);
@@ -595,6 +808,7 @@ mod tests {
             width: 64,
             height: 48,
             pixels_per_point: 1.0,
+            content: 0,
         };
         assert!(gpu.viewport.render(&gpu.device, &gpu.queue, &scene));
         assert!(!gpu.viewport.render(&gpu.device, &gpu.queue, &scene));
@@ -617,6 +831,7 @@ mod tests {
             width: w,
             height: h,
             pixels_per_point: 1.0,
+            content: 0,
         };
         let a = gpu.image(&near).unwrap();
         // Move by a whole number of the largest grid period: the grid looks

@@ -1,0 +1,469 @@
+//! The document in the window: commands on bodies and files, the list of
+//! bodies, the properties of the selected one, the status line, and the
+//! question about unsaved changes.
+
+use std::path::PathBuf;
+
+use eframe::egui;
+use shapeit_commands::CommandId;
+use shapeit_core::{Boolean, Primitive};
+use shapeit_document::{FileError, Operation, StepId};
+
+use crate::ShapeItApp;
+
+/// What waits for the answer about unsaved changes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pending {
+    New,
+    Open(PathBuf),
+    Quit,
+}
+
+/// The file type in open and save dialogs.
+const EXTENSION: &str = "shapeit";
+
+/// Default sizes of new primitives, in millimetres.
+fn default_primitive(id: CommandId) -> Option<Primitive> {
+    Some(match id {
+        CommandId::AddBox => Primitive::Box {
+            size: [20.0, 20.0, 20.0],
+        },
+        CommandId::AddCylinder => Primitive::Cylinder {
+            radius: 10.0,
+            height: 20.0,
+        },
+        CommandId::AddSphere => Primitive::Sphere { radius: 10.0 },
+        CommandId::AddCone => Primitive::Cone {
+            radius: 10.0,
+            height: 20.0,
+        },
+        CommandId::AddTorus => Primitive::Torus {
+            major: 15.0,
+            minor: 4.0,
+        },
+        _ => return None,
+    })
+}
+
+fn label_key(primitive: &Primitive) -> &'static str {
+    match primitive {
+        Primitive::Box { .. } => "cmd-add-box",
+        Primitive::Cylinder { .. } => "cmd-add-cylinder",
+        Primitive::Sphere { .. } => "cmd-add-sphere",
+        Primitive::Cone { .. } => "cmd-add-cone",
+        Primitive::Torus { .. } => "cmd-add-torus",
+    }
+}
+
+impl ShapeItApp {
+    /// Runs a command of the document. Returns `false` for other commands.
+    pub(crate) fn run_document_command(&mut self, ctx: &egui::Context, id: CommandId) -> bool {
+        match id {
+            CommandId::New => self.ask_or(Pending::New, ctx),
+            CommandId::Open => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("ShapeIt", &[EXTENSION])
+                    .pick_file()
+                {
+                    self.ask_or(Pending::Open(path), ctx);
+                }
+            }
+            CommandId::Save => {
+                self.save(false);
+            }
+            CommandId::SaveAs => {
+                self.save(true);
+            }
+            CommandId::Undo => {
+                self.workspace.undo();
+            }
+            CommandId::Redo => {
+                self.workspace.redo();
+            }
+            CommandId::Delete => self.delete_selected(),
+            CommandId::Cancel => {
+                if self.workspace.busy() {
+                    self.workspace.cancel();
+                } else {
+                    self.workspace.select(None, false);
+                    self.workspace.face = None;
+                }
+            }
+            CommandId::Union => self.boolean(Boolean::Union),
+            CommandId::Subtract => self.boolean(Boolean::Difference),
+            CommandId::Intersect => self.boolean(Boolean::Intersection),
+            _ => match default_primitive(id) {
+                Some(primitive) => self.add_primitive(primitive),
+                None => return false,
+            },
+        }
+        true
+    }
+
+    fn add_primitive(&mut self, primitive: Primitive) {
+        if self.refuse_read_only() {
+            return;
+        }
+        // Beside what is there, on the grid, so it is not hidden inside.
+        let at = match self.workspace.bounds() {
+            Some((_, hi)) => [(hi.x + 10.0).round(), 0.0, 0.0],
+            None => [0.0; 3],
+        };
+        let label = self.tr.tr(label_key(&primitive));
+        let id = self
+            .workspace
+            .change(&label, |d| d.push(Operation::Primitive { primitive, at }));
+        self.workspace.select(Some(id), false);
+        self.frame_after_build = true;
+    }
+
+    fn boolean(&mut self, operation: Boolean) {
+        if self.refuse_read_only() {
+            return;
+        }
+        let selection = self.workspace.selection.clone();
+        let [target, tools @ ..] = selection.as_slice() else {
+            self.notices.push(self.tr.tr("boolean-needs-two"));
+            return;
+        };
+        if tools.is_empty() {
+            self.notices.push(self.tr.tr("boolean-needs-two"));
+            return;
+        }
+        let key = match operation {
+            Boolean::Union => "cmd-union",
+            Boolean::Difference => "cmd-subtract",
+            Boolean::Intersection => "cmd-intersect",
+        };
+        let label = self.tr.tr(key);
+        let (target, tools) = (*target, tools.to_vec());
+        self.workspace.change(&label, |d| {
+            d.push(Operation::Boolean {
+                operation,
+                target,
+                tools,
+                keep_tools: false,
+            })
+        });
+        self.workspace.select(Some(target), false);
+    }
+
+    fn delete_selected(&mut self) {
+        if self.workspace.selection.is_empty() || self.refuse_read_only() {
+            return;
+        }
+        let bodies = self.workspace.selection.clone();
+        let label = self.tr.tr("cmd-delete");
+        self.workspace
+            .change(&label, |d| d.push(Operation::Delete { bodies }));
+        self.workspace.select(None, false);
+    }
+
+    fn refuse_read_only(&mut self) -> bool {
+        if self.workspace.read_only {
+            self.notices.push(self.tr.tr("file-read-only"));
+        }
+        self.workspace.read_only
+    }
+
+    /// Does `pending` now, or asks first if there are unsaved changes.
+    fn ask_or(&mut self, pending: Pending, ctx: &egui::Context) {
+        if self.workspace.editor.is_dirty() {
+            self.unsaved = Some(pending);
+        } else {
+            self.carry_out(pending, ctx);
+        }
+    }
+
+    fn carry_out(&mut self, pending: Pending, ctx: &egui::Context) {
+        match pending {
+            Pending::New => {
+                self.workspace.clear();
+                self.start_closed = true;
+            }
+            Pending::Open(path) => self.open_file(&path),
+            Pending::Quit => {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    pub(crate) fn open_file(&mut self, path: &std::path::Path) {
+        match self.workspace.open(path) {
+            Ok(()) => {
+                self.start_closed = true;
+                self.frame_after_build = true;
+                if self.workspace.read_only {
+                    self.notices.push(self.tr.tr("file-opened-read-only"));
+                }
+            }
+            Err(e) => self.file_error(&e),
+        }
+    }
+
+    fn file_error(&mut self, error: &FileError) {
+        let message = match error {
+            FileError::NewerSchema(schema) => self
+                .tr
+                .tr_args("file-error-newer", &[("schema", &schema.to_string())]),
+            _ => self.tr.tr(error.message_key()),
+        };
+        self.notices.push(format!("{message} ({error})"));
+    }
+
+    /// Saves; `ask` or a new document asks where. Returns whether it saved.
+    fn save(&mut self, ask: bool) -> bool {
+        let path = match (&self.workspace.path, ask, self.workspace.read_only) {
+            (Some(path), false, false) => path.clone(),
+            _ => {
+                let name = format!("{}.{EXTENSION}", self.tr.tr("file-default-name"));
+                let Some(path) = rfd::FileDialog::new()
+                    .add_filter("ShapeIt", &[EXTENSION])
+                    .set_file_name(name)
+                    .save_file()
+                else {
+                    return false;
+                };
+                if path.extension().is_none() {
+                    path.with_extension(EXTENSION)
+                } else {
+                    path
+                }
+            }
+        };
+        match self.workspace.save_to(&path) {
+            Ok(()) => true,
+            Err(e) => {
+                self.file_error(&e);
+                false
+            }
+        }
+    }
+
+    /// Catches closing the window with unsaved changes.
+    pub(crate) fn guard_close(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.quitting
+            && self.workspace.editor.is_dirty()
+            && self.measuring.is_none()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.unsaved = Some(Pending::Quit);
+        }
+    }
+
+    /// "Save changes?" before something that would lose them.
+    pub(crate) fn unsaved_dialog(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.unsaved.clone() else {
+            return;
+        };
+        let mut answer = None;
+        egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.heading(self.tr.tr("unsaved-title"));
+            ui.label(self.tr.tr("unsaved-text"));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(self.tr.tr("unsaved-save")).clicked() {
+                    answer = Some(0);
+                }
+                if ui.button(self.tr.tr("unsaved-discard")).clicked() {
+                    answer = Some(1);
+                }
+                if ui.button(self.tr.tr("unsaved-cancel")).clicked() {
+                    answer = Some(2);
+                }
+            });
+        });
+        match answer {
+            Some(0) => {
+                self.unsaved = None;
+                if self.save(false) {
+                    self.carry_out(pending, ctx);
+                }
+            }
+            Some(1) => {
+                self.unsaved = None;
+                self.carry_out(pending, ctx);
+            }
+            Some(_) => self.unsaved = None,
+            None => {}
+        }
+    }
+
+    /// The list of bodies and the properties of the selected one.
+    pub(crate) fn bodies_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading(self.tr.tr("bodies-heading"));
+        let ids: Vec<StepId> = self.workspace.built.meshes.keys().copied().collect();
+        if ids.is_empty() {
+            ui.label(self.tr.tr("bodies-empty"));
+        }
+        let mut pick = None;
+        let mut toggle = None;
+        for id in &ids {
+            let document = self.workspace.document();
+            let name = document.body_name(*id);
+            let hidden = document.looks.get(id).is_some_and(|l| l.hidden);
+            ui.horizontal(|ui| {
+                let eye = if hidden { "◌" } else { "●" };
+                let tip = if hidden {
+                    self.tr.tr("body-show")
+                } else {
+                    self.tr.tr("body-hide")
+                };
+                if ui.small_button(eye).on_hover_text(tip).clicked() {
+                    toggle = Some(*id);
+                }
+                let selected = self.workspace.selection.contains(id);
+                let response = ui.selectable_label(selected, &name);
+                if response.clicked() {
+                    let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+                    pick = Some((*id, add));
+                }
+            });
+        }
+        if let Some(id) = toggle {
+            // Showing and hiding is not a step of the history.
+            let look = self.workspace.editor.look_mut(id);
+            look.hidden = !look.hidden;
+        }
+        if let Some((id, add)) = pick {
+            self.workspace.select(Some(id), add);
+        }
+        ui.separator();
+        self.properties(ui);
+    }
+
+    fn properties(&mut self, ui: &mut egui::Ui) {
+        let [body] = self.workspace.selection.as_slice() else {
+            return;
+        };
+        let body = *body;
+        // Name.
+        let mut name = self.workspace.document().body_name(body);
+        ui.horizontal(|ui| {
+            let label = ui.label(self.tr.tr("body-name"));
+            let response = ui.text_edit_singleline(&mut name).labelled_by(label.id);
+            if response.lost_focus() && name != self.workspace.document().body_name(body) {
+                let label = self.tr.tr("body-rename");
+                self.workspace
+                    .change(&label, |d| d.look_mut(body).name = name.trim().to_owned());
+            }
+        });
+        // Parameters of the step that made the body.
+        let Some(Operation::Primitive { primitive, at }) = self
+            .workspace
+            .document()
+            .step(body)
+            .map(|s| s.operation.clone())
+        else {
+            return;
+        };
+        let (mut primitive, mut at) = (primitive, at);
+        let mut commit = false;
+        let mut field = |ui: &mut egui::Ui, label: String, value: &mut f64, min: f64| {
+            let label = ui.label(label);
+            let response = ui
+                .add(
+                    egui::DragValue::new(value)
+                        .speed(0.5)
+                        .range(min..=1.0e6)
+                        .suffix(" mm"),
+                )
+                .labelled_by(label.id);
+            // One step of the history per edit, not per frame of a drag.
+            commit |= response.drag_stopped() || (response.changed() && !response.dragged());
+        };
+        egui::Grid::new("primitive").num_columns(2).show(ui, |ui| {
+            match &mut primitive {
+                Primitive::Box { size } => {
+                    for (axis, v) in ["X", "Y", "Z"].iter().zip(size.iter_mut()) {
+                        field(ui, format!("{} {axis}", self.tr.tr("prop-size")), v, 0.01);
+                        ui.end_row();
+                    }
+                }
+                Primitive::Cylinder { radius, height } | Primitive::Cone { radius, height } => {
+                    field(ui, self.tr.tr("prop-radius"), radius, 0.01);
+                    ui.end_row();
+                    field(ui, self.tr.tr("prop-height"), height, 0.01);
+                    ui.end_row();
+                }
+                Primitive::Sphere { radius } => {
+                    field(ui, self.tr.tr("prop-radius"), radius, 0.01);
+                    ui.end_row();
+                }
+                Primitive::Torus { major, minor } => {
+                    field(ui, self.tr.tr("prop-major"), major, 0.02);
+                    ui.end_row();
+                    field(ui, self.tr.tr("prop-minor"), minor, 0.01);
+                    ui.end_row();
+                }
+            }
+            for (axis, v) in ["X", "Y", "Z"].iter().zip(at.iter_mut()) {
+                field(
+                    ui,
+                    format!("{} {axis}", self.tr.tr("prop-position")),
+                    v,
+                    -1.0e6,
+                );
+                ui.end_row();
+            }
+        });
+        if commit && !self.workspace.read_only {
+            let label = self.tr.tr("body-edit");
+            self.workspace.change(&label, |d| {
+                if let Some(step) = d.steps.iter_mut().find(|s| s.id == body) {
+                    step.operation = Operation::Primitive { primitive, at };
+                }
+            });
+        }
+    }
+
+    /// The line under the viewport: rebuilding, failed steps, and the
+    /// volume of the selection.
+    pub(crate) fn status_line(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if self.workspace.busy() {
+                ui.spinner();
+                ui.label(self.tr.tr("status-rebuilding"));
+                if ui.button(self.tr.tr("status-cancel")).clicked() {
+                    self.workspace.cancel();
+                }
+            } else if self.workspace.built.cancelled {
+                ui.label(self.tr.tr("status-cancelled"));
+                if ui.button(self.tr.tr("status-rebuild")).clicked() {
+                    self.workspace.rebuild();
+                }
+            }
+            for (step, error) in self.workspace.built.errors.clone() {
+                let what = self.tr.tr(error.kind.message_key());
+                let hint = self.tr.tr(error.kind.hint_key());
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    self.tr
+                        .tr_args("status-step-failed", &[("step", &step.0.to_string())]),
+                )
+                .on_hover_text(format!("{what}\n{hint}\n\n{}", error.detail));
+                ui.label(format!("{what} {hint}"));
+            }
+            let mass: Vec<_> = self
+                .workspace
+                .selection
+                .iter()
+                .filter_map(|id| self.workspace.built.mass.get(id))
+                .collect();
+            if !mass.is_empty() {
+                let volume: f64 = mass.iter().map(|m| m.volume).sum();
+                let area: f64 = mass.iter().map(|m| m.area).sum();
+                ui.label(self.tr.tr_args(
+                    "status-volume",
+                    &[
+                        ("volume", &format!("{volume:.1}")),
+                        ("area", &format!("{area:.1}")),
+                    ],
+                ));
+            }
+        });
+    }
+}

@@ -219,3 +219,101 @@ fn the_start_card_can_be_closed() {
     h.run();
     assert_eq!(h.state().help.as_ref().map(|w| w.article), Some("viewport"));
 }
+
+/// Waits for the model and draws the result.
+fn settle(h: &mut Harness<'static, ShapeItApp>) {
+    // A click is handled in the next frame; then the rebuild starts.
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut().workspace.wait(&ctx);
+    h.run();
+}
+
+#[test]
+fn bodies_are_made_combined_undone_and_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+
+    // Model ▸ Box, then a cylinder through it.
+    h.get_by_label("Model").click();
+    h.run();
+    h.get_by_label("Box").click();
+    settle(&mut h);
+    h.get_by_label("Body 1");
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    h.state_mut().run_command(&ctx, CommandId::AddCylinder);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 2);
+    // Through the box: the cylinder's parameters are a step to edit.
+    let cylinder = h.state().workspace.document().steps[1].id;
+    h.state_mut().workspace.change("Move", |d| {
+        if let Some(step) = d.steps.iter_mut().find(|s| s.id == cylinder) {
+            step.operation = shapeit_document::Operation::Primitive {
+                primitive: shapeit_core::Primitive::Cylinder {
+                    radius: 5.0,
+                    height: 40.0,
+                },
+                at: [10.0, 10.0, -10.0],
+            };
+        }
+    });
+    settle(&mut h);
+
+    // Box first, then the cylinder: subtract.
+    let ids: Vec<_> = h.state().workspace.built.meshes.keys().copied().collect();
+    h.state_mut().workspace.select(Some(ids[0]), false);
+    h.state_mut().workspace.select(Some(ids[1]), true);
+    h.state_mut().run_command(&ctx, CommandId::Subtract);
+    settle(&mut h);
+    let built = &h.state().workspace.built;
+    assert!(built.errors.is_empty(), "{:?}", built.errors);
+    assert_eq!(built.meshes.len(), 1);
+
+    // Undo brings the cylinder back; redo takes it again.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 2);
+    h.state_mut().run_command(&ctx, CommandId::Redo);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+
+    // Saving writes a file that opens again with the same history.
+    let path = dir.path().join("Деталь.shapeit");
+    h.state_mut().workspace.save_to(&path).unwrap();
+    assert!(!h.state().workspace.editor.is_dirty());
+    let saved = h.state().workspace.document().clone();
+    h.state_mut().workspace.clear();
+    h.state_mut().open_file(&path);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document(), &saved);
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+}
+
+#[test]
+fn a_boolean_needs_two_bodies() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::AddSphere);
+    settle(&mut h);
+    h.state_mut().run_command(&ctx, CommandId::Union);
+    h.run();
+    h.get_by_label_contains("Select two bodies or more");
+}
+
+#[test]
+fn closing_with_unsaved_changes_asks_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::AddBox);
+    settle(&mut h);
+    h.state_mut().run_command(&ctx, CommandId::New);
+    h.run();
+    h.get_by_label("Save changes?");
+    h.get_by_label("Don't save").click();
+    settle(&mut h);
+    assert!(h.state().workspace.built.meshes.is_empty());
+    assert!(!h.state().workspace.editor.is_dirty());
+}
