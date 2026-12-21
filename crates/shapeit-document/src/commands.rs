@@ -134,7 +134,10 @@ const BODY_SPECS: &[Spec] = &[
 
 /// Every command: those on bodies, then those on sketches.
 pub fn specs() -> impl Iterator<Item = &'static Spec> {
-    BODY_SPECS.iter().chain(crate::sketching::SPECS)
+    BODY_SPECS
+        .iter()
+        .chain(crate::features::SPECS)
+        .chain(crate::sketching::SPECS)
 }
 
 /// What a command does to a document.
@@ -160,6 +163,14 @@ pub fn command(document: &Document, name: &str, args: &Value) -> Result<Command,
     check_names(spec, args)?;
     if crate::sketching::is_sketch_command(name) {
         return crate::sketching::command(document, spec, args);
+    }
+    if crate::features::SPECS.iter().any(|s| s.name == name) {
+        let operation = crate::features::operation(document, spec, args)?;
+        return Ok(Command {
+            replaces: None,
+            details: crate::features::details(&operation),
+            operation,
+        });
     }
     Ok(Command {
         replaces: None,
@@ -353,6 +364,10 @@ fn bodies(
 /// A command on bodies as the step it adds; sketch commands go through
 /// [`command`].
 pub fn operation(document: &Document, name: &str, args: &Value) -> Result<Operation, CommandError> {
+    if let Some(spec) = crate::features::SPECS.iter().find(|s| s.name == name) {
+        check_names(spec, args)?;
+        return crate::features::operation(document, spec, args);
+    }
     let spec = BODY_SPECS.iter().find(|s| s.name == name).ok_or_else(|| {
         CommandError::new(
             "unknown_command",
@@ -448,6 +463,15 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         }
         Operation::Delete { bodies } => (vec![], vec![], bodies.clone()),
         Operation::Sketch { .. } | Operation::SpaceSketch { .. } => (vec![], vec![], vec![]),
+        Operation::Extrude {
+            combine, target, ..
+        }
+        | Operation::Revolve {
+            combine, target, ..
+        } => match crate::features::changes_target(*combine, *target) {
+            Some(target) => (vec![], vec![target], vec![]),
+            None => (vec![step], vec![], vec![]),
+        },
     }
 }
 
@@ -472,5 +496,7 @@ pub fn label(operation: &Operation) -> String {
         Operation::Rotate { .. } => "rotate".to_owned(),
         Operation::Delete { .. } => "delete".to_owned(),
         Operation::Sketch { .. } | Operation::SpaceSketch { .. } => "sketch".to_owned(),
+        Operation::Extrude { .. } => "extrude".to_owned(),
+        Operation::Revolve { .. } => "revolve".to_owned(),
     }
 }

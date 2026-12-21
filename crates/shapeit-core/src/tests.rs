@@ -377,3 +377,200 @@ fn exact_results_mesh_closed_for_later_booleans() {
     let got = both.mass_properties(FINE).volume;
     assert!(relative_error(got, volume) < 0.003, "{got} vs {volume}");
 }
+
+mod profiles {
+    use super::*;
+    use crate::profile::{Extent, Profile, Segment};
+
+    fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Segment> {
+        let p = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        (0..4)
+            .map(|i| Segment::Line {
+                a: p[i],
+                b: p[(i + 1) % 4],
+            })
+            .collect()
+    }
+
+    fn circle(center: [f64; 2], radius: f64, clockwise: bool) -> Vec<Segment> {
+        vec![Segment::Arc {
+            center,
+            radius,
+            start: 0.0,
+            sweep: if clockwise { -TAU } else { TAU },
+        }]
+    }
+
+    fn on_xy(outer: Vec<Segment>, holes: Vec<Vec<Segment>>) -> Profile {
+        Profile {
+            origin: [0.0; 3],
+            x_axis: [1.0, 0.0, 0.0],
+            y_axis: [0.0, 1.0, 0.0],
+            outer,
+            holes,
+        }
+    }
+
+    use std::f64::consts::TAU;
+
+    /// Bounds are a mesh's, padded by up to 0.5 % of the size.
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 0.3
+    }
+
+    #[test]
+    fn a_rectangle_extrudes_to_a_box() {
+        let body = on_xy(rectangle(0.0, 0.0, 40.0, 20.0), vec![])
+            .extrude(Extent::Distance { distance: 10.0 })
+            .unwrap();
+        let mass = body.mass_properties(FINE);
+        assert!(
+            relative_error(mass.volume, 8000.0) < 0.001,
+            "{}",
+            mass.volume
+        );
+        let (min, max) = body.bounding_box();
+        assert!(near(min[2], 0.0) && near(max[2], 10.0));
+        assert_eq!(body.face_count(), 6);
+    }
+
+    #[test]
+    fn against_the_normal_and_both_ways() {
+        let profile = on_xy(rectangle(0.0, 0.0, 10.0, 10.0), vec![]);
+        let down = profile
+            .extrude(Extent::Distance { distance: -5.0 })
+            .unwrap();
+        let (min, max) = down.bounding_box();
+        assert!(near(min[2], -5.0) && near(max[2], 0.0), "{min:?} {max:?}");
+        assert!(relative_error(down.mass_properties(FINE).volume, 500.0) < 0.001);
+        let both = profile
+            .extrude(Extent::Symmetric { distance: 8.0 })
+            .unwrap();
+        let (min, max) = both.bounding_box();
+        assert!(near(min[2], -4.0) && near(max[2], 4.0));
+        let sides = profile
+            .extrude(Extent::TwoSides {
+                forward: 3.0,
+                backward: 1.0,
+            })
+            .unwrap();
+        let (min, max) = sides.bounding_box();
+        assert!(near(min[2], -1.0) && near(max[2], 3.0));
+        assert!(relative_error(sides.mass_properties(FINE).volume, 400.0) < 0.001);
+    }
+
+    #[test]
+    fn circles_and_holes_extrude_exactly() {
+        let disk = on_xy(circle([0.0, 0.0], 5.0, false), vec![])
+            .extrude(Extent::Distance { distance: 10.0 })
+            .unwrap();
+        assert!(relative_error(disk.mass_properties(FINE).volume, PI * 250.0) < 0.005);
+        let plate = on_xy(
+            rectangle(-20.0, -10.0, 20.0, 10.0),
+            vec![circle([0.0, 0.0], 4.0, true)],
+        )
+        .extrude(Extent::Distance { distance: 5.0 })
+        .unwrap();
+        let exact = (800.0 - PI * 16.0) * 5.0;
+        assert!(relative_error(plate.mass_properties(FINE).volume, exact) < 0.005);
+        assert!(plate.is_exact());
+    }
+
+    #[test]
+    fn a_profile_on_a_tilted_plane_extrudes_along_its_normal() {
+        // The front plane: its normal is -y.
+        let profile = Profile {
+            origin: [0.0, 0.0, 0.0],
+            x_axis: [1.0, 0.0, 0.0],
+            y_axis: [0.0, 0.0, 1.0],
+            outer: rectangle(0.0, 0.0, 10.0, 20.0),
+            holes: vec![],
+        };
+        let body = profile.extrude(Extent::Distance { distance: 4.0 }).unwrap();
+        let (min, max) = body.bounding_box();
+        assert!(near(min[1], -4.0) && near(max[1], 0.0), "{min:?} {max:?}");
+        assert!(near(max[2], 20.0));
+    }
+
+    #[test]
+    fn a_rectangle_revolves_into_a_ring() {
+        // 2..5 from the y axis, 0..10 along it: a tube.
+        let profile = on_xy(rectangle(2.0, 0.0, 5.0, 10.0), vec![]);
+        let tube = profile.revolve([0.0, 0.0], [0.0, 1.0], 360.0).unwrap();
+        let exact = PI * (25.0 - 4.0) * 10.0;
+        assert!(relative_error(tube.mass_properties(FINE).volume, exact) < 0.005);
+        let half = profile.revolve([0.0, 0.0], [0.0, 1.0], 180.0).unwrap();
+        assert!(relative_error(half.mass_properties(FINE).volume, exact / 2.0) < 0.005);
+        // The same from the other side of the axis and the other way round.
+        let mirrored = on_xy(rectangle(-5.0, 0.0, -2.0, 10.0), vec![]);
+        let back = mirrored.revolve([0.0, 0.0], [0.0, 1.0], -90.0).unwrap();
+        assert!(relative_error(back.mass_properties(FINE).volume, exact / 4.0) < 0.005);
+    }
+
+    #[test]
+    fn bad_profiles_are_refused_not_crashed() {
+        let square = on_xy(rectangle(0.0, 0.0, 10.0, 10.0), vec![]);
+        for extent in [
+            Extent::Distance { distance: 0.0 },
+            Extent::Distance { distance: f64::NAN },
+            Extent::Symmetric { distance: -1.0 },
+        ] {
+            let e = square.extrude(extent).unwrap_err();
+            assert_eq!(e.kind, ErrorKind::InvalidInput, "{extent:?}");
+        }
+        let e = square.revolve([5.0, 0.0], [0.0, 1.0], 360.0).unwrap_err();
+        assert!(e.to_string().contains("crosses the axis"), "{e}");
+        let e = square.revolve([0.0, 0.0], [0.0, 0.0], 90.0).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::InvalidInput);
+        let e = square.revolve([0.0, 0.0], [0.0, 1.0], 400.0).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::InvalidInput);
+        let flat = on_xy(
+            vec![
+                Segment::Line {
+                    a: [0.0, 0.0],
+                    b: [10.0, 0.0],
+                },
+                Segment::Line {
+                    a: [10.0, 0.0],
+                    b: [0.0, 0.0],
+                },
+            ],
+            vec![],
+        );
+        assert!(flat.extrude(Extent::Distance { distance: 1.0 }).is_err());
+        assert!(
+            on_xy(vec![], vec![])
+                .extrude(Extent::Distance { distance: 1.0 })
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn a_cylinder_standing_on_a_face_joins() {
+    // The faces touch: the kernel cannot, the meshes can.
+    let block = Primitive::Box {
+        size: [20.0, 20.0, 10.0],
+    }
+    .build([0.0; 3])
+    .unwrap();
+    let boss = Primitive::Cylinder {
+        radius: 3.0,
+        height: 5.0,
+    }
+    .build([10.0, 10.0, 10.0])
+    .unwrap();
+    let joined = block.boolean(Boolean::Union, &boss).unwrap();
+    let exact = 4000.0 + 9.0 * PI * 5.0;
+    assert!(relative_error(joined.mass_properties(FINE).volume, exact) < 0.002);
+    // Sunk 0.01 mm into the block, the kernel joins them exactly.
+    let sunk = Primitive::Cylinder {
+        radius: 3.0,
+        height: 5.01,
+    }
+    .build([10.0, 10.0, 9.99])
+    .unwrap();
+    let joined = block.boolean(Boolean::Union, &sunk).unwrap();
+    assert!(joined.is_exact());
+    assert!(relative_error(joined.mass_properties(FINE).volume, exact) < 0.002);
+}

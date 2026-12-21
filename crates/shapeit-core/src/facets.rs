@@ -146,9 +146,36 @@ impl Facets {
                 _ => CoreError::new(ErrorKind::InvalidResult, "the result is empty"),
             });
         }
-        let facets = Facets::from_triangles(&points, &triangles);
-        facets.check()?;
-        Ok(facets)
+        // Manifold's output shares its vertices already; welding again may
+        // join two that are near but apart and tear it.
+        let facets = Facets::indexed(points, &triangles);
+        if facets.check().is_ok() {
+            return Ok(facets);
+        }
+        let welded = Facets::from_triangles(&facets.positions, &triangles);
+        welded.check()?;
+        Ok(welded)
+    }
+
+    /// Triangles on shared points, without welding; collapsed ones dropped.
+    fn indexed(positions: Vec<[f64; 3]>, triangles: &[([usize; 3], u32)]) -> Facets {
+        let mut out = Facets {
+            positions,
+            ..Facets::default()
+        };
+        let mut renumber = HashMap::new();
+        for (corners, face) in triangles {
+            let t = corners.map(|c| c as u32);
+            if t[0] == t[1] || t[1] == t[2] || t[2] == t[0] {
+                continue;
+            }
+            let next = renumber.len() as u32;
+            let face = *renumber.entry(*face).or_insert(next);
+            out.triangles.push(t);
+            out.faces.push(face);
+        }
+        out.face_count = renumber.len() as u32;
+        out
     }
 
     /// Splits triangles whose edge has open vertices of the other side on

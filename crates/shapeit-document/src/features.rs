@@ -1,0 +1,634 @@
+//! Bodies from sketches: extrusion and revolution (FR 4.2.1, 4.2.2).
+//!
+//! A step names its sketch and the regions it sweeps by a point inside
+//! each, so the step follows the sketch when it changes. With no regions
+//! named it sweeps all of them. Regions inside the holes of other chosen
+//! regions are swept as one with them: the kernel cannot join bodies along
+//! shared faces exactly.
+//!
+//! The step makes a new body, or changes a target body: joins to it, cuts
+//! from it or keeps what it shares. `auto` joins what is pulled out of a
+//! face of the target and cuts what is pushed into it.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use shapeit_core::profile::{Extent, Profile, Segment};
+use shapeit_core::{Body, Boolean, Cancel, CoreError, ErrorKind, isolate};
+use shapeit_sketch::regions::{self, Region};
+use shapeit_sketch::{Geometry, PlaneSource, Sketch};
+
+use crate::commands::{Arg, CommandError, Spec, body_id, parse_id, step_id};
+use crate::model::{Document, Operation, StepId};
+use crate::regen::Bodies;
+
+/// What a swept body does with the target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Combine {
+    /// Joins when pulled out of the target's face, cuts when pushed in; a
+    /// new body without a target.
+    #[default]
+    Auto,
+    New,
+    Join,
+    Cut,
+    Intersect,
+}
+
+impl Combine {
+    fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "auto" => Self::Auto,
+            "new" => Self::New,
+            "join" => Self::Join,
+            "cut" => Self::Cut,
+            "intersect" => Self::Intersect,
+            _ => return None,
+        })
+    }
+}
+
+/// The line a revolution turns about, in the sketch.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Axis {
+    /// The sketch's own x axis.
+    X,
+    /// The sketch's own y axis.
+    Y,
+    /// A line of the sketch (often a construction line), by its id; it
+    /// follows the line when the sketch changes.
+    Line { line: String },
+}
+
+/// Whether the step changes `target` or makes a new body.
+pub fn changes_target(combine: Combine, target: Option<StepId>) -> Option<StepId> {
+    match combine {
+        Combine::New => None,
+        _ => target,
+    }
+}
+
+const fn arg(name: &'static str, kind: &'static str, unit: &'static str) -> Arg {
+    Arg {
+        name,
+        kind,
+        unit,
+        default: None,
+    }
+}
+
+const fn optional(
+    name: &'static str,
+    kind: &'static str,
+    unit: &'static str,
+    default: &'static str,
+) -> Arg {
+    Arg {
+        name,
+        kind,
+        unit,
+        default: Some(default),
+    }
+}
+
+const REGIONS: Arg = optional("regions", "points", "mm", "all");
+const COMBINE: Arg = optional("combine", "auto|new|join|cut|intersect", "", "auto");
+const TARGET: Arg = optional("target", "body", "", "the face's body");
+
+pub(crate) const SPECS: &[Spec] = &[
+    Spec {
+        name: "model.extrude",
+        summary: "Pulls regions of a sketch along its normal into a body. Regions by a point inside each, in sketch coordinates. Negative distance goes the other way.",
+        args: &[
+            arg("sketch", "sketch", ""),
+            arg("distance", "number", "mm"),
+            REGIONS,
+            optional("direction", "one|symmetric|two_sides", "", "one"),
+            optional("backward", "number", "mm", "0"),
+            COMBINE,
+            TARGET,
+        ],
+    },
+    Spec {
+        name: "model.revolve",
+        summary: "Turns regions of a sketch about an axis in it: x, y or a sketch line id.",
+        args: &[
+            arg("sketch", "sketch", ""),
+            arg("axis", "x|y|line", ""),
+            optional("degrees", "number", "deg", "360"),
+            REGIONS,
+            COMBINE,
+            TARGET,
+        ],
+    },
+];
+
+fn bad(message: impl Into<String>) -> CommandError {
+    CommandError::new("bad_argument", message)
+}
+
+fn missing(spec: &Spec, name: &str) -> CommandError {
+    CommandError::new("missing_argument", format!("{} needs `{name}`", spec.name))
+}
+
+fn number_of(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => shapeit_numbers::evaluate_plain(s).ok(),
+        _ => None,
+    }
+    .filter(|v| v.is_finite())
+}
+
+fn number(
+    spec: &Spec,
+    args: &Value,
+    name: &str,
+    default: Option<f64>,
+) -> Result<f64, CommandError> {
+    match args.get(name).filter(|v| !v.is_null()) {
+        None => default.ok_or_else(|| missing(spec, name)),
+        Some(v) => number_of(v).ok_or_else(|| bad(format!("`{name}` must be a number"))),
+    }
+}
+
+fn text<'a>(args: &'a Value, name: &str) -> Result<Option<&'a str>, CommandError> {
+    match args.get(name).filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.trim())),
+        Some(_) => Err(bad(format!("`{name}` must be text"))),
+    }
+}
+
+/// The sketch a feature sweeps.
+fn sketch_of<'a>(
+    document: &'a Document,
+    spec: &Spec,
+    args: &Value,
+) -> Result<(StepId, &'a Sketch), CommandError> {
+    let value = args
+        .get("sketch")
+        .filter(|v| !v.is_null())
+        .ok_or_else(|| missing(spec, "sketch"))?;
+    let step = match value {
+        Value::String(s) => parse_id(s).filter(|(_, f)| f.is_none()).map(|(id, _)| id),
+        Value::Number(n) => n.as_u64().map(StepId),
+        _ => None,
+    }
+    .ok_or_else(|| bad("`sketch` must be a sketch id such as s1"))?;
+    match document.step(step).map(|s| &s.operation) {
+        Some(Operation::Sketch { sketch }) => Ok((step, sketch)),
+        Some(Operation::SpaceSketch { .. }) => Err(CommandError::new(
+            "unsuitable",
+            format!(
+                "{} is a sketch in space; only a sketch on a plane has regions",
+                step_id(step)
+            ),
+        )),
+        Some(_) => Err(CommandError::new(
+            "not_a_sketch",
+            format!("{} is not a sketch", step_id(step)),
+        )),
+        None => Err(CommandError::new(
+            "unknown_sketch",
+            format!("there is no sketch {}", step_id(step)),
+        )),
+    }
+}
+
+fn region_points(args: &Value, sketch: &Sketch) -> Result<Vec<[f64; 2]>, CommandError> {
+    let list = match args.get("regions").filter(|v| !v.is_null()) {
+        None => return Ok(Vec::new()),
+        Some(Value::String(s)) if s.trim() == "all" => return Ok(Vec::new()),
+        Some(Value::Array(items)) => items.clone(),
+        Some(_) => return Err(bad("`regions` must be a list of points such as [[5, 5]]")),
+    };
+    // A single point given as [x, y] rather than [[x, y]].
+    let list = if list.len() == 2 && list.iter().all(|v| v.is_number()) {
+        vec![Value::Array(list)]
+    } else {
+        list
+    };
+    let found = regions::regions(sketch);
+    let mut out = Vec::new();
+    for item in &list {
+        let p = item
+            .as_array()
+            .filter(|a| a.len() == 2)
+            .and_then(|a| Some([number_of(&a[0])?, number_of(&a[1])?]))
+            .ok_or_else(|| bad("`regions` must be a list of points such as [[5, 5]]"))?;
+        if regions::region_at(&found, p).is_none() {
+            return Err(CommandError::new(
+                "no_region",
+                format!(
+                    "no closed region of the sketch contains ({}; {})",
+                    p[0], p[1]
+                ),
+            ));
+        }
+        out.push(p);
+    }
+    Ok(out)
+}
+
+/// The body whose face the sketch lies on.
+fn face_body(sketch: &Sketch) -> Option<StepId> {
+    match &sketch.plane.source {
+        PlaneSource::Face { face } => parse_id(face).map(|(id, _)| id),
+        _ => None,
+    }
+}
+
+fn combine_and_target(
+    document: &Document,
+    args: &Value,
+    sketch: &Sketch,
+) -> Result<(Combine, Option<StepId>), CommandError> {
+    let combine = match text(args, "combine")? {
+        None => Combine::Auto,
+        Some(t) => Combine::parse(t)
+            .ok_or_else(|| bad("`combine` is auto, new, join, cut or intersect"))?,
+    };
+    let target = match args.get("target").filter(|v| !v.is_null()) {
+        None => face_body(sketch),
+        Some(value) => {
+            let id = match value {
+                Value::String(s) => parse_id(s).filter(|(_, f)| f.is_none()).map(|(id, _)| id),
+                Value::Number(n) => n.as_u64().map(StepId),
+                _ => None,
+            }
+            .ok_or_else(|| bad("`target` must be a body id such as b1"))?;
+            Some(id)
+        }
+    };
+    if let Some(id) = target
+        && !crate::proposal::alive(document).contains(&id)
+    {
+        return Err(CommandError::new(
+            "unknown_body",
+            format!("there is no body {}", body_id(id)),
+        ));
+    }
+    if matches!(combine, Combine::Join | Combine::Cut | Combine::Intersect) && target.is_none() {
+        return Err(bad(
+            "join, cut and intersect need a `target` body (or a sketch on its face)",
+        ));
+    }
+    Ok((combine, target))
+}
+
+/// Command `spec.name` as the step it adds.
+pub(crate) fn operation(
+    document: &Document,
+    spec: &Spec,
+    args: &Value,
+) -> Result<Operation, CommandError> {
+    let (sketch_step, sketch) = sketch_of(document, spec, args)?;
+    let regions = region_points(args, sketch)?;
+    if regions.is_empty() && regions::regions(sketch).is_empty() {
+        return Err(CommandError::new(
+            "no_region",
+            format!("{} has no closed region to sweep", step_id(sketch_step)),
+        ));
+    }
+    let (combine, target) = combine_and_target(document, args, sketch)?;
+    match spec.name {
+        "model.extrude" => {
+            let distance = number(spec, args, "distance", None)?;
+            let extent = match text(args, "direction")?.unwrap_or("one") {
+                "one" => Extent::Distance { distance },
+                "symmetric" => Extent::Symmetric { distance },
+                "two_sides" => Extent::TwoSides {
+                    forward: distance,
+                    backward: number(spec, args, "backward", Some(0.0))?,
+                },
+                _ => return Err(bad("`direction` is one, symmetric or two_sides")),
+            };
+            Ok(Operation::Extrude {
+                sketch: sketch_step,
+                regions,
+                extent,
+                combine,
+                target,
+            })
+        }
+        "model.revolve" => {
+            let axis = match text(args, "axis")?.ok_or_else(|| missing(spec, "axis"))? {
+                "x" => Axis::X,
+                "y" => Axis::Y,
+                line => {
+                    let found = sketch.curves.iter().find(|c| c.id.to_string() == line);
+                    match found.map(|c| &c.geometry) {
+                        Some(Geometry::Line { .. }) => Axis::Line {
+                            line: line.to_owned(),
+                        },
+                        Some(_) => {
+                            return Err(CommandError::new(
+                                "unsuitable",
+                                format!("{line} is not a line"),
+                            ));
+                        }
+                        None => {
+                            return Err(CommandError::new(
+                                "unknown_item",
+                                format!("{line} is not in the sketch"),
+                            ));
+                        }
+                    }
+                }
+            };
+            Ok(Operation::Revolve {
+                sketch: sketch_step,
+                regions,
+                axis,
+                degrees: number(spec, args, "degrees", Some(360.0))?,
+                combine,
+                target,
+            })
+        }
+        other => Err(CommandError::new("unknown_command", other)),
+    }
+}
+
+fn segment(s: &regions::Segment) -> Segment {
+    match *s {
+        regions::Segment::Line { a, b, .. } => Segment::Line { a, b },
+        regions::Segment::Arc {
+            center,
+            radius,
+            start,
+            sweep,
+            ..
+        } => Segment::Arc {
+            center,
+            radius,
+            start,
+            sweep,
+        },
+    }
+}
+
+fn loop_segments(l: &regions::Loop) -> Vec<Segment> {
+    l.segments.iter().map(segment).collect()
+}
+
+/// Whether region `inner` fills hole `hole` exactly.
+fn fills(hole: &regions::Loop, inner: &Region) -> bool {
+    let a = hole.area().abs();
+    let b = inner.outer.area().abs();
+    (a - b).abs() <= 1e-6 * a.max(1.0) && hole.contains(inner.interior_point())
+}
+
+/// The profiles to sweep: chosen regions, those inside the holes of
+/// others merged into them.
+pub fn profiles(sketch: &Sketch, chosen: &[[f64; 2]]) -> Result<Vec<Profile>, CoreError> {
+    let found = regions::regions(sketch);
+    let mut picked: Vec<usize> = if chosen.is_empty() {
+        (0..found.len()).collect()
+    } else {
+        let mut out = Vec::new();
+        for p in chosen {
+            let index = regions::region_at(&found, *p).ok_or_else(|| {
+                CoreError::new(
+                    ErrorKind::InvalidInput,
+                    format!(
+                        "the sketch has no closed region at ({}; {}) any more",
+                        p[0], p[1]
+                    ),
+                )
+            })?;
+            if !out.contains(&index) {
+                out.push(index);
+            }
+        }
+        out
+    };
+    if picked.is_empty() {
+        return Err(CoreError::new(
+            ErrorKind::InvalidInput,
+            "the sketch has no closed region",
+        ));
+    }
+    picked.sort_unstable();
+    let mut used = vec![false; found.len()];
+    let mut out = Vec::new();
+    // Largest first, so islands are taken by the region around them.
+    let mut order = picked.clone();
+    order.sort_by(|a, b| found[*b].area.total_cmp(&found[*a].area));
+    for &index in &order {
+        if used[index] {
+            continue;
+        }
+        used[index] = true;
+        let region = &found[index];
+        let mut holes = Vec::new();
+        let mut pending: Vec<regions::Loop> = region.holes.clone();
+        while let Some(hole) = pending.pop() {
+            let island = picked
+                .iter()
+                .copied()
+                .find(|&j| !used[j] && fills(&hole, &found[j]));
+            match island {
+                Some(j) => {
+                    used[j] = true;
+                    pending.extend(found[j].holes.iter().cloned());
+                }
+                None => holes.push(loop_segments(&hole)),
+            }
+        }
+        out.push(Profile {
+            origin: sketch.plane.origin,
+            x_axis: sketch.plane.x_axis,
+            y_axis: sketch.plane.y_axis,
+            outer: loop_segments(&region.outer),
+            holes,
+        });
+    }
+    Ok(out)
+}
+
+fn axis_line(sketch: &Sketch, axis: &Axis) -> Result<([f64; 2], [f64; 2]), CoreError> {
+    match axis {
+        Axis::X => Ok(([0.0, 0.0], [1.0, 0.0])),
+        Axis::Y => Ok(([0.0, 0.0], [0.0, 1.0])),
+        Axis::Line { line } => {
+            let curve = sketch.curves.iter().find(|c| c.id.to_string() == *line);
+            match curve.map(|c| &c.geometry) {
+                Some(Geometry::Line { a: start, b: end }) => {
+                    let (a, b) = (sketch.at(*start), sketch.at(*end));
+                    Ok((a, [b[0] - a[0], b[1] - a[1]]))
+                }
+                _ => Err(CoreError::new(
+                    ErrorKind::InvalidInput,
+                    format!("the axis {line} is no longer a line of the sketch"),
+                )),
+            }
+        }
+    }
+}
+
+/// The sketch step `id`, which must come before `step`.
+fn sketch_before(document: &Document, id: StepId, step: StepId) -> Result<&Sketch, CoreError> {
+    let at = |s: StepId| document.steps.iter().position(|x| x.id == s);
+    match (at(id), at(step)) {
+        (Some(i), Some(j)) if i < j => match &document.steps[i].operation {
+            Operation::Sketch { sketch } if !document.steps[i].suppressed => Ok(sketch),
+            Operation::Sketch { .. } => Err(CoreError::new(
+                ErrorKind::MissingBody,
+                format!("the sketch {} is suppressed", step_id(id)),
+            )),
+            _ => Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                format!("{} is not a sketch on a plane", step_id(id)),
+            )),
+        },
+        _ => Err(CoreError::new(
+            ErrorKind::MissingBody,
+            format!("the sketch {} does not exist before this step", step_id(id)),
+        )),
+    }
+}
+
+/// What the swept body does with the target, `auto` decided.
+fn resolved(operation: &Operation) -> Combine {
+    let (combine, pulled_out) = match operation {
+        Operation::Extrude {
+            combine, extent, ..
+        } => (
+            *combine,
+            !matches!(extent, Extent::Distance { distance } if *distance < 0.0),
+        ),
+        Operation::Revolve { combine, .. } => (*combine, true),
+        _ => (Combine::New, true),
+    };
+    match combine {
+        Combine::Auto if pulled_out => Combine::Join,
+        Combine::Auto => Combine::Cut,
+        other => other,
+    }
+}
+
+/// Applies an extrusion or revolution to the bodies before it.
+pub(crate) fn apply(
+    document: &Document,
+    step: StepId,
+    operation: &Operation,
+    before: &Bodies,
+    after: &mut Bodies,
+    limit: std::time::Duration,
+    cancel: &Cancel,
+) -> Result<(), CoreError> {
+    let (sketch_id, chosen, target, combine) = match operation {
+        Operation::Extrude {
+            sketch,
+            regions,
+            target,
+            combine,
+            ..
+        }
+        | Operation::Revolve {
+            sketch,
+            regions,
+            target,
+            combine,
+            ..
+        } => (*sketch, regions.clone(), *target, *combine),
+        _ => return Ok(()),
+    };
+    let sketch = sketch_before(document, sketch_id, step)?.clone();
+    let mut operation_copy = operation.clone();
+    // On a face of the target, a sweep that starts on the face shares it
+    // with the target, which the kernel cannot join exactly. It starts a
+    // hair inside the target instead (or ends a hair outside it for a cut):
+    // the same shape, in general position.
+    if let (Some(target), Operation::Extrude { extent, .. }) = (
+        changes_target(combine, target).filter(|t| face_body(&sketch) == Some(*t)),
+        &mut operation_copy,
+    ) && let Some(body) = before.get(&target)
+    {
+        let (min, max) = body.bounding_box();
+        let size = (0..3).map(|i| max[i] - min[i]).fold(0.0, f64::max);
+        let hair = (size * 4e-4).max(0.01);
+        if let Extent::Distance { distance } = *extent {
+            *extent = if distance > 0.0 {
+                Extent::TwoSides {
+                    forward: distance,
+                    backward: hair,
+                }
+            } else {
+                Extent::TwoSides {
+                    forward: hair,
+                    backward: -distance,
+                }
+            };
+        }
+    }
+    let resolved_combine = resolved(operation);
+    let swept = isolate::run(limit, cancel, move || -> Result<Body, CoreError> {
+        let mut body: Option<Body> = None;
+        for profile in profiles(&sketch, &chosen)? {
+            let next = match &operation_copy {
+                Operation::Extrude { extent, .. } => profile.extrude(*extent)?,
+                Operation::Revolve { axis, degrees, .. } => {
+                    let (point, direction) = axis_line(&sketch, axis)?;
+                    profile.revolve(point, direction, *degrees)?
+                }
+                _ => {
+                    return Err(CoreError::new(ErrorKind::InvalidInput, "not a sweep"));
+                }
+            };
+            body = Some(match body {
+                None => next,
+                Some(b) => b.boolean(Boolean::Union, &next)?,
+            });
+        }
+        body.ok_or_else(|| CoreError::new(ErrorKind::InvalidInput, "nothing to sweep"))
+    })?;
+    swept.check_extent()?;
+    match changes_target(combine, target) {
+        None => {
+            after.insert(step, swept);
+        }
+        Some(target) => {
+            let body = before.get(&target).cloned().ok_or_else(|| {
+                CoreError::new(
+                    ErrorKind::MissingBody,
+                    format!("body {} does not exist at this step", body_id(target)),
+                )
+            })?;
+            let boolean = match resolved_combine {
+                Combine::Cut => Boolean::Difference,
+                Combine::Intersect => Boolean::Intersection,
+                _ => Boolean::Union,
+            };
+            let combined = isolate::run(limit, cancel, move || body.boolean(boolean, &swept))?;
+            after.insert(target, combined);
+        }
+    }
+    Ok(())
+}
+
+/// What a feature step did, for whoever ran it.
+pub(crate) fn details(operation: &Operation) -> Value {
+    match operation {
+        Operation::Extrude {
+            combine, target, ..
+        }
+        | Operation::Revolve {
+            combine, target, ..
+        } => {
+            let target = changes_target(*combine, *target);
+            json!({
+                "combine": match (target, resolved(operation)) {
+                    (None, _) | (_, Combine::New | Combine::Auto) => "new",
+                    (_, Combine::Join) => "join",
+                    (_, Combine::Cut) => "cut",
+                    (_, Combine::Intersect) => "intersect",
+                },
+                "target": target.map(body_id),
+            })
+        }
+        _ => Value::Null,
+    }
+}

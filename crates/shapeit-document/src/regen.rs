@@ -63,7 +63,7 @@ impl Model {
             let (bodies, error) = if step.suppressed {
                 (before, None)
             } else {
-                match apply(step, &before, limit, cancel) {
+                match apply(document, step, &before, limit, cancel) {
                     Ok(after) => (after, None),
                     Err(e) if e.kind == ErrorKind::Cancelled => return,
                     Err(e) => (before, Some(e)),
@@ -117,6 +117,7 @@ fn missing(body: StepId) -> CoreError {
 }
 
 fn apply(
+    document: &Document,
     step: &Step,
     before: &Bodies,
     limit: Duration,
@@ -184,6 +185,17 @@ fn apply(
         }
         // A sketch is solved when it is changed; it makes no body.
         Operation::Sketch { .. } | Operation::SpaceSketch { .. } => {}
+        Operation::Extrude { .. } | Operation::Revolve { .. } => {
+            crate::features::apply(
+                document,
+                step.id,
+                &step.operation,
+                before,
+                &mut after,
+                limit,
+                cancel,
+            )?;
+        }
     }
     Ok(after)
 }

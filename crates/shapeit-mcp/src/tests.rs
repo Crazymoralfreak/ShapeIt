@@ -585,4 +585,20 @@ fn sketches_are_drawn_on_faces_through_run() {
         seen["structuredContent"]["parameters"]["sketch"]["plane"]["source"]["face"],
         "b1.f0"
     );
+    // Pulled out of the face, the circle joins the box.
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"model.extrude","arguments":{"sketch":"s2","distance":2}}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(r["structuredContent"]["combine"], "join", "{r}");
+    assert_eq!(r["structuredContent"]["changed"], json!(["b1"]), "{r}");
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"model.extrude","arguments":{"sketch":"s2","distance":2,"regions":[[90,90]]}}),
+    );
+    assert_eq!(r["isError"], true);
+    assert!(text(&r).contains("no closed region"), "{r}");
 }

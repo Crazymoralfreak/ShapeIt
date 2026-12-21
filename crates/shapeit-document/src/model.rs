@@ -54,6 +54,30 @@ pub enum Operation {
     SpaceSketch {
         sketch: shapeit_sketch::space::Sketch3,
     },
+    /// Regions of a sketch pulled along its normal.
+    Extrude {
+        sketch: StepId,
+        /// A point inside each region; empty: every region.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        regions: Vec<[f64; 2]>,
+        extent: shapeit_core::Extent,
+        #[serde(default)]
+        combine: crate::features::Combine,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<StepId>,
+    },
+    /// Regions of a sketch turned about an axis in it.
+    Revolve {
+        sketch: StepId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        regions: Vec<[f64; 2]>,
+        axis: crate::features::Axis,
+        degrees: f64,
+        #[serde(default)]
+        combine: crate::features::Combine,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<StepId>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -9,11 +9,13 @@ pub mod error;
 mod facets;
 pub mod isolate;
 pub mod mesh;
+pub mod profile;
 
 pub use body::{Body, Boolean, Primitive};
 pub use error::{CoreError, ErrorKind, Result};
 pub use isolate::Cancel;
 pub use mesh::{FaceInfo, MassProperties, Mesh};
+pub use profile::{Extent, Profile};
 
 #[cfg(test)]
 mod tests;

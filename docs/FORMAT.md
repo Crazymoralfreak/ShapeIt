@@ -87,6 +87,14 @@ at that point fails; the file is still valid and the step is shown as failed.
 | `move` | `bodies`, `offset: [x, y, z]` | Moves bodies |
 | `rotate` | `bodies`, `about: [x, y, z]`, `axis: [x, y, z]`, `degrees` | Turns bodies about the line through `about` along `axis`, right-hand rule |
 | `delete` | `bodies` | Removes bodies |
+| `sketch` | `sketch`: plane, points, curves, constraints, dimensions | A sketch on a plane; makes no body. Edited in place: the whole sketch is one step |
+| `space_sketch` | `sketch`: points, curves, constraints, dimensions in space | A sketch in space; makes no body |
+| `extrude` | `sketch`: step; `regions`: `[[x, y], …]`, a point inside each region in sketch coordinates, empty or absent for all; `extent` (below); `combine`: `auto` \| `new` \| `join` \| `cut` \| `intersect`, default `auto`; `target`: body, absent for none | Pulls the regions along the sketch's normal. With a target it changes the target (`auto`: joins when pulled out, cuts when pushed in); otherwise it makes a new body |
+| `revolve` | `sketch`, `regions`, `combine`, `target` as `extrude`; `axis`: `{ "kind": "x" }`, `{ "kind": "y" }` or `{ "kind": "line", "line": "c3" }`; `degrees` | Turns the regions about the axis, counter-clockwise looking against it; 360 closes the ring |
+
+`extent`, by `kind`: `distance` with `distance` (negative: against the
+normal); `symmetric` with `distance` (half each way); `two_sides` with
+`forward` and `backward`.
 
 Primitives, by `kind`:
 

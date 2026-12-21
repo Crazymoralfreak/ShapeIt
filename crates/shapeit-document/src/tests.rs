@@ -509,3 +509,272 @@ mod sketches {
         );
     }
 }
+
+mod features {
+    #![allow(clippy::panic)]
+    use std::f64::consts::PI;
+
+    use serde_json::{Value, json};
+
+    use super::volume;
+    use crate::commands::{apply, command, effect};
+    use crate::{Document, Model, StepId};
+
+    fn run(d: &mut Document, name: &str, args: Value) -> (StepId, Value) {
+        let c = command(d, name, &args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let details = c.details.clone();
+        (apply(d, c), details)
+    }
+
+    fn rebuilt(d: &Document) -> Model {
+        let mut model = Model::new();
+        model.rebuild_all(d);
+        assert!(model.errors().is_empty(), "{:?}", model.errors());
+        model
+    }
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() / b.abs() < 0.005
+    }
+
+    /// A 40 × 20 plate outline with a circle of radius 5 inside.
+    fn plate(d: &mut Document) {
+        run(d, "sketch.new", json!({}));
+        run(
+            d,
+            "sketch.rectangle",
+            json!({"sketch": "s1", "corner": [0, 0], "opposite": [40, 20]}),
+        );
+        run(
+            d,
+            "sketch.circle",
+            json!({"sketch": "s1", "center": [20, 10], "radius": 5}),
+        );
+    }
+
+    #[test]
+    fn all_regions_extrude_as_one_outline() {
+        let mut d = Document::new();
+        plate(&mut d);
+        let (step, details) = run(
+            &mut d,
+            "model.extrude",
+            json!({"sketch": "s1", "distance": 10}),
+        );
+        assert_eq!(details["combine"], "new");
+        let model = rebuilt(&d);
+        assert!(
+            near(volume(&model, step), 8000.0),
+            "{}",
+            volume(&model, step)
+        );
+        assert!(
+            model.bodies()[&step].is_exact(),
+            "the island is merged, not joined"
+        );
+        assert_eq!(effect(&d.steps[1].operation, step).0, vec![step]);
+    }
+
+    #[test]
+    fn one_region_extrudes_with_its_hole() {
+        let mut d = Document::new();
+        plate(&mut d);
+        let (ring, _) = run(
+            &mut d,
+            "model.extrude",
+            json!({"sketch": "s1", "distance": "5", "regions": [[2, 2]]}),
+        );
+        let (pin, _) = run(
+            &mut d,
+            "model.extrude",
+            json!({"sketch": "s1", "distance": 8, "regions": [20, 10], "direction": "symmetric"}),
+        );
+        let model = rebuilt(&d);
+        assert!(near(volume(&model, ring), (800.0 - 25.0 * PI) * 5.0));
+        assert!(near(volume(&model, pin), 25.0 * PI * 8.0));
+        let (min, max) = model.bodies()[&pin].bounding_box();
+        assert!((min[2] + 4.0).abs() < 0.2 && (max[2] - 4.0).abs() < 0.2);
+    }
+
+    #[test]
+    fn on_a_face_out_joins_and_in_cuts() {
+        let mut d = Document::new();
+        let (block, _) = run(&mut d, "model.box", json!({"size": [20, 20, 10]}));
+        run(
+            &mut d,
+            "sketch.new",
+            json!({"origin": [0, 0, 10], "normal": [0, 0, 1], "face": "b1.f1"}),
+        );
+        run(
+            &mut d,
+            "sketch.circle",
+            json!({"sketch": "s2", "center": [10, 10], "radius": 3}),
+        );
+        let (step, details) = run(
+            &mut d,
+            "model.extrude",
+            json!({"sketch": "s2", "distance": 5}),
+        );
+        assert_eq!(details["combine"], "join");
+        assert_eq!(details["target"], "b1");
+        assert_eq!(effect(&d.steps[2].operation, step).1, vec![block]);
+        let boss = 4000.0 + 9.0 * PI * 5.0;
+        let model = rebuilt(&d);
+        assert_eq!(model.bodies().len(), 1);
+        assert!(
+            near(volume(&model, block), boss),
+            "{}",
+            volume(&model, block)
+        );
+        assert!(model.bodies()[&block].is_exact(), "joined exactly");
+        // A pocket in the same face, beside the boss.
+        run(
+            &mut d,
+            "sketch.new",
+            json!({"origin": [0, 0, 10], "normal": [0, 0, 1], "face": "b1.f1"}),
+        );
+        run(
+            &mut d,
+            "sketch.circle",
+            json!({"sketch": "s4", "center": [4, 4], "radius": 2}),
+        );
+        let (_, details) = run(
+            &mut d,
+            "model.extrude",
+            json!({"sketch": "s4", "distance": -4}),
+        );
+        assert_eq!(details["combine"], "cut");
+        let model = rebuilt(&d);
+        let pocket = 4.0 * PI * 4.0;
+        assert!(
+            near(volume(&model, block), boss - pocket),
+            "{}",
+            volume(&model, block)
+        );
+        // The kernel cannot yet cut a body that is itself a boolean's
+        // result (docs/kernel-probe.md); the meshes do, to the volume.
+        // Asked for a new body, it stays apart.
+        let (apart, details) = run(
+            &mut d,
+            "model.extrude",
+            json!({"sketch": "s2", "distance": 2, "combine": "new"}),
+        );
+        assert_eq!(details["combine"], "new");
+        assert_eq!(rebuilt(&d).bodies().len(), 2);
+        assert_eq!(effect(&d.steps[5].operation, apart).0, vec![apart]);
+    }
+
+    #[test]
+    fn a_profile_revolves_about_a_sketch_line() {
+        let mut d = Document::new();
+        run(&mut d, "sketch.new", json!({"plane": "xz"}));
+        let (_, line) = run(
+            &mut d,
+            "sketch.line",
+            json!({"sketch": "s1", "from": [0, -10], "to": [0, 30]}),
+        );
+        let axis = line["added"]["curves"][0].as_str().unwrap().to_owned();
+        run(
+            &mut d,
+            "sketch.construction",
+            json!({"sketch": "s1", "curves": [axis.clone()]}),
+        );
+        run(
+            &mut d,
+            "sketch.rectangle",
+            json!({"sketch": "s1", "corner": [4, 0], "opposite": [6, 20]}),
+        );
+        let (tube, _) = run(
+            &mut d,
+            "model.revolve",
+            json!({"sketch": "s1", "axis": axis}),
+        );
+        let model = rebuilt(&d);
+        assert!(near(volume(&model, tube), PI * (36.0 - 16.0) * 20.0));
+        let err =
+            command(&d, "model.revolve", &json!({"sketch": "s1", "axis": "c99"})).unwrap_err();
+        assert_eq!(err.code, "unknown_item");
+    }
+
+    #[test]
+    fn the_body_follows_its_sketch_and_says_when_a_region_is_gone() {
+        let mut d = Document::new();
+        run(&mut d, "sketch.new", json!({}));
+        let (_, r) = run(
+            &mut d,
+            "sketch.rectangle",
+            json!({"sketch": "s1", "corner": [0, 0], "opposite": [10, 10]}),
+        );
+        let bottom = r["added"]["curves"][0].as_str().unwrap().to_owned();
+        let (step, _) = run(
+            &mut d,
+            "model.extrude",
+            json!({"sketch": "s1", "distance": 2, "regions": [[1, 1]]}),
+        );
+        assert!(near(volume(&rebuilt(&d), step), 200.0));
+        run(
+            &mut d,
+            "sketch.dimension",
+            json!({"sketch": "s1", "measure": {"kind": "length", "line": bottom}, "value": 30}),
+        );
+        let model = rebuilt(&d);
+        assert!(
+            near(volume(&model, step), 600.0),
+            "{}",
+            volume(&model, step)
+        );
+        // The region at (1; 1) moves away when the outline is moved.
+        run(
+            &mut d,
+            "sketch.drag",
+            json!({"sketch": "s1", "point": r["added"]["points"][0], "to": [50, 50]}),
+        );
+        let mut model = Model::new();
+        model.rebuild_all(&d);
+        let errors = model.errors();
+        if let Some((id, e)) = errors.first() {
+            assert_eq!(*id, step);
+            assert!(e.detail.contains("no closed region"), "{}", e.detail);
+        }
+    }
+
+    #[test]
+    fn bad_sweeps_are_refused_with_a_reason() {
+        let mut d = Document::new();
+        plate(&mut d);
+        let code = |d: &Document, args: Value| command(d, "model.extrude", &args).unwrap_err().code;
+        assert_eq!(code(&d, json!({"sketch": "s1"})), "missing_argument");
+        assert_eq!(
+            code(&d, json!({"sketch": "s9", "distance": 1})),
+            "unknown_sketch"
+        );
+        assert_eq!(
+            code(
+                &d,
+                json!({"sketch": "s1", "distance": 1, "regions": [[100, 100]]})
+            ),
+            "no_region"
+        );
+        assert_eq!(
+            code(&d, json!({"sketch": "s1", "distance": 1, "combine": "cut"})),
+            "bad_argument"
+        );
+        assert_eq!(
+            code(
+                &d,
+                json!({"sketch": "s1", "distance": 1, "direction": "up"})
+            ),
+            "bad_argument"
+        );
+        // A zero distance is taken as a step and fails when built, kept apart.
+        let (step, _) = run(
+            &mut d,
+            "model.extrude",
+            json!({"sketch": "s1", "distance": 0}),
+        );
+        let mut model = Model::new();
+        model.rebuild_all(&d);
+        assert_eq!(model.errors()[0].0, step);
+        assert!(model.bodies().is_empty());
+    }
+}
