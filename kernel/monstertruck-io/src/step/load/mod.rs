@@ -1,3 +1,4 @@
+// Changed by ShapeIt: `from_step` checks nesting and references first (guards.rs).
 #![allow(missing_docs, unused_qualifications)]
 
 /// re-export [`step_p21`](https://docs.rs/step-p21/latest/step_p21/)
@@ -21,6 +22,7 @@ use step_p21::{
 };
 
 pub mod convert;
+mod guards;
 /// Typed accounting for what a load kept and what it lost.
 pub mod report;
 /// Geometry parsed from STEP that can be handled by monstertruck.
@@ -996,8 +998,15 @@ impl Table {
     /// STEP exchange structure.
     #[inline(always)]
     pub fn from_step(step_str: &str) -> Result<Table, LoadError> {
+        // Changed by ShapeIt: refuse what would overflow the stack (guards.rs).
+        guards::check_nesting(step_str)?;
         let exchange = step_p21::parser::parse(step_str)?;
-        Ok(Table::from_data_section(&exchange.data[0]))
+        let data = exchange
+            .data
+            .first()
+            .ok_or_else(|| LoadError::Conversion("the file has no DATA section".into()))?;
+        guards::check_references(&data.entities)?;
+        Ok(Table::from_data_section(data))
     }
 
     /// Parses STEP file BYTES, decoding UTF-8 where possible and falling back to
