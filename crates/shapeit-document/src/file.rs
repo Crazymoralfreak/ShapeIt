@@ -99,8 +99,37 @@ fn json(value: &impl Serialize) -> Result<Vec<u8>, FileError> {
     serde_json::to_vec_pretty(value).map_err(|e| FileError::Corrupt(e.to_string()))
 }
 
-/// Reads a document from `.shapeit` bytes, migrating older schemas.
+/// A file written by a newer ShapeIt, opened to look at only.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Newer {
+    pub schema: u32,
+    /// The program that wrote it, such as "ShapeIt 1.2.0".
+    pub application: String,
+}
+
+/// Reads a document from `.shapeit` bytes, migrating older schemas. A
+/// newer schema is refused: see [`read_newer`].
 pub fn from_reader(reader: impl Read + Seek) -> Result<Document, FileError> {
+    read(reader, false).map(|(document, _)| document)
+}
+
+/// Reads a file of a newer schema as far as this version understands it,
+/// to show and never to write back: parts this version does not know are
+/// left out, and a step of an unknown kind makes it unreadable.
+pub fn read_newer(reader: impl Read + Seek) -> Result<(Document, Newer), FileError> {
+    match read(reader, true)? {
+        (document, Some(newer)) => Ok((document, newer)),
+        (_, None) => Err(FileError::Corrupt("not of a newer schema".into())),
+    }
+}
+
+/// Opens a file of a newer schema with [`read_newer`].
+pub fn load_newer(path: &Path) -> Result<(Document, Newer), FileError> {
+    let file = fs::File::open(path)?;
+    read_newer(io::BufReader::new(file))
+}
+
+fn read(reader: impl Read + Seek, newer_ok: bool) -> Result<(Document, Option<Newer>), FileError> {
     let mut zip = ZipArchive::new(reader).map_err(|e| FileError::NotShapeit(e.to_string()))?;
     let manifest: Manifest =
         serde_json::from_slice(&entry(&mut zip, "manifest.json", FileError::NotShapeit)?)
@@ -111,17 +140,27 @@ pub fn from_reader(reader: impl Read + Seek) -> Result<Document, FileError> {
             manifest.format
         )));
     }
-    if manifest.schema > SCHEMA {
+    let newer = (manifest.schema > SCHEMA).then(|| Newer {
+        schema: manifest.schema,
+        application: manifest.application.clone(),
+    });
+    if newer.is_some() && !newer_ok {
         return Err(FileError::NewerSchema(manifest.schema));
     }
     let value: Value =
         serde_json::from_slice(&entry(&mut zip, "document.json", FileError::Corrupt)?)
             .map_err(|e| FileError::Corrupt(format!("document.json: {e}")))?;
-    let value = migrate(value, manifest.schema)?;
-    let mut document: Document = serde_json::from_value(value)
+    let value = if newer.is_some() {
+        value
+    } else {
+        migrate(value, manifest.schema)?
+    };
+    let document: Document = serde_json::from_value(value)
         .map_err(|e| FileError::Corrupt(format!("document.json: {e}")))?;
-    document.repair_ids();
-    Ok(document)
+    let document = document
+        .checked()
+        .map_err(|e| FileError::Corrupt(format!("document.json: {e}")))?;
+    Ok((document, newer))
 }
 
 fn entry<R: Read + Seek>(

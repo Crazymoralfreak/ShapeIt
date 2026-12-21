@@ -22,6 +22,9 @@ const BOOLEAN_TOLERANCES: [f64; 7] = [0.001, 0.002, 0.003, 0.005, 0.01, 0.02, 0.
 /// The smallest size a body may have, in millimetres. Smaller sizes are
 /// below the kernel's tolerance and give broken geometry.
 pub const MIN_SIZE: f64 = 0.001;
+/// The largest size and the farthest position, in mm: one kilometre. Past
+/// it a millimetre is lost to rounding and meshes grow without end.
+pub const MAX_SIZE: f64 = 1.0e6;
 
 /// A primitive body and its parameters, in millimetres. It sits at the
 /// origin: a box from the origin along +x, +y and +z; a cylinder and a cone
@@ -80,6 +83,12 @@ impl Primitive {
                 format!("size {bad} is not a positive number of at least {MIN_SIZE} mm"),
             ));
         }
+        if let Some(bad) = sizes.iter().find(|s| **s > MAX_SIZE) {
+            return Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                format!("size {bad} mm is larger than {MAX_SIZE} mm (1 km)"),
+            ));
+        }
         if let Self::Torus { major, minor } = self
             && minor >= major
         {
@@ -94,6 +103,7 @@ impl Primitive {
     /// Builds the body at `at`.
     pub fn build(&self, at: [f64; 3]) -> Result<Body> {
         self.check()?;
+        check_position(at)?;
         let solid = match self {
             Self::Box { size } => boxed(size[0], size[1], size[2]),
             Self::Cylinder { radius, height } => cylinder(*radius, *height)?,
@@ -274,6 +284,36 @@ fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean) -> Result<Body> {
 }
 
 impl Body {
+    /// The corners of the box around the vertices: cheap, and on curved
+    /// faces a little short of the true box.
+    fn rough_bounds(&self) -> ([f64; 3], [f64; 3]) {
+        match &self.shape {
+            Shape::Faceted(f) => f.bounds(),
+            Shape::Exact(solid) => {
+                let (lo, hi) = bounds([solid]);
+                ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z])
+            }
+        }
+    }
+
+    /// The diagonal of [`Body::rough_bounds`], at least [`MIN_SIZE`].
+    pub(crate) fn size(&self) -> f64 {
+        let (lo, hi) = self.rough_bounds();
+        let d: f64 = (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f64>().sqrt();
+        if d.is_finite() {
+            d.max(MIN_SIZE)
+        } else {
+            MIN_SIZE
+        }
+    }
+
+    /// Checks that the body lies within [`MAX_SIZE`] of the origin.
+    pub fn check_extent(&self) -> Result<()> {
+        let (lo, hi) = self.rough_bounds();
+        check_position(lo)?;
+        check_position(hi)
+    }
+
     /// The box around the body, from a coarse mesh: vertices alone miss
     /// curved faces (a sphere's are its poles).
     pub fn bounding_box(&self) -> ([f64; 3], [f64; 3]) {
@@ -463,4 +503,15 @@ fn torus(major: f64, minor: f64) -> Solid {
         builder::SweepAngle::Closed,
         2,
     )])
+}
+
+/// A position or offset within [`MAX_SIZE`] of the origin on every axis.
+pub fn check_position(p: [f64; 3]) -> Result<()> {
+    match p.iter().find(|v| !v.is_finite() || v.abs() > MAX_SIZE) {
+        Some(bad) => Err(CoreError::new(
+            ErrorKind::InvalidInput,
+            format!("coordinate {bad} mm is not a number within {MAX_SIZE} mm of the origin"),
+        )),
+        None => Ok(()),
+    }
 }

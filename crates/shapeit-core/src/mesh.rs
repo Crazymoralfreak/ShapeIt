@@ -6,6 +6,11 @@ use crate::body::{Body, Shape};
 
 /// Chord tolerance of the display mesh, in millimetres.
 pub const DISPLAY_TOLERANCE: f64 = 0.05;
+/// The tolerance never goes below this share of the body's size, so a big
+/// body does not make a mesh without end (a 1 km sphere at 0.05 mm would
+/// be a hundred million triangles).
+const COARSEST_DISPLAY: f64 = 2e-4;
+const COARSEST_MASS: f64 = 2e-5;
 
 /// A triangle mesh of a body. Each face of the body is a run of triangles,
 /// so a picked triangle names its face; edges are polylines.
@@ -50,7 +55,7 @@ impl Body {
             Shape::Exact(solid) => solid,
             Shape::Faceted(f) => return f.mesh(),
         };
-        let meshed = solid.robust_triangulation(tolerance);
+        let meshed = solid.robust_triangulation(tolerance.max(self.size() * COARSEST_DISPLAY));
         let mut mesh = Mesh::default();
         for face in meshed.face_iter() {
             let start = mesh.triangle_count() as u32;
@@ -109,7 +114,9 @@ impl Body {
             Shape::Exact(solid) => solid,
             Shape::Faceted(f) => return f.mass_properties(),
         };
-        let polygon = solid.robust_triangulation(tolerance).to_polygon();
+        let polygon = solid
+            .robust_triangulation(tolerance.max(self.size() * COARSEST_MASS))
+            .to_polygon();
         let positions = polygon.positions();
         let (mut volume, mut area) = (0.0, 0.0);
         let mut moment = [0.0; 3];

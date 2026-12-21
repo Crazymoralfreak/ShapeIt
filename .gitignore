@@ -5,6 +5,7 @@
 # Fuzzing: build output, generated inputs and findings
 /fuzz/target/
 /fuzz/corpus/
+/fuzz/work/
 /fuzz/artifacts/
 /fuzz/coverage/
 

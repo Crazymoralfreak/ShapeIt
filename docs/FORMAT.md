@@ -1,0 +1,173 @@
+# The `.shapeit` file format
+
+Schema 1 · ShapeIt 1.0 · This specification is under the Apache License 2.0,
+like the rest of the repository: any program may read and write the format.
+
+A `.shapeit` file keeps **how a model is made**, not the model itself: a list
+of steps (make a box, cut it with a cylinder, move it…). ShapeIt rebuilds the
+bodies from the steps every time it opens the file. Geometry is never the
+truth in the file.
+
+## Container
+
+A ZIP archive (deflate or stored). Names are UTF-8.
+
+| Entry | Required | What |
+|---|---|---|
+| `manifest.json` | yes | What the file is and which schema it uses |
+| `document.json` | yes | The steps and everything about the document |
+
+Entries ShapeIt does not know are ignored when reading and not written back.
+Later schemas may add a geometry cache and a thumbnail as further entries;
+a reader must not depend on them.
+
+ShapeIt writes the entries in this order, with no timestamps, so the same
+document always gives the same bytes.
+
+Limits: each entry at most 256 MiB uncompressed.
+
+## `manifest.json`
+
+```json
+{
+  "format": "shapeit",
+  "schema": 1,
+  "application": "ShapeIt 1.0.0"
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `format` | string | Always `"shapeit"`; anything else is not a ShapeIt file |
+| `schema` | integer ≥ 1 | The schema of `document.json` |
+| `application` | string, optional | The program that wrote the file, for problem reports |
+
+## `document.json`, schema 1
+
+```json
+{
+  "steps": [
+    { "id": 1, "operation": { "op": "primitive",
+        "primitive": { "kind": "box", "size": [60, 40, 8] }, "at": [0, 0, 0] } },
+    { "id": 2, "operation": { "op": "primitive",
+        "primitive": { "kind": "cylinder", "radius": 5, "height": 20 }, "at": [30, 20, -5] } },
+    { "id": 3, "operation": { "op": "boolean",
+        "operation": "difference", "target": 1, "tools": [2], "keep_tools": false } }
+  ],
+  "looks": { "1": { "name": "Плита", "folder": "Детали" } },
+  "selections": { "крепёж": [ { "kind": "body", "body": 1 } ] },
+  "next_id": 4
+}
+```
+
+Units: millimetres and degrees. Numbers are JSON numbers; ShapeIt writes
+them so they read back to the same `f64`.
+
+### Steps
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | integer, 1 ≤ id < 2⁵³ | Unique in the document; never reused |
+| `operation` | object | What the step does (below) |
+| `suppressed` | boolean, optional | Skipped when rebuilding; default false |
+
+Steps run in the order of the array. **A body is known by the id of the step
+that made it**: the box above is body 1 for every later step, and stays body 1
+after a boolean changes it. A step that refers to a body that does not exist
+at that point fails; the file is still valid and the step is shown as failed.
+
+### Operations
+
+`op` names the kind.
+
+| `op` | Fields | Effect |
+|---|---|---|
+| `primitive` | `primitive`, `at: [x, y, z]` | Makes a new body; `at` moves it |
+| `boolean` | `operation`: `union` \| `difference` \| `intersection`; `target`: body; `tools`: bodies; `keep_tools`: boolean, default false | Changes `target`; the tools are used up unless kept |
+| `move` | `bodies`, `offset: [x, y, z]` | Moves bodies |
+| `rotate` | `bodies`, `about: [x, y, z]`, `axis: [x, y, z]`, `degrees` | Turns bodies about the line through `about` along `axis`, right-hand rule |
+| `delete` | `bodies` | Removes bodies |
+
+Primitives, by `kind`:
+
+| `kind` | Fields | Placed |
+|---|---|---|
+| `box` | `size: [x, y, z]` | From the origin to `size` |
+| `cylinder` | `radius`, `height` | Axis along z, base at z = 0 |
+| `cone` | `radius`, `height` | Base radius at z = 0, tip at z = height |
+| `sphere` | `radius` | Centre at the origin |
+| `torus` | `major`, `minor` (`minor` < `major`) | Around z, in the xy plane |
+
+Sizes are at least 0.001 mm and at most 1 000 000 mm (1 km). Positions and
+bodies after a move or a turn stay within 1 km of the origin on every axis.
+Outside these limits the step fails; the file stays valid.
+
+### Looks
+
+`looks` maps a body id (as a string key) to how it is shown. They are not
+steps: hiding a body is not part of its history.
+
+| Field | Type | Default |
+|---|---|---|
+| `name` | string | `""`: "Body N" |
+| `hidden` | boolean | false |
+| `folder` | string | `""`: none |
+
+### Selection sets
+
+`selections` maps a name to a list of references:
+`{ "kind": "body", "body": 1 }` or `{ "kind": "face", "body": 1, "face": 0 }`.
+Face numbers follow the faces of the rebuilt body and can change when its
+steps change.
+
+### `next_id`
+
+The id the next step will get. A reader sets it past the largest step id if
+it is smaller.
+
+## Identifiers outside the file
+
+ShapeIt's command line, MCP server and chat write bodies as `b<id>`, faces
+as `b<id>.f<face>`, steps as `s<id>`. They are not stored in the file.
+
+## Reading rules
+
+A reader must refuse a file, with the reason, when:
+
+- it is not a ZIP archive, or has no `manifest.json`, or `format` is not
+  `"shapeit"` — *not a ShapeIt file*;
+- `document.json` is missing or is not valid JSON of the schema, a step id is
+  0, 2⁵³ or more, or used twice, or `schema` is 0 — *damaged*.
+
+A step that cannot be built (a size of 0, a body that is not there, a boolean
+with nothing in common) does not make the file damaged: it is shown as a
+failed step with its reason.
+
+## Schemas and migrations
+
+`schema` is raised whenever the meaning of `document.json` changes. ShapeIt
+opens older schemas by migrating them one schema at a time (1 → 2 → …); each
+migration is tested with a file of the old schema in
+[`tests/corpus/shapeit/`](../tests/corpus/shapeit). Before 1.0 the schema may
+change freely; from 1.1 on every release opens files of all earlier schemas.
+
+A file of a **newer** schema is opened to view only. ShapeIt reads what it
+understands, ignores fields it does not know, says which version wrote the
+file and offers to check for updates. It never writes over such a file. If a
+step is of a kind it does not know, the file cannot be shown.
+
+## Writing rules
+
+- Write to a temporary file in the same folder, then rename it over the old
+  one, so a crash never leaves half a file.
+- Keep the previous file as `<name>.shapeit.bak`.
+- While a ShapeIt edits a file it holds `.~<name>.shapeit.lock` next to it;
+  another copy of ShapeIt then opens the file read-only.
+
+## Examples
+
+- [`tests/corpus/shapeit/`](../tests/corpus/shapeit): valid files (`ok-*`),
+  a newer one (`newer-*`) and damaged ones (`bad-*`), each with the outcome
+  its test expects.
+- [`assets/examples/`](../assets/examples): the example parts of the start
+  screen.

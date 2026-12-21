@@ -1,0 +1,52 @@
+[package]
+name = "shapeit-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Fuzz targets of ShapeIt's parsers (cargo fuzz, nightly)."
+
+[package.metadata]
+cargo-fuzz = true
+
+# Kept out of the main workspace: it needs nightly and libFuzzer.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+shapeit-document = { path = "../crates/shapeit-document" }
+shapeit-core = { path = "../crates/shapeit-core" }
+monstertruck-io = { path = "../kernel/monstertruck-io", default-features = false, features = ["step"] }
+monstertruck-modeling = { path = "../kernel/monstertruck-modeling" }
+monstertruck-topology = { path = "../kernel/monstertruck-topology" }
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[[bin]]
+name = "shapeit_file"
+path = "fuzz_targets/shapeit_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shapeit_rebuild"
+path = "fuzz_targets/shapeit_rebuild.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "step"
+path = "fuzz_targets/step.rs"
+test = false
+doc = false
+bench = false
+
+# Writes the STEP seeds of tests/corpus/step from the kernel's own shapes:
+# `cargo run --manifest-path fuzz/Cargo.toml --bin step_seeds -- tests/corpus/step`.
+[[bin]]
+name = "step_seeds"
+path = "src/step_seeds.rs"
+test = false
+doc = false
+bench = false

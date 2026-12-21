@@ -249,3 +249,7 @@ start-recent-missing = The file is no longer there.
 start-examples = Examples
 start-examples-missing = Examples not found: the assets folder is damaged or missing. Reinstall or repair the program.
 cli-mcp-file = The .shapeit file to work on; it is made if there is none.
+file-newer-opened = This file was saved in ShapeIt { $version }. Update the program to edit it; until then it is open to view only, and what this version does not know is not shown.
+file-newer-schema = schema
+file-newer-check = Check for updates
+file-newer-read-only = This file was saved in a newer ShapeIt and is open to view only. Save a copy under another name, or update the program.

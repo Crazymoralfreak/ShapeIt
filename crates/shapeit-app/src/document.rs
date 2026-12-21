@@ -102,8 +102,10 @@ pub struct Workspace {
     name: Option<String>,
     pub path: Option<PathBuf>,
     lock: Option<Lock>,
-    /// Another ShapeIt is editing the file.
+    /// Another ShapeIt is editing the file, or a newer one wrote it.
     pub read_only: bool,
+    /// The file was written by a newer ShapeIt: shown, never written back.
+    pub newer: Option<file::Newer>,
     /// Selected bodies in the order they were picked: the first is what a
     /// boolean changes, the rest are its tools.
     pub selection: Vec<StepId>,
@@ -130,6 +132,7 @@ impl Workspace {
             path: None,
             lock: None,
             read_only: false,
+            newer: None,
             selection: Vec::new(),
             face: None,
             built: Built::default(),
@@ -252,19 +255,30 @@ impl Workspace {
         self.path = None;
         self.lock = None;
         self.read_only = false;
+        self.newer = None;
         self.selection.clear();
         self.face = None;
         self.rebuild();
     }
 
-    /// Opens `path`. A file another ShapeIt is editing opens read-only.
+    /// Opens `path`. A file another ShapeIt is editing, or one a newer
+    /// ShapeIt wrote, opens read-only.
     pub fn open(&mut self, path: &Path) -> Result<(), FileError> {
-        let document = file::load(path)?;
-        let (lock, read_only) = match Lock::take(path) {
-            Ok(lock) => (Some(lock), false),
-            Err(FileError::Locked) => (None, true),
+        let (document, newer) = match file::load(path) {
+            Ok(document) => (document, None),
+            Err(FileError::NewerSchema(_)) => {
+                let (document, newer) = file::load_newer(path)?;
+                (document, Some(newer))
+            }
             Err(e) => return Err(e),
         };
+        let (lock, read_only) = match (&newer, Lock::take(path)) {
+            (Some(_), _) => (None, true),
+            (None, Ok(lock)) => (Some(lock), false),
+            (None, Err(FileError::Locked)) => (None, true),
+            (None, Err(e)) => return Err(e),
+        };
+        self.newer = newer;
         self.editor = Editor::new(document);
         self.name = None;
         self.path = Some(path.to_owned());
@@ -278,9 +292,18 @@ impl Workspace {
 
     /// Saves to `path` and keeps writing there.
     pub fn save_to(&mut self, path: &Path) -> Result<(), FileError> {
+        if self.read_only && self.path.as_deref() == Some(path) {
+            // Over a newer file it would lose what this version cannot
+            // read; over one another ShapeIt edits, that one's work.
+            return Err(match &self.newer {
+                Some(newer) => FileError::NewerSchema(newer.schema),
+                None => FileError::Locked,
+            });
+        }
         if self.path.as_deref() != Some(path) {
             self.lock = Some(Lock::take(path)?);
             self.read_only = false;
+            self.newer = None;
         }
         file::save(self.editor.document(), path)?;
         self.path = Some(path.to_owned());

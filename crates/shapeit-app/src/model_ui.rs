@@ -163,7 +163,12 @@ impl ShapeItApp {
 
     fn refuse_read_only(&mut self) -> bool {
         if self.workspace.read_only {
-            self.notices.push(self.tr.tr("file-read-only"));
+            let text = if self.workspace.newer.is_some() {
+                self.tr.tr("file-newer-read-only")
+            } else {
+                self.tr.tr("file-read-only")
+            };
+            self.notices.push(text);
         }
         self.workspace.read_only
     }
@@ -217,7 +222,7 @@ impl ShapeItApp {
                 self.save_settings();
                 self.start_closed = true;
                 self.frame_after_build = true;
-                if self.workspace.read_only {
+                if self.workspace.read_only && self.workspace.newer.is_none() {
                     self.notices.push(self.tr.tr("file-opened-read-only"));
                 }
             }

@@ -158,7 +158,9 @@ fn apply(
         Operation::Move { bodies, offset } => {
             for id in bodies {
                 let body = before.get(id).ok_or_else(|| missing(*id))?;
-                after.insert(*id, body.translated(*offset));
+                let moved = body.translated(*offset);
+                moved.check_extent()?;
+                after.insert(*id, moved);
             }
         }
         Operation::Rotate {
@@ -169,7 +171,10 @@ fn apply(
         } => {
             for id in bodies {
                 let body = before.get(id).ok_or_else(|| missing(*id))?;
-                after.insert(*id, body.rotated(*about, *axis, *degrees)?);
+                shapeit_core::body::check_position(*about)?;
+                let turned = body.rotated(*about, *axis, *degrees)?;
+                turned.check_extent()?;
+                after.insert(*id, turned);
             }
         }
         Operation::Delete { bodies } => {

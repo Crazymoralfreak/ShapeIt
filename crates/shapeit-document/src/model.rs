@@ -10,6 +10,9 @@ use shapeit_core::{Boolean, Primitive};
 /// `file::migrate` brings older files up to it.
 pub const SCHEMA: u32 = 1;
 
+/// Step ids stay below 2⁵³, so every JSON reader gets them exact.
+pub const MAX_ID: u64 = 1 << 53;
+
 /// A step of the history. A body is known by the id of the step that made
 /// it, so steps can refer to bodies made before them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -134,8 +137,24 @@ impl Document {
 
     /// Makes `next_id` larger than every step id: a hand-edited or migrated
     /// file must not reuse an id.
-    pub(crate) fn repair_ids(&mut self) {
-        let largest = self.steps.iter().map(|s| s.id.0).max().unwrap_or(0);
-        self.next_id = self.next_id.max(largest + 1);
+    /// Checks a document read from a file and sets the next id past the
+    /// largest: step ids are unique, positive and below [`MAX_ID`].
+    pub(crate) fn checked(mut self) -> Result<Self, String> {
+        let mut seen = std::collections::BTreeSet::new();
+        for step in &self.steps {
+            if step.id.0 == 0 || step.id.0 >= MAX_ID {
+                return Err(format!(
+                    "step id {} is outside 1 to {}",
+                    step.id.0,
+                    MAX_ID - 1
+                ));
+            }
+            if !seen.insert(step.id) {
+                return Err(format!("step id {} is used twice", step.id.0));
+            }
+        }
+        let largest = seen.last().map_or(0, |id| id.0);
+        self.next_id = self.next_id.clamp(largest + 1, MAX_ID);
+        Ok(self)
     }
 }

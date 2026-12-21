@@ -356,3 +356,28 @@ fn opened_and_saved_files_become_recent() {
     h.run();
     h.get_by_label("Плита");
 }
+
+#[test]
+fn a_file_of_a_newer_shapeit_opens_to_view_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/corpus/shapeit/newer-readable.shapeit");
+    let path = dir.path().join("Из новой версии.shapeit");
+    std::fs::copy(&corpus, &path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().open_file(&path);
+    settle(&mut h);
+    assert!(h.state().workspace.read_only);
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    h.run();
+    h.get_by_label_contains("ShapeIt 3.1.0");
+    h.get_by_label("Check for updates");
+    // Changes are refused, and it is never written over.
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::AddBox);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    assert!(h.state_mut().workspace.save_to(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}

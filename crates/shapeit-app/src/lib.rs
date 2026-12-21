@@ -595,6 +595,33 @@ impl ShapeItApp {
         }
     }
 
+    /// Plan §2.7: a file of a newer ShapeIt is shown read-only, with why and
+    /// a way to update.
+    fn newer_file_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(newer) = &self.workspace.newer else {
+            return;
+        };
+        let version = newer
+            .application
+            .strip_prefix("ShapeIt ")
+            .filter(|v| !v.is_empty())
+            .map_or_else(
+                || format!("{} {}", self.tr.tr("file-newer-schema"), newer.schema),
+                str::to_owned,
+            );
+        let text = self
+            .tr
+            .tr_args("file-newer-opened", &[("version", &version)]);
+        let mut check = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(ui.visuals().warn_fg_color, text);
+            check = ui.button(self.tr.tr("file-newer-check")).clicked();
+        });
+        if check {
+            self.run_command(ui.ctx(), CommandId::CheckUpdates);
+        }
+    }
+
     fn notices(&mut self, ui: &mut egui::Ui) {
         let mut dismissed = None;
         for (i, text) in self.notices.iter().enumerate() {
@@ -925,6 +952,7 @@ impl ShapeItApp {
         }
         egui::Panel::top("menu").show(ui, |ui| {
             self.menu_bar(ui);
+            self.newer_file_bar(ui);
             self.notices(ui);
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_line(ui));

@@ -23,7 +23,7 @@ members = [
   "xtask",
 ]
 # The kernel is a workspace of its own (kernel/Cargo.toml).
-exclude = ["kernel"]
+exclude = ["kernel", "fuzz"]
 
 [workspace.package]
 version = "0.0.1"
