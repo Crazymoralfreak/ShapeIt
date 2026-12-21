@@ -83,6 +83,14 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+      # MY-82 rule 31 and plan §2.9: every text in both languages, no text
+      # or colour literals in the interface code.
+      - name: Interface text
+        run: cargo xtask i18n-check
+
+      - name: Theme colours
+        run: cargo xtask theme-check
+
       - name: Release build
         run: cargo build --release --locked -p shapeit
 
