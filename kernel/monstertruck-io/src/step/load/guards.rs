@@ -14,18 +14,52 @@ use super::LoadError;
 /// ten levels; the parser recurses once per level.
 pub const MAX_NESTING: usize = 64;
 
+/// The most digits accepted in an integer, an entity number or an
+/// exponent. The parser reads them as `i64` and panics past 19 digits.
+pub const MAX_DIGITS: usize = 18;
+
 /// The longest chain of references accepted, from any entity to the last
 /// one it leads to. Real parts and assemblies stay well under fifty.
 pub const MAX_CHAIN: usize = 200;
 
-/// Refuses text whose parentheses nest deeper than [`MAX_NESTING`].
-/// Parentheses inside string literals do not count.
+/// Refuses text whose parentheses nest deeper than [`MAX_NESTING`], or
+/// whose integers, entity numbers or exponents run longer than
+/// [`MAX_DIGITS`]. Strings, binary literals and comments do not count, nor
+/// do the digits after a decimal point.
 pub fn check_nesting(text: &str) -> Result<(), LoadError> {
     let mut depth = 0usize;
     let mut in_string = false;
+    let mut in_binary = false;
+    let mut in_comment = false;
+    let mut digits = 0usize;
+    let mut fraction = false;
+    let mut previous = '\0';
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
+        let outside = !(in_string || in_binary || in_comment);
+        if outside && c.is_ascii_digit() {
+            if digits == 0 {
+                fraction = previous == '.';
+            }
+            digits += 1;
+            if digits > MAX_DIGITS && !fraction {
+                return Err(LoadError::Conversion(format!(
+                    "a number runs longer than {MAX_DIGITS} digits"
+                )));
+            }
+        } else {
+            digits = 0;
+        }
+        let before = previous;
+        previous = c;
         match c {
+            '/' if outside && chars.peek() == Some(&'*') => {
+                chars.next();
+                in_comment = true;
+            }
+            '/' if in_comment && before == '*' => in_comment = false,
+            _ if in_comment || (in_binary && c != '"') => {}
+            '"' => in_binary = !in_binary,
             '\'' if in_string => {
                 // '' inside a string is a quote, not its end.
                 if chars.peek() == Some(&'\'') {
@@ -185,5 +219,17 @@ mod tests {
         let quoted = format!("#1 = A('{}');", "(".repeat(MAX_NESTING * 2));
         assert!(check_nesting(&quoted).is_ok());
         assert!(check_nesting("#1 = A('it''s (', ((1)));").is_ok());
+    }
+
+    #[test]
+    fn numbers_too_long_for_the_parser_are_refused() {
+        assert!(check_nesting("#1 = A(12345678901234567890);").is_err());
+        assert!(check_nesting("#12345678901234567890 = A(1);").is_err());
+        assert!(check_nesting("#1 = A(1.0E12345678901234567890);").is_err());
+        // Long fractions, strings, binaries and comments are fine.
+        assert!(check_nesting("#1 = A(0.12345678901234567890123, 1.5E-7);").is_ok());
+        assert!(check_nesting("#1 = A('12345678901234567890');").is_ok());
+        assert!(check_nesting("#1 = A(\"012345678901234567890123ABC\");").is_ok());
+        assert!(check_nesting("/* 12345678901234567890 ( */ #1 = A(1);").is_ok());
     }
 }

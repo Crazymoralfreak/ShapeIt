@@ -24,8 +24,10 @@ it is in [`docs/kernel-probe.md`](../docs/kernel-probe.md).
   - `monstertruck-io/src/step/load/guards.rs` (new) and `Table::from_step`:
     a STEP file is refused if its parentheses nest deeper than 64 levels or
     its references loop or chain deeper than 200, instead of overflowing
-    the stack; a file without a DATA section is an error, not a panic.
-    Found by fuzzing (`tests/corpus/step/regress-self-reference.step`).
+    the stack; integers, entity numbers and exponents longer than 18 digits
+    are refused before the `step-p21` parser panics on them; a file without
+    a DATA section is an error, not a panic. Found by fuzzing
+    (`tests/corpus/step/regress-*.step`).
 
 ## A workspace of its own
 
