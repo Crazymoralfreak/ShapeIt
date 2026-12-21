@@ -300,6 +300,10 @@ jobs:
       - name: Build
         run: cargo build --release --locked -p shapeit
 
+      # Speed checks that mean something only in an optimised build.
+      - name: Timed tests
+        run: cargo test --release --locked -p shapeit-solver -p shapeit-sketch
+
       # A portable copy in a folder with a space and Cyrillic letters, so the
       # measurement leaves nothing in the runner's profile.
       - name: Measure
