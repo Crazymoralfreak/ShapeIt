@@ -23,6 +23,11 @@ fn app_in(dir: &std::path::Path) -> ShapeItApp {
 
 fn harness(app: ShapeItApp) -> Harness<'static, ShapeItApp> {
     let mut h = Harness::new_ui_state(|ui, app: &mut ShapeItApp| app.draw(ui), app);
+    // The window falls back to system fonts for symbols such as ⌘; the test
+    // harness has no system fonts, so symbols it cannot draw become boxes
+    // here instead of failing the test.
+    h.ctx
+        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
     h.run();
     h
 }
