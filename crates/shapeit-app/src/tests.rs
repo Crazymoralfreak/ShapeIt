@@ -1,0 +1,90 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use egui::{Key, Modifiers};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+
+use super::*;
+
+fn app_in(dir: &std::path::Path) -> ShapeItApp {
+    let settings = Settings {
+        language: "en".into(),
+        ..Settings::default()
+    };
+    ShapeItApp::new(
+        Localizer::new(Language::English),
+        Startup {
+            paths: Some(Paths::portable_in(dir)),
+            settings,
+            load_notice: None,
+        },
+    )
+}
+
+fn harness(app: ShapeItApp) -> Harness<'static, ShapeItApp> {
+    let mut h = Harness::new_ui_state(|ui, app: &mut ShapeItApp| app.draw(ui), app);
+    h.run();
+    h
+}
+
+#[test]
+fn start_screen_shows_its_empty_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = harness(app_in(dir.path()));
+    h.get_by_label("Start");
+    h.get_by_label("No documents yet. Recent files will appear here.");
+}
+
+#[test]
+fn shortcut_opens_settings_and_choices_are_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    h.run();
+    assert!(h.state().settings_open);
+
+    h.get_by_label("Green").click();
+    h.run();
+    assert_eq!(h.state().settings.accent, "green");
+
+    h.get_by_label("Русский").click();
+    h.run();
+    h.get_by_label("Настройки");
+
+    let file = Paths::portable_in(dir.path()).settings_file();
+    let (saved, _) = shapeit_settings::load(&file);
+    assert_eq!(saved.accent, "green");
+    assert_eq!(saved.language, "ru");
+}
+
+#[test]
+fn the_file_menu_lists_commands_with_shortcuts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label_contains("Settings…").click();
+    h.run();
+    assert!(h.state().settings_open);
+}
+
+#[test]
+fn a_set_aside_settings_file_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    app.notices.clear();
+    let app = ShapeItApp::new(
+        Localizer::new(Language::English),
+        Startup {
+            paths: app.paths.clone(),
+            settings: app.settings.clone(),
+            load_notice: Some(LoadNotice::SetAside("settings.toml.bak".into())),
+        },
+    );
+    let mut h = harness(app);
+    assert_eq!(h.state().notices.len(), 1);
+    h.get_by_label("OK").click();
+    h.run();
+    assert!(h.state().notices.is_empty());
+}

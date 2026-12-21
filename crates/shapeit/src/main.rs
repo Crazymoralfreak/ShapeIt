@@ -7,8 +7,8 @@
 
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
-use shapeit_i18n::{Language, Localizer};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use shapeit_i18n::Localizer;
 
 #[derive(Parser)]
 #[command(name = "shapeit", version)]
@@ -19,13 +19,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Local MCP server for AI agents.
+    // Help texts come from the .ftl files, see `localized_cli`.
     Mcp,
-    /// The window in a browser, for tests and remote viewing.
     Serve,
-    /// Run a batch of commands.
     Run,
-    /// Export a document.
     Export,
 }
 
@@ -44,12 +41,29 @@ fn main() -> ExitCode {
     if std::env::args_os().len() > 1 {
         attach_parent_console();
     }
-    let cli = Cli::parse();
-    let language = Language::from_system();
-    let tr = Localizer::new(language);
+    let paths = shapeit_settings::Paths::detect().ok();
+    let (settings, load_notice) = match &paths {
+        Some(p) => shapeit_settings::load(&p.settings_file()),
+        None => (shapeit_settings::Settings::default(), None),
+    };
+    let tr = Localizer::new(shapeit_app::language_of(&settings));
+    let cli = match localized_cli(&tr).try_get_matches() {
+        Ok(matches) => Cli::from_arg_matches(&matches),
+        Err(e) => Err(e),
+    };
+    let cli = match cli {
+        Ok(cli) => cli,
+        // Help and version also arrive here; clap prints them and picks the
+        // exit code.
+        Err(e) => e.exit(),
+    };
 
     match cli.command {
-        None => match shapeit_app::run(language) {
+        None => match shapeit_app::run(shapeit_app::Startup {
+            paths,
+            settings,
+            load_notice,
+        }) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!(
@@ -69,6 +83,16 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// The command line with help texts in the language of the interface.
+fn localized_cli(tr: &Localizer) -> clap::Command {
+    Cli::command()
+        .about(tr.tr("cli-about"))
+        .mut_subcommand("mcp", |c| c.about(tr.tr("cli-mcp")))
+        .mut_subcommand("serve", |c| c.about(tr.tr("cli-serve")))
+        .mut_subcommand("run", |c| c.about(tr.tr("cli-run")))
+        .mut_subcommand("export", |c| c.about(tr.tr("cli-export")))
 }
 
 #[cfg(windows)]
