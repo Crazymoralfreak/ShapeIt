@@ -3,14 +3,22 @@
 # from master after the single pull request is merged.
 #
 # - A tag v* builds, signs and publishes a draft release with latest.json.
-# - "Run workflow" builds and signs the same files as artifacts only, to
-#   check packaging before the tag. Without the SHAPEIT_UPDATER_KEY secret
+# - A pull request that touches packaging, and "Run workflow", build and
+#   sign the same files as artifacts only, to check packaging before the tag. Without the SHAPEIT_UPDATER_KEY secret
 #   it signs with a throwaway key, so the files do not update real copies.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  # Packaging is checked on the pull request whenever it changes.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - crates/shapeit/Cargo.toml
+      - crates/shapeit/build.rs
+      - crates/shapeit/icons/**
+      - xtask/src/main.rs
   workflow_dispatch:
 
 permissions:
