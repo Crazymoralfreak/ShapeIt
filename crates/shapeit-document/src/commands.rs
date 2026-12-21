@@ -160,7 +160,7 @@ pub fn step_id(id: StepId) -> String {
 
 /// A part of a body named by an id: the body, or one of its faces, edges
 /// or vertices by index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
     Body,
     Face(usize),

@@ -161,7 +161,7 @@ theme-color-axis-z = Ось Z
 theme-color-edges = Рёбра
 theme-color-faces = Грани
 menu-view = Вид
-cmd-view-frame = Показать всё
+cmd-view-frame = Вписать в окно
 cmd-view-front = Спереди
 cmd-view-back = Сзади
 cmd-view-right = Справа
@@ -270,3 +270,18 @@ cli-export-tolerance = Допуск должен быть числом не ме
 cli-export-done = Записано { $file }: треугольников — { $triangles }.
 core-error-missing-body = Шаг ссылается на тело, которого в этот момент уже нет или ещё нет.
 core-hint-missing-body = Отмените удаление или объединение, которое забрало это тело, или выберите другое тело.
+
+## Выбор во вьюпорте
+pick-filter = Выбор
+pick-filter-auto = Авто
+pick-filter-bodies = Тела
+pick-filter-faces = Грани
+pick-filter-edges = Рёбра
+pick-filter-vertices = Вершины
+menu-hide-selected = Скрыть выбранное
+menu-show-all = Показать скрытые тела
+menu-clear-selection = Снять выбор
+status-edge = { $body }, ребро e{ $edge }: { $length } мм
+status-vertex = { $body }, вершина v{ $vertex }: { $x }; { $y }; { $z } мм
+status-face = { $body }, грань f{ $face }
+status-parts = Выбрано: { $count }

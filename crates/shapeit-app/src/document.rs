@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock, mpsc};
 
 use eframe::egui;
 use shapeit_core::{Cancel, CoreError, MassProperties, Mesh, isolate, mesh::DISPLAY_TOLERANCE};
+use shapeit_document::commands::Part;
 use shapeit_document::{Document, Editor, FileError, Lock, Model, StepId, file};
 use shapeit_render::glam::DVec3;
 
@@ -109,8 +110,11 @@ pub struct Workspace {
     /// Selected bodies in the order they were picked: the first is what a
     /// boolean changes, the rest are its tools.
     pub selection: Vec<StepId>,
-    /// A face picked in the viewport: its body and index.
-    pub face: Option<(StepId, usize)>,
+    /// Faces, edges and vertices picked in the viewport, in the order
+    /// picked. Their bodies are in `selection` too.
+    pub parts: Vec<(StepId, Part)>,
+    /// What a click or a box in the viewport picks.
+    pub filter: crate::picking::Filter,
     pub built: Built,
     rebuilder: Rebuilder,
     /// Lets the worker wake the window once it exists.
@@ -134,7 +138,8 @@ impl Workspace {
             read_only: false,
             newer: None,
             selection: Vec::new(),
-            face: None,
+            parts: Vec::new(),
+            filter: crate::picking::Filter::default(),
             built: Built::default(),
             rebuilder: Rebuilder::start(ctx.clone()),
             ctx,
@@ -181,9 +186,16 @@ impl Workspace {
         if changed {
             let bodies = &self.built.meshes;
             self.selection.retain(|id| bodies.contains_key(id));
-            if self.face.is_some_and(|(b, _)| !bodies.contains_key(&b)) {
-                self.face = None;
-            }
+            // A rebuilt body may number its parts anew: keep only what still
+            // exists. Stable references come with the history (phase 5).
+            self.parts.retain(|(id, part)| {
+                bodies.get(id).is_some_and(|mesh| match part {
+                    Part::Body => true,
+                    Part::Face(k) => *k < mesh.faces.len(),
+                    Part::Edge(k) => *k < mesh.edges.len(),
+                    Part::Vertex(k) => *k < mesh.corners().len(),
+                })
+            });
         }
         changed
     }
@@ -236,6 +248,7 @@ impl Workspace {
     pub fn select(&mut self, body: Option<StepId>, add: bool) {
         if !add {
             self.selection.clear();
+            self.parts.clear();
         }
         if let Some(body) = body {
             if let Some(at) = self.selection.iter().position(|b| *b == body) {
@@ -243,6 +256,47 @@ impl Workspace {
                     self.selection.remove(at);
                 }
             } else {
+                self.selection.push(body);
+            }
+        }
+    }
+
+    /// Selects what a click picked, or with `add` adds it to the selection
+    /// or takes it out. A face, an edge or a vertex selects its body too.
+    pub fn pick_part(&mut self, hit: Option<(StepId, Part)>, add: bool) {
+        match hit {
+            None | Some((_, Part::Body)) => self.select(hit.map(|(body, _)| body), add),
+            Some((body, part)) => {
+                if !add {
+                    self.selection.clear();
+                    self.parts.clear();
+                }
+                if let Some(at) = self.parts.iter().position(|p| *p == (body, part)) {
+                    self.parts.remove(at);
+                    if !self.parts.iter().any(|(b, _)| *b == body) {
+                        self.selection.retain(|b| *b != body);
+                    }
+                } else {
+                    self.parts.push((body, part));
+                    if !self.selection.contains(&body) {
+                        self.selection.push(body);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Selects what a box picked; with `add`, adds it to the selection.
+    pub fn pick_many(&mut self, hits: &[(StepId, Part)], add: bool) {
+        if !add {
+            self.selection.clear();
+            self.parts.clear();
+        }
+        for &(body, part) in hits {
+            if part != Part::Body && !self.parts.contains(&(body, part)) {
+                self.parts.push((body, part));
+            }
+            if !self.selection.contains(&body) {
                 self.selection.push(body);
             }
         }
@@ -257,7 +311,7 @@ impl Workspace {
         self.read_only = false;
         self.newer = None;
         self.selection.clear();
-        self.face = None;
+        self.parts.clear();
         self.rebuild();
     }
 
@@ -285,7 +339,7 @@ impl Workspace {
         self.lock = lock;
         self.read_only = read_only;
         self.selection.clear();
-        self.face = None;
+        self.parts.clear();
         self.rebuild();
         Ok(())
     }
@@ -338,7 +392,7 @@ impl Workspace {
         }
     }
 
-    /// The bounds of all visible bodies, for "Show all".
+    /// The bounds of all visible bodies, for "Fit to view".
     pub fn bounds(&self) -> Option<(DVec3, DVec3)> {
         let document = self.editor.document();
         let mut out: Option<(DVec3, DVec3)> = None;
@@ -355,8 +409,26 @@ impl Workspace {
         out
     }
 
-    /// The body and face under a ray from the camera.
-    pub fn pick(&self, origin: DVec3, direction: DVec3) -> Option<(StepId, usize)> {
+    /// The bounds of the selected bodies, or of everything shown when
+    /// nothing is selected.
+    pub fn frame_bounds(&self) -> Option<(DVec3, DVec3)> {
+        let mut out: Option<(DVec3, DVec3)> = None;
+        for id in &self.selection {
+            let Some(mass) = self.built.mass.get(id) else {
+                continue;
+            };
+            let (lo, hi) = (DVec3::from(mass.min), DVec3::from(mass.max));
+            out = Some(match out {
+                Some((a, b)) => (a.min(lo), b.max(hi)),
+                None => (lo, hi),
+            });
+        }
+        out.or_else(|| self.bounds())
+    }
+
+    /// The distance along a ray from the camera to the nearest face shown,
+    /// with its body and index.
+    pub fn hit(&self, origin: DVec3, direction: DVec3) -> Option<(f64, StepId, usize)> {
         let document = self.editor.document();
         let mut best: Option<(f64, StepId, usize)> = None;
         for (id, mesh) in &self.built.meshes {
@@ -376,7 +448,7 @@ impl Workspace {
                 }
             }
         }
-        best.map(|(_, id, face)| (id, face))
+        best
     }
 }
 

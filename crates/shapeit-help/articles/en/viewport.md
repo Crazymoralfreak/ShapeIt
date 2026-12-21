@@ -18,7 +18,7 @@ Click a face of the cube in the top right corner, or use **View**:
 
 | View | Key |
 |---|---|
-| Show all | F |
+| Fit to view: the selection, or everything | F |
 | Front / Back | 1 / Ctrl+1 |
 | Right / Left | 3 / Ctrl+3 |
 | Top / Bottom | 7 / Ctrl+7 |
@@ -26,6 +26,22 @@ Click a face of the cube in the top right corner, or use **View**:
 | Perspective or orthographic | 5 |
 
 On macOS use ⌘ instead of Ctrl. Keys work by their place on the keyboard, whatever the layout. While you type in a field, keys without Ctrl or ⌘ go to the field.
+
+## Picking
+
+Click to pick what is under the pointer. With **Auto** a vertex or an edge near the pointer wins, otherwise the face under it; the buttons along the bottom of the view, or **Pick** in the right-click menu, limit a click to bodies, faces, edges or vertices. An edge or a vertex behind the model cannot be picked through it.
+
+| Action | How |
+|---|---|
+| Pick | Click |
+| Add to the selection, or take out | Shift + click, or Ctrl + click |
+| Pick everything wholly inside a box | Drag with the left button from left to right |
+| Pick everything a box touches | Drag with the left button from right to left |
+| Clear the selection | Click empty space, or Esc |
+
+A box picks through the model, hidden sides included. A picked face, edge or vertex selects its body too, so a boolean or **Delete** acts on that body. The status line shows the length of a picked edge and the coordinates of a picked vertex.
+
+Right-click for a menu: fit to view, combine bodies, delete, hide the selected bodies, show hidden bodies, clear the selection.
 
 ## Software rendering
 

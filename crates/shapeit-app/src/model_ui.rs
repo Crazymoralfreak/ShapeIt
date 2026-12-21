@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use eframe::egui;
 use shapeit_commands::CommandId;
 use shapeit_core::{Boolean, Primitive};
+use shapeit_document::commands::Part;
 use shapeit_document::{FileError, Operation, StepId};
 
 use crate::ShapeItApp;
@@ -88,7 +89,6 @@ impl ShapeItApp {
                     self.workspace.cancel();
                 } else {
                     self.workspace.select(None, false);
-                    self.workspace.face = None;
                 }
             }
             CommandId::Union => self.boolean(Boolean::Union),
@@ -493,6 +493,53 @@ impl ShapeItApp {
                 .iter()
                 .filter_map(|id| self.workspace.built.mass.get(id))
                 .collect();
+            if let [(body, part)] = self.workspace.parts.as_slice() {
+                let name = self.workspace.document().body_name(*body);
+                let mesh = self.workspace.built.meshes.get(body);
+                match part {
+                    Part::Edge(k) => {
+                        if let Some(length) = mesh.and_then(|m| crate::picking::edge_length(m, *k))
+                        {
+                            ui.label(self.tr.tr_args(
+                                "status-edge",
+                                &[
+                                    ("body", &name),
+                                    ("edge", &k.to_string()),
+                                    ("length", &format!("{length:.2}")),
+                                ],
+                            ));
+                        }
+                    }
+                    Part::Vertex(k) => {
+                        if let Some(p) = mesh.and_then(|m| m.corners().get(*k).copied()) {
+                            ui.label(self.tr.tr_args(
+                                "status-vertex",
+                                &[
+                                    ("body", &name),
+                                    ("vertex", &k.to_string()),
+                                    ("x", &format!("{:.2}", p[0])),
+                                    ("y", &format!("{:.2}", p[1])),
+                                    ("z", &format!("{:.2}", p[2])),
+                                ],
+                            ));
+                        }
+                    }
+                    Part::Face(k) => {
+                        ui.label(
+                            self.tr.tr_args(
+                                "status-face",
+                                &[("body", &name), ("face", &k.to_string())],
+                            ),
+                        );
+                    }
+                    Part::Body => {}
+                }
+            } else if self.workspace.parts.len() > 1 {
+                ui.label(self.tr.tr_args(
+                    "status-parts",
+                    &[("count", &self.workspace.parts.len().to_string())],
+                ));
+            }
             if !mass.is_empty() {
                 let volume: f64 = mass.iter().map(|m| m.volume).sum();
                 let area: f64 = mass.iter().map(|m| m.area).sum();

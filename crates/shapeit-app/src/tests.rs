@@ -383,3 +383,217 @@ fn a_file_of_a_newer_shapeit_opens_to_view_only() {
     assert!(h.state_mut().workspace.save_to(&path).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
+
+/// A 40 × 30 × 10 box, seen from the isometric view in an 800 × 600
+/// viewport.
+fn picking_scene() -> (
+    Harness<'static, ShapeItApp>,
+    tempfile::TempDir,
+    shapeit_render::camera::Camera,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().workspace.change("Box", |d| {
+        d.push(shapeit_document::Operation::Primitive {
+            primitive: shapeit_core::Primitive::Box {
+                size: [40.0, 30.0, 10.0],
+            },
+            at: [0.0, 0.0, 0.0],
+        })
+    });
+    settle(&mut h);
+    let mut camera = shapeit_render::camera::Camera::default();
+    camera.set_view(shapeit_render::camera::StandardView::Isometric);
+    let (lo, hi) = h.state().workspace.bounds().unwrap();
+    camera.frame((lo + hi) / 2.0, (hi - lo).length() / 2.0);
+    (h, dir, camera)
+}
+
+#[test]
+fn a_click_picks_the_vertex_edge_or_face_under_it() {
+    use crate::picking::{self, Filter, View};
+    use shapeit_document::commands::Part;
+    use shapeit_render::glam::DVec3;
+
+    let (h, _dir, camera) = picking_scene();
+    let workspace = &h.state().workspace;
+    let view = View {
+        camera: &camera,
+        width: 800.0,
+        height: 600.0,
+    };
+    let (&body, mesh) = workspace.built.meshes.iter().next().unwrap();
+    let corners: Vec<DVec3> = mesh
+        .corners()
+        .iter()
+        .map(|p| DVec3::from(p.map(f64::from)))
+        .collect();
+    assert_eq!(corners.len(), 8);
+    assert_eq!(mesh.edges.len(), 12);
+    let eye = camera.eye();
+
+    // The corner nearest the eye is picked as a vertex; the farthest is
+    // behind the box and is not.
+    let by_distance = |k: &usize| corners[*k].distance(eye);
+    let near = (0..8)
+        .min_by(|a, b| by_distance(a).total_cmp(&by_distance(b)))
+        .unwrap();
+    let far = (0..8)
+        .max_by(|a, b| by_distance(a).total_cmp(&by_distance(b)))
+        .unwrap();
+    let at = view.project(corners[near]).unwrap();
+    assert_eq!(
+        picking::at(workspace, view, at, Filter::Auto),
+        Some((body, Part::Vertex(near)))
+    );
+    let at = view.project(corners[far]).unwrap();
+    assert_ne!(
+        picking::at(workspace, view, at, Filter::Vertices),
+        Some((body, Part::Vertex(far)))
+    );
+
+    // The middle of an edge at the nearest corner picks that edge.
+    let edge = mesh
+        .edges
+        .iter()
+        .position(|line| {
+            let first = DVec3::from(line[0].map(f64::from));
+            let last = DVec3::from(line[line.len() - 1].map(f64::from));
+            first.distance(corners[near]) < 1e-6 || last.distance(corners[near]) < 1e-6
+        })
+        .unwrap();
+    let line = &mesh.edges[edge];
+    let middle = (DVec3::from(line[0].map(f64::from))
+        + DVec3::from(line[line.len() - 1].map(f64::from)))
+        / 2.0;
+    let at = view.project(middle).unwrap();
+    assert_eq!(
+        picking::at(workspace, view, at, Filter::Auto),
+        Some((body, Part::Edge(edge)))
+    );
+    // Edges only: still that edge. Vertices only: nothing so far from one.
+    assert_eq!(
+        picking::at(workspace, view, at, Filter::Edges),
+        Some((body, Part::Edge(edge)))
+    );
+    assert_eq!(picking::at(workspace, view, at, Filter::Vertices), None);
+
+    // The middle of the box's top is a face, or the body with Bodies.
+    let top = view.project(DVec3::new(20.0, 15.0, 10.0)).unwrap();
+    let face = picking::at(workspace, view, top, Filter::Auto);
+    assert!(
+        matches!(face, Some((b, Part::Face(_))) if b == body),
+        "{face:?}"
+    );
+    assert_eq!(
+        picking::at(workspace, view, top, Filter::Bodies),
+        Some((body, Part::Body))
+    );
+    assert_eq!(picking::at(workspace, view, top, Filter::Edges), None);
+    // Empty space picks nothing.
+    let corner = shapeit_render::glam::DVec2::new(-390.0, -290.0);
+    assert_eq!(picking::at(workspace, view, corner, Filter::Auto), None);
+}
+
+#[test]
+fn a_box_picks_what_is_inside_or_what_it_touches() {
+    use crate::picking::{self, Filter, View};
+    use shapeit_document::commands::Part;
+    use shapeit_render::glam::{DVec2, DVec3};
+
+    let (mut h, _dir, camera) = picking_scene();
+    let view = View {
+        camera: &camera,
+        width: 800.0,
+        height: 600.0,
+    };
+    let workspace = &h.state().workspace;
+    let (&body, mesh) = workspace.built.meshes.iter().next().unwrap();
+    let all = (DVec2::new(-390.0, -290.0), DVec2::new(390.0, 290.0));
+
+    assert_eq!(
+        picking::in_box(workspace, view, all.0, all.1, Filter::Auto),
+        vec![(body, Part::Body)]
+    );
+    assert_eq!(
+        picking::in_box(workspace, view, all.0, all.1, Filter::Vertices).len(),
+        8
+    );
+    assert_eq!(
+        picking::in_box(workspace, view, all.0, all.1, Filter::Faces).len(),
+        6
+    );
+
+    // A small box around one corner: drawn left to right it holds no whole
+    // edge; drawn right to left it touches the corner's three edges.
+    let corner = view
+        .project(DVec3::from(mesh.corners()[0].map(f64::from)))
+        .unwrap();
+    let (a, b) = (corner - DVec2::splat(3.0), corner + DVec2::splat(3.0));
+    assert!(picking::in_box(workspace, view, a, b, Filter::Edges).is_empty());
+    assert_eq!(
+        picking::in_box(workspace, view, b, a, Filter::Edges).len(),
+        3
+    );
+    // Nor does it hold the whole body, though it touches it.
+    assert!(picking::in_box(workspace, view, a, b, Filter::Bodies).is_empty());
+    assert_eq!(
+        picking::in_box(workspace, view, b, a, Filter::Bodies).len(),
+        1
+    );
+
+    // Picked parts select their body; Shift takes one back out.
+    let hits = picking::in_box(workspace, view, b, a, Filter::Edges);
+    let workspace = &mut h.state_mut().workspace;
+    workspace.pick_many(&hits, false);
+    assert_eq!(workspace.parts.len(), 3);
+    assert_eq!(workspace.selection, vec![body]);
+    workspace.pick_part(Some(hits[0]), true);
+    assert_eq!(workspace.parts.len(), 2);
+    workspace.pick_part(Some(hits[1]), true);
+    workspace.pick_part(Some(hits[2]), true);
+    assert!(workspace.parts.is_empty());
+    assert!(workspace.selection.is_empty());
+    workspace.pick_part(Some(hits[0]), false);
+    workspace.pick_part(None, false);
+    assert!(workspace.parts.is_empty() && workspace.selection.is_empty());
+}
+
+#[test]
+fn the_status_line_names_a_picked_edge() {
+    use shapeit_document::commands::Part;
+
+    let (mut h, _dir, _camera) = picking_scene();
+    let workspace = &h.state().workspace;
+    let (&body, mesh) = workspace.built.meshes.iter().next().unwrap();
+    let long = (0..mesh.edges.len())
+        .find(|&k| (crate::picking::edge_length(mesh, k).unwrap() - 40.0).abs() < 1e-3)
+        .unwrap();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((body, Part::Edge(long))), false);
+    h.run();
+    h.get_by_label(&format!("Body 1, edge e{long}: 40.00 mm"));
+}
+
+#[test]
+fn the_pick_filter_and_hiding_work_from_the_viewport() {
+    let (mut h, _dir, _camera) = picking_scene();
+    h.set_size(egui::vec2(1200.0, 800.0));
+    h.run();
+    h.get_by_label("Edges").click();
+    h.run();
+    assert_eq!(h.state().workspace.filter, crate::picking::Filter::Edges);
+
+    let ctx = h.ctx.clone();
+    let body = *h.state().workspace.built.meshes.keys().next().unwrap();
+    h.state_mut().workspace.select(Some(body), false);
+    h.state_mut()
+        .viewport_action(&ctx, ViewportAction::HideSelected);
+    assert!(h.state().workspace.selection.is_empty());
+    assert!(h.state().workspace.document().looks[&body].hidden);
+    // Hiding is not a step of the history.
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+    h.state_mut().viewport_action(&ctx, ViewportAction::ShowAll);
+    assert!(!h.state().workspace.document().looks[&body].hidden);
+}

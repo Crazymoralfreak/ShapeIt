@@ -146,23 +146,15 @@ impl Session {
             .collect()
     }
 
-    /// The vertices of `body`: the ends of its open edges, each once.
+    /// The vertices of `body`: the ends of its open edges, each once
+    /// (numbered as in the window, see `Mesh::corners`).
     pub fn vertices(&mut self, body: StepId) -> Vec<[f64; 3]> {
-        let mut out: Vec<[f64; 3]> = Vec::new();
-        for edge in self.edges(body) {
-            if edge.closed {
-                continue;
-            }
-            for p in [edge.start, edge.end] {
-                if !out
-                    .iter()
-                    .any(|q| dot(sub(p, *q), sub(p, *q)) < SAME_VERTEX * SAME_VERTEX)
-                {
-                    out.push(p);
-                }
-            }
-        }
-        out
+        self.mesh(body).map_or_else(Vec::new, |(mesh, _)| {
+            mesh.corners()
+                .into_iter()
+                .map(|p| p.map(f64::from))
+                .collect()
+        })
     }
 
     /// Runs command `name`: one step, written to the file. A step that

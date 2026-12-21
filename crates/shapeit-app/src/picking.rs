@@ -1,0 +1,293 @@
+//! What lies under the pointer or inside a box in the viewport.
+//!
+//! Faces are found by a ray from the camera. Edges and vertices are found
+//! by their distance on screen, so a thin edge can be clicked without
+//! hitting it to the pixel, and only if no face stands in front of them.
+//! Edge `k` and vertex `k` of a body are numbered as `b<n>.e<k>` and
+//! `b<n>.v<k>` over MCP.
+
+use shapeit_core::Mesh;
+use shapeit_document::StepId;
+use shapeit_document::commands::Part;
+use shapeit_render::camera::Camera;
+use shapeit_render::glam::{DVec2, DVec3};
+
+use crate::document::Workspace;
+
+/// What a click or a box picks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Filter {
+    /// A vertex or an edge near the pointer, else the face under it.
+    #[default]
+    Auto,
+    Bodies,
+    Faces,
+    Edges,
+    Vertices,
+}
+
+impl Filter {
+    pub const ALL: [Filter; 5] = [
+        Filter::Auto,
+        Filter::Bodies,
+        Filter::Faces,
+        Filter::Edges,
+        Filter::Vertices,
+    ];
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Filter::Auto => "pick-filter-auto",
+            Filter::Bodies => "pick-filter-bodies",
+            Filter::Faces => "pick-filter-faces",
+            Filter::Edges => "pick-filter-edges",
+            Filter::Vertices => "pick-filter-vertices",
+        }
+    }
+
+    fn vertices(self) -> bool {
+        matches!(self, Filter::Auto | Filter::Vertices)
+    }
+
+    fn edges(self) -> bool {
+        matches!(self, Filter::Auto | Filter::Edges)
+    }
+}
+
+/// How near the pointer, in points, an edge or a vertex must be.
+pub const EDGE_REACH: f64 = 6.0;
+pub const VERTEX_REACH: f64 = 8.0;
+
+/// The camera and the size of the viewport in points.
+#[derive(Clone, Copy)]
+pub struct View<'a> {
+    pub camera: &'a Camera,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl View<'_> {
+    /// `point` on screen, relative to the centre (y down).
+    pub fn project(&self, point: DVec3) -> Option<DVec2> {
+        self.camera.project(point, self.width, self.height)
+    }
+
+    fn ray(&self, at: DVec2) -> (DVec3, DVec3) {
+        self.camera.ray(at, self.width, self.height)
+    }
+}
+
+fn point(p: [f32; 3]) -> DVec3 {
+    DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))
+}
+
+/// The point of segment `a`–`b` nearest `p`, as a fraction along it.
+fn nearest_on_segment(a: DVec2, b: DVec2, p: DVec2) -> f64 {
+    let ab = b - a;
+    let length = ab.length_squared();
+    if length <= f64::EPSILON {
+        0.0
+    } else {
+        ((p - a).dot(ab) / length).clamp(0.0, 1.0)
+    }
+}
+
+/// The point of segment `a`–`b` nearest the ray from `origin` along the
+/// unit `direction`. On screen the fraction along an edge differs from the
+/// one in space under perspective, so the ray decides.
+fn nearest_to_ray(a: DVec3, b: DVec3, origin: DVec3, direction: DVec3) -> DVec3 {
+    let u = b - a;
+    let w = a - origin;
+    let (uu, ud) = (u.dot(u), u.dot(direction));
+    let (uw, dw) = (u.dot(w), direction.dot(w));
+    let denominator = uu - ud * ud;
+    let s = if denominator > 1e-12 * uu.max(1.0) {
+        ((ud * dw - uw) / denominator).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    a + u * s
+}
+
+/// The meshes shown, with their bodies.
+fn shown(workspace: &Workspace) -> impl Iterator<Item = (StepId, &Mesh)> {
+    let document = workspace.document();
+    workspace
+        .built
+        .meshes
+        .iter()
+        .filter(move |(id, _)| !document.looks.get(id).is_some_and(|l| l.hidden))
+        .map(|(id, mesh)| (*id, mesh))
+}
+
+/// What is under `at` (viewport points from the centre, y down).
+pub fn at(
+    workspace: &Workspace,
+    view: View<'_>,
+    at: DVec2,
+    filter: Filter,
+) -> Option<(StepId, Part)> {
+    let (origin, direction) = view.ray(at);
+    let surface = workspace.hit(origin, direction);
+    // A point is in view if no face lies in front of it along the ray, give
+    // or take a little: an edge lies on the faces it bounds.
+    let slack = workspace
+        .bounds()
+        .map_or(0.01, |(lo, hi)| (hi - lo).length() * 0.002)
+        .max(1e-4);
+    let visible = |p: DVec3| {
+        surface.is_none_or(|(distance, _, _)| (p - origin).dot(direction) <= distance + slack)
+    };
+
+    if filter.vertices() {
+        let mut best: Option<(f64, StepId, usize)> = None;
+        for (id, mesh) in shown(workspace) {
+            for (k, corner) in mesh.corners().into_iter().enumerate() {
+                let p = point(corner);
+                let Some(on_screen) = view.project(p) else {
+                    continue;
+                };
+                let d = on_screen.distance(at);
+                if d <= VERTEX_REACH && visible(p) && best.is_none_or(|(b, _, _)| d < b) {
+                    best = Some((d, id, k));
+                }
+            }
+        }
+        if let Some((_, id, k)) = best {
+            return Some((id, Part::Vertex(k)));
+        }
+    }
+
+    if filter.edges() {
+        let mut best: Option<(f64, StepId, usize)> = None;
+        for (id, mesh) in shown(workspace) {
+            for (k, line) in mesh.edges.iter().enumerate() {
+                for pair in line.windows(2) {
+                    let (a, b) = (point(pair[0]), point(pair[1]));
+                    let (Some(sa), Some(sb)) = (view.project(a), view.project(b)) else {
+                        continue;
+                    };
+                    let s = nearest_on_segment(sa, sb, at);
+                    let d = sa.lerp(sb, s).distance(at);
+                    if d <= EDGE_REACH
+                        && best.is_none_or(|(b, _, _)| d < b)
+                        && visible(nearest_to_ray(a, b, origin, direction))
+                    {
+                        best = Some((d, id, k));
+                    }
+                }
+            }
+        }
+        if let Some((_, id, k)) = best {
+            return Some((id, Part::Edge(k)));
+        }
+    }
+
+    let (_, id, face) = surface?;
+    match filter {
+        Filter::Auto | Filter::Faces => Some((id, Part::Face(face))),
+        Filter::Bodies => Some((id, Part::Body)),
+        Filter::Edges | Filter::Vertices => None,
+    }
+}
+
+/// What lies in the box from `from` to `to`. Dragged left to right, only
+/// what is wholly inside; right to left, whatever the box touches. Hidden
+/// sides count: a box selects through the model.
+pub fn in_box(
+    workspace: &Workspace,
+    view: View<'_>,
+    from: DVec2,
+    to: DVec2,
+    filter: Filter,
+) -> Vec<(StepId, Part)> {
+    let crossing = to.x < from.x;
+    let (lo, hi) = (from.min(to), from.max(to));
+    let inside = |p: [f32; 3]| {
+        view.project(point(p))
+            .is_some_and(|s| s.x >= lo.x && s.x <= hi.x && s.y >= lo.y && s.y <= hi.y)
+    };
+    let takes = |mut points: Box<dyn Iterator<Item = [f32; 3]> + '_>| {
+        if crossing {
+            points.any(inside)
+        } else {
+            let mut any = false;
+            for p in points {
+                if !inside(p) {
+                    return false;
+                }
+                any = true;
+            }
+            any
+        }
+    };
+    let mut out = Vec::new();
+    for (id, mesh) in shown(workspace) {
+        match filter {
+            Filter::Auto | Filter::Bodies => {
+                if takes(Box::new(mesh.positions.iter().copied())) {
+                    out.push((id, Part::Body));
+                }
+            }
+            Filter::Faces => {
+                for (k, &(start, end)) in mesh.faces.iter().enumerate() {
+                    let corners = (start as usize * 3..end as usize * 3)
+                        .filter_map(|i| mesh.indices.get(i))
+                        .filter_map(|&i| mesh.positions.get(i as usize).copied());
+                    if takes(Box::new(corners)) {
+                        out.push((id, Part::Face(k)));
+                    }
+                }
+            }
+            Filter::Edges => {
+                for (k, line) in mesh.edges.iter().enumerate() {
+                    if takes(Box::new(line.iter().copied())) {
+                        out.push((id, Part::Edge(k)));
+                    }
+                }
+            }
+            Filter::Vertices => {
+                for (k, corner) in mesh.corners().into_iter().enumerate() {
+                    if inside(corner) {
+                        out.push((id, Part::Vertex(k)));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The length of edge `index` of `mesh`, in millimetres.
+pub fn edge_length(mesh: &Mesh, index: usize) -> Option<f64> {
+    let line = mesh.edges.get(index)?;
+    Some(
+        line.windows(2)
+            .map(|p| point(p[0]).distance(point(p[1])))
+            .sum(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_nearest_point_of_a_segment_stays_on_it() {
+        let (a, b) = (DVec2::ZERO, DVec2::new(10.0, 0.0));
+        assert!((nearest_on_segment(a, b, DVec2::new(4.0, 3.0)) - 0.4).abs() < 1e-12);
+        assert_eq!(nearest_on_segment(a, b, DVec2::new(-5.0, 1.0)), 0.0);
+        assert_eq!(nearest_on_segment(a, b, DVec2::new(15.0, 1.0)), 1.0);
+        assert_eq!(nearest_on_segment(a, a, DVec2::new(1.0, 1.0)), 0.0);
+    }
+
+    #[test]
+    fn the_point_of_an_edge_nearest_a_ray_is_where_the_ray_passes() {
+        let (a, b) = (DVec3::new(-10.0, 0.0, 0.0), DVec3::new(10.0, 0.0, 0.0));
+        let origin = DVec3::new(3.0, -5.0, 7.0);
+        let direction = (DVec3::new(3.0, 0.0, 0.0) - origin).normalize();
+        assert!(nearest_to_ray(a, b, origin, direction).distance(DVec3::new(3.0, 0.0, 0.0)) < 1e-9);
+        // Along the edge itself: its start.
+        assert_eq!(nearest_to_ray(a, b, DVec3::ZERO, DVec3::X), a);
+    }
+}

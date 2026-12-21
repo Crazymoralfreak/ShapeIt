@@ -46,6 +46,43 @@ impl Mesh {
             .iter()
             .position(|&(start, end)| (start..end).contains(&triangle))
     }
+
+    /// Whether edge `index` comes back to where it starts (a circle's rim).
+    pub fn edge_closed(&self, index: usize) -> bool {
+        let Some(line) = self.edges.get(index) else {
+            return false;
+        };
+        let (Some(first), Some(last)) = (line.first(), line.last()) else {
+            return false;
+        };
+        let length: f64 = line.windows(2).map(|p| distance(p[0], p[1])).sum();
+        distance(*first, *last) <= SAME_POINT.max(length * 1e-9)
+    }
+
+    /// The body's vertices: the ends of its open edges, each once, in the
+    /// order the edges list them. Vertex `k` is `b<n>.v<k>` everywhere.
+    pub fn corners(&self) -> Vec<[f32; 3]> {
+        let mut out: Vec<[f32; 3]> = Vec::new();
+        for (index, line) in self.edges.iter().enumerate() {
+            if self.edge_closed(index) {
+                continue;
+            }
+            for p in [line.first(), line.last()].into_iter().flatten() {
+                if !out.iter().any(|q| distance(*p, *q) < SAME_POINT) {
+                    out.push(*p);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Points closer than this, in millimetres, are one point.
+pub const SAME_POINT: f64 = 1e-6;
+
+fn distance(a: [f32; 3], b: [f32; 3]) -> f64 {
+    let d = [0, 1, 2].map(|k| f64::from(a[k]) - f64::from(b[k]));
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
 impl Body {

@@ -161,7 +161,7 @@ theme-color-axis-z = Z axis
 theme-color-edges = Edges
 theme-color-faces = Faces
 menu-view = View
-cmd-view-frame = Show all
+cmd-view-frame = Fit to view
 cmd-view-front = Front
 cmd-view-back = Back
 cmd-view-right = Right
@@ -270,3 +270,18 @@ cli-export-tolerance = The tolerance must be a number of at least 0.001 mm.
 cli-export-done = Wrote { $file }: { $triangles } triangles.
 core-error-missing-body = The step names a body that is not there at that point.
 core-hint-missing-body = Undo the delete or boolean that used the body up, or pick another body.
+
+## Picking in the viewport
+pick-filter = Pick
+pick-filter-auto = Auto
+pick-filter-bodies = Bodies
+pick-filter-faces = Faces
+pick-filter-edges = Edges
+pick-filter-vertices = Vertices
+menu-hide-selected = Hide selected
+menu-show-all = Show hidden bodies
+menu-clear-selection = Clear selection
+status-edge = { $body }, edge e{ $edge }: { $length } mm
+status-vertex = { $body }, vertex v{ $vertex }: { $x }; { $y }; { $z } mm
+status-face = { $body }, face f{ $face }
+status-parts = Selected: { $count }

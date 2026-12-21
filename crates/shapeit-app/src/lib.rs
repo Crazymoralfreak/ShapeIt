@@ -15,6 +15,7 @@ mod examples;
 mod help_window;
 pub mod measure;
 mod model_ui;
+mod picking;
 mod report;
 mod theme_editor;
 mod transfer;
@@ -535,6 +536,29 @@ impl ShapeItApp {
         }
     }
 
+    fn viewport_action(&mut self, ctx: &egui::Context, action: ViewportAction) {
+        match action {
+            ViewportAction::Help => self.open_help("viewport"),
+            ViewportAction::Pick { hit, add } => self.workspace.pick_part(hit, add),
+            ViewportAction::PickMany { hits, add } => self.workspace.pick_many(&hits, add),
+            ViewportAction::Command(id) => self.run_command(ctx, id),
+            ViewportAction::Filter(filter) => self.workspace.filter = filter,
+            // Showing and hiding is not a step of the history.
+            ViewportAction::HideSelected => {
+                for id in std::mem::take(&mut self.workspace.selection) {
+                    self.workspace.editor.look_mut(id).hidden = true;
+                }
+                self.workspace.parts.clear();
+            }
+            ViewportAction::ShowAll => {
+                let ids: Vec<_> = self.workspace.built.meshes.keys().copied().collect();
+                for id in ids {
+                    self.workspace.editor.look_mut(id).hidden = false;
+                }
+            }
+        }
+    }
+
     fn run_command(&mut self, ctx: &egui::Context, id: CommandId) {
         if self.run_document_command(ctx, id) {
             return;
@@ -548,7 +572,7 @@ impl ShapeItApp {
             }
             CommandId::About => self.about_open = true,
             CommandId::Help => self.open_help(self.context_article()),
-            CommandId::ViewFrame => self.viewport.frame_all(self.workspace.bounds()),
+            CommandId::ViewFrame => self.viewport.frame_all(self.workspace.frame_bounds()),
             CommandId::ViewFront => self.viewport.set_view(StandardView::Front),
             CommandId::ViewBack => self.viewport.set_view(StandardView::Back),
             CommandId::ViewRight => self.viewport.set_view(StandardView::Right),
@@ -964,26 +988,22 @@ impl ShapeItApp {
             });
         let palette = self.palette(&ctx);
         let mut viewport_rect = egui::Rect::NOTHING;
+        let mut actions = Vec::new();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 viewport_rect = ui.max_rect();
-                let action = self.viewport.show(
+                actions = self.viewport.show(
                     ui,
                     self.render.as_ref(),
                     &palette,
                     &self.tr,
                     &self.workspace,
                 );
-                match action {
-                    ViewportAction::Help => self.open_help("viewport"),
-                    ViewportAction::Pick { hit, add } => {
-                        self.workspace.select(hit.map(|(body, _)| body), add);
-                        self.workspace.face = hit;
-                    }
-                    ViewportAction::None => {}
-                }
             });
+        for action in actions {
+            self.viewport_action(&ctx, action);
+        }
         self.start_card(&ctx, viewport_rect);
         self.unsaved_dialog(&ctx);
         self.settings_window(&ctx);

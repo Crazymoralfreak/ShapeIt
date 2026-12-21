@@ -4,7 +4,9 @@
 
 use eframe::egui;
 use eframe::egui_wgpu;
+use shapeit_commands::CommandId;
 use shapeit_document::StepId;
+use shapeit_document::commands::Part;
 use shapeit_i18n::Localizer;
 use shapeit_render::camera::{Camera, StandardView};
 use shapeit_render::glam::{DVec2, DVec3};
@@ -12,6 +14,7 @@ use shapeit_render::viewport::{MeshData, Scene, Style, Vertex, Viewport, linear_
 use shapeit_ui_kit::Palette;
 
 use crate::document::Workspace;
+use crate::picking::{self, Filter, View};
 
 /// The texture handed to egui and the renderer that draws it.
 struct Gpu {
@@ -28,20 +31,34 @@ pub struct ViewportPanel {
     gpu: Option<Gpu>,
     /// The software-rendering note was closed for this session.
     software_note_closed: bool,
+    /// Where a box selection started, while the left button drags.
+    box_from: Option<egui::Pos2>,
 }
 
 /// What the panel asks the window to do.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ViewportAction {
-    None,
     /// Open help about the viewport.
     Help,
-    /// A click picked this body and face, or empty space; `add` when Shift
-    /// or Ctrl was held.
+    /// A click picked this, or empty space; `add` when Shift or Ctrl was
+    /// held.
     Pick {
-        hit: Option<(StepId, usize)>,
+        hit: Option<(StepId, Part)>,
         add: bool,
     },
+    /// A box picked these.
+    PickMany {
+        hits: Vec<(StepId, Part)>,
+        add: bool,
+    },
+    /// Run a command, from the context menu.
+    Command(CommandId),
+    /// Hide the selected bodies.
+    HideSelected,
+    /// Show every body.
+    ShowAll,
+    /// Pick with this filter from now on.
+    Filter(Filter),
 }
 
 /// The size of the scene shown when there is nothing to frame.
@@ -70,7 +87,7 @@ impl ViewportPanel {
         let mut key = std::collections::hash_map::DefaultHasher::new();
         workspace.content.hash(&mut key);
         workspace.selection.hash(&mut key);
-        workspace.face.hash(&mut key);
+        workspace.parts.hash(&mut key);
         let v = &palette.viewport;
         v.faces.hash(&mut key);
         v.edges.hash(&mut key);
@@ -88,10 +105,10 @@ impl ViewportPanel {
             } else {
                 v.faces
             };
-            let picked_face = workspace.face.filter(|(b, _)| b == id).map(|(_, f)| f);
+            let picked = |part: Part| workspace.parts.contains(&(*id, part));
             let mut data = MeshData::default();
             for (face, &(start, end)) in mesh.faces.iter().enumerate() {
-                let colour = if picked_face == Some(face) {
+                let colour = if picked(Part::Face(face)) {
                     linear_colour(v.selection)
                 } else {
                     linear_colour(base)
@@ -108,14 +125,23 @@ impl ViewportPanel {
                     }
                 }
             }
-            let edge = linear_colour(if selected { v.selection } else { v.edges });
-            for line in &mesh.edges {
+            let body_edge = if selected && !workspace.parts.iter().any(|(b, _)| b == id) {
+                v.selection
+            } else {
+                v.edges
+            };
+            for (k, line) in mesh.edges.iter().enumerate() {
+                let colour = linear_colour(if picked(Part::Edge(k)) {
+                    v.selection
+                } else {
+                    body_edge
+                });
                 for pair in line.windows(2) {
                     for &position in pair {
                         data.edges.push(Vertex {
                             position,
                             normal: [0.0; 3],
-                            colour: edge,
+                            colour,
                         });
                     }
                 }
@@ -150,7 +176,7 @@ impl ViewportPanel {
         palette: &Palette,
         tr: &Localizer,
         workspace: &Workspace,
-    ) -> ViewportAction {
+    ) -> Vec<ViewportAction> {
         let rect = ui.available_rect_before_wrap();
         let response = ui
             .allocate_rect(rect, egui::Sense::click_and_drag())
@@ -158,21 +184,53 @@ impl ViewportPanel {
         let label = tr.tr("viewport-label");
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, label.clone()));
         self.navigate(ui, &response, rect);
-        let mut action = ViewportAction::None;
+        let mut actions = Vec::new();
+        let camera = self.camera;
+        let view = View {
+            camera: &camera,
+            width: f64::from(rect.width()),
+            height: f64::from(rect.height()),
+        };
+        let local = |p: egui::Pos2| {
+            let d = p - rect.center();
+            DVec2::new(f64::from(d.x), f64::from(d.y))
+        };
+        let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
         if response.clicked_by(egui::PointerButton::Primary)
             && let Some(at) = response.interact_pointer_pos()
         {
-            let local = at - rect.center();
-            let (origin, direction) = self.camera.ray(
-                DVec2::new(f64::from(local.x), f64::from(local.y)),
-                f64::from(rect.width()),
-                f64::from(rect.height()),
-            );
-            let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-            action = ViewportAction::Pick {
-                hit: workspace.pick(origin, direction),
+            actions.push(ViewportAction::Pick {
+                hit: picking::at(workspace, view, local(at), workspace.filter),
                 add,
-            };
+            });
+        }
+        // A right click on something not selected selects it first, so the
+        // menu acts on what is under the pointer.
+        if response.secondary_clicked()
+            && let Some(at) = response.interact_pointer_pos()
+        {
+            let hit = picking::at(workspace, view, local(at), workspace.filter);
+            let selected = hit.is_some_and(|(body, part)| match part {
+                Part::Body => workspace.selection.contains(&body),
+                _ => workspace.parts.contains(&(body, part)),
+            });
+            if hit.is_some() && !selected {
+                actions.push(ViewportAction::Pick { hit, add: false });
+            }
+        }
+        // Left drag draws a box.
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            self.box_from = response.interact_pointer_pos();
+        }
+        let box_to = ui.input(|i| i.pointer.latest_pos());
+        if let (Some(from), Some(to)) = (self.box_from, box_to)
+            && response.drag_stopped()
+        {
+            self.box_from = None;
+            actions.push(ViewportAction::PickMany {
+                hits: picking::in_box(workspace, view, local(from), local(to), workspace.filter),
+                add,
+            });
         }
 
         let (meshes, content) = Self::meshes(workspace, palette);
@@ -197,11 +255,218 @@ impl ViewportPanel {
             }
         }
 
-        self.orientation_cube(ui, rect, palette, tr);
-        if self.gpu.as_ref().is_some_and(|g| g.software) && !self.software_note_closed {
-            action = self.software_note(ui, rect, palette, tr);
+        let painter = ui.painter_at(rect);
+        let screen = |p: DVec3| {
+            view.project(p)
+                .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
+        };
+        Self::draw_vertices(&painter, workspace, palette, screen);
+        if self.box_from.is_none()
+            && !response.dragged()
+            && let Some(at) = response.hover_pos()
+        {
+            Self::draw_hover(&painter, workspace, view, local(at), palette, screen);
         }
-        action
+        if let (Some(from), Some(to)) = (self.box_from, box_to)
+            && response.dragged_by(egui::PointerButton::Primary)
+        {
+            // Left to right takes what is wholly inside: an outline.
+            // Right to left takes what it touches: a filled box.
+            let area = egui::Rect::from_two_pos(from, to);
+            if to.x < from.x {
+                painter.rect_filled(area, 0.0, palette.accent.gamma_multiply(0.15));
+            }
+            painter.rect_stroke(
+                area,
+                0.0,
+                egui::Stroke::new(1.0, palette.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+
+        self.filter_bar(ui, rect, palette, tr, workspace.filter, &mut actions);
+        response.context_menu(|ui| Self::context_menu(ui, tr, workspace, &mut actions));
+        self.orientation_cube(ui, rect, palette, tr);
+        if self.gpu.as_ref().is_some_and(|g| g.software)
+            && !self.software_note_closed
+            && self.software_note(ui, rect, palette, tr)
+        {
+            actions.push(ViewportAction::Help);
+        }
+        actions
+    }
+
+    /// Picked vertices, as dots.
+    fn draw_vertices(
+        painter: &egui::Painter,
+        workspace: &Workspace,
+        palette: &Palette,
+        screen: impl Fn(DVec3) -> Option<egui::Pos2>,
+    ) {
+        let mut corners: std::collections::HashMap<StepId, Vec<[f32; 3]>> = Default::default();
+        for &(body, part) in &workspace.parts {
+            let Part::Vertex(k) = part else { continue };
+            let Some(mesh) = workspace.built.meshes.get(&body) else {
+                continue;
+            };
+            let list = corners.entry(body).or_insert_with(|| mesh.corners());
+            if let Some(p) = list
+                .get(k)
+                .and_then(|p| screen(DVec3::from(p.map(f64::from))))
+            {
+                painter.circle(
+                    p,
+                    4.5,
+                    palette.viewport.selection,
+                    egui::Stroke::new(1.5, palette.viewport.background_bottom),
+                );
+            }
+        }
+    }
+
+    /// What a click would pick, outlined: an edge or a vertex near the
+    /// pointer.
+    fn draw_hover(
+        painter: &egui::Painter,
+        workspace: &Workspace,
+        view: View<'_>,
+        at: DVec2,
+        palette: &Palette,
+        screen: impl Fn(DVec3) -> Option<egui::Pos2>,
+    ) {
+        let colour = palette.viewport.selection.gamma_multiply(0.7);
+        match picking::at(workspace, view, at, workspace.filter) {
+            Some((body, Part::Edge(k))) => {
+                let Some(line) = workspace
+                    .built
+                    .meshes
+                    .get(&body)
+                    .and_then(|m| m.edges.get(k))
+                else {
+                    return;
+                };
+                let points: Vec<egui::Pos2> = line
+                    .iter()
+                    .filter_map(|p| screen(DVec3::from(p.map(f64::from))))
+                    .collect();
+                painter.add(egui::Shape::line(points, egui::Stroke::new(3.0, colour)));
+            }
+            Some((body, Part::Vertex(k))) => {
+                let Some(p) = workspace
+                    .built
+                    .meshes
+                    .get(&body)
+                    .and_then(|m| m.corners().get(k).copied())
+                    .and_then(|p| screen(DVec3::from(p.map(f64::from))))
+                else {
+                    return;
+                };
+                painter.circle_stroke(p, 6.0, egui::Stroke::new(2.0, colour));
+            }
+            _ => {}
+        }
+    }
+
+    /// The buttons along the top left that choose what a click picks.
+    fn filter_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        palette: &Palette,
+        tr: &Localizer,
+        current: Filter,
+        actions: &mut Vec<ViewportAction>,
+    ) {
+        let bar = egui::Rect::from_min_size(
+            rect.left_bottom() + egui::vec2(12.0, -44.0),
+            egui::vec2((rect.width() - 24.0).max(0.0), 32.0),
+        );
+        if !rect.contains_rect(bar) {
+            return;
+        }
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+        egui::Frame::new()
+            .fill(palette.surface_raised)
+            .stroke(egui::Stroke::new(1.0, palette.border))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::symmetric(6, 3))
+            .show(&mut child, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(tr.tr("pick-filter"));
+                    for filter in Filter::ALL {
+                        if ui
+                            .selectable_label(current == filter, tr.tr(filter.label_key()))
+                            .clicked()
+                        {
+                            actions.push(ViewportAction::Filter(filter));
+                        }
+                    }
+                });
+            });
+    }
+
+    fn context_menu(
+        ui: &mut egui::Ui,
+        tr: &Localizer,
+        workspace: &Workspace,
+        actions: &mut Vec<ViewportAction>,
+    ) {
+        let bodies = workspace.selection.len();
+        let mut command = |ui: &mut egui::Ui, id: CommandId, enabled: bool| {
+            let Some(found) = shapeit_commands::find(id) else {
+                return;
+            };
+            if ui
+                .add_enabled(enabled, egui::Button::new(tr.tr(found.label_key)))
+                .clicked()
+            {
+                actions.push(ViewportAction::Command(id));
+                ui.close();
+            }
+        };
+        command(ui, CommandId::ViewFrame, true);
+        ui.separator();
+        command(ui, CommandId::Union, bodies >= 2);
+        command(ui, CommandId::Subtract, bodies >= 2);
+        command(ui, CommandId::Intersect, bodies >= 2);
+        ui.separator();
+        command(ui, CommandId::Delete, bodies >= 1);
+        if ui
+            .add_enabled(bodies >= 1, egui::Button::new(tr.tr("menu-hide-selected")))
+            .clicked()
+        {
+            actions.push(ViewportAction::HideSelected);
+            ui.close();
+        }
+        if ui.button(tr.tr("menu-show-all")).clicked() {
+            actions.push(ViewportAction::ShowAll);
+            ui.close();
+        }
+        if ui
+            .add_enabled(
+                bodies >= 1,
+                egui::Button::new(tr.tr("menu-clear-selection")),
+            )
+            .clicked()
+        {
+            actions.push(ViewportAction::Pick {
+                hit: None,
+                add: false,
+            });
+            ui.close();
+        }
+        ui.separator();
+        ui.menu_button(tr.tr("pick-filter"), |ui| {
+            for filter in Filter::ALL {
+                if ui
+                    .radio(workspace.filter == filter, tr.tr(filter.label_key()))
+                    .clicked()
+                {
+                    actions.push(ViewportAction::Filter(filter));
+                    ui.close();
+                }
+            }
+        });
     }
 
     fn texture(
@@ -413,8 +678,8 @@ impl ViewportPanel {
         rect: egui::Rect,
         palette: &Palette,
         tr: &Localizer,
-    ) -> ViewportAction {
-        let mut action = ViewportAction::None;
+    ) -> bool {
+        let mut help = false;
         let note = egui::Rect::from_min_size(
             rect.left_top() + egui::vec2(12.0, 12.0),
             egui::vec2((rect.width() - 140.0).clamp(200.0, 560.0), 0.0),
@@ -429,14 +694,14 @@ impl ViewportPanel {
                 ui.label(tr.tr("render-software-note"));
                 ui.horizontal(|ui| {
                     if ui.button(tr.tr("render-software-help")).clicked() {
-                        action = ViewportAction::Help;
+                        help = true;
                     }
                     if ui.button(tr.tr("render-software-hide")).clicked() {
                         self.software_note_closed = true;
                     }
                 });
             });
-        action
+        help
     }
 }
 

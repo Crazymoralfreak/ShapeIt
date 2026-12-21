@@ -18,6 +18,8 @@ The manual checks before every release, on top of the automated install, launch,
 
 - [ ] Each example of the start screen opens, shows its part and can be rotated, zoomed and panned smoothly.
 - [ ] A box and a cylinder through it, then Subtract, give a hole; Undo brings the cylinder back, Redo cuts again.
+- [ ] On a box: a corner, an edge and a face each highlight under the pointer and pick on a click; the status line shows the edge's length; an edge behind the box does not pick. Shift + click adds and takes out; a box drawn left to right and right to left picks what is inside and what it touches.
+- [ ] The right-click menu on a body: Hide selected hides it, Show hidden bodies brings it back, F fits the selection to the view.
 - [ ] Save, close, open from Recent: the same bodies; the `.bak` of the previous save is next to the file.
 - [ ] The same file opened in a second ShapeIt is read-only and says why.
 - [ ] `tests/corpus/shapeit/newer-readable.shapeit` opens to view only, names "ShapeIt 3.1.0" and offers to check for updates.
