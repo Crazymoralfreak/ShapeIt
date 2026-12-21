@@ -96,6 +96,10 @@ jobs:
       - name: Theme colours
         run: cargo xtask theme-check
 
+      # ADR-001: every built-in asset is listed with licence and SHA-256.
+      - name: Built-in assets
+        run: cargo xtask asset-check
+
       - name: Release build
         run: cargo build --release --locked -p shapeit
 

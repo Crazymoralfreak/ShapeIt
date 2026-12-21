@@ -4,6 +4,9 @@
 //! cargo xtask i18n-check    every text key exists in Russian and English,
 //!                           every key is used, no text literals in the UI
 //! cargo xtask theme-check   no colour literals outside shapeit-ui-kit
+//! cargo xtask asset-check   assets/ matches assets/catalog.json: sizes,
+//!                           SHA-256, allowed licences, no unlisted folders
+//! cargo xtask asset-catalog recomputes sizes and SHA-256 in catalog.json
 //! cargo xtask keygen <secret-key-file>
 //!                           new update signing key pair: the public key
 //!                           goes to crates/shapeit-update/updater.pub, the
@@ -31,11 +34,19 @@ fn main() -> ExitCode {
     let problems = match task.as_str() {
         "i18n-check" => i18n_check(&root),
         "theme-check" => theme_check(&root),
+        "asset-check" => shapeit_assets::check(&root.join("assets")),
+        "asset-catalog" => match shapeit_assets::refresh(&root.join("assets")) {
+            Ok(c) => {
+                println!("{} package(s)", c.packages.len());
+                Vec::new()
+            }
+            Err(e) => vec![e.to_string()],
+        },
         "keygen" => keygen(&root, Path::new(&arg)),
         "sign" => sign(Path::new(&arg)),
         _ => {
             eprintln!(
-                "usage: cargo xtask <i18n-check | theme-check | keygen <file> | sign <file>>"
+                "usage: cargo xtask <i18n-check | theme-check | asset-check | asset-catalog | keygen <file> | sign <file>>"
             );
             return ExitCode::from(2);
         }

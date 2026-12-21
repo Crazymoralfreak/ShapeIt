@@ -3,6 +3,7 @@ resolver = "3"
 members = [
   "crates/shapeit",
   "crates/shapeit-app",
+  "crates/shapeit-assets",
   "crates/shapeit-commands",
   "crates/shapeit-i18n",
   "crates/shapeit-numbers",

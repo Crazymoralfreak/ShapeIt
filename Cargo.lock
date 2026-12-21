@@ -3713,6 +3713,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "shapeit-assets"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "shapeit-commands"
 version = "0.0.1"
 dependencies = [
@@ -5223,6 +5233,7 @@ dependencies = [
  "base64",
  "minisign",
  "regex",
+ "shapeit-assets",
 ]
 
 [[package]]

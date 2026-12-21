@@ -75,3 +75,7 @@ update-error-signature = The downloaded update is not signed by ShapeIt, so it w
 update-error-signature-next = Nothing was changed. Download the new version from the releases page.
 update-error-install = The update could not be installed: { $reason }
 update-error-install-next = Download the new version from the releases page and install it by hand.
+
+# Assets
+assets-damaged = Part of the built-in content of ShapeIt is missing or damaged.
+assets-damaged-next = Reinstall ShapeIt or unpack the portable archive again; your documents are not affected.
