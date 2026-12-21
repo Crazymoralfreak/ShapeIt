@@ -64,7 +64,20 @@ fn fs_body(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     let head = max(dot(n, toward_eye), 0.0);
     let sky = 0.5 + 0.5 * n.z;
     let light = 0.30 + 0.55 * head + 0.15 * sky;
-    return vec4<f32>(in.colour.rgb * light, in.colour.a);
+    // Alpha carries a pattern: 0..1 plain, 2..3 hatched, 4..5 cross-hatched
+    // (comparisons must not rest on colour alone).
+    let pattern = floor(in.colour.a / 2.0);
+    let alpha = in.colour.a - 2.0 * pattern;
+    var shade = 1.0;
+    if pattern >= 1.0 {
+        let period = 8.0 * u.pixel.z;
+        let along = fract((in.clip.x + in.clip.y) / period) < 0.3;
+        let across = pattern >= 2.0 && fract((in.clip.x - in.clip.y) / period) < 0.3;
+        if along || across {
+            shade = 0.45;
+        }
+    }
+    return vec4<f32>(in.colour.rgb * light * shade, alpha);
 }
 
 @fragment

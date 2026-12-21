@@ -10,7 +10,9 @@ use shapeit_document::commands::Part;
 use shapeit_i18n::Localizer;
 use shapeit_render::camera::{Camera, StandardView};
 use shapeit_render::glam::{DVec2, DVec3};
-use shapeit_render::viewport::{MeshData, Scene, Style, Vertex, Viewport, linear_colour};
+use shapeit_render::viewport::{
+    MeshData, Pattern, Scene, Style, Vertex, Viewport, linear_colour, patterned,
+};
 use shapeit_ui_kit::Palette;
 
 use crate::document::Workspace;
@@ -89,7 +91,12 @@ impl ViewportPanel {
         workspace.selection.hash(&mut key);
         workspace.parts.hash(&mut key);
         let v = &palette.viewport;
-        for colour in [v.faces, v.edges, v.selection, v.added, v.removed] {
+        let (added, changed, removed) = (
+            palette.diff_added,
+            palette.diff_changed,
+            palette.diff_removed,
+        );
+        for colour in [v.faces, v.edges, v.selection, added, changed, removed] {
             colour.hash(&mut key);
         }
         let hidden = |id: &StepId| document.looks.get(id).is_some_and(|l| l.hidden);
@@ -98,27 +105,24 @@ impl ViewportPanel {
         }
         let mut out = Vec::new();
 
-        // A proposal shows what it makes, its new and changed faces in the
-        // "added" colour, over the bodies as they are now, seen through,
-        // with the faces it takes away in the "removed" colour.
+        // A proposal shows what it makes over the bodies as they are now:
+        // new faces plain in the "added" colour, changed ones hatched in
+        // the "changed" colour, and the old body seen through, the faces
+        // it loses cross-hatched in the "removed" colour.
         if let Some(after) = &workspace.proposal_built {
             for (id, mesh) in &after.meshes {
                 if hidden(id) {
                     continue;
                 }
-                let added = workspace
-                    .diff
-                    .get(id)
-                    .map(|d| d.added.as_slice())
-                    .unwrap_or(&[]);
+                let diff = workspace.diff.get(id);
                 out.push(body_mesh(
                     mesh,
-                    |face| {
-                        linear_colour(if added.contains(&face) {
-                            v.added
-                        } else {
-                            v.faces
-                        })
+                    |face| match diff {
+                        Some(d) if d.added.contains(&face) => linear_colour(added),
+                        Some(d) if d.changed.contains(&face) => {
+                            patterned(linear_colour(changed), Pattern::Hatched)
+                        }
+                        _ => linear_colour(v.faces),
                     },
                     |_| linear_colour(v.edges),
                     false,
@@ -134,14 +138,15 @@ impl ViewportPanel {
                 out.push(body_mesh(
                     mesh,
                     |face| {
-                        let (colour, alpha) = if diff.removed.contains(&face) {
-                            (v.removed, 0.6)
+                        if diff.removed.contains(&face) {
+                            let mut c = linear_colour(removed);
+                            c[3] = 0.6;
+                            patterned(c, Pattern::CrossHatched)
                         } else {
-                            (v.faces, 0.15)
-                        };
-                        let mut c = linear_colour(colour);
-                        c[3] = alpha;
-                        c
+                            let mut c = linear_colour(v.faces);
+                            c[3] = 0.15;
+                            c
+                        }
                     },
                     |_| linear_colour(v.edges),
                     true,

@@ -11,15 +11,33 @@ use crate::mesh::{FaceInfo, Mesh};
 /// Faces that differ between two meshes of a body.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Comparison {
-    /// Faces of the new mesh that are new or changed.
+    /// Faces of the new mesh that are new: nothing of the old one lies on
+    /// the same surface.
     pub added: Vec<usize>,
+    /// Faces of the new mesh that replace an old face on the same surface
+    /// (the top of a block with a hole through it now).
+    pub changed: Vec<usize>,
     /// Faces of the old mesh that are gone or changed.
     pub removed: Vec<usize>,
 }
 
 impl Comparison {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.removed.is_empty()
+        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+    }
+}
+
+/// `a` and `b` lie on one surface: the same plane, or for curved faces the
+/// same direction and overlapping bounds.
+fn same_surface(a: &FaceInfo, b: &FaceInfo, tolerance: f64) -> bool {
+    let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    if a.flat != b.flat || dot(a.normal, b.normal) < 1.0 - 1e-4 {
+        return false;
+    }
+    if a.flat {
+        (dot(a.normal, a.centre) - dot(b.normal, b.centre)).abs() <= tolerance
+    } else {
+        (0..3).all(|i| a.min[i] <= b.max[i] + tolerance && b.min[i] <= a.max[i] + tolerance)
     }
 }
 
@@ -57,13 +75,22 @@ pub fn faces(before: &Mesh, after: &Mesh, tolerance: f64) -> Comparison {
             None => added.push(face.index),
         }
     }
-    let removed = matched
+    let removed: Vec<usize> = matched
         .iter()
         .enumerate()
         .filter(|(_, m)| !**m)
         .map(|(k, _)| k)
         .collect();
-    Comparison { added, removed }
+    let (changed, added) = added.into_iter().partition(|&k| {
+        removed
+            .iter()
+            .any(|&r| same_surface(&old[r], &new[k], tolerance))
+    });
+    Comparison {
+        added,
+        changed,
+        removed,
+    }
 }
 
 #[cfg(test)]
@@ -103,8 +130,9 @@ mod tests {
         let diff = faces(&mesh(&block), &mesh(&holed), tolerance(20.0));
         // Top and bottom changed; the four sides did not.
         assert_eq!(diff.removed.len(), 2, "{diff:?}");
-        // New top, new bottom and the wall of the hole (one or more faces).
-        assert!(diff.added.len() >= 3, "{diff:?}");
+        assert_eq!(diff.changed.len(), 2, "{diff:?}");
+        // The wall of the hole is new (one or more faces).
+        assert!(!diff.added.is_empty(), "{diff:?}");
     }
 
     #[test]
@@ -120,8 +148,10 @@ mod tests {
         .build([1.0, 0.0, 0.0])
         .unwrap();
         let diff = faces(&mesh(&a), &mesh(&b), tolerance(10.0));
-        // The two sides along x moved; so did the bounds of the other four.
-        assert_eq!(diff.added.len(), 6);
+        // The two sides along x moved; so did the bounds of the other four,
+        // which stay on their planes: changed, not new.
         assert_eq!(diff.removed.len(), 6);
+        assert_eq!(diff.changed.len(), 4, "{diff:?}");
+        assert_eq!(diff.added.len(), 2, "{diff:?}");
     }
 }

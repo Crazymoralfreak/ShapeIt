@@ -65,6 +65,27 @@ pub struct MeshData {
     pub ghost: bool,
 }
 
+/// How a face is filled besides its colour: comparisons tell new from
+/// changed and removed by pattern too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pattern {
+    #[default]
+    Plain,
+    Hatched,
+    CrossHatched,
+}
+
+/// `colour` with `pattern`, as the body shader reads it from the alpha.
+pub fn patterned(mut colour: [f32; 4], pattern: Pattern) -> [f32; 4] {
+    colour[3] = colour[3].clamp(0.0, 1.0)
+        + match pattern {
+            Pattern::Plain => 0.0,
+            Pattern::Hatched => 2.0,
+            Pattern::CrossHatched => 4.0,
+        };
+    colour
+}
+
 /// A colour of the theme as the body shader wants it: linear, with alpha.
 pub fn linear_colour(c: Color32) -> [f32; 4] {
     let [r, g, b, _] = linear(c);
@@ -836,6 +857,47 @@ mod tests {
             centre[0] > 100 && centre[1] > 100 && centre[2] < 60,
             "{centre:?}"
         );
+    }
+
+    #[test]
+    fn a_hatched_face_has_stripes() {
+        let Some((_one_at_a_time, mut gpu)) = headless() else {
+            return;
+        };
+        let (w, h) = (160, 120);
+        let mut camera = Camera::default();
+        camera.set_view(StandardView::Top);
+        let colour = patterned([0.0, 0.0, 1.0, 1.0], Pattern::Hatched);
+        let corner = |x: f32, y: f32| Vertex {
+            position: [x, y, 1.0],
+            normal: [0.0, 0.0, 1.0],
+            colour,
+        };
+        gpu.set_meshes(&[MeshData {
+            vertices: vec![
+                corner(-30.0, -30.0),
+                corner(30.0, -30.0),
+                corner(30.0, 30.0),
+                corner(-30.0, 30.0),
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            edges: Vec::new(),
+            ghost: false,
+        }]);
+        let scene = Scene {
+            camera,
+            style: style(),
+            width: w,
+            height: h,
+            pixels_per_point: 1.0,
+            content: 1,
+        };
+        let image = gpu.image(&scene).unwrap();
+        let row: Vec<u8> = (w / 2 - 8..w / 2 + 8)
+            .map(|x| pixel(&image, w, x, h / 2)[2])
+            .collect();
+        let (lo, hi) = (row.iter().min().unwrap(), row.iter().max().unwrap());
+        assert!(*hi > 150 && u32::from(*lo) * 4 < u32::from(*hi) * 3, "{row:?}");
     }
 
     /// Tests draw one at a time: the software adapter of the Windows ARM64

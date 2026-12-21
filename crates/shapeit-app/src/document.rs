@@ -354,7 +354,7 @@ impl Workspace {
                 }
                 None => Comparison {
                     added: (0..new.faces.len()).collect(),
-                    removed: Vec::new(),
+                    ..Comparison::default()
                 },
             };
             if !comparison.is_empty() {
@@ -366,8 +366,8 @@ impl Workspace {
                 self.diff.insert(
                     *id,
                     Comparison {
-                        added: Vec::new(),
                         removed: (0..old.faces.len()).collect(),
+                        ..Comparison::default()
                     },
                 );
             }

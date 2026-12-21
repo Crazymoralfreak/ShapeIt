@@ -641,7 +641,11 @@ fn a_proposal_is_shown_compared_and_accepted_as_one_step() {
     let diff = &h.state().workspace.diff;
     let body = shapeit_document::StepId(1);
     assert_eq!(diff[&body].removed.len(), 2, "{diff:?}");
-    assert!(diff[&body].added.len() >= 3, "{diff:?}");
+    assert_eq!(diff[&body].changed.len(), 2, "{diff:?}");
+    assert!(!diff[&body].added.is_empty(), "{diff:?}");
+    h.get_by_label("Added");
+    h.get_by_label("Changed");
+    h.get_by_label("Removed");
     let numbers = h.state().workspace.proposal_numbers().unwrap();
     let hole = std::f64::consts::PI * 9.0 * 10.0;
     assert!((numbers.volume_before - numbers.volume_after - hole).abs() < hole * 0.02);

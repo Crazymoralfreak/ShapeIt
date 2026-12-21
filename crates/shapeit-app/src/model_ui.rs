@@ -612,20 +612,51 @@ impl ShapeItApp {
             });
         }
         ui.horizontal_wrapped(|ui| {
-            let swatch = |ui: &mut egui::Ui, colour: egui::Color32, text: String| {
+            // Each swatch shows the pattern its faces have in the view too.
+            let swatch = |ui: &mut egui::Ui, colour: egui::Color32, lines: u8, text: String| {
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 2.0, colour);
+                let painter = ui.painter();
+                painter.rect_filled(rect, 2.0, colour);
+                let stroke = egui::Stroke::new(1.0, ui.visuals().extreme_bg_color);
+                for k in [4.0, 9.0, 14.0] {
+                    if lines >= 1 {
+                        painter.line_segment(
+                            [
+                                rect.left_bottom() + egui::vec2(k - 4.0, 0.0),
+                                rect.left_top() + egui::vec2(k, 0.0),
+                            ],
+                            stroke,
+                        );
+                    }
+                    if lines >= 2 {
+                        painter.line_segment(
+                            [
+                                rect.left_top() + egui::vec2(k - 4.0, 0.0),
+                                rect.left_bottom() + egui::vec2(k, 0.0),
+                            ],
+                            stroke,
+                        );
+                    }
+                }
                 ui.label(text);
             };
             swatch(
                 ui,
-                palette.viewport.added,
+                palette.diff_added,
+                0,
                 self.tr.tr("proposal-legend-added"),
             );
             swatch(
                 ui,
-                palette.viewport.removed,
+                palette.diff_changed,
+                1,
+                self.tr.tr("proposal-legend-changed"),
+            );
+            swatch(
+                ui,
+                palette.diff_removed,
+                2,
                 self.tr.tr("proposal-legend-removed"),
             );
             ui.separator();
