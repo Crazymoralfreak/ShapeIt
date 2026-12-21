@@ -1,0 +1,17 @@
+[package]
+name = "shapeit-mcp"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+shapeit-commands.workspace = true
+shapeit-i18n.workspace = true
+serde_json = "1.0.157"

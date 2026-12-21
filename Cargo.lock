@@ -4114,9 +4114,12 @@ name = "shapeit"
 version = "0.0.1"
 dependencies = [
  "clap",
+ "serde_json",
  "shapeit-app",
  "shapeit-i18n",
+ "shapeit-mcp",
  "shapeit-settings",
+ "shapeit-testkit",
  "windows-sys 0.101.0",
  "winresource",
 ]
@@ -4175,6 +4178,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "shapeit-mcp"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+ "shapeit-commands",
+ "shapeit-i18n",
+]
+
+[[package]]
 name = "shapeit-numbers"
 version = "0.0.1"
 dependencies = [
@@ -4221,6 +4233,14 @@ name = "shapeit-system"
 version = "0.0.1"
 dependencies = [
  "winreg",
+]
+
+[[package]]
+name = "shapeit-testkit"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

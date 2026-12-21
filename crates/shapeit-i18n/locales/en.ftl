@@ -177,3 +177,4 @@ start-close = Close
 render-software-note = Software rendering is on: this happens in virtual machines and over remote desktop. Everything works, but large models turn more slowly.
 render-software-help = Learn more
 render-software-hide = Hide
+cli-mcp-failed = The MCP connection broke off: { $reason }

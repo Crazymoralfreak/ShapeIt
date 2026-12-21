@@ -41,7 +41,10 @@ impl Command {
 }
 
 fn main() -> ExitCode {
-    if std::env::args_os().len() > 1 {
+    // `mcp` talks over the pipes its client gave it; attaching to a console
+    // could take them away.
+    let first = std::env::args_os().nth(1);
+    if first.is_some() && first.as_deref() != Some(std::ffi::OsStr::new("mcp")) {
         attach_parent_console();
     }
     let paths = shapeit_settings::Paths::detect().ok();
@@ -78,6 +81,20 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(Command::Mcp) => {
+            let stdin = std::io::stdin().lock();
+            let stdout = std::io::stdout().lock();
+            match shapeit_mcp::serve(stdin, stdout) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!(
+                        "{}",
+                        tr.tr_args("cli-mcp-failed", &[("reason", &error.to_string())])
+                    );
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(command) => {
             eprintln!(
                 "{}\n{}",
