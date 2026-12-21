@@ -6,8 +6,11 @@ members = [
   "crates/shapeit-commands",
   "crates/shapeit-i18n",
   "crates/shapeit-numbers",
+  "crates/shapeit-redact",
+  "crates/shapeit-secrets",
   "crates/shapeit-settings",
   "crates/shapeit-ui-kit",
+  "crates/shapeit-update",
   "xtask",
 ]
 
@@ -25,6 +28,7 @@ shapeit-commands = { path = "crates/shapeit-commands" }
 shapeit-i18n = { path = "crates/shapeit-i18n" }
 shapeit-settings = { path = "crates/shapeit-settings" }
 shapeit-ui-kit = { path = "crates/shapeit-ui-kit" }
+shapeit-update = { path = "crates/shapeit-update" }
 
 # MY-82 rule 27: library code returns errors instead of panicking. The binary
 # and tests opt out where a panic is the right answer.

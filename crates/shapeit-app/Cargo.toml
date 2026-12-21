@@ -12,11 +12,12 @@ publish = false
 workspace = true
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "accesskit", "wayland", "x11"] }
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "accesskit", "links", "wayland", "x11"] }
 shapeit-commands.workspace = true
 shapeit-i18n.workspace = true
 shapeit-settings.workspace = true
 shapeit-ui-kit.workspace = true
+shapeit-update.workspace = true
 
 [dev-dependencies]
 egui_kittest = "0.38.1"

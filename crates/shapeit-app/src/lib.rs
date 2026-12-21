@@ -4,10 +4,14 @@
 //! idle window does not wake the processor (MY-82, rule 24).
 
 use eframe::egui;
-use shapeit_commands::{COMMANDS, CommandId};
+use shapeit_commands::{COMMANDS, CommandId, Menu};
 use shapeit_i18n::{Language, Localizer};
 use shapeit_settings::{LoadNotice, Paths, Settings};
 use shapeit_ui_kit::{SYSTEM_THEME, ThemeSpec};
+
+mod updates;
+
+use updates::{Decision, Updater};
 
 /// What the window starts with.
 pub struct Startup {
@@ -41,8 +45,9 @@ pub fn run(startup: Startup) -> eframe::Result {
         "ShapeIt",
         options,
         Box::new(move |cc| {
-            let app = ShapeItApp::new(tr, startup);
+            let mut app = ShapeItApp::new(tr, startup);
             app.apply_theme(&cc.egui_ctx);
+            app.start_update_check(&cc.egui_ctx);
             Ok(Box::new(app))
         }),
     )
@@ -55,6 +60,8 @@ struct ShapeItApp {
     settings_open: bool,
     /// Messages for the user, shown at the top until dismissed.
     notices: Vec<String>,
+    about_open: bool,
+    updater: Updater,
 }
 
 impl ShapeItApp {
@@ -72,6 +79,25 @@ impl ShapeItApp {
             settings: startup.settings,
             settings_open: false,
             notices,
+            about_open: false,
+            updater: Updater::new(),
+        }
+    }
+
+    /// The automatic check on start: at most once a day, only if the user
+    /// did not turn it off. A portable copy checks too, but only reports.
+    fn start_update_check(&mut self, ctx: &egui::Context) {
+        let now = updates::now();
+        let due = shapeit_update::check_due(
+            self.settings.updates.check,
+            self.settings.updates.last_check,
+            now,
+        );
+        if due && self.paths.is_some() {
+            self.settings.updates.last_check = Some(now);
+            self.save_settings();
+            let skipped = self.settings.updates.skipped_version.clone();
+            self.updater.check(ctx, skipped, false);
         }
     }
 
@@ -98,6 +124,11 @@ impl ShapeItApp {
         match id {
             CommandId::OpenSettings => self.settings_open = true,
             CommandId::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            CommandId::CheckUpdates => {
+                let skipped = self.settings.updates.skipped_version.clone();
+                self.updater.check(ctx, skipped, true);
+            }
+            CommandId::About => self.about_open = true,
         }
     }
 
@@ -112,17 +143,19 @@ impl ShapeItApp {
         let mac = cfg!(target_os = "macos");
         let mut chosen = None;
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button(self.tr.tr("menu-file"), |ui| {
-                for command in COMMANDS {
-                    let mut button = egui::Button::new(self.tr.tr(command.label_key));
-                    if let Some(s) = command.shortcut {
-                        button = button.shortcut_text(s.label(mac));
+            for menu in Menu::ALL {
+                ui.menu_button(self.tr.tr(menu.label_key()), |ui| {
+                    for command in COMMANDS.iter().filter(|c| c.menu == menu) {
+                        let mut button = egui::Button::new(self.tr.tr(command.label_key));
+                        if let Some(s) = command.shortcut {
+                            button = button.shortcut_text(s.label(mac));
+                        }
+                        if ui.add(button).clicked() {
+                            chosen = Some(command.id);
+                        }
                     }
-                    if ui.add(button).clicked() {
-                        chosen = Some(command.id);
-                    }
-                }
-            });
+                });
+            }
         });
         if let Some(id) = chosen {
             self.run_command(ui.ctx(), id);
@@ -148,6 +181,7 @@ impl ShapeItApp {
         let mut open = self.settings_open;
         let mut changed = false;
         let mut language_changed = false;
+        let mut changed_updates = false;
         egui::Window::new(self.tr.tr("settings-title"))
             .open(&mut open)
             .collapsible(false)
@@ -227,6 +261,15 @@ impl ShapeItApp {
                             }
                         });
                         ui.end_row();
+
+                        ui.label(self.tr.tr("menu-help"));
+                        changed_updates |= ui
+                            .checkbox(
+                                &mut self.settings.updates.check,
+                                self.tr.tr("settings-check-updates"),
+                            )
+                            .changed();
+                        ui.end_row();
                     });
                 if let Some(paths) = &self.paths {
                     ui.add_space(8.0);
@@ -245,9 +288,36 @@ impl ShapeItApp {
         if changed {
             self.apply_theme(ctx);
         }
-        if changed || language_changed {
+        if changed || language_changed || changed_updates {
             self.save_settings();
         }
+    }
+
+    fn about_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.about_open;
+        egui::Window::new(self.tr.tr("about-title"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.heading(self.tr.tr("app-title"));
+                ui.label(
+                    self.tr
+                        .tr_args("about-version", &[("version", env!("CARGO_PKG_VERSION"))]),
+                );
+                ui.add_space(8.0);
+                ui.label(self.tr.tr("about-license"));
+                ui.label(self.tr.tr("about-privacy"));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let base = "https://github.com/Crazymoralfreak/ShapeIt/blob/master/";
+                    let link = |file: &str| format!("{base}{file}");
+                    ui.hyperlink_to(self.tr.tr("about-link-privacy"), link("PRIVACY.md"));
+                    ui.hyperlink_to(self.tr.tr("about-link-license"), link("LICENSE"));
+                    ui.hyperlink_to(self.tr.tr("about-link-notice"), link("NOTICE"));
+                });
+            });
+        self.about_open = open;
     }
 
     fn start_screen(&self, ui: &mut egui::Ui) {
@@ -283,6 +353,11 @@ impl ShapeItApp {
         });
         egui::CentralPanel::default().show(ui, |ui| self.start_screen(ui));
         self.settings_window(&ctx);
+        self.about_window(&ctx);
+        if let Some(Decision::Skip(version)) = self.updater.show(&ctx, &self.tr) {
+            self.settings.updates.skipped_version = Some(version);
+            self.save_settings();
+        }
     }
 }
 

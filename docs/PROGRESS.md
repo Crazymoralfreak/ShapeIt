@@ -4,7 +4,7 @@
 
 Статусы: ⬜ не начато · 🟨 в работе · ✅ готово · ✅* готово с оговоркой (оговорка — в колонке «Примечание»).
 
-**Сейчас:** фаза 0 — сборка инфраструктуры. **Следующий шаг:** `shapeit-redact` и keyring.
+**Сейчас:** фаза 0 — сборка инфраструктуры. **Следующий шаг:** `assets/` и `catalog.json`, затем установщики и `release.yml`.
 
 ## Фазы
 
@@ -45,8 +45,8 @@
 | Числа с десятичной запятой | ✅ | |
 | UI-тесты `egui_kittest` с проверкой доступности | ✅ | |
 | CI на Windows x64 / ARM64, macOS, Linux, `cargo-deny` | ✅ | |
-| `shapeit-redact`, keyring | ⬜ | |
-| `shapeit-update`, диалог обновления | ⬜ | |
+| `shapeit-redact`, keyring | ✅ | `shapeit-secrets`: ключи только в системном хранилище |
+| `shapeit-update`, диалог обновления | ✅* | Проверка, подпись, диалог, меню «Справка». Оговорка: живой путь «скачать и поставить» проверяется после первого релиза |
 | `assets/`, `catalog.json` | ⬜ | |
 | Установщики, portable, иконка, SBOM, `release.yml` | ⬜ | |
 | CI: install / launch / smoke / upgrade / uninstall, offline, idle, budget | ⬜ | |

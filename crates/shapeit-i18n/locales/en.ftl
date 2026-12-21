@@ -40,3 +40,38 @@ number-empty = Enter a number.
 number-several-separators = A number has one decimal separator: 2,5 or 2.5.
 number-invalid = This is not a number. Examples: 12,5 · -3 · 1 500 · 2e3
 number-out-of-range = The number is too large.
+
+# Secrets
+secret-unavailable = The system keyring is not available, so the key was not saved.
+secret-unavailable-next = On Linux, install and start a Secret Service such as GNOME Keyring or KeePassXC, then try again.
+
+# Help menu and updates
+menu-help = Help
+cmd-check-updates = Check for updates
+cmd-about = About ShapeIt
+about-title = About ShapeIt
+about-version = Version { $version }
+about-license = Licensed under the Apache License 2.0.
+about-privacy = No account, no telemetry. The network is used only as listed in PRIVACY.md.
+about-link-privacy = Privacy
+about-link-license = License
+about-link-notice = Third-party notices
+update-checking = Checking for updates…
+update-none = You have the latest version.
+update-available = ShapeIt { $version } is available.
+update-portable = Download it from the releases page; this copy does not update itself.
+update-now = Update
+update-later = Later
+update-skip = Skip this version
+update-open-page = Open the releases page
+update-downloading = Downloading and checking the update…
+update-ready = The update is installed. ShapeIt will start again.
+settings-check-updates = Check for updates on start
+update-error-network = Could not reach the update server: { $reason }
+update-error-network-next = Check the internet connection and try again from Help → Check for updates.
+update-error-manifest = The description of the latest release could not be read.
+update-error-manifest-next = Try again later; if it repeats, report the problem.
+update-error-signature = The downloaded update is not signed by ShapeIt, so it was not installed.
+update-error-signature-next = Nothing was changed. Download the new version from the releases page.
+update-error-install = The update could not be installed: { $reason }
+update-error-install-next = Download the new version from the releases page and install it by hand.

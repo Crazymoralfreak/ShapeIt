@@ -81,9 +81,30 @@ impl Shortcut {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Command {
     pub id: CommandId,
+    /// The menu the command is in.
+    pub menu: Menu,
     /// Fluent key of the label.
     pub label_key: &'static str,
     pub shortcut: Option<Shortcut>,
+}
+
+/// The menus of the menu bar, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Menu {
+    File,
+    Help,
+}
+
+impl Menu {
+    pub const ALL: [Menu; 2] = [Menu::File, Menu::Help];
+
+    /// Fluent key of the menu title.
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Menu::File => "menu-file",
+            Menu::Help => "menu-help",
+        }
+    }
 }
 
 /// Ids of the commands.
@@ -91,6 +112,8 @@ pub struct Command {
 pub enum CommandId {
     OpenSettings,
     Quit,
+    CheckUpdates,
+    About,
 }
 
 impl CommandId {
@@ -99,6 +122,8 @@ impl CommandId {
         match self {
             CommandId::OpenSettings => "app.settings",
             CommandId::Quit => "app.quit",
+            CommandId::CheckUpdates => "app.check-updates",
+            CommandId::About => "app.about",
         }
     }
 }
@@ -107,13 +132,27 @@ impl CommandId {
 pub const COMMANDS: &[Command] = &[
     Command {
         id: CommandId::OpenSettings,
+        menu: Menu::File,
         label_key: "cmd-settings",
         shortcut: Some(Shortcut::command(Key::Comma)),
     },
     Command {
         id: CommandId::Quit,
+        menu: Menu::File,
         label_key: "cmd-quit",
         shortcut: Some(Shortcut::command(Key::Q)),
+    },
+    Command {
+        id: CommandId::CheckUpdates,
+        menu: Menu::Help,
+        label_key: "cmd-check-updates",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::About,
+        menu: Menu::Help,
+        label_key: "cmd-about",
+        shortcut: None,
     },
 ];
 

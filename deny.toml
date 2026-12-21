@@ -40,6 +40,8 @@ exceptions = [
   # The fonts egui embeds by default. Font licences: OFL allows embedding
   # the fonts in any program; the Ubuntu font licence likewise.
   { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+  # Mozilla root certificates for HTTPS of the update check; permissive data licence.
+  { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
 ]
 
 [bans]

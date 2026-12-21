@@ -93,3 +93,25 @@ fn a_set_aside_settings_file_is_reported() {
     h.run();
     assert!(h.state().notices.is_empty());
 }
+
+#[test]
+fn help_menu_opens_about_and_the_update_setting_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+
+    h.get_by_label("Help").click();
+    h.run();
+    h.get_by_label("About ShapeIt").click();
+    h.run();
+    assert!(h.state().about_open);
+    h.get_by_label_contains("Version ");
+
+    h.state_mut().settings_open = true;
+    h.run();
+    h.get_by_label("Check for updates on start").click();
+    h.run();
+    assert!(!h.state().settings.updates.check);
+    let file = Paths::portable_in(dir.path()).settings_file();
+    let (saved, _) = shapeit_settings::load(&file);
+    assert!(!saved.updates.check);
+}

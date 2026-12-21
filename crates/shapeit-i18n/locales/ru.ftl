@@ -40,3 +40,38 @@ number-empty = Введите число.
 number-several-separators = В числе один десятичный разделитель: 2,5 или 2.5.
 number-invalid = Это не число. Примеры: 12,5 · -3 · 1 500 · 2e3
 number-out-of-range = Слишком большое число.
+
+# Секреты
+secret-unavailable = Системное хранилище ключей недоступно, поэтому ключ не сохранён.
+secret-unavailable-next = В Linux установите и запустите службу Secret Service, например GNOME Keyring или KeePassXC, и повторите.
+
+# Меню «Справка» и обновления
+menu-help = Справка
+cmd-check-updates = Проверить обновления
+cmd-about = О программе ShapeIt
+about-title = О программе ShapeIt
+about-version = Версия { $version }
+about-license = Распространяется по лицензии Apache 2.0.
+about-privacy = Без учётной записи и телеметрии. Сеть используется только так, как описано в PRIVACY.md.
+about-link-privacy = Приватность
+about-link-license = Лицензия
+about-link-notice = Сторонние компоненты
+update-checking = Проверяю обновления…
+update-none = У вас последняя версия.
+update-available = Доступна версия ShapeIt { $version }.
+update-portable = Скачайте её со страницы релизов: эта копия не обновляется сама.
+update-now = Обновить
+update-later = Позже
+update-skip = Пропустить эту версию
+update-open-page = Открыть страницу релизов
+update-downloading = Скачиваю и проверяю обновление…
+update-ready = Обновление установлено. ShapeIt запустится заново.
+settings-check-updates = Проверять обновления при запуске
+update-error-network = Не удалось связаться с сервером обновлений: { $reason }
+update-error-network-next = Проверьте подключение к интернету и повторите через «Справка → Проверить обновления».
+update-error-manifest = Не удалось прочитать описание последнего релиза.
+update-error-manifest-next = Повторите позже; если не поможет, сообщите о проблеме.
+update-error-signature = Скачанное обновление не подписано ShapeIt, поэтому оно не установлено.
+update-error-signature-next = Ничего не изменилось. Скачайте новую версию со страницы релизов.
+update-error-install = Не удалось установить обновление: { $reason }
+update-error-install-next = Скачайте новую версию со страницы релизов и установите её вручную.

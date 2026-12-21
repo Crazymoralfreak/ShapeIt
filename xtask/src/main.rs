@@ -4,6 +4,14 @@
 //! cargo xtask i18n-check    every text key exists in Russian and English,
 //!                           every key is used, no text literals in the UI
 //! cargo xtask theme-check   no colour literals outside shapeit-ui-kit
+//! cargo xtask keygen <secret-key-file>
+//!                           new update signing key pair: the public key
+//!                           goes to crates/shapeit-update/updater.pub, the
+//!                           secret key to the given file outside the
+//!                           repository (never commit it)
+//! cargo xtask sign <file>   signs a release file with the secret key in the
+//!                           SHAPEIT_UPDATER_KEY environment variable; writes
+//!                           <file>.sig in the form latest.json uses
 //! ```
 
 use std::collections::BTreeSet;
@@ -19,11 +27,16 @@ fn main() -> ExitCode {
         .map(Path::to_path_buf)
         .unwrap_or_default();
     let task = std::env::args().nth(1).unwrap_or_default();
+    let arg = std::env::args().nth(2).unwrap_or_default();
     let problems = match task.as_str() {
         "i18n-check" => i18n_check(&root),
         "theme-check" => theme_check(&root),
+        "keygen" => keygen(&root, Path::new(&arg)),
+        "sign" => sign(Path::new(&arg)),
         _ => {
-            eprintln!("usage: cargo xtask <i18n-check | theme-check>");
+            eprintln!(
+                "usage: cargo xtask <i18n-check | theme-check | keygen <file> | sign <file>>"
+            );
             return ExitCode::from(2);
         }
     };
@@ -115,7 +128,7 @@ fn i18n_check(root: &Path) -> Vec<String> {
         Regex::new(r#"\btr(?:_args)?\(\s*"([a-z][a-z0-9-]*)""#).unwrap_or_else(|_| unreachable!());
     let field =
         Regex::new(r#"label_key:\s*"([a-z][a-z0-9-]*)""#).unwrap_or_else(|_| unreachable!());
-    let key_fn = Regex::new(r"(?s)fn \w+_key\(.*?\n    \}").unwrap_or_else(|_| unreachable!());
+    let key_fn = Regex::new(r"(?s)fn \w+_keys?\(.*?\n    \}").unwrap_or_else(|_| unreachable!());
     let literal = Regex::new(r#""([a-z][a-z0-9]*-[a-z0-9-]+)""#).unwrap_or_else(|_| unreachable!());
     // Text literals handed to widgets in interface crates.
     let widget = Regex::new(
@@ -177,4 +190,85 @@ fn theme_check(root: &Path) -> Vec<String> {
         }
     }
     problems
+}
+
+const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
+
+fn keygen(root: &Path, secret_file: &Path) -> Vec<String> {
+    use base64::Engine as _;
+    if secret_file.as_os_str().is_empty() {
+        return vec!["give the file for the secret key".into()];
+    }
+    if secret_file.starts_with(root) || secret_file.exists() {
+        return vec![format!(
+            "{} is inside the repository or exists already; choose a new file outside it",
+            secret_file.display()
+        )];
+    }
+    let pair =
+        match minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519) {
+            Ok(pair) => pair,
+            Err(e) => return vec![format!("key generation failed: {e}")],
+        };
+    let public = match pair.pk.to_box() {
+        Ok(b) => B64.encode(b.into_string()),
+        Err(e) => return vec![format!("public key: {e}")],
+    };
+    let secret = match pair.sk.to_box(None) {
+        Ok(b) => B64.encode(b.into_string()),
+        Err(e) => return vec![format!("secret key: {e}")],
+    };
+    if let Some(dir) = secret_file.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    if let Err(e) = fs::write(secret_file, secret) {
+        return vec![format!("{}: {e}", secret_file.display())];
+    }
+    let pub_path = root.join("crates/shapeit-update/updater.pub");
+    if let Err(e) = fs::write(&pub_path, format!("{public}\n")) {
+        return vec![format!("{}: {e}", pub_path.display())];
+    }
+    println!("public key: {}", rel(root, &pub_path));
+    println!("secret key: {}", secret_file.display());
+    Vec::new()
+}
+
+fn sign(file: &Path) -> Vec<String> {
+    use base64::Engine as _;
+    let Ok(encoded) = std::env::var("SHAPEIT_UPDATER_KEY") else {
+        return vec!["SHAPEIT_UPDATER_KEY is not set".into()];
+    };
+    let text = match B64
+        .decode(encoded.trim())
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+    {
+        Some(t) => t,
+        None => return vec!["SHAPEIT_UPDATER_KEY is not base64 of a minisign key".into()],
+    };
+    let key = match minisign::SecretKeyBox::from_string(&text)
+        .and_then(|b| b.into_unencrypted_secret_key())
+    {
+        Ok(k) => k,
+        Err(e) => return vec![format!("secret key: {e}")],
+    };
+    let data = match fs::File::open(file) {
+        Ok(f) => f,
+        Err(e) => return vec![format!("{}: {e}", file.display())],
+    };
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let trusted = format!("file:{name}");
+    let signature = match minisign::sign(None, &key, data, Some(&trusted), None) {
+        Ok(s) => B64.encode(s.into_string()),
+        Err(e) => return vec![format!("signing failed: {e}")],
+    };
+    let mut sig_path = file.as_os_str().to_owned();
+    sig_path.push(".sig");
+    match fs::write(&sig_path, signature) {
+        Ok(()) => Vec::new(),
+        Err(e) => vec![format!("{}: {e}", Path::new(&sig_path).display())],
+    }
 }
