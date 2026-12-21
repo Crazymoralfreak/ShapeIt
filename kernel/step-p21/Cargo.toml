@@ -45,50 +45,6 @@ repository = "https://github.com/virtualritz/step-p21"
 name = "step_p21"
 path = "src/lib.rs"
 
-[[test]]
-name = "abc_dataset"
-path = "tests/abc_dataset.rs"
-
-[[test]]
-name = "any"
-path = "tests/any.rs"
-
-[[test]]
-name = "bool_logical_deserialize"
-path = "tests/bool_logical_deserialize.rs"
-
-[[test]]
-name = "entity"
-path = "tests/entity.rs"
-
-[[test]]
-name = "enum_deserialize"
-path = "tests/enum_deserialize.rs"
-
-[[test]]
-name = "list"
-path = "tests/list.rs"
-
-[[test]]
-name = "optional"
-path = "tests/optional.rs"
-
-[[test]]
-name = "recursive_select"
-path = "tests/recursive_select.rs"
-
-[[test]]
-name = "subsuper"
-path = "tests/subsuper.rs"
-
-[[test]]
-name = "type_decl"
-path = "tests/type_decl.rs"
-
-[[test]]
-name = "unreleased_syntax_fixes"
-path = "tests/unreleased_syntax_fixes.rs"
-
 [dependencies.Inflector]
 version = "0.11"
 

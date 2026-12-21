@@ -19,6 +19,7 @@ on:
       - crates/shapeit/build.rs
       - crates/shapeit/icons/**
       - xtask/src/main.rs
+      - packaging/**
   workflow_dispatch:
 
 permissions:
@@ -150,6 +151,37 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # The "Local AI" component (plan Д-29): llama-server and a small model,
+  # an archive of its own next to each platform's packages.
+  local-ai:
+    name: Local AI (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: windows-x86_64 }
+          - { os: ubuntu-latest, platform: windows-aarch64 }
+          - { os: ubuntu-latest, platform: darwin-aarch64 }
+          - { os: macos-latest, platform: darwin-x86_64 }
+          - { os: ubuntu-latest, platform: linux-x86_64 }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Archive
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          mkdir -p out
+          bash packaging/local-ai.sh ${{ matrix.platform }} "out/ShapeIt-$version-${{ matrix.platform }}-local-ai.zip"
+      - uses: actions/upload-artifact@v7
+        # A pull request checks the archive builds; only a release keeps it.
+        if: github.event_name != 'pull_request'
+        with:
+          name: local-ai-${{ matrix.platform }}
+          path: out/*
+          compression-level: 0
+          if-no-files-found: error
+
   sbom:
     name: SBOM
     runs-on: ubuntu-latest
@@ -169,7 +201,7 @@ jobs:
 
   publish:
     name: Draft release
-    needs: [package, sbom]
+    needs: [package, local-ai, sbom]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

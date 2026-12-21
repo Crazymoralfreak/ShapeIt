@@ -211,3 +211,72 @@ fn api_errors_keep_their_sentence() {
     assert_eq!(error_message("Bad Gateway"), "Bad Gateway");
     assert_eq!(endpoint().url(), "http://localhost:1/v1/chat/completions");
 }
+
+/// The real local model, when its folder is named by `SHAPEIT_LOCAL_AI`:
+/// it starts, answers through the key, and calls a tool when asked.
+/// `SHAPEIT_LOCAL_AI=<folder> cargo test -p shapeit-chat -- --ignored real_local`
+#[test]
+#[ignore = "needs llama-server and a model in SHAPEIT_LOCAL_AI"]
+fn real_local_model_calls_a_tool() {
+    let dir = std::env::var_os("SHAPEIT_LOCAL_AI").unwrap();
+    let files = local::files_in(std::path::Path::new(&dir)).unwrap();
+    let model = local::LocalModel::new(files);
+    let cancel = AtomicBool::new(false);
+    let (endpoint, in_use) = model.start(&cancel).unwrap();
+
+    // Without the key the server answers nothing.
+    let mut keyless = endpoint.clone();
+    keyless.key = None;
+    let refused = Http::default().complete(&keyless, &json!({"messages": []}));
+    assert!(
+        matches!(refused, Err(ChatError::Refused { status: 401, .. })),
+        "{refused:?}"
+    );
+
+    struct Sphere {
+        calls: Vec<Value>,
+    }
+    impl ToolHost for Sphere {
+        fn tools(&self) -> Vec<(&'static str, &'static str, Value)> {
+            vec![(
+                "run",
+                "Runs a modelling command, such as model.sphere with arguments {\"radius\": mm}.",
+                json!({"type": "object", "properties": {
+                    "command": {"type": "string"},
+                    "arguments": {"type": "object"}},
+                    "required": ["command", "arguments"]}),
+            )]
+        }
+        fn call(&mut self, _: &str, arguments: &Value) -> (String, bool) {
+            self.calls.push(arguments.clone());
+            ("s2 model.sphere: made b2; in the proposal".into(), false)
+        }
+    }
+    let mut host = Sphere { calls: Vec::new() };
+    let mut conversation = Conversation::default();
+    let started = std::time::Instant::now();
+    conversation
+        .turn(
+            &Http::default(),
+            &endpoint,
+            &mut host,
+            "Add a sphere of radius 5 mm.",
+            &[],
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap();
+    eprintln!(
+        "turn: {:?}, calls: {:?}, last: {:?}",
+        started.elapsed(),
+        host.calls,
+        conversation.entries.last()
+    );
+    assert!(
+        host.calls.iter().any(|c| c["command"] == "model.sphere"),
+        "{:?}",
+        host.calls
+    );
+    drop(in_use);
+    model.stop();
+}

@@ -56,9 +56,7 @@ use std::ops::*;
 /// assert_eq!(Logical::Unknown ^ Logical::Unknown, Logical::Unknown);
 /// assert_eq!(Logical::Unknown ^ Logical::False, Logical::Unknown);
 /// ```
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Default,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Default)]
 pub enum Logical {
     False,
     /// Three-valued logic's third value, and the default: an unset `LOGICAL`
@@ -173,10 +171,7 @@ const VARIANTS: &[&str] = &["T", "True", "F", "False", "U", "Unknown"];
 impl<'de> serde::de::Visitor<'de> for SubVisitor {
     type Value = SubLogical;
 
-    fn expecting(
-        &self,
-        formatter: &mut std::fmt::Formatter,
-    ) -> std::fmt::Result {
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(formatter, "Logical")
     }
 
@@ -239,10 +234,7 @@ struct Visitor;
 impl<'de> serde::de::Visitor<'de> for Visitor {
     type Value = Logical;
 
-    fn expecting(
-        &self,
-        formatter: &mut std::fmt::Formatter,
-    ) -> std::fmt::Result {
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(formatter, "enum Logical")
     }
 

@@ -26,9 +26,7 @@ impl<'de> de::Deserializer<'de> for &Parameter {
             Parameter::Integer(val) => visitor.visit_i64(*val),
             Parameter::Real(val) => visitor.visit_f64(*val),
             Parameter::String(val) => visitor.visit_str(val),
-            Parameter::List(params) => {
-                visitor.visit_seq(SeqDeserializer::new(params))
-            }
+            Parameter::List(params) => visitor.visit_seq(SeqDeserializer::new(params)),
             Parameter::Ref(name) => visitor.visit_enum(name),
             Parameter::NotProvided | Parameter::Omitted => visitor.visit_none(),
             Parameter::Enumeration(variant) => {
@@ -47,8 +45,7 @@ impl<'de> de::Deserializer<'de> for &Parameter {
                 "TRUE" => visitor.visit_bool(true),
                 "F" => visitor.visit_bool(false),
                 "FALSE" => visitor.visit_bool(false),
-                _ => visitor
-                    .visit_enum(variant.to_pascal_case().into_deserializer()),
+                _ => visitor.visit_enum(variant.to_pascal_case().into_deserializer()),
             }
         } else {
             self.deserialize_any(visitor)
@@ -106,10 +103,7 @@ impl<'de, 'p> de::SeqAccess<'de> for SeqDeserializer<'p> {
         Some(self.parameters.len())
     }
 
-    fn next_element_seed<T>(
-        &mut self,
-        seed: T,
-    ) -> Result<Option<T::Value>, Self::Error>
+    fn next_element_seed<T>(&mut self, seed: T) -> Result<Option<T::Value>, Self::Error>
     where
         T: de::DeserializeSeed<'de>,
     {

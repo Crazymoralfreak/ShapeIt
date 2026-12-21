@@ -73,10 +73,7 @@ impl ser::Serializer for &mut RecordSerializer {
     }
 
     fn serialize_u64(self, v: u64) -> Result<()> {
-        self.serialize_i64(
-            i64::try_from(v)
-                .expect("integer larger than i64::MAX is not supported"),
-        )
+        self.serialize_i64(i64::try_from(v).expect("integer larger than i64::MAX is not supported"))
     }
 
     fn serialize_f32(self, v: f32) -> Result<()> {
@@ -130,11 +127,7 @@ impl ser::Serializer for &mut RecordSerializer {
         self.serialize_str(variant)
     }
 
-    fn serialize_newtype_struct<T>(
-        self,
-        _name: &'static str,
-        value: &T,
-    ) -> Result<()>
+    fn serialize_newtype_struct<T>(self, _name: &'static str, value: &T) -> Result<()>
     where
         T: ?Sized + ser::Serialize,
     {
@@ -184,11 +177,7 @@ impl ser::Serializer for &mut RecordSerializer {
         Ok(self)
     }
 
-    fn serialize_struct(
-        self,
-        name: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeStruct> {
+    fn serialize_struct(self, name: &'static str, _len: usize) -> Result<Self::SerializeStruct> {
         if self.name.is_empty() {
             self.name = name.to_string();
         } else {
@@ -202,8 +191,7 @@ impl ser::Serializer for &mut RecordSerializer {
             // and start serializing `A((1.0, 2.0))`.
             // This stack will be popped in SerializeStruct::end()
             //
-            let current_name =
-                std::mem::replace(&mut self.name, name.to_string());
+            let current_name = std::mem::replace(&mut self.name, name.to_string());
             let current_params = std::mem::take(&mut self.parameters);
             self.stack.push((current_name, current_params));
         }
@@ -312,11 +300,7 @@ impl ser::SerializeStruct for &mut RecordSerializer {
     type Error = Error;
     type Ok = ();
 
-    fn serialize_field<T>(
-        &mut self,
-        _key: &'static str,
-        value: &T,
-    ) -> Result<()>
+    fn serialize_field<T>(&mut self, _key: &'static str, value: &T) -> Result<()>
     where
         T: ?Sized + ser::Serialize,
     {
@@ -341,11 +325,7 @@ impl ser::SerializeStructVariant for &mut RecordSerializer {
     type Error = Error;
     type Ok = ();
 
-    fn serialize_field<T>(
-        &mut self,
-        _key: &'static str,
-        value: &T,
-    ) -> Result<()>
+    fn serialize_field<T>(&mut self, _key: &'static str, value: &T) -> Result<()>
     where
         T: ?Sized + ser::Serialize,
     {

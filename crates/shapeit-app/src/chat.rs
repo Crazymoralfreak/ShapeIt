@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use eframe::egui;
+use shapeit_chat::local::LocalModel;
 use shapeit_chat::{ChatError, Conversation, Endpoint, Entry, Transport};
 use shapeit_i18n::Localizer;
 use shapeit_settings::ChatSettings;
@@ -16,6 +17,14 @@ use crate::bridge::ChatHost;
 struct Running {
     cancel: Arc<AtomicBool>,
     done: mpsc::Receiver<Conversation>,
+}
+
+/// The model a turn talks to.
+pub enum Model {
+    /// An address from the settings.
+    Remote(Endpoint),
+    /// The local model shipped with the program, started on demand.
+    Local(Arc<LocalModel>),
 }
 
 /// What the panel asks of the window.
@@ -83,7 +92,7 @@ impl ChatPanel {
     }
 
     /// Sends what the person wrote.
-    pub fn send(&mut self, ctx: &egui::Context, endpoint: Endpoint, host: ChatHost) {
+    pub fn send(&mut self, ctx: &egui::Context, model: Model, host: ChatHost) {
         let text = self.input.trim().to_owned();
         if text.is_empty() || self.busy() {
             return;
@@ -100,20 +109,34 @@ impl ChatPanel {
             .name("shapeit-chat".into())
             .spawn(move || {
                 let mut host = host;
-                let _ = conversation.turn(
-                    transport.as_ref(),
-                    &endpoint,
-                    &mut host,
-                    &text,
-                    &pinned,
-                    &stop,
-                    &mut |entry| {
-                        if let Ok(mut shown) = shown.lock() {
-                            shown.push(entry.clone());
-                        }
-                        ctx.request_repaint();
-                    },
-                );
+                let mut seen = |entry: &Entry| {
+                    if let Ok(mut shown) = shown.lock() {
+                        shown.push(entry.clone());
+                    }
+                    ctx.request_repaint();
+                };
+                // The local model is held in use for the whole turn, so it
+                // is not stopped as idle while it answers.
+                let started = match model {
+                    Model::Remote(endpoint) => Ok((endpoint, None)),
+                    Model::Local(local) => local
+                        .start(&stop)
+                        .map(|(endpoint, in_use)| (endpoint, Some(in_use))),
+                };
+                match started {
+                    Ok((endpoint, _in_use)) => {
+                        let _ = conversation.turn(
+                            transport.as_ref(),
+                            &endpoint,
+                            &mut host,
+                            &text,
+                            &pinned,
+                            &stop,
+                            &mut seen,
+                        );
+                    }
+                    Err(error) => conversation.fail(&text, error, &mut seen),
+                }
                 let _ = done.send(conversation);
                 ctx.request_repaint();
             });
@@ -149,6 +172,7 @@ impl ChatPanel {
         ui: &mut egui::Ui,
         tr: &Localizer,
         settings: &ChatSettings,
+        local: bool,
         chat_proposal: bool,
         send: &mut bool,
     ) -> Option<ChatAction> {
@@ -165,7 +189,12 @@ impl ChatPanel {
             });
         });
         ui.separator();
-        if settings.address.trim().is_empty() {
+        let remote = !settings.address.trim().is_empty();
+        if !remote && local {
+            // Plan item 41: say what the small model can do.
+            ui.label(egui::RichText::new(tr.tr("chat-local-note")).weak().small());
+        }
+        if !remote && !local {
             ui.label(egui::RichText::new(tr.tr("chat-empty-title")).strong());
             ui.label(tr.tr("chat-empty-setup"));
             ui.label(tr.tr("chat-empty-mcp"));

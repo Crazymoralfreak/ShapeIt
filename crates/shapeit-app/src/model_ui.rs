@@ -790,9 +790,15 @@ impl ShapeItApp {
             .as_ref()
             .is_some_and(|p| p.author == Author::Chat);
         let mut send = false;
-        let action = self
-            .chat
-            .ui(ui, &self.tr, &self.settings.chat, chat_proposal, &mut send);
+        let local = self.local_model();
+        let action = self.chat.ui(
+            ui,
+            &self.tr,
+            &self.settings.chat,
+            local.is_some(),
+            chat_proposal,
+            &mut send,
+        );
         if send {
             let key = match self.secrets.get(&shapeit_secrets::SecretId::ChatKey) {
                 Ok(key) => key,
@@ -803,16 +809,20 @@ impl ShapeItApp {
                     None
                 }
             };
-            let endpoint = shapeit_chat::Endpoint {
-                address: self.settings.chat.address.trim().to_owned(),
-                model: self.settings.chat.model.trim().to_owned(),
-                key,
+            let address = self.settings.chat.address.trim().to_owned();
+            let model = match local {
+                Some(local) if address.is_empty() => crate::chat::Model::Local(local),
+                _ => crate::chat::Model::Remote(shapeit_chat::Endpoint {
+                    address,
+                    model: self.settings.chat.model.trim().to_owned(),
+                    key,
+                }),
             };
             let host = self.bridge.chat_host();
             // The chat reads the window as it is now.
             self.bridge
                 .publish(ui.ctx(), &self.workspace, self.settings.accept_external);
-            self.chat.send(ui.ctx(), endpoint, host);
+            self.chat.send(ui.ctx(), model, host);
         }
         match action {
             Some(crate::chat::ChatAction::OpenSettings) => self.settings_open = true,
@@ -827,6 +837,20 @@ impl ShapeItApp {
             Some(crate::chat::ChatAction::Reject) => self.workspace.reject_proposal(),
             None => {}
         }
+    }
+
+    /// The local model, if its component is installed; looked for once.
+    pub(crate) fn local_model(
+        &mut self,
+    ) -> Option<std::sync::Arc<shapeit_chat::local::LocalModel>> {
+        self.local_model
+            .get_or_insert_with(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| shapeit_chat::local::locate(&exe))
+                    .map(shapeit_chat::local::LocalModel::new)
+            })
+            .clone()
     }
 
     /// The chat model's key in the settings: saved to the keyring only.

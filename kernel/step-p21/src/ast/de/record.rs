@@ -31,9 +31,7 @@ impl<'de> de::Deserializer<'de> for &Record {
     {
         if name == self.name {
             if let Parameter::List(ref parameters) = self.parameter {
-                return visitor.visit_map(RecordStructDeserializer::new(
-                    fields, parameters,
-                ));
+                return visitor.visit_map(RecordStructDeserializer::new(fields, parameters));
             }
         }
         Self::deserialize_any(self, visitor)
@@ -77,16 +75,12 @@ impl<'record> RecordDeserializer<'record> {
 impl<'de, 'record> de::MapAccess<'de> for RecordDeserializer<'record> {
     type Error = crate::error::Error;
 
-    fn next_key_seed<K>(
-        &mut self,
-        seed: K,
-    ) -> Result<Option<K::Value>, Self::Error>
+    fn next_key_seed<K>(&mut self, seed: K) -> Result<Option<K::Value>, Self::Error>
     where
         K: de::DeserializeSeed<'de>,
     {
         if let Some(key) = self.key.take() {
-            let key: de::value::StrDeserializer<Self::Error> =
-                key.into_deserializer();
+            let key: de::value::StrDeserializer<Self::Error> = key.into_deserializer();
             let key: K::Value = seed.deserialize(key)?;
             Ok(Some(key))
         } else {
@@ -112,10 +106,7 @@ pub struct RecordStructDeserializer<'a> {
 }
 
 impl<'a> RecordStructDeserializer<'a> {
-    pub fn new(
-        fields: &'a [&'static str],
-        parameters: &'a [Parameter],
-    ) -> Self {
+    pub fn new(fields: &'a [&'static str], parameters: &'a [Parameter]) -> Self {
         Self {
             cursor: 0,
             fields,
@@ -144,10 +135,7 @@ impl<'de, 'a> de::Deserializer<'de> for RecordStructDeserializer<'a> {
 impl<'de, 'a> de::MapAccess<'de> for RecordStructDeserializer<'a> {
     type Error = crate::error::Error;
 
-    fn next_key_seed<K>(
-        &mut self,
-        seed: K,
-    ) -> Result<Option<K::Value>, Self::Error>
+    fn next_key_seed<K>(&mut self, seed: K) -> Result<Option<K::Value>, Self::Error>
     where
         K: de::DeserializeSeed<'de>,
     {
@@ -166,8 +154,7 @@ impl<'de, 'a> de::MapAccess<'de> for RecordStructDeserializer<'a> {
         V: de::DeserializeSeed<'de>,
     {
         assert!(self.cursor < self.parameters.len());
-        let value: V::Value =
-            seed.deserialize(&self.parameters[self.cursor])?;
+        let value: V::Value = seed.deserialize(&self.parameters[self.cursor])?;
         self.cursor += 1;
         Ok(value)
     }

@@ -51,9 +51,7 @@ impl<'de> de::VariantAccess<'de> for &Name {
         D: de::DeserializeSeed<'de>,
     {
         match self {
-            Name::Entity(id) | Name::Value(id) => {
-                seed.deserialize(id.into_deserializer())
-            }
+            Name::Entity(id) | Name::Value(id) => seed.deserialize(id.into_deserializer()),
             Name::ConstantEntity(name) | Name::ConstantValue(name) => {
                 seed.deserialize(name.as_str().into_deserializer())
             }
@@ -68,11 +66,7 @@ impl<'de> de::VariantAccess<'de> for &Name {
         Err(de::Error::invalid_type(unexp, &"tuple variant"))
     }
 
-    fn struct_variant<V>(
-        self,
-        _fields: &'static [&'static str],
-        _visitor: V,
-    ) -> Result<V::Value>
+    fn struct_variant<V>(self, _fields: &'static [&'static str], _visitor: V) -> Result<V::Value>
     where
         V: de::Visitor<'de>,
     {

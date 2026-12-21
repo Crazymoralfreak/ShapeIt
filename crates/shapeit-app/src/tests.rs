@@ -888,6 +888,78 @@ fn the_chat_proposes_what_the_model_asks_for() {
     );
 }
 
+/// Starts a process that only waits, and is ready at once.
+struct WaitingServer;
+
+impl shapeit_chat::local::Launcher for WaitingServer {
+    fn launch(
+        &self,
+        _: &shapeit_chat::local::LocalFiles,
+        _: u16,
+        _: &str,
+    ) -> std::io::Result<std::process::Child> {
+        let mut command = if cfg!(windows) {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "ping -n 60 127.0.0.1 > NUL"]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("60");
+            c
+        };
+        command
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+    }
+    fn ready(&self, _: u16) -> bool {
+        true
+    }
+}
+
+#[test]
+fn without_an_address_the_chat_uses_the_local_model() {
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let local = shapeit_chat::local::LocalModel::with_launcher(
+        shapeit_chat::local::LocalFiles {
+            server: "llama-server".into(),
+            model: "small-model.gguf".into(),
+        },
+        Box::new(WaitingServer),
+        shapeit_chat::local::IDLE,
+    );
+    app.local_model = Some(Some(local.clone()));
+    let model = std::sync::Arc::new(ScriptedModel {
+        replies: std::sync::Mutex::new(vec![json!({"choices": [{"message":
+            {"role": "assistant", "content": "Hello from here."}}]})]),
+        sent: std::sync::Mutex::new(Vec::new()),
+    });
+    app.chat = chat::ChatPanel::with_transport(model.clone());
+    app.chat.open = true;
+    let mut h = harness(app);
+    settle(&mut h);
+    assert!(h.query_by_label("No chat model yet").is_none());
+    h.get_by_label(
+        "Local model, on this computer. It handles simple edits; \
+         for complex ones connect a stronger model in the settings.",
+    );
+    h.state_mut().chat.set_input("hi");
+    h.get_by_label("Send").click();
+    h.step();
+    h.step();
+    h.state_mut().chat.wait();
+    settle(&mut h);
+    h.get_by_label("Hello from here.");
+    let sent = model.sent.lock().unwrap().clone();
+    assert_eq!(sent[0]["model"], "small-model");
+    assert!(local.running(), "started by the message");
+    drop(h);
+    local.stop();
+}
+
 // ------------------------------------------------------------------- serve
 
 /// A plain HTTP GET; returns the status line and the whole answer.

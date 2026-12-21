@@ -41,16 +41,12 @@ impl<'record> SubSuperRecordDeserializer<'record> {
 impl<'de, 'record> de::MapAccess<'de> for SubSuperRecordDeserializer<'record> {
     type Error = crate::error::Error;
 
-    fn next_key_seed<K>(
-        &mut self,
-        seed: K,
-    ) -> Result<Option<K::Value>, Self::Error>
+    fn next_key_seed<K>(&mut self, seed: K) -> Result<Option<K::Value>, Self::Error>
     where
         K: de::DeserializeSeed<'de>,
     {
         if let Some(key) = self.keywords.pop() {
-            let key: de::value::StrDeserializer<Self::Error> =
-                key.into_deserializer();
+            let key: de::value::StrDeserializer<Self::Error> = key.into_deserializer();
             let key: K::Value = seed.deserialize(key)?;
             Ok(Some(key))
         } else {

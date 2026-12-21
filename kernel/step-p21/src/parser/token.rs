@@ -8,9 +8,7 @@ use nom::{
     Parser,
     branch::alt,
     bytes::complete::tag,
-    character::complete::{
-        char, digit0, digit1, multispace0, none_of, satisfy,
-    },
+    character::complete::{char, digit0, digit1, multispace0, none_of, satisfy},
     combinator::{map, opt},
     multi::{many0, many1},
 };
@@ -24,8 +22,7 @@ pub fn sign(input: &str) -> ParseResult<'_, char> {
 pub fn integer(input: &str) -> ParseResult<'_, i64> {
     tuple((opt(sign), multispace0, digit1))
         .map(|(sign, _space, numbers)| {
-            let num: i64 =
-                numbers.parse().expect("Failed to parse into integer");
+            let num: i64 = numbers.parse().expect("Failed to parse into integer");
             match sign {
                 Some('-') => -num,
                 _ => num,
@@ -38,8 +35,7 @@ pub fn integer(input: &str) -> ParseResult<'_, i64> {
 fn exponent(input: &str) -> ParseResult<'_, i64> {
     tuple((char('E'), multispace0, opt(sign), multispace0, digit1))
         .map(|(_e, _sp1, sign, _sp2, digit)| {
-            let num: i64 =
-                digit.parse().expect("Failed to parse integer in exponent");
+            let num: i64 = digit.parse().expect("Failed to parse integer in exponent");
             match sign {
                 Some('-') => -num,
                 _ => num,
@@ -60,10 +56,9 @@ pub fn real(input: &str) -> ParseResult<'_, f64> {
         opt(exponent),
     ))
     .map(|(sign, _space, integral, _point, fractional, exp)| {
-        let num: f64 =
-            format!("{}.{}e{}", integral, fractional, exp.unwrap_or(0))
-                .parse()
-                .expect("Failed to parse Float");
+        let num: f64 = format!("{}.{}e{}", integral, fractional, exp.unwrap_or(0))
+            .parse()
+            .expect("Failed to parse Float");
         match sign {
             Some('-') => -num,
             _ => num,
@@ -106,9 +101,7 @@ pub fn enumeration(input: &str) -> ParseResult<'_, String> {
 //
 // FIXME Though it works, should we use `VerboseErrorKind::Context` for this
 // usage?
-fn u64_overflow(
-    input: &str,
-) -> nom::Err<nom_language::error::VerboseError<&str>> {
+fn u64_overflow(input: &str) -> nom::Err<nom_language::error::VerboseError<&str>> {
     nom::Err::Failure(nom_language::error::VerboseError {
         errors: vec![(
             input,
@@ -238,9 +231,7 @@ pub fn tag_name(input: &str) -> ParseResult<'_, String> {
 
 /// signature_content = BASE64 .
 pub fn signature_content(input: &str) -> ParseResult<'_, String> {
-    let base_char = satisfy(
-        |c| matches!(c, '0'..='9' | 'a'..='z' | 'A'..='Z' | '+' | '/' | '='),
-    );
+    let base_char = satisfy(|c| matches!(c, '0'..='9' | 'a'..='z' | 'A'..='Z' | '+' | '/' | '='));
     many1(base_char)
         .map(|chars| chars.iter().collect())
         .parse(input)
@@ -291,36 +282,28 @@ mod tests {
 
     #[test]
     fn instance_name() {
-        let (res, s) = super::entity_instance_name(
-            "#18446744073709551615", /* u64::MAX */
-        )
-        .finish()
-        .unwrap();
+        let (res, s) = super::entity_instance_name("#18446744073709551615" /* u64::MAX */)
+            .finish()
+            .unwrap();
         assert_eq!(res, "");
         assert_eq!(s, u64::MAX);
 
-        let (res, s) = super::value_instance_name(
-            "@18446744073709551615", /* u64::MAX */
-        )
-        .finish()
-        .unwrap();
+        let (res, s) = super::value_instance_name("@18446744073709551615" /* u64::MAX */)
+            .finish()
+            .unwrap();
         assert_eq!(res, "");
         assert_eq!(s, u64::MAX);
 
         // u64 overflow
         assert!(
-            super::entity_instance_name(
-                "#18446744073709551616" /* u64::MAX + 1 */
-            )
-            .finish()
-            .is_err()
+            super::entity_instance_name("#18446744073709551616" /* u64::MAX + 1 */)
+                .finish()
+                .is_err()
         );
         assert!(
-            super::value_instance_name(
-                "@18446744073709551616" /* u64::MAX + 1 */
-            )
-            .finish()
-            .is_err()
+            super::value_instance_name("@18446744073709551616" /* u64::MAX + 1 */)
+                .finish()
+                .is_err()
         );
 
         // zeros should be ignored

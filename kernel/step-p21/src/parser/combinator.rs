@@ -48,9 +48,7 @@ pub fn tag_<'a>(name: &'static str) -> impl ExchangeParser<'a, &'a str> {
     }
 }
 
-pub fn opt_<'a, O>(
-    f: impl ExchangeParser<'a, O>,
-) -> impl ExchangeParser<'a, Option<O>> {
+pub fn opt_<'a, O>(f: impl ExchangeParser<'a, O>) -> impl ExchangeParser<'a, Option<O>> {
     move |input| {
         let (input, c) = nom::combinator::opt(f.clone()).parse(input)?;
         Ok((input, c))
@@ -88,26 +86,20 @@ pub fn separator(input: &str) -> ParseResult<'_, ()> {
     alt((comment, value((), multispace1))).parse(input)
 }
 
-pub fn many0_<'a, O>(
-    f: impl ExchangeParser<'a, O>,
-) -> impl ExchangeParser<'a, Vec<O>> {
+pub fn many0_<'a, O>(f: impl ExchangeParser<'a, O>) -> impl ExchangeParser<'a, Vec<O>> {
     move |input| {
         let (input, first) = opt(f.clone()).parse(input)?;
         if first.is_none() {
             return Ok((input, Vec::new()));
         };
-        let (input, tail) =
-            many0(tuple((ignorable, f.clone())).map(|(_sep, v)| v))
-                .parse(input)?;
+        let (input, tail) = many0(tuple((ignorable, f.clone())).map(|(_sep, v)| v)).parse(input)?;
         let first = vec![first.unwrap()];
         let list = first.into_iter().chain(tail).collect();
         Ok((input, list))
     }
 }
 
-pub fn many1_<'a, O>(
-    f: impl ExchangeParser<'a, O>,
-) -> impl ExchangeParser<'a, Vec<O>> {
+pub fn many1_<'a, O>(f: impl ExchangeParser<'a, O>) -> impl ExchangeParser<'a, Vec<O>> {
     move |input| {
         tuple((f.clone(), many0(tuple((ignorable, f.clone())))))
             .map(|(first, tail)| {
@@ -124,10 +116,7 @@ pub fn ignorable(input: &str) -> ParseResult<'_, ()> {
     alt((comment, value((), multispace0))).parse(input)
 }
 
-pub fn separated<'a, O>(
-    c: char,
-    f: impl ExchangeParser<'a, O>,
-) -> impl ExchangeParser<'a, Vec<O>> {
+pub fn separated<'a, O>(c: char, f: impl ExchangeParser<'a, O>) -> impl ExchangeParser<'a, Vec<O>> {
     move |input| {
         tuple((
             f.clone(),
@@ -145,16 +134,12 @@ pub fn separated<'a, O>(
     }
 }
 
-pub fn comma_separated<'a, O>(
-    f: impl ExchangeParser<'a, O>,
-) -> impl ExchangeParser<'a, Vec<O>> {
+pub fn comma_separated<'a, O>(f: impl ExchangeParser<'a, O>) -> impl ExchangeParser<'a, Vec<O>> {
     separated(',', f)
 }
 
 /// Sequence of separated tokens
-pub fn tuple_<'a, O, List: Tuple<'a, O>>(
-    mut l: List,
-) -> impl ExchangeParser<'a, O> {
+pub fn tuple_<'a, O, List: Tuple<'a, O>>(mut l: List) -> impl ExchangeParser<'a, O> {
     move |input| l.parse(input)
 }
 
@@ -324,8 +309,7 @@ mod tests {
 
     #[test]
     fn many0() {
-        let (res, digits) =
-            many0_digit("1 /* comment */ 2 3").finish().unwrap();
+        let (res, digits) = many0_digit("1 /* comment */ 2 3").finish().unwrap();
         assert_eq!(res, "");
         assert_eq!(digits, &['1', '2', '3']);
 
@@ -355,8 +339,7 @@ mod tests {
 
     #[test]
     fn many1() {
-        let (res, digits) =
-            many1_digit("1 /* comment */ 2 3").finish().unwrap();
+        let (res, digits) = many1_digit("1 /* comment */ 2 3").finish().unwrap();
         assert_eq!(res, "");
         assert_eq!(digits, &['1', '2', '3']);
 

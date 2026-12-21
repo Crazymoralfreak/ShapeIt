@@ -198,6 +198,8 @@ struct ShapeItApp {
     chat_key: String,
     /// Whether a chat key is saved, read once.
     chat_key_saved: Option<bool>,
+    /// The local chat model (plan Д-29); `None` inside until looked for.
+    local_model: Option<Option<std::sync::Arc<shapeit_chat::local::LocalModel>>>,
 }
 
 impl ShapeItApp {
@@ -258,6 +260,7 @@ impl ShapeItApp {
             path_dialog: None,
             chat_key: String::new(),
             chat_key_saved: None,
+            local_model: None,
             measuring: startup.measure.clone().map(measure::Measuring::new),
         }
     }

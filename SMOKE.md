@@ -27,6 +27,7 @@ The manual checks before every release, on top of the automated install, launch,
 - [ ] With the window open, `shapeit mcp` (no file) in an MCP client: `run` makes a sphere; the window shows "Proposal from <client>" with blue, purple and orange faces and the volume change; **Accept** adds one step, **Undo** takes it back; the client's `accept` is refused until Settings → MCP clients allows it.
 - [ ] Ctrl+L opens the chat; without an address it explains the setup. With a local model (Ollama) and a body selected: **Pin selection**, "make it 10 mm taller" → a proposal from the chat; the key saved in Settings is in the system keyring, not in `settings.toml`.
 - [ ] `shapeit serve` prints an address; it opens the window in a browser, clicks and keys work, and the address without its secret answers 403.
+- [ ] With `local-ai` next to the program and no chat address, the chat answers "add a sphere of radius 5" with a proposal; after 10 idle minutes `llama-server` is gone from the process list.
 - [ ] Light and dark themes switch without a restart.
 - [ ] The interface switches between Russian and English.
 

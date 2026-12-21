@@ -14,6 +14,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use shapeit_redact::Redactor;
 
+pub mod local;
+
 /// Tool calls one turn may make before it is stopped.
 pub const MAX_TOOL_CALLS: usize = 24;
 
@@ -58,6 +60,8 @@ pub enum ChatError {
     Cancelled,
     /// The model kept calling tools.
     TooManyCalls,
+    /// The local model could not start.
+    Local(String),
 }
 
 impl ChatError {
@@ -72,6 +76,7 @@ impl ChatError {
             ),
             ChatError::BadReply(why) => ("chat-error-bad-reply", vec![("reason", why.clone())]),
             ChatError::Cancelled => ("chat-error-cancelled", Vec::new()),
+            ChatError::Local(why) => ("chat-error-local", vec![("reason", why.clone())]),
             ChatError::TooManyCalls => (
                 "chat-error-too-many-calls",
                 vec![("count", MAX_TOOL_CALLS.to_string())],
@@ -177,6 +182,14 @@ pub struct Conversation {
 impl Conversation {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Records a message that could not be sent, and why.
+    pub fn fail(&mut self, text: &str, error: ChatError, seen: &mut dyn FnMut(&Entry)) {
+        for entry in [Entry::User(text.to_owned()), Entry::Error(error)] {
+            seen(&entry);
+            self.entries.push(entry);
+        }
     }
 
     /// One turn: `text` from the person, with `pinned` ids of what they
