@@ -1066,9 +1066,11 @@ fn serve_shows_the_window_in_a_browser_and_takes_its_input() {
             })
         })
     };
-    let (port, secret) = address
-        .recv_timeout(std::time::Duration::from_secs(120))
-        .unwrap();
+    let (port, secret) = match address.recv_timeout(std::time::Duration::from_secs(120)) {
+        Ok(address) => address,
+        // The server ended before it listened: say why.
+        Err(e) => panic!("serve did not start ({e}): {:?}", server.join()),
+    };
     let host = format!("127.0.0.1:{port}");
 
     // The page wants the secret and this server's own name.

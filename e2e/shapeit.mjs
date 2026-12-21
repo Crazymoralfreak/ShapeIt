@@ -1,7 +1,7 @@
 // Starts a portable copy of ShapeIt in `serve` mode, in English, with its
 // own empty settings, and gives the address it prints.
 import { spawn } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -13,6 +13,8 @@ export async function startServe() {
   const dir = mkdtempSync(join(tmpdir(), "shapeit-e2e-"));
   const exe = join(dir, basename(binary));
   copyFileSync(binary, exe);
+  // The assets go next to the program, as in a portable archive.
+  cpSync(join(import.meta.dirname, "..", "assets"), join(dir, "assets"), { recursive: true });
   writeFileSync(join(dir, "portable"), "");
   mkdirSync(join(dir, "data", "config"), { recursive: true });
   writeFileSync(join(dir, "data", "config", "settings.toml"), 'language = "en"\n');

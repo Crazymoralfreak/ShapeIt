@@ -62,14 +62,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Linux libraries of the window
+      - name: Linux libraries of the window and a software Vulkan
         if: runner.os == 'Linux'
         # A third-party package list of the runner image sometimes answers
-        # 403; the Ubuntu lists are enough.
+        # 403; the Ubuntu lists are enough. `serve` tests draw with lavapipe.
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev mesa-vulkan-drivers
 
       - name: Install the Rust toolchain
         shell: bash
@@ -384,11 +384,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Linux libraries of the window
+      - name: Linux libraries of the window and a software Vulkan
+        # `serve` draws offscreen; mesa's lavapipe is the GPU here.
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev mesa-vulkan-drivers
 
       - name: Rust
         run: |

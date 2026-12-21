@@ -132,6 +132,19 @@ fn render_state(software: bool) -> Result<egui_wgpu::RenderState, String> {
 }
 
 /// Draws egui's output into memory.
+/// Applies a frame's texture changes without drawing it.
+fn update_textures(render: &egui_wgpu::RenderState, output: &egui::FullOutput) {
+    let mut renderer = render.renderer.write();
+    for (id, delta) in &output.textures_delta.set {
+        for delta in delta {
+            renderer.update_texture(&render.device, &render.queue, *id, delta);
+        }
+    }
+    for id in &output.textures_delta.free {
+        renderer.free_texture(id);
+    }
+}
+
 fn paint(
     render: &egui_wgpu::RenderState,
     ctx: &egui::Context,
@@ -428,6 +441,15 @@ impl Screen {
             }
         }
         self.platform(&output.platform_output);
+        if self.inputs.has_pending() {
+            // More input waits: run it before drawing, so a press and its
+            // release stay as close as the person made them, however slow
+            // drawing is (egui takes a long press for something else).
+            update_textures(&self.render, &output);
+            output.textures_delta.clear();
+            self.due = Some(Instant::now());
+            return !closing;
+        }
         let painted = paint(&self.render, ctx, &output, size);
         // Applied by `paint`, or lost with a failed frame: egui must hear so.
         output.textures_delta.clear();
