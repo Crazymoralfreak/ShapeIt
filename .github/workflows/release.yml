@@ -112,7 +112,13 @@ jobs:
       - name: Packages
         shell: bash
         run: |
-          cargo packager --release --target ${{ matrix.target }} --formats ${{ matrix.formats }} -p shapeit
+          packager() { cargo packager --release --target ${{ matrix.target }} --formats ${{ matrix.formats }} -p shapeit; }
+          if ! packager; then
+            # cargo-packager keeps the AppImage tools it downloads with mode
+            # 0744, and appimagetool refuses an AppRun others cannot run.
+            find "$HOME/.cache" -name 'AppRun-*' -exec chmod 755 {} + 2>/dev/null || true
+            packager
+          fi
           cargo xtask portable ${{ matrix.target }}
 
       - name: Name, archive and sign the update files
@@ -123,13 +129,14 @@ jobs:
           out="out"
           mkdir -p "$out"
           prefix="ShapeIt-$version-${{ matrix.platform }}"
-          shopt -s nullglob globstar
-          for f in dist/**/*-setup.exe; do cp "$f" "$out/$prefix-setup.exe"; done
-          for f in dist/**/*.dmg; do cp "$f" "$out/$prefix.dmg"; done
-          for f in dist/**/*.AppImage; do cp "$f" "$out/$prefix.AppImage"; done
-          for f in dist/**/*.deb; do cp "$f" "$out/$prefix.deb"; done
-          for f in dist/*-portable.zip; do cp "$f" "$out/$prefix-portable.zip"; done
-          for app in dist/**/*.app; do
+          # macOS has bash 3.2 without globstar: find does the search.
+          pick() { find dist -path dist/.cargo-packager -prune -o -name "$1" -print | head -n 1; }
+          f=$(pick '*-setup.exe'); [ -n "$f" ] && cp "$f" "$out/$prefix-setup.exe"
+          f=$(pick '*.dmg'); [ -n "$f" ] && cp "$f" "$out/$prefix.dmg"
+          f=$(pick '*.AppImage'); [ -n "$f" ] && cp "$f" "$out/$prefix.AppImage"
+          f=$(pick '*.deb'); [ -n "$f" ] && cp "$f" "$out/$prefix.deb"
+          f=$(pick '*-portable.zip'); [ -n "$f" ] && cp "$f" "$out/$prefix-portable.zip"
+          for app in $(find dist -path dist/.cargo-packager -prune -o -name '*.app' -type d -print); do
             tar -czf "$out/$prefix.app.tar.gz" -C "$(dirname "$app")" "$(basename "$app")"
           done
           for f in "$out"/*-setup.exe "$out"/*.app.tar.gz "$out"/*.AppImage; do
