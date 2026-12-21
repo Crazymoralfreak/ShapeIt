@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/shapeit",
+  "crates/shapeit-app",
+  "crates/shapeit-i18n",
+  "crates/shapeit-ui-kit",
+]
+
+[workspace.package]
+version = "0.0.1"
+authors = ["Mityy"]
+license = "Apache-2.0"
+edition = "2024"
+rust-version = "1.100"
+repository = "https://github.com/Crazymoralfreak/ShapeIt"
+
+[workspace.dependencies]
+shapeit-app = { path = "crates/shapeit-app" }
+shapeit-i18n = { path = "crates/shapeit-i18n" }
+shapeit-ui-kit = { path = "crates/shapeit-ui-kit" }
+
+# MY-82 rule 27: library code returns errors instead of panicking. The binary
+# and tests opt out where a panic is the right answer.
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[profile.release]
+# Kernel operations are isolated with catch_unwind (plan, Д-33); that needs
+# unwinding, so this must never become "abort".
+panic = "unwind"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

@@ -1,0 +1,17 @@
+[package]
+name = "shapeit-app"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "accesskit", "wayland", "x11"] }
+shapeit-i18n.workspace = true
+shapeit-ui-kit.workspace = true

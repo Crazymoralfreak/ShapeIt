@@ -24,4 +24,4 @@ Lower layers never depend on higher ones. Everything the window can do goes thro
 - The network is used only as listed in [PRIVACY.md](PRIVACY.md); secrets live in the system keyring.
 - Heavy assets (materials, HDRI, examples, fonts) ship as files in `assets/` next to the executable, listed in `assets/catalog.json` with their licence and SHA-256.
 
-The crates appear as the phases of the plan add them; this file is updated in the same pull request.
+Present now: `shapeit`, `shapeit-app`, `shapeit-ui-kit`, `shapeit-i18n` (Fluent text in Russian and English). The other crates appear as the phases of the plan add them; this file is updated in the same pull request.
