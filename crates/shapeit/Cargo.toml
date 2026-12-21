@@ -44,7 +44,10 @@ resources = [
 ]
 
 [package.metadata.packager.nsis]
-install-mode = "currentUser"
+installer-mode = "currentUser"
+# The uninstaller offers to remove settings, themes and crash notes too
+# (off by default, so documents' autosaves are never lost by accident).
+appdata-paths = ["$APPDATA/ShapeIt", "$LOCALAPPDATA/ShapeIt/data", "$LOCALAPPDATA/ShapeIt/cache"]
 installer-icon = "icons/icon.ico"
 languages = ["English", "Russian"]
 

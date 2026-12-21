@@ -101,6 +101,7 @@ jobs:
           else
             cargo xtask keygen "$RUNNER_TEMP/throwaway.key"
             git checkout -- crates/shapeit-update/updater.pub
+            echo "::add-mask::$(cat "$RUNNER_TEMP/throwaway.key")"
             echo "SHAPEIT_UPDATER_KEY=$(cat "$RUNNER_TEMP/throwaway.key")" >> "$GITHUB_ENV"
             echo "::warning::Signed with a throwaway key: these files cannot update installed copies."
           fi

@@ -92,30 +92,11 @@ pub fn apply(kind: InstallKind, exe: &Path, data: &[u8]) -> io::Result<()> {
     }
 }
 
-/// Runs the installer with a progress window and no questions (`/P`), then
-/// starts the program again. `cmd` waits for the installer; this process
-/// closes meanwhile so its files can be replaced.
-#[cfg(windows)]
-fn run_installer_then(setup: &Path, exe: &Path) -> io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    // Windows paths cannot contain quotes, so quoting them is enough; /S
-    // makes cmd strip only the outermost pair.
-    let line = format!(
-        "/S /C \"\"{}\" /P && start \"\" \"{}\"\"",
-        setup.display(),
-        exe.display()
-    );
-    Command::new("cmd")
-        .raw_arg(line)
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map(|_| ())
-}
-
-#[cfg(not(windows))]
-fn run_installer_then(_setup: &Path, _exe: &Path) -> io::Result<()> {
-    Err(io::Error::other("an NSIS installer runs only on Windows"))
+/// Runs the installer with a progress window and no questions (`/P`); it
+/// closes the running program if needed and starts it again when done
+/// (`/R`).
+fn run_installer_then(setup: &Path, _exe: &Path) -> io::Result<()> {
+    Command::new(setup).args(["/P", "/R"]).spawn().map(|_| ())
 }
 
 /// Starts the program at `exe` again, detached from this process.
