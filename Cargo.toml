@@ -7,6 +7,7 @@ members = [
   "crates/shapeit-commands",
   "crates/shapeit-help",
   "crates/shapeit-i18n",
+  "crates/shapeit-kernel-probe",
   "crates/shapeit-mcp",
   "crates/shapeit-numbers",
   "crates/shapeit-redact",
@@ -19,6 +20,8 @@ members = [
   "crates/shapeit-update",
   "xtask",
 ]
+# The kernel is a workspace of its own (kernel/Cargo.toml).
+exclude = ["kernel"]
 
 [workspace.package]
 version = "0.0.1"

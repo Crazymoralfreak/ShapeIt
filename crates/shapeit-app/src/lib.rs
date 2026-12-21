@@ -71,8 +71,13 @@ fn software_adapter(
 
 fn wgpu_options(software: bool) -> eframe::egui_wgpu::WgpuConfiguration {
     let mut options = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
+        // WGPU_BACKEND still overrides, for diagnosing a driver.
+        if std::env::var_os("WGPU_BACKEND").is_none() {
+            setup.instance_descriptor.backends = shapeit_render::backends();
+        }
+    }
     if software && let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
-        setup.instance_descriptor.backends = eframe::wgpu::Backends::all();
         setup.native_adapter_selector = Some(std::sync::Arc::new(software_adapter));
     }
     options

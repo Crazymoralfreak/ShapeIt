@@ -4,9 +4,12 @@ Copyright 2026 Mityy
 This product is licensed under the Apache License, Version 2.0; see the
 LICENSE file.
 
-The kernel/ directory will hold a fork of the truck CAD kernel
-(https://github.com/ricosjp/truck), licensed under the Apache License,
-Version 2.0. Files changed in the fork carry a notice saying so.
+The kernel/ directory holds a fork of the monstertruck CAD kernel
+(https://github.com/virtualritz/monstertruck), itself a fork of truck
+(https://github.com/ricosjp/truck); both are licensed under the Apache
+License, Version 2.0 (kernel/LICENSE). Copyright of the original code
+remains with the truck and monstertruck authors. kernel/README.md names the
+upstream commit; files ShapeIt changes there carry a notice saying so.
 
 The third-party libraries ShapeIt is built from keep their own licences;
 they are listed in the SBOM shipped with every build and on the "About"

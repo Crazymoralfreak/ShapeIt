@@ -103,6 +103,31 @@ jobs:
       - name: Release build
         run: cargo build --release --locked -p shapeit
 
+  # The geometry kernel (kernel/, a workspace of its own): its own tests,
+  # with the test models of resources4truck fetched for the run only.
+  kernel:
+    name: Kernel tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test models
+        run: |
+          git clone --quiet https://github.com/ricosjp/resources4truck kernel/resources
+          git -C kernel/resources checkout --quiet 9bf9de1426c5fc2f2b8d63f501dca0d3c53ebd91
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: kernel
+
+      - name: Tests
+        run: cargo test --workspace --locked --manifest-path kernel/Cargo.toml
+
   deny:
     name: Dependencies (${{ matrix.checks }})
     runs-on: ubuntu-latest
@@ -210,7 +235,7 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev mesa-vulkan-drivers xvfb
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
 
       - name: Rust
         shell: bash

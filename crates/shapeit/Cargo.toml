@@ -57,7 +57,7 @@ custom-language-file = { Russian = "nsis/Russian.nsh" }
 minimum-system-version = "13.0"
 
 [package.metadata.packager.deb]
-depends = ["libxkbcommon0", "libwayland-client0", "libgl1"]
+depends = ["libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0", "libgl1"]
 section = "graphics"
 
 [dev-dependencies]

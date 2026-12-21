@@ -11,7 +11,8 @@ shapeit (binary)          window, subcommands, update, crash handling
   shapeit-mcp / -serve    local MCP server, browser mirror
   shapeit-document        document, history, variables, requirements, .shapeit files
   shapeit-core            facade over the kernel; every kernel call is isolated
-  kernel/                 fork of the truck B-rep kernel
+  kernel/                 fork of the monstertruck B-rep kernel (itself a fork of
+                          truck); a workspace of its own, see kernel/README.md
 ```
 
 Lower layers never depend on higher ones. Everything the window can do goes through the command registry, so the same commands are reachable from the keyboard, the chat, MCP and scripts.

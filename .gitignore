@@ -23,3 +23,8 @@ Thumbs.db
 .DS_Store
 
 dist/
+
+# Test models of resources4truck: no licence to redistribute them; CI and
+# kernel/README.md fetch them for the kernel tests only.
+/kernel/resources/
+/kernel/target/
