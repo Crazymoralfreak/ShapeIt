@@ -354,5 +354,7 @@ jobs:
 
       - name: Run them offline
         run: |
-          sudo unshare --net -- sudo -u "$USER" env "PATH=$PATH" HOME="$HOME" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
-            cargo test --workspace --locked --offline
+          # A new namespace has loopback down; bring it up, as on any
+          # computer: the window's MCP clients connect over 127.0.0.1.
+          sudo unshare --net -- sh -c 'ip link set lo up && exec sudo -u "$0" env "PATH=$1" HOME="$2" CARGO_HOME="$3" cargo test --workspace --locked --offline' \
+            "$USER" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}"
