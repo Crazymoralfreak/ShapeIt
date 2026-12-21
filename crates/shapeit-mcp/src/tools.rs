@@ -7,7 +7,7 @@ use std::io::Cursor;
 use base64::Engine;
 use serde_json::{Value, json};
 use shapeit_document::StepId;
-use shapeit_document::commands::{self, body_id, parse_id, step_id};
+use shapeit_document::commands::{self, Part, body_id, parse_id, parse_ref, step_id};
 
 use crate::session::{FaceInfo, Session, dot, sub};
 use crate::{Server, ToolResult};
@@ -70,6 +70,8 @@ struct Anchor {
     point: [f64; 3],
     /// The normal of a flat face.
     plane: Option<[f64; 3]>,
+    /// The direction of a straight edge.
+    line: Option<[f64; 3]>,
     body: Option<StepId>,
 }
 
@@ -118,7 +120,9 @@ pub fn topology_schema() -> Value {
     schema(
         json!({
             "body": { "type": "string", "description": "A body b<n>." },
-            "limit": { "type": "integer", "minimum": 1, "maximum": MAX_PAGE, "description": "Faces to list; default 50." },
+            "part": { "type": "string", "enum": ["faces", "edges", "vertices"], "description": "What to list; default faces." },
+            "offset": { "type": "integer", "minimum": 0 },
+            "limit": { "type": "integer", "minimum": 1, "maximum": MAX_PAGE, "description": "Default 50." },
         }),
         &["body"],
     )
@@ -320,14 +324,17 @@ impl Server {
         let full = arguments.get("precision").and_then(Value::as_str) == Some("full");
         let round = |p: [f64; 3]| if full { p } else { point(p) };
         let number = |v: f64| if full { v } else { mm(v) };
-        let Some((id, face)) = parse_id(text) else {
-            return ToolResult::error(
+        let bad = || {
+            ToolResult::error(
                 "bad_argument",
-                &format!("{text} is not an id such as b1, b1.f0 or s1"),
-            );
+                &format!("{text} is not an id such as b1, b1.f0, b1.e0, b1.v0 or s1"),
+            )
         };
         // A step.
         if text.trim().starts_with('s') {
+            let Some((id, None)) = parse_id(text) else {
+                return bad();
+            };
             let Some(step) = session.document().step(id).cloned() else {
                 return ToolResult::error("unknown_step", &format!("there is no step {text}"));
             };
@@ -351,11 +358,14 @@ impl Server {
                 json!({ "id": step_id(id), "type": label, "parameters": parameters, "error": error }),
             );
         }
+        let Some((id, part)) = parse_ref(text) else {
+            return bad();
+        };
         let name = session.document().body_name(id);
         let exact = session.is_exact(id);
         let made_by = made_by(session, id);
-        match face {
-            None => {
+        match part {
+            Part::Body => {
                 let Some((mesh, mass)) = session.mesh(id) else {
                     return unknown_body(id);
                 };
@@ -392,7 +402,63 @@ impl Server {
                     }),
                 )
             }
-            Some(k) => {
+            Part::Edge(k) => {
+                let edges = session.edges(id);
+                let Some(e) = edges.iter().find(|e| e.index == k) else {
+                    return missing_part(session, id, "unknown_edge", "edges", 'e', edges.len());
+                };
+                let kind = match (e.closed, e.line) {
+                    (true, _) => "closed curve",
+                    (false, Some(_)) => "line",
+                    (false, None) => "curve",
+                };
+                let list: Vec<[f64; 3]> = [e.start, e.middle, e.end]
+                    .into_iter()
+                    .take(points.max(1))
+                    .map(round)
+                    .collect();
+                let mut data = json!({
+                    "id": format!("{}.e{k}", body_id(id)),
+                    "type": kind,
+                    "length": number(e.length),
+                    "start": round(e.start),
+                    "middle": round(e.middle),
+                    "end": round(e.end),
+                    "points": list,
+                });
+                if let Some(d) = e.line {
+                    data["direction"] = json!(round(d));
+                }
+                ToolResult::ok(
+                    format!(
+                        "{}.e{k} of \"{name}\": {kind}, length {} mm, from {} to {}, middle {}",
+                        body_id(id),
+                        number(e.length),
+                        show(e.start),
+                        show(e.end),
+                        show(e.middle),
+                    ),
+                    data,
+                )
+            }
+            Part::Vertex(k) => {
+                let vertices = session.vertices(id);
+                let Some(v) = vertices.get(k) else {
+                    return missing_part(
+                        session,
+                        id,
+                        "unknown_vertex",
+                        "vertices",
+                        'v',
+                        vertices.len(),
+                    );
+                };
+                ToolResult::ok(
+                    format!("{}.v{k} of \"{name}\": vertex at {}", body_id(id), show(*v)),
+                    json!({ "id": format!("{}.v{k}", body_id(id)), "type": "vertex", "point": round(*v) }),
+                )
+            }
+            Part::Face(k) => {
                 let faces = session.faces(id);
                 let Some(f) = faces.get(k) else {
                     return if faces.is_empty() {
@@ -437,55 +503,114 @@ impl Server {
         let Some(session) = &mut self.session else {
             return no_document();
         };
-        let Some((id, None)) = arguments
+        let Some((id, Part::Body)) = arguments
             .get("body")
             .and_then(Value::as_str)
-            .and_then(parse_id)
+            .and_then(parse_ref)
         else {
             return ToolResult::error("bad_argument", "topology needs `body`, an id such as b1");
         };
         let page = limit(arguments, "limit", PAGE, MAX_PAGE);
-        let faces = session.faces(id);
-        let Some((mesh, _)) = session.mesh(id) else {
+        let offset = arguments.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let part = arguments
+            .get("part")
+            .and_then(Value::as_str)
+            .unwrap_or("faces");
+        if session.mesh(id).is_none() {
             return unknown_body(id);
-        };
-        let edges = mesh.edges.len();
-        let listed: Vec<Value> = faces
-            .iter()
-            .take(page)
-            .map(|f: &FaceInfo| {
-                json!({
-                    "id": format!("{}.f{}", body_id(id), f.index),
-                    "type": if f.flat { "plane" } else { "curved" },
-                    "area": mm(f.area),
+        }
+        let faces = session.faces(id);
+        let edges = session.edges(id);
+        let vertices = session.vertices(id);
+        let b = body_id(id);
+        let listed: Vec<Value> = match part {
+            "faces" => faces
+                .iter()
+                .skip(offset)
+                .take(page)
+                .map(|f: &FaceInfo| {
+                    json!([
+                        format!("{b}.f{}", f.index),
+                        if f.flat { "plane" } else { "curved" },
+                        mm(f.area)
+                    ])
                 })
-            })
-            .collect();
+                .collect(),
+            "edges" => edges
+                .iter()
+                .skip(offset)
+                .take(page)
+                .map(|e| {
+                    let kind = match (e.closed, e.line) {
+                        (true, _) => "closed",
+                        (false, Some(_)) => "line",
+                        (false, None) => "curve",
+                    };
+                    json!([format!("{b}.e{}", e.index), kind, mm(e.length)])
+                })
+                .collect(),
+            "vertices" => vertices
+                .iter()
+                .enumerate()
+                .skip(offset)
+                .take(page)
+                .map(|(k, v)| json!([format!("{b}.v{k}"), "vertex", point(*v)]))
+                .collect(),
+            other => {
+                return ToolResult::error(
+                    "bad_argument",
+                    &format!("`part` is faces, edges or vertices, not {other}"),
+                );
+            }
+        };
+        let total = match part {
+            "faces" => faces.len(),
+            "edges" => edges.len(),
+            _ => vertices.len(),
+        };
+        let unit = match part {
+            "faces" => "id type area mm²",
+            "edges" => "id type length mm",
+            _ => "id point mm",
+        };
         let text = listed
             .iter()
-            .map(|f| {
-                format!(
-                    "{} {} {}",
-                    f["id"].as_str().unwrap_or_default(),
-                    f["type"].as_str().unwrap_or_default(),
-                    f["area"]
-                )
+            .map(|r| {
+                r.as_array()
+                    .map(|cells| {
+                        cells
+                            .iter()
+                            .map(|c| c.as_str().map_or_else(|| c.to_string(), str::to_owned))
+                            .filter(|c| c != "vertex")
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .unwrap_or_default()
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let more = faces.len().saturating_sub(listed.len());
+        let more = total.saturating_sub(offset + listed.len());
         ToolResult::ok(
             format!(
-                "{}: {} faces, {edges} edge lines; faces (id type area mm²): {text}{}",
-                body_id(id),
+                "{b}: {} faces, {} edges, {} vertices; {part} ({unit}): {text}{}",
                 faces.len(),
+                edges.len(),
+                vertices.len(),
                 if more > 0 {
                     format!(", {more} more")
                 } else {
                     String::new()
                 }
             ),
-            json!({ "body": body_id(id), "faces": listed, "face_count": faces.len(), "edge_lines": edges }),
+            json!({
+                "body": b,
+                "faces": faces.len(),
+                "edges": edges.len(),
+                "vertices": vertices.len(),
+                "part": part,
+                "offset": offset,
+                "items": listed,
+            }),
         )
     }
 
@@ -504,6 +629,7 @@ impl Server {
                         label: show([x, y, z]),
                         point: [x, y, z],
                         plane: None,
+                        line: None,
                         body: None,
                     }),
                     _ => Err(ToolResult::error(
@@ -513,23 +639,50 @@ impl Server {
                 };
             }
             let text = value.as_str().unwrap_or_default();
-            let (id, face) = parse_id(text).ok_or_else(|| {
+            let (id, part) = parse_ref(text).ok_or_else(|| {
                 ToolResult::error(
                     "bad_argument",
                     &format!("`{name}` must be an id or a point"),
                 )
             })?;
-            match face {
-                None => {
+            match part {
+                Part::Edge(k) => {
+                    let edges = session.edges(id);
+                    let e = edges.iter().find(|e| e.index == k).ok_or_else(|| {
+                        ToolResult::error("unknown_edge", &format!("{text} is not an edge"))
+                    })?;
+                    Ok(Anchor {
+                        label: format!("{}.e{k}", body_id(id)),
+                        point: e.middle,
+                        plane: None,
+                        line: e.line,
+                        body: None,
+                    })
+                }
+                Part::Vertex(k) => {
+                    let vertices = session.vertices(id);
+                    let v = vertices.get(k).ok_or_else(|| {
+                        ToolResult::error("unknown_vertex", &format!("{text} is not a vertex"))
+                    })?;
+                    Ok(Anchor {
+                        label: format!("{}.v{k}", body_id(id)),
+                        point: *v,
+                        plane: None,
+                        line: None,
+                        body: None,
+                    })
+                }
+                Part::Body => {
                     let (_, mass) = session.mesh(id).ok_or_else(|| unknown_body(id))?;
                     Ok(Anchor {
                         label: body_id(id),
                         point: mass.centroid,
                         plane: None,
+                        line: None,
                         body: Some(id),
                     })
                 }
-                Some(k) => {
+                Part::Face(k) => {
                     let faces = session.faces(id);
                     let f = faces.get(k).ok_or_else(|| {
                         ToolResult::error("unknown_face", &format!("{text} is not a face"))
@@ -538,6 +691,7 @@ impl Server {
                         label: format!("{}.f{k}", body_id(id)),
                         point: f.centre,
                         plane: f.flat.then_some(f.normal),
+                        line: None,
                         body: None,
                     })
                 }
@@ -554,7 +708,7 @@ impl Server {
         let d = sub(b.point, a.point);
         let distance = dot(d, d).sqrt();
         let mut text = format!(
-            "{} to {}: centre distance {} mm, delta {}",
+            "{} to {}: distance between their centres {} mm, delta {}",
             a.label,
             b.label,
             mm(distance),
@@ -570,6 +724,21 @@ impl Server {
                 let gap = dot(d, na).abs();
                 text.push_str(&format!("; parallel, {} mm apart", mm(gap)));
                 data["plane_distance"] = json!(mm(gap));
+            }
+        }
+        // Angles with straight edges: edge to edge, edge to flat face.
+        let angle_of = |u: [f64; 3], v: [f64; 3]| dot(u, v).clamp(-1.0, 1.0).acos().to_degrees();
+        if let (Some(la), Some(lb)) = (a.line, b.line) {
+            let angle = angle_of(la, lb);
+            let angle = angle.min(180.0 - angle);
+            text.push_str(&format!("; angle between edges {} deg", mm(angle)));
+            data["angle"] = json!(mm(angle));
+        }
+        for (line, plane) in [(a.line, b.plane), (b.line, a.plane)] {
+            if let (Some(l), Some(n)) = (line, plane) {
+                let angle = (90.0 - angle_of(l, n)).abs();
+                text.push_str(&format!("; angle between edge and face {} deg", mm(angle)));
+                data["angle"] = json!(mm(angle));
             }
         }
         if let (Some(x), Some(y)) = (a.body, b.body) {
@@ -708,6 +877,30 @@ impl Server {
             Err(e) => ToolResult::error("no_image", &e),
         }
     }
+}
+
+/// An index past the end: the range there is, or no body at all.
+fn missing_part(
+    session: &mut Session,
+    id: StepId,
+    code: &str,
+    what: &str,
+    letter: char,
+    count: usize,
+) -> ToolResult {
+    if session.mesh(id).is_none() {
+        return unknown_body(id);
+    }
+    let range = if count == 0 {
+        format!("{} has no {what}", body_id(id))
+    } else {
+        format!(
+            "{} has {what} {letter}0 to {letter}{}",
+            body_id(id),
+            count - 1
+        )
+    };
+    ToolResult::error(code, &range)
 }
 
 fn unknown_body(id: StepId) -> ToolResult {

@@ -66,7 +66,7 @@ fn a_failing_step_keeps_the_model_before_it() {
     model.rebuild_all(&document);
     let errors = model.errors();
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].1.kind, ErrorKind::InvalidInput);
+    assert_eq!(errors[0].1.kind, ErrorKind::MissingBody);
     assert!(model.bodies().contains_key(&block));
     assert!(model.bodies().contains_key(&ball));
 }
@@ -194,6 +194,13 @@ mod commands {
         assert_eq!(parse_id("7"), Some((StepId(7), None)));
         assert_eq!(parse_id("b3.x1"), None);
         assert_eq!(parse_id("box"), None);
+        use crate::commands::{Part, parse_ref};
+        assert_eq!(parse_ref("b3"), Some((StepId(3), Part::Body)));
+        assert_eq!(parse_ref("b3.e12"), Some((StepId(3), Part::Edge(12))));
+        assert_eq!(parse_ref("b3.v0"), Some((StepId(3), Part::Vertex(0))));
+        assert_eq!(parse_ref("b3.f2"), Some((StepId(3), Part::Face(2))));
+        assert_eq!(parse_ref("b3.q2"), None);
+        assert_eq!(parse_ref("b3."), None);
     }
 
     #[test]

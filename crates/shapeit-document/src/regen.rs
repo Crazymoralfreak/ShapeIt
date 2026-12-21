@@ -111,8 +111,8 @@ impl Model {
 
 fn missing(body: StepId) -> CoreError {
     CoreError::new(
-        ErrorKind::InvalidInput,
-        format!("body {} does not exist at this step", body.0),
+        ErrorKind::MissingBody,
+        format!("body b{} does not exist at this step", body.0),
     )
 }
 

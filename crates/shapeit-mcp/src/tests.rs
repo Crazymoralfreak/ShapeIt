@@ -185,14 +185,14 @@ fn a_file_is_made_read_measured_and_undone() {
 
     // Faces: find the top (normal +z) and the bottom; they are 10 mm apart.
     let topology = tool(&mut other, "topology", json!({"body":"b1"}));
-    let faces = topology["structuredContent"]["faces"]
+    let faces = topology["structuredContent"]["items"]
         .as_array()
         .unwrap()
         .clone();
     let mut top = None;
     let mut bottom = None;
     for f in &faces {
-        let id = f["id"].as_str().unwrap();
+        let id = f[0].as_str().unwrap();
         let face = tool(&mut other, "inspect", json!({"id": id}));
         assert!(face.to_string().len() / 4 < 250, "{face}");
         let n = &face["structuredContent"]["normal"];
@@ -301,4 +301,93 @@ fn the_view_image_is_a_png() {
     let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data).unwrap();
     assert_eq!(&png[1..4], b"PNG");
     assert_eq!(r["content"][1]["mimeType"], "image/png");
+}
+
+/// Phase 1 scenario: a box's edges and vertices, measured.
+#[test]
+fn edges_and_vertices_are_named_and_measured() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("a.shapeit")).unwrap();
+    tool(
+        &mut s,
+        "run",
+        json!({"command":"model.box","arguments":{"size":[40,30,10]}}),
+    );
+    let t = tool(&mut s, "topology", json!({"body":"b1","part":"edges"}));
+    assert_eq!(t["structuredContent"]["faces"], 6, "{t}");
+    assert_eq!(t["structuredContent"]["edges"], 12);
+    assert_eq!(t["structuredContent"]["vertices"], 8);
+    let mut lengths: Vec<f64> = t["structuredContent"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            assert_eq!(r[1], "line");
+            r[2].as_f64().unwrap()
+        })
+        .collect();
+    lengths.sort_by(f64::total_cmp);
+    assert_eq!(
+        lengths,
+        [
+            10.0, 10.0, 10.0, 10.0, 30.0, 30.0, 30.0, 30.0, 40.0, 40.0, 40.0, 40.0
+        ]
+    );
+
+    // The long edges: parallel to each other, 40 mm, perpendicular to the
+    // short ones.
+    let id_of = |len: f64| -> Vec<String> {
+        t["structuredContent"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r[2].as_f64() == Some(len))
+            .map(|r| r[0].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (long, short) = (id_of(40.0), id_of(10.0));
+    let e = tool(&mut s, "inspect", json!({"id": long[0]}));
+    assert_eq!(e["structuredContent"]["length"], 40.0, "{e}");
+    assert!(e.to_string().len() / 4 < 250);
+    let m = tool(&mut s, "measure", json!({"a": long[0], "b": long[1]}));
+    assert_eq!(m["structuredContent"]["angle"], 0.0, "{m}");
+    let m = tool(&mut s, "measure", json!({"a": long[0], "b": short[0]}));
+    assert_eq!(m["structuredContent"]["angle"], 90.0, "{m}");
+
+    // The vertices are the box's corners; two opposite ones are its diagonal apart.
+    let v = tool(&mut s, "topology", json!({"body":"b1","part":"vertices"}));
+    let corners: Vec<String> = v["structuredContent"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r[0].as_str().unwrap().to_owned())
+        .collect();
+    let mut farthest: f64 = 0.0;
+    for a in &corners {
+        for b in &corners {
+            let m = tool(&mut s, "measure", json!({"a": a, "b": b}));
+            farthest = farthest.max(m["structuredContent"]["distance"].as_f64().unwrap());
+        }
+    }
+    let diagonal = (40.0f64 * 40.0 + 30.0 * 30.0 + 10.0 * 10.0).sqrt();
+    assert!((farthest - diagonal).abs() < 0.001, "{farthest}");
+
+    // Past the end: the range there is.
+    let e = tool(&mut s, "inspect", json!({"id": "b1.e99"}));
+    assert_eq!(e["structuredContent"]["error"], "unknown_edge");
+    assert!(text(&e).contains("e0 to e11"), "{e}");
+    // A cylinder's rim is a closed curve.
+    tool(
+        &mut s,
+        "run",
+        json!({"command":"model.cylinder","arguments":{"radius":5,"height":8,"at":[100,0,0]}}),
+    );
+    let t = tool(&mut s, "topology", json!({"body":"b2","part":"edges"}));
+    let kinds: Vec<&str> = t["structuredContent"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r[1].as_str().unwrap())
+        .collect();
+    assert!(kinds.contains(&"closed") || kinds.contains(&"curve"), "{t}");
 }

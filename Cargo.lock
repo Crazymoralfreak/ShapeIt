@@ -4609,6 +4609,7 @@ dependencies = [
  "shapeit-mcp",
  "shapeit-settings",
  "shapeit-testkit",
+ "tempfile",
  "windows-sys 0.101.0",
  "winresource",
 ]
@@ -4712,6 +4713,7 @@ version = "0.0.1"
 dependencies = [
  "base64",
  "png",
+ "serde",
  "serde_json",
  "shapeit-commands",
  "shapeit-core",

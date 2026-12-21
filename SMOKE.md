@@ -16,6 +16,12 @@ The manual checks before every release, on top of the automated install, launch,
 
 ## Work
 
+- [ ] Each example of the start screen opens, shows its part and can be rotated, zoomed and panned smoothly.
+- [ ] A box and a cylinder through it, then Subtract, give a hole; Undo brings the cylinder back, Redo cuts again.
+- [ ] Save, close, open from Recent: the same bodies; the `.bak` of the previous save is next to the file.
+- [ ] The same file opened in a second ShapeIt is read-only and says why.
+- [ ] `tests/corpus/shapeit/newer-readable.shapeit` opens to view only, names "ShapeIt 3.1.0" and offers to check for updates.
+- [ ] `shapeit mcp <file>` in an MCP client (Claude Desktop or the Inspector): `run` makes a box, `viewport_image` shows it, the file changes on disk.
 - [ ] Light and dark themes switch without a restart.
 - [ ] The interface switches between Russian and English.
 

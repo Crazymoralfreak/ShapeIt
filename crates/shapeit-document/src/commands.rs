@@ -158,6 +158,37 @@ pub fn step_id(id: StepId) -> String {
     format!("s{}", id.0)
 }
 
+/// A part of a body named by an id: the body, or one of its faces, edges
+/// or vertices by index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Body,
+    Face(usize),
+    Edge(usize),
+    Vertex(usize),
+}
+
+/// Reads `b<n>`, `b<n>.f<k>`, `b<n>.e<k>` or `b<n>.v<k>`.
+pub fn parse_ref(text: &str) -> Option<(StepId, Part)> {
+    let text = text.trim();
+    let (body, part) = match text.split_once('.') {
+        None => (text, Part::Body),
+        Some((b, p)) => {
+            let (kind, index) = p.split_at_checked(1)?;
+            let index: usize = index.parse().ok()?;
+            let part = match kind {
+                "f" => Part::Face(index),
+                "e" => Part::Edge(index),
+                "v" => Part::Vertex(index),
+                _ => return None,
+            };
+            (b, part)
+        }
+    };
+    let number = body.strip_prefix('b').unwrap_or(body);
+    Some((StepId(number.parse().ok()?), part))
+}
+
 /// Reads `b<n>`, `s<n>` or a number; `b<n>.f<k>` gives the body and face.
 pub fn parse_id(text: &str) -> Option<(StepId, Option<usize>)> {
     let text = text.trim();

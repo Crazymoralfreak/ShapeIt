@@ -32,7 +32,22 @@ enum Command {
     },
     Serve,
     Run,
-    Export,
+    Info {
+        file: std::path::PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    Regen {
+        file: std::path::PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    Export {
+        file: std::path::PathBuf,
+        out: std::path::PathBuf,
+        #[arg(long, default_value_t = shapeit_mcp::files::EXPORT_TOLERANCE)]
+        tolerance: f64,
+    },
 }
 
 impl Command {
@@ -41,7 +56,9 @@ impl Command {
             Command::Mcp { .. } => "mcp",
             Command::Serve => "serve",
             Command::Run => "run",
-            Command::Export => "export",
+            Command::Info { .. } => "info",
+            Command::Regen { .. } => "regen",
+            Command::Export { .. } => "export",
         }
     }
 }
@@ -116,6 +133,13 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some(Command::Info { file, json }) => info(&tr, &file, json, false),
+        Some(Command::Regen { file, json }) => info(&tr, &file, json, true),
+        Some(Command::Export {
+            file,
+            out,
+            tolerance,
+        }) => export(&tr, &file, &out, tolerance),
         Some(command) => {
             eprintln!(
                 "{}\n{}",
@@ -137,7 +161,22 @@ fn localized_cli(tr: &Localizer) -> clap::Command {
         })
         .mut_subcommand("serve", |c| c.about(tr.tr("cli-serve")))
         .mut_subcommand("run", |c| c.about(tr.tr("cli-run")))
-        .mut_subcommand("export", |c| c.about(tr.tr("cli-export")))
+        .mut_subcommand("info", |c| {
+            c.about(tr.tr("cli-info"))
+                .mut_arg("file", |a| a.help(tr.tr("cli-arg-file")))
+                .mut_arg("json", |a| a.help(tr.tr("cli-arg-json")))
+        })
+        .mut_subcommand("regen", |c| {
+            c.about(tr.tr("cli-regen"))
+                .mut_arg("file", |a| a.help(tr.tr("cli-arg-file")))
+                .mut_arg("json", |a| a.help(tr.tr("cli-arg-json")))
+        })
+        .mut_subcommand("export", |c| {
+            c.about(tr.tr("cli-export"))
+                .mut_arg("file", |a| a.help(tr.tr("cli-arg-file")))
+                .mut_arg("out", |a| a.help(tr.tr("cli-arg-out")))
+                .mut_arg("tolerance", |a| a.help(tr.tr("cli-arg-tolerance")))
+        })
         .mut_arg("software_render", |a| a.help(tr.tr("cli-software-render")))
 }
 
@@ -154,3 +193,113 @@ fn attach_parent_console() {
 
 #[cfg(not(windows))]
 fn attach_parent_console() {}
+
+/// `shapeit info` and, with `regen`, an exit code of 1 if a step failed.
+fn info(tr: &Localizer, file: &std::path::Path, json: bool, regen: bool) -> ExitCode {
+    let info = match shapeit_mcp::files::info(file) {
+        Ok(info) => info,
+        Err(reason) => {
+            eprintln!("{}", tr.tr_args("cli-file-error", &[("reason", &reason)]));
+            return ExitCode::FAILURE;
+        }
+    };
+    if json {
+        match serde_json::to_string_pretty(&info) {
+            Ok(text) => println!("{text}"),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        println!(
+            "{}",
+            tr.tr_args(
+                "cli-info-head",
+                &[
+                    ("file", &info.file),
+                    ("steps", &info.steps.to_string()),
+                    ("bodies", &info.bodies.len().to_string()),
+                ],
+            )
+        );
+        if let Some(newer) = &info.written_by_newer {
+            println!("{}", tr.tr_args("cli-info-newer", &[("version", newer)]));
+        }
+        for b in &info.bodies {
+            println!(
+                "  {}",
+                tr.tr_args(
+                    "cli-info-body",
+                    &[
+                        ("id", &b.id),
+                        ("name", &b.name),
+                        ("volume", &b.volume.to_string()),
+                        ("faces", &b.faces.to_string()),
+                    ],
+                )
+            );
+        }
+        for f in &info.failed_steps {
+            println!(
+                "  {}",
+                tr.tr_args(
+                    "cli-info-failed",
+                    &[
+                        ("step", &f.step),
+                        ("message", &tr.tr(f.message_key)),
+                        ("hint", &tr.tr(f.hint_key)),
+                        ("reason", &f.reason),
+                    ],
+                )
+            );
+        }
+        if regen && info.failed_steps.is_empty() {
+            println!("{}", tr.tr("cli-regen-ok"));
+        }
+    }
+    if regen && !info.failed_steps.is_empty() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// `shapeit export`: binary STL for now; other formats come in phase 7.
+fn export(
+    tr: &Localizer,
+    file: &std::path::Path,
+    out: &std::path::Path,
+    tolerance: f64,
+) -> ExitCode {
+    let stl = out
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("stl"));
+    if !stl {
+        eprintln!("{}", tr.tr("cli-export-formats"));
+        return ExitCode::from(2);
+    }
+    if !(tolerance.is_finite() && tolerance >= 0.001) {
+        eprintln!("{}", tr.tr("cli-export-tolerance"));
+        return ExitCode::from(2);
+    }
+    match shapeit_mcp::files::export_stl(file, out, tolerance) {
+        Ok(triangles) => {
+            println!(
+                "{}",
+                tr.tr_args(
+                    "cli-export-done",
+                    &[
+                        ("file", &out.display().to_string()),
+                        ("triangles", &triangles.to_string())
+                    ],
+                )
+            );
+            ExitCode::SUCCESS
+        }
+        Err(reason) => {
+            eprintln!("{}", tr.tr_args("cli-file-error", &[("reason", &reason)]));
+            ExitCode::FAILURE
+        }
+    }
+}

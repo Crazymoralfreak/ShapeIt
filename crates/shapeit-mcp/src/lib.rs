@@ -12,6 +12,7 @@
 use std::io::{BufRead, Write};
 use std::path::Path;
 
+pub mod files;
 mod session;
 mod tools;
 

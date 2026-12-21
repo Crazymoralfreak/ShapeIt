@@ -18,6 +18,21 @@ const MASS_TOLERANCE: f64 = 0.01;
 /// Two face normals closer than this (1 − cos) make a flat face.
 const FLAT: f64 = 1e-6;
 
+/// An edge of a body: its polyline from the mesh.
+pub struct EdgeInfo {
+    pub index: usize,
+    pub length: f64,
+    pub start: [f64; 3],
+    pub end: [f64; 3],
+    pub middle: [f64; 3],
+    /// The direction of a straight edge.
+    pub line: Option<[f64; 3]>,
+    pub closed: bool,
+}
+
+/// How far apart two vertices of one body may be and count as one, in mm.
+const SAME_VERTEX: f64 = 1e-6;
+
 pub struct Session {
     pub path: PathBuf,
     editor: Editor,
@@ -118,6 +133,38 @@ impl Session {
             .collect()
     }
 
+    /// The edges of `body` from its mesh.
+    pub fn edges(&mut self, body: StepId) -> Vec<EdgeInfo> {
+        let Some((mesh, _)) = self.mesh(body) else {
+            return Vec::new();
+        };
+        mesh.edges
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.len() >= 2)
+            .map(|(index, line)| edge_info(index, line))
+            .collect()
+    }
+
+    /// The vertices of `body`: the ends of its open edges, each once.
+    pub fn vertices(&mut self, body: StepId) -> Vec<[f64; 3]> {
+        let mut out: Vec<[f64; 3]> = Vec::new();
+        for edge in self.edges(body) {
+            if edge.closed {
+                continue;
+            }
+            for p in [edge.start, edge.end] {
+                if !out
+                    .iter()
+                    .any(|q| dot(sub(p, *q), sub(p, *q)) < SAME_VERTEX * SAME_VERTEX)
+                {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
     /// Runs command `name`: one step, written to the file. A step that
     /// fails is taken back and the reason returned.
     pub fn run(
@@ -155,7 +202,14 @@ impl Session {
             self.editor.undo();
             self.rebuild();
             return Err((
-                format!("step_failed_{:?}", error.kind).to_lowercase(),
+                format!(
+                    "step_failed_{}",
+                    error
+                        .kind
+                        .message_key()
+                        .trim_start_matches("core-error-")
+                        .replace('-', "_")
+                ),
                 format!("{}; nothing was changed", error.detail),
             ));
         }
@@ -258,6 +312,50 @@ fn face_info(mesh: &Mesh, index: usize, start: u32, end: u32) -> FaceInfo {
         normal,
         min,
         max,
+    }
+}
+
+fn edge_info(index: usize, line: &[[f32; 3]]) -> EdgeInfo {
+    let points: Vec<[f64; 3]> = line.iter().map(|p| p.map(f64::from)).collect();
+    let lengths: Vec<f64> = points
+        .windows(2)
+        .map(|w| dot(sub(w[1], w[0]), sub(w[1], w[0])).sqrt())
+        .collect();
+    let length: f64 = lengths.iter().sum();
+    let (start, end) = (points[0], points[points.len() - 1]);
+    // The point halfway along.
+    let mut middle = start;
+    let mut walked = 0.0;
+    for (w, l) in points.windows(2).zip(&lengths) {
+        if walked + l >= length / 2.0 && *l > 0.0 {
+            let t = (length / 2.0 - walked) / l;
+            middle = [0, 1, 2].map(|i| w[0][i] + (w[1][i] - w[0][i]) * t);
+            break;
+        }
+        walked += l;
+    }
+    let chord = sub(end, start);
+    let span = dot(chord, chord).sqrt();
+    let closed = span <= SAME_VERTEX.max(length * 1e-9);
+    // Straight when every point lies on the chord.
+    let line = (!closed && span > 0.0)
+        .then(|| chord.map(|v| v / span))
+        .filter(|d| {
+            points.iter().all(|p| {
+                let r = sub(*p, start);
+                let along = dot(r, *d);
+                let off = sub(r, d.map(|v| v * along));
+                dot(off, off).sqrt() <= 1e-6 * span.max(1.0)
+            })
+        });
+    EdgeInfo {
+        index,
+        length,
+        start,
+        end,
+        middle,
+        line,
+        closed,
     }
 }
 
