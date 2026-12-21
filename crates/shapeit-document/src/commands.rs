@@ -1,0 +1,392 @@
+//! Commands that change a document, by name and JSON arguments: what MCP
+//! `run`, `shapeit run` and the chat call. Each command becomes one step of
+//! the history. The names are those of the command registry of the window
+//! (`model.box`, `model.union`, …) where the window has the command too.
+//!
+//! Bodies are named `b<n>`, after the step `s<n>` that made them; faces
+//! `b<n>.f<k>`. Plain numbers are taken for bodies as well.
+
+use serde_json::Value;
+use shapeit_core::{Boolean, Primitive};
+
+use crate::model::{Document, Operation, StepId};
+
+/// One argument of a command.
+#[derive(Clone, Copy, Debug)]
+pub struct Arg {
+    pub name: &'static str,
+    /// `number`, `vector` (three numbers), `body` or `bodies`.
+    pub kind: &'static str,
+    /// `mm`, `deg` or empty.
+    pub unit: &'static str,
+    /// The value when the argument is left out; `None`: it is required.
+    pub default: Option<&'static str>,
+}
+
+/// A command and its arguments.
+#[derive(Clone, Copy, Debug)]
+pub struct Spec {
+    pub name: &'static str,
+    pub summary: &'static str,
+    pub args: &'static [Arg],
+}
+
+const fn arg(name: &'static str, kind: &'static str, unit: &'static str) -> Arg {
+    Arg {
+        name,
+        kind,
+        unit,
+        default: None,
+    }
+}
+
+const fn optional(
+    name: &'static str,
+    kind: &'static str,
+    unit: &'static str,
+    default: &'static str,
+) -> Arg {
+    Arg {
+        name,
+        kind,
+        unit,
+        default: Some(default),
+    }
+}
+
+const AT: Arg = optional("at", "vector", "mm", "[0,0,0]");
+
+/// The commands, in the order they are listed.
+pub const SPECS: &[Spec] = &[
+    Spec {
+        name: "model.box",
+        summary: "Box from `at` along +x, +y, +z.",
+        args: &[arg("size", "vector", "mm"), AT],
+    },
+    Spec {
+        name: "model.cylinder",
+        summary: "Cylinder standing on the xy plane at `at`, around +z.",
+        args: &[
+            arg("radius", "number", "mm"),
+            arg("height", "number", "mm"),
+            AT,
+        ],
+    },
+    Spec {
+        name: "model.sphere",
+        summary: "Sphere centred on `at`.",
+        args: &[arg("radius", "number", "mm"), AT],
+    },
+    Spec {
+        name: "model.cone",
+        summary: "Cone standing on the xy plane at `at`, apex up.",
+        args: &[
+            arg("radius", "number", "mm"),
+            arg("height", "number", "mm"),
+            AT,
+        ],
+    },
+    Spec {
+        name: "model.torus",
+        summary: "Torus centred on `at`, around z.",
+        args: &[
+            arg("major", "number", "mm"),
+            arg("minor", "number", "mm"),
+            AT,
+        ],
+    },
+    Spec {
+        name: "model.union",
+        summary: "Joins the tools to the target; the tools are used up.",
+        args: &[arg("target", "body", ""), arg("tools", "bodies", "")],
+    },
+    Spec {
+        name: "model.subtract",
+        summary: "Cuts the tools out of the target; the tools are used up.",
+        args: &[arg("target", "body", ""), arg("tools", "bodies", "")],
+    },
+    Spec {
+        name: "model.intersect",
+        summary: "Keeps what the target shares with the tools.",
+        args: &[arg("target", "body", ""), arg("tools", "bodies", "")],
+    },
+    Spec {
+        name: "model.move",
+        summary: "Moves bodies by an offset.",
+        args: &[arg("bodies", "bodies", ""), arg("offset", "vector", "mm")],
+    },
+    Spec {
+        name: "model.rotate",
+        summary: "Turns bodies about the line through `about` along `axis`.",
+        args: &[
+            arg("bodies", "bodies", ""),
+            arg("degrees", "number", "deg"),
+            optional("axis", "vector", "", "[0,0,1]"),
+            optional("about", "vector", "mm", "[0,0,0]"),
+        ],
+    },
+    Spec {
+        name: "edit.delete",
+        summary: "Removes bodies.",
+        args: &[arg("bodies", "bodies", "")],
+    },
+];
+
+/// Why a command was refused: a code and one sentence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl CommandError {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// The text id of a body: `b<n>`.
+pub fn body_id(id: StepId) -> String {
+    format!("b{}", id.0)
+}
+
+/// The text id of a step: `s<n>`.
+pub fn step_id(id: StepId) -> String {
+    format!("s{}", id.0)
+}
+
+/// Reads `b<n>`, `s<n>` or a number; `b<n>.f<k>` gives the body and face.
+pub fn parse_id(text: &str) -> Option<(StepId, Option<usize>)> {
+    let text = text.trim();
+    let (body, face) = match text.split_once('.') {
+        Some((b, f)) => (b, Some(f.strip_prefix('f')?.parse().ok()?)),
+        None => (text, None),
+    };
+    let number = body
+        .strip_prefix('b')
+        .or_else(|| body.strip_prefix('s'))
+        .unwrap_or(body);
+    Some((StepId(number.parse().ok()?), face))
+}
+
+fn find<'a>(spec: &Spec, args: &'a Value, name: &str) -> Result<Option<&'a Value>, CommandError> {
+    let value = args.get(name);
+    let known = spec.args.iter().find(|a| a.name == name);
+    match (value, known.and_then(|a| a.default)) {
+        (None | Some(Value::Null), None) => Err(CommandError::new(
+            "missing_argument",
+            format!("{} needs `{name}`", spec.name),
+        )),
+        (None | Some(Value::Null), Some(_)) => Ok(None),
+        (Some(v), _) => Ok(Some(v)),
+    }
+}
+
+fn number(spec: &Spec, args: &Value, name: &str, default: f64) -> Result<f64, CommandError> {
+    match find(spec, args, name)? {
+        None => Ok(default),
+        Some(v) => v
+            .as_f64()
+            .or_else(|| {
+                v.as_str()
+                    .and_then(|s| s.trim().replace(',', ".").parse().ok())
+            })
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| CommandError::new("bad_argument", format!("`{name}` must be a number"))),
+    }
+}
+
+fn vector(
+    spec: &Spec,
+    args: &Value,
+    name: &str,
+    default: [f64; 3],
+) -> Result<[f64; 3], CommandError> {
+    let Some(v) = find(spec, args, name)? else {
+        return Ok(default);
+    };
+    let bad = || CommandError::new("bad_argument", format!("`{name}` must be three numbers"));
+    let items = v.as_array().filter(|a| a.len() == 3).ok_or_else(bad)?;
+    let mut out = [0.0; 3];
+    for (o, item) in out.iter_mut().zip(items) {
+        *o = item.as_f64().filter(|n| n.is_finite()).ok_or_else(bad)?;
+    }
+    Ok(out)
+}
+
+fn body(document: &Document, value: &Value, name: &str) -> Result<StepId, CommandError> {
+    let id = match value {
+        Value::String(s) => parse_id(s)
+            .filter(|(_, face)| face.is_none())
+            .map(|(id, _)| id),
+        Value::Number(n) => n.as_u64().map(StepId),
+        _ => None,
+    }
+    .ok_or_else(|| {
+        CommandError::new(
+            "bad_argument",
+            format!("`{name}` must be a body id such as b1"),
+        )
+    })?;
+    if document.step(id).is_none() {
+        return Err(CommandError::new(
+            "unknown_body",
+            format!("there is no body {}; `list` names them", body_id(id)),
+        ));
+    }
+    Ok(id)
+}
+
+fn bodies(
+    document: &Document,
+    spec: &Spec,
+    args: &Value,
+    name: &str,
+) -> Result<Vec<StepId>, CommandError> {
+    let value = find(spec, args, name)?.cloned().unwrap_or(Value::Null);
+    let list = match value {
+        Value::Array(items) => items,
+        one => vec![one],
+    };
+    if list.is_empty() {
+        return Err(CommandError::new(
+            "bad_argument",
+            format!("`{name}` is empty"),
+        ));
+    }
+    list.iter().map(|v| body(document, v, name)).collect()
+}
+
+/// The step `name` with `args` makes; nothing changes yet.
+pub fn operation(document: &Document, name: &str, args: &Value) -> Result<Operation, CommandError> {
+    let spec = SPECS.iter().find(|s| s.name == name).ok_or_else(|| {
+        CommandError::new(
+            "unknown_command",
+            format!("there is no command {name}; `commands` lists them"),
+        )
+    })?;
+    if let Some(object) = args.as_object()
+        && let Some(extra) = object
+            .keys()
+            .find(|k| !spec.args.iter().any(|a| a.name == *k))
+    {
+        return Err(CommandError::new(
+            "bad_argument",
+            format!("{name} has no argument `{extra}`"),
+        ));
+    }
+    let n = |field: &str| number(spec, args, field, 0.0);
+    let primitive = |primitive: Primitive| -> Result<Operation, CommandError> {
+        primitive
+            .check()
+            .map_err(|e| CommandError::new("bad_argument", e.detail))?;
+        Ok(Operation::Primitive {
+            primitive,
+            at: vector(spec, args, "at", [0.0; 3])?,
+        })
+    };
+    let boolean = |operation: Boolean| -> Result<Operation, CommandError> {
+        let target = body(
+            document,
+            find(spec, args, "target")?.unwrap_or(&Value::Null),
+            "target",
+        )?;
+        let tools = bodies(document, spec, args, "tools")?;
+        if tools.contains(&target) {
+            return Err(CommandError::new(
+                "bad_argument",
+                "a body cannot be its own tool",
+            ));
+        }
+        Ok(Operation::Boolean {
+            operation,
+            target,
+            tools,
+            keep_tools: false,
+        })
+    };
+    match name {
+        "model.box" => primitive(Primitive::Box {
+            size: vector(spec, args, "size", [0.0; 3])?,
+        }),
+        "model.cylinder" => primitive(Primitive::Cylinder {
+            radius: n("radius")?,
+            height: n("height")?,
+        }),
+        "model.sphere" => primitive(Primitive::Sphere {
+            radius: n("radius")?,
+        }),
+        "model.cone" => primitive(Primitive::Cone {
+            radius: n("radius")?,
+            height: n("height")?,
+        }),
+        "model.torus" => primitive(Primitive::Torus {
+            major: n("major")?,
+            minor: n("minor")?,
+        }),
+        "model.union" => boolean(Boolean::Union),
+        "model.subtract" => boolean(Boolean::Difference),
+        "model.intersect" => boolean(Boolean::Intersection),
+        "model.move" => Ok(Operation::Move {
+            bodies: bodies(document, spec, args, "bodies")?,
+            offset: vector(spec, args, "offset", [0.0; 3])?,
+        }),
+        "model.rotate" => Ok(Operation::Rotate {
+            bodies: bodies(document, spec, args, "bodies")?,
+            degrees: n("degrees")?,
+            axis: vector(spec, args, "axis", [0.0, 0.0, 1.0])?,
+            about: vector(spec, args, "about", [0.0; 3])?,
+        }),
+        "edit.delete" => Ok(Operation::Delete {
+            bodies: bodies(document, spec, args, "bodies")?,
+        }),
+        _ => Err(CommandError::new("unknown_command", name)),
+    }
+}
+
+/// Bodies a step makes, changes and removes, given the id it gets.
+pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>, Vec<StepId>) {
+    match operation {
+        Operation::Primitive { .. } => (vec![step], vec![], vec![]),
+        Operation::Boolean {
+            target,
+            tools,
+            keep_tools,
+            ..
+        } => (
+            vec![],
+            vec![*target],
+            if *keep_tools { vec![] } else { tools.clone() },
+        ),
+        Operation::Move { bodies, .. } | Operation::Rotate { bodies, .. } => {
+            (vec![], bodies.clone(), vec![])
+        }
+        Operation::Delete { bodies } => (vec![], vec![], bodies.clone()),
+    }
+}
+
+/// A short label of a step for the history and the undo menu.
+pub fn label(operation: &Operation) -> String {
+    match operation {
+        Operation::Primitive { primitive, .. } => match primitive {
+            Primitive::Box { .. } => "box",
+            Primitive::Cylinder { .. } => "cylinder",
+            Primitive::Sphere { .. } => "sphere",
+            Primitive::Cone { .. } => "cone",
+            Primitive::Torus { .. } => "torus",
+        }
+        .to_owned(),
+        Operation::Boolean { operation, .. } => match operation {
+            Boolean::Union => "union",
+            Boolean::Difference => "subtract",
+            Boolean::Intersection => "intersect",
+        }
+        .to_owned(),
+        Operation::Move { .. } => "move".to_owned(),
+        Operation::Rotate { .. } => "rotate".to_owned(),
+        Operation::Delete { .. } => "delete".to_owned(),
+    }
+}

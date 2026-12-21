@@ -10,10 +10,13 @@
 //! names and one line of result, never meshes.
 
 use std::io::{BufRead, Write};
+use std::path::Path;
+
+mod session;
+mod tools;
 
 use serde_json::{Value, json};
 use shapeit_commands::COMMANDS;
-use shapeit_i18n::{Language, Localizer};
 
 /// Protocol versions this server speaks, newest first. The first one has
 /// no handshake; the others open with `initialize`.
@@ -28,6 +31,10 @@ pub mod code {
     pub const UNSUPPORTED_VERSION: i64 = -32022;
 }
 
+const INSTRUCTIONS: &str = "ShapeIt CAD. `open` a .shapeit file (or start with one), \
+    read it with `document_summary`, `list`, `inspect`, `measure`; change it with `run` \
+    (commands lists them) and `undo`. Ids: bodies b<n>, faces b<n>.f<k>, steps s<n>; mm.";
+
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const SERVER_INFO_KEY: &str = "io.modelcontextprotocol/serverInfo";
 
@@ -37,7 +44,7 @@ struct Tool {
     title: &'static str,
     description: &'static str,
     input_schema: fn() -> Value,
-    call: fn(&Server, &Value) -> ToolResult,
+    call: fn(&mut Server, &Value) -> ToolResult,
 }
 
 /// What a tool returns: text for the model and the same as data.
@@ -45,6 +52,8 @@ pub struct ToolResult {
     pub text: String,
     pub data: Option<Value>,
     pub error: bool,
+    /// A PNG, base64.
+    pub image: Option<String>,
 }
 
 impl ToolResult {
@@ -53,6 +62,7 @@ impl ToolResult {
             text,
             data: Some(data),
             error: false,
+            image: None,
         }
     }
 
@@ -62,6 +72,7 @@ impl ToolResult {
             text: format!("{code}: {sentence}"),
             data: Some(json!({ "error": code, "message": sentence })),
             error: true,
+            image: None,
         }
     }
 }
@@ -70,22 +81,107 @@ fn no_arguments() -> Value {
     json!({ "type": "object", "properties": {}, "additionalProperties": false })
 }
 
-const TOOLS: &[Tool] = &[Tool {
-    name: "commands",
-    title: "Commands",
-    description: "Lists the commands of ShapeIt: name, label and shortcut. \
-                  Nothing is run.",
-    input_schema: no_arguments,
-    call: Server::tool_commands,
-}];
+const TOOLS: &[Tool] = &[
+    Tool {
+        name: "commands",
+        title: "Commands",
+        description: "Lists the commands: those `run` takes, with their arguments, and \
+                      those of the window. Nothing is run.",
+        input_schema: no_arguments,
+        call: Server::tool_commands,
+    },
+    Tool {
+        name: "open",
+        title: "Open a document",
+        description: "Opens a .shapeit file to work on without a window; `create` makes \
+                      an empty one. Changes are written to the file at once.",
+        input_schema: tools::open_schema,
+        call: Server::tool_open,
+    },
+    Tool {
+        name: "document_summary",
+        title: "Document summary",
+        description: "Units, bodies, steps, failed steps and selection of the open \
+                      document. No coordinates.",
+        input_schema: no_arguments,
+        call: Server::tool_summary,
+    },
+    Tool {
+        name: "list",
+        title: "List",
+        description: "Bodies or steps, a page at a time: id, name, type.",
+        input_schema: tools::list_schema,
+        call: Server::tool_list,
+    },
+    Tool {
+        name: "inspect",
+        title: "Inspect",
+        description: "One body, face or step: type, the step that made it, size, area \
+                      or volume, and characteristic points (centre, box corners).",
+        input_schema: tools::inspect_schema,
+        call: Server::tool_inspect,
+    },
+    Tool {
+        name: "topology",
+        title: "Topology",
+        description: "The faces of one body with their type and area.",
+        input_schema: tools::topology_schema,
+        call: Server::tool_topology,
+    },
+    Tool {
+        name: "measure",
+        title: "Measure",
+        description: "Distance, and angle between flat faces, between two ids or points.",
+        input_schema: tools::measure_schema,
+        call: Server::tool_measure,
+    },
+    Tool {
+        name: "selection",
+        title: "Selection",
+        description: "What is selected in the window, each with a short summary.",
+        input_schema: no_arguments,
+        call: Server::tool_selection,
+    },
+    Tool {
+        name: "run",
+        title: "Run a command",
+        description: "Runs one command of `commands` (run list) as one step. Answers \
+                      with the bodies made, changed and used up.",
+        input_schema: tools::run_schema,
+        call: Server::tool_run,
+    },
+    Tool {
+        name: "undo",
+        title: "Undo",
+        description: "Takes back the last step.",
+        input_schema: no_arguments,
+        call: Server::tool_undo,
+    },
+    Tool {
+        name: "redo",
+        title: "Redo",
+        description: "Puts back the step undo took back.",
+        input_schema: no_arguments,
+        call: Server::tool_redo,
+    },
+    Tool {
+        name: "viewport_image",
+        title: "View image",
+        description: "A picture of the bodies, 256 px unless `size` asks for more \
+                      (up to 1280). Only when needed: it is large.",
+        input_schema: tools::image_schema,
+        call: Server::tool_viewport_image,
+    },
+];
 
 /// One MCP server; it keeps no state between requests except whether an
 /// old-style client has opened with `initialize`.
 pub struct Server {
-    tr: Localizer,
     /// The version agreed by `initialize`, for clients that do not send
     /// it with every request.
     session_version: Option<String>,
+    /// The document open without a window.
+    session: Option<session::Session>,
 }
 
 impl Default for Server {
@@ -97,10 +193,20 @@ impl Default for Server {
 impl Server {
     pub fn new() -> Self {
         Self {
-            // Models read English best; labels stay stable across users.
-            tr: Localizer::new(Language::English),
             session_version: None,
+            session: None,
         }
+    }
+
+    /// A server with `file` open, as `shapeit mcp <file>` starts it.
+    pub fn with_file(file: &Path) -> Result<Self, String> {
+        let mut server = Self::new();
+        let opened =
+            server.tool_open(&json!({ "path": file.display().to_string(), "create": true }));
+        if opened.error {
+            return Err(opened.text);
+        }
+        Ok(server)
     }
 
     fn server_info() -> Value {
@@ -186,14 +292,14 @@ impl Server {
                     "protocolVersion": version,
                     "capabilities": { "tools": {} },
                     "serverInfo": Self::server_info(),
-                    "instructions": "ShapeIt CAD. Call `commands` to see what can be done.",
+                    "instructions": INSTRUCTIONS,
                 }));
             }
             "server/discover" => {
                 return Ok(json!({
                     "supportedVersions": SUPPORTED_VERSIONS,
                     "capabilities": { "tools": {} },
-                    "instructions": "ShapeIt CAD. Call `commands` to see what can be done.",
+                    "instructions": INSTRUCTIONS,
                 }));
             }
             _ => {}
@@ -222,9 +328,14 @@ impl Server {
                         None,
                     ));
                 };
-                let result = (tool.call)(self, &arguments);
+                let call = tool.call;
+                let result = call(self, &arguments);
+                let mut content = vec![json!({ "type": "text", "text": result.text })];
+                if let Some(png) = result.image {
+                    content.push(json!({ "type": "image", "data": png, "mimeType": "image/png" }));
+                }
                 let mut out = json!({
-                    "content": [{ "type": "text", "text": result.text }],
+                    "content": content,
                     "isError": result.error,
                 });
                 if let (Some(data), Some(obj)) = (result.data, out.as_object_mut()) {
@@ -257,24 +368,54 @@ impl Server {
         }
     }
 
-    fn tool_commands(&self, _arguments: &Value) -> ToolResult {
-        let mac = cfg!(target_os = "macos");
-        let list: Vec<Value> = COMMANDS
+    fn tool_commands(&mut self, _arguments: &Value) -> ToolResult {
+        // Short on purpose: argument as "name type unit = default".
+        let run: Vec<Value> = shapeit_document::commands::SPECS
             .iter()
-            .map(|c| {
-                json!({
-                    "name": c.id.name(),
-                    "label": self.tr.tr(c.label_key),
-                    "shortcut": c.shortcut.map(|s| s.label(mac)),
-                })
+            .map(|s| {
+                let args: Vec<String> = s
+                    .args
+                    .iter()
+                    .map(|a| {
+                        let mut text = format!("{} {}", a.name, a.kind);
+                        if !a.unit.is_empty() {
+                            text.push(' ');
+                            text.push_str(a.unit);
+                        }
+                        if let Some(default) = a.default {
+                            text.push_str(" = ");
+                            text.push_str(default);
+                        }
+                        text
+                    })
+                    .collect();
+                json!({ "name": s.name, "summary": s.summary, "arguments": args })
             })
             .collect();
-        let text = COMMANDS
+        let run_text = shapeit_document::commands::SPECS
             .iter()
-            .map(|c| format!("{} ({})", c.id.name(), self.tr.tr(c.label_key)))
+            .map(|s| {
+                let args = s
+                    .args
+                    .iter()
+                    .map(|a| match a.default {
+                        Some(_) => format!("{}?", a.name),
+                        None => a.name.to_owned(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("{}({args})", s.name)
+            })
             .collect::<Vec<_>>()
             .join(", ");
-        ToolResult::ok(text, json!({ "commands": list }))
+        let window: Vec<&str> = COMMANDS.iter().map(|c| c.id.name()).collect();
+        ToolResult::ok(
+            format!(
+                "run takes: {run_text}. Arguments with ? may be left out; structuredContent.run has types and units. The window has {} more commands (structuredContent.window), not for run.",
+                window.len()
+            ),
+            json!({ "run": run, "window": window }),
+        )
     }
 }
 
@@ -292,8 +433,8 @@ fn error_response(id: &Value, code: i64, message: &str, data: Option<Value>) -> 
 
 /// Serves MCP on `input` and `output` until the input ends. Reading blocks:
 /// an idle server does no work.
-pub fn serve(input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
-    let mut server = Server::new();
+pub fn serve(server: Server, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
+    let mut server = server;
     for line in input.lines() {
         let line = line?;
         if let Some(answer) = server.handle_line(&line) {

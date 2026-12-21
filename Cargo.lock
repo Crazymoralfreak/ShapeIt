@@ -4710,9 +4710,15 @@ dependencies = [
 name = "shapeit-mcp"
 version = "0.0.1"
 dependencies = [
+ "base64",
+ "png",
  "serde_json",
  "shapeit-commands",
- "shapeit-i18n",
+ "shapeit-core",
+ "shapeit-document",
+ "shapeit-render",
+ "shapeit-ui-kit",
+ "tempfile",
 ]
 
 [[package]]

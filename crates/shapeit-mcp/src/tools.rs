@@ -1,0 +1,829 @@
+//! The tools on an open document. Answers are short (they end up in a
+//! model's context): ids, names, millimetres with three decimals, at most
+//! 16 points unless asked for up to 64. Never meshes.
+
+use std::io::Cursor;
+
+use base64::Engine;
+use serde_json::{Value, json};
+use shapeit_document::StepId;
+use shapeit_document::commands::{self, body_id, parse_id, step_id};
+
+use crate::session::{FaceInfo, Session, dot, sub};
+use crate::{Server, ToolResult};
+
+/// Points an answer lists by default, and at most.
+const POINTS: usize = 16;
+const MAX_POINTS: usize = 64;
+/// Records `list` and `topology` give by default, and at most.
+const PAGE: usize = 50;
+const MAX_PAGE: usize = 200;
+/// Side of `viewport_image` by default, and its bounds.
+const IMAGE: u32 = 256;
+const MIN_IMAGE: u32 = 64;
+const MAX_IMAGE: u32 = 1280;
+/// Vertices of each body compared to estimate the gap between two bodies.
+const GAP_SAMPLES: usize = 4000;
+
+fn mm(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+fn point(p: [f64; 3]) -> [f64; 3] {
+    p.map(mm)
+}
+
+fn show(p: [f64; 3]) -> String {
+    let p = point(p);
+    format!("({}, {}, {})", p[0], p[1], p[2])
+}
+
+fn no_document() -> ToolResult {
+    ToolResult::error(
+        "no_document",
+        "no document is open; call `open` with the path of a .shapeit file",
+    )
+}
+
+fn corners(min: [f64; 3], max: [f64; 3]) -> Vec<[f64; 3]> {
+    (0..8)
+        .map(|i| {
+            [
+                if i & 1 == 0 { min[0] } else { max[0] },
+                if i & 2 == 0 { min[1] } else { max[1] },
+                if i & 4 == 0 { min[2] } else { max[2] },
+            ]
+        })
+        .collect()
+}
+
+fn limit(arguments: &Value, name: &str, default: usize, max: usize) -> usize {
+    arguments
+        .get(name)
+        .and_then(Value::as_u64)
+        .map_or(default, |n| (n as usize).clamp(1, max))
+}
+
+/// Where a measurement starts or ends.
+struct Anchor {
+    label: String,
+    point: [f64; 3],
+    /// The normal of a flat face.
+    plane: Option<[f64; 3]>,
+    body: Option<StepId>,
+}
+
+pub fn schema(properties: Value, required: &[&str]) -> Value {
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false,
+    })
+}
+
+pub fn open_schema() -> Value {
+    schema(
+        json!({
+            "path": { "type": "string", "description": "Path of the .shapeit file." },
+            "create": { "type": "boolean", "description": "Make an empty document if there is no file. Default false." },
+        }),
+        &["path"],
+    )
+}
+
+pub fn list_schema() -> Value {
+    schema(
+        json!({
+            "kind": { "type": "string", "enum": ["bodies", "steps"], "description": "Default bodies." },
+            "offset": { "type": "integer", "minimum": 0 },
+            "limit": { "type": "integer", "minimum": 1, "maximum": MAX_PAGE, "description": "Default 50." },
+        }),
+        &[],
+    )
+}
+
+pub fn inspect_schema() -> Value {
+    schema(
+        json!({
+            "id": { "type": "string", "description": "A body b<n>, a face b<n>.f<k> or a step s<n>." },
+            "points": { "type": "integer", "minimum": 0, "maximum": MAX_POINTS, "description": "Characteristic points to list; default 16." },
+            "precision": { "type": "string", "enum": ["short", "full"], "description": "full: all digits instead of three decimals." },
+        }),
+        &["id"],
+    )
+}
+
+pub fn topology_schema() -> Value {
+    schema(
+        json!({
+            "body": { "type": "string", "description": "A body b<n>." },
+            "limit": { "type": "integer", "minimum": 1, "maximum": MAX_PAGE, "description": "Faces to list; default 50." },
+        }),
+        &["body"],
+    )
+}
+
+pub fn measure_schema() -> Value {
+    let end = json!({
+        "description": "An id (b<n>, b<n>.f<k>) or a point [x, y, z] in mm.",
+        "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        ],
+    });
+    schema(json!({ "a": end, "b": end }), &["a", "b"])
+}
+
+pub fn run_schema() -> Value {
+    schema(
+        json!({
+            "command": { "type": "string", "description": "A command `commands` lists under run, such as model.box." },
+            "arguments": { "type": "object", "description": "Its arguments by name." },
+        }),
+        &["command"],
+    )
+}
+
+pub fn image_schema() -> Value {
+    schema(
+        json!({
+            "size": { "type": "integer", "minimum": MIN_IMAGE, "maximum": MAX_IMAGE, "description": "Side in pixels; default 256." },
+        }),
+        &[],
+    )
+}
+
+impl Server {
+    pub(crate) fn tool_open(&mut self, arguments: &Value) -> ToolResult {
+        let Some(path) = arguments.get("path").and_then(Value::as_str) else {
+            return ToolResult::error("missing_argument", "open needs `path`");
+        };
+        let create = arguments.get("create").and_then(Value::as_bool) == Some(true);
+        match Session::open(std::path::Path::new(path), create) {
+            Ok(session) => {
+                self.session = Some(session);
+                self.tool_summary(&json!({}))
+            }
+            Err(e) => ToolResult::error("file_error", &format!("{path}: {e:?}")),
+        }
+    }
+
+    pub(crate) fn tool_summary(&mut self, _arguments: &Value) -> ToolResult {
+        let Some(session) = &self.session else {
+            return no_document();
+        };
+        let bodies = session.bodies();
+        let document = session.document();
+        let failed: Vec<String> = session
+            .errors()
+            .iter()
+            .map(|(id, _)| step_id(*id))
+            .collect();
+        let names: Vec<String> = bodies
+            .keys()
+            .take(8)
+            .map(|id| format!("{} {}", body_id(*id), document.body_name(*id)))
+            .collect();
+        let more = bodies.len().saturating_sub(names.len());
+        let file = session
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut text = format!(
+            "{file}: units mm; {} bodies ({}{}); {} steps; failed steps: {}; no selection without a window",
+            bodies.len(),
+            names.join(", "),
+            if more > 0 {
+                format!(", {more} more")
+            } else {
+                String::new()
+            },
+            document.steps.len(),
+            if failed.is_empty() {
+                "none".into()
+            } else {
+                failed.join(", ")
+            },
+        );
+        if session.read_only {
+            text.push_str("; read-only: another ShapeIt is writing it");
+        }
+        ToolResult::ok(
+            text,
+            json!({
+                "file": file,
+                "units": "mm",
+                "bodies": bodies.len(),
+                "steps": document.steps.len(),
+                "failed_steps": failed,
+                "read_only": session.read_only,
+                "selection": [],
+            }),
+        )
+    }
+
+    pub(crate) fn tool_list(&mut self, arguments: &Value) -> ToolResult {
+        let Some(session) = &self.session else {
+            return no_document();
+        };
+        let offset = arguments.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let page = limit(arguments, "limit", PAGE, MAX_PAGE);
+        let kind = arguments
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("bodies");
+        let document = session.document();
+        let (items, total): (Vec<Value>, usize) = match kind {
+            "bodies" => {
+                let bodies = session.bodies();
+                let items = bodies
+                    .iter()
+                    .skip(offset)
+                    .take(page)
+                    .map(|(id, body)| {
+                        json!({
+                            "id": body_id(*id),
+                            "name": document.body_name(*id),
+                            "type": if body.is_exact() { "solid" } else { "mesh solid" },
+                            "faces": body.face_count(),
+                        })
+                    })
+                    .collect();
+                (items, bodies.len())
+            }
+            "steps" => {
+                let errors = session.errors();
+                let items = document
+                    .steps
+                    .iter()
+                    .skip(offset)
+                    .take(page)
+                    .map(|s| {
+                        json!({
+                            "id": step_id(s.id),
+                            "type": commands::label(&s.operation),
+                            "failed": errors.iter().any(|(id, _)| *id == s.id),
+                        })
+                    })
+                    .collect();
+                (items, document.steps.len())
+            }
+            other => {
+                return ToolResult::error(
+                    "bad_argument",
+                    &format!("`kind` is bodies or steps, not {other}"),
+                );
+            }
+        };
+        let text = items
+            .iter()
+            .map(|i| {
+                format!(
+                    "{} {}{}",
+                    i["id"].as_str().unwrap_or_default(),
+                    i.get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_else(|| i["type"].as_str().unwrap_or_default()),
+                    if i["failed"] == json!(true) {
+                        " (failed)"
+                    } else {
+                        ""
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let shown = items.len();
+        ToolResult::ok(
+            format!(
+                "{kind} {}–{} of {total}: {text}",
+                offset + usize::from(shown > 0),
+                offset + shown
+            ),
+            json!({ "kind": kind, "offset": offset, "total": total, "items": items }),
+        )
+    }
+
+    pub(crate) fn tool_inspect(&mut self, arguments: &Value) -> ToolResult {
+        let Some(session) = &mut self.session else {
+            return no_document();
+        };
+        let Some(text) = arguments.get("id").and_then(Value::as_str) else {
+            return ToolResult::error("missing_argument", "inspect needs `id`");
+        };
+        let points = arguments
+            .get("points")
+            .and_then(Value::as_u64)
+            .map_or(POINTS, |n| (n as usize).min(MAX_POINTS));
+        let full = arguments.get("precision").and_then(Value::as_str) == Some("full");
+        let round = |p: [f64; 3]| if full { p } else { point(p) };
+        let number = |v: f64| if full { v } else { mm(v) };
+        let Some((id, face)) = parse_id(text) else {
+            return ToolResult::error(
+                "bad_argument",
+                &format!("{text} is not an id such as b1, b1.f0 or s1"),
+            );
+        };
+        // A step.
+        if text.trim().starts_with('s') {
+            let Some(step) = session.document().step(id).cloned() else {
+                return ToolResult::error("unknown_step", &format!("there is no step {text}"));
+            };
+            let error = session
+                .errors()
+                .into_iter()
+                .find(|(s, _)| *s == id)
+                .map(|(_, e)| e.detail);
+            let parameters = serde_json::to_value(&step.operation).unwrap_or(Value::Null);
+            let label = commands::label(&step.operation);
+            return ToolResult::ok(
+                format!(
+                    "{} {label}: {}{}",
+                    step_id(id),
+                    parameters,
+                    error
+                        .as_ref()
+                        .map(|e| format!("; failed: {e}"))
+                        .unwrap_or_default()
+                ),
+                json!({ "id": step_id(id), "type": label, "parameters": parameters, "error": error }),
+            );
+        }
+        let name = session.document().body_name(id);
+        let exact = session.is_exact(id);
+        let made_by = made_by(session, id);
+        match face {
+            None => {
+                let Some((mesh, mass)) = session.mesh(id) else {
+                    return unknown_body(id);
+                };
+                let faces = mesh.faces.len();
+                let mut list = vec![mass.centroid];
+                list.extend(corners(mass.min, mass.max));
+                list.truncate(points);
+                let list: Vec<[f64; 3]> = list.into_iter().map(round).collect();
+                let size = sub(mass.max, mass.min);
+                ToolResult::ok(
+                    format!(
+                        "{} \"{name}\": {}solid made by {made_by}, {faces} faces; volume {} mm³, area {} mm²; centre {}; box {} to {} (size {})",
+                        body_id(id),
+                        if exact { "" } else { "mesh " },
+                        number(mass.volume),
+                        number(mass.area),
+                        show(mass.centroid),
+                        show(mass.min),
+                        show(mass.max),
+                        show(size),
+                    ),
+                    json!({
+                        "id": body_id(id),
+                        "type": if exact { "solid" } else { "mesh solid" },
+                        "name": name,
+                        "step": made_by,
+                        "faces": faces,
+                        "volume": number(mass.volume),
+                        "area": number(mass.area),
+                        "centre": round(mass.centroid),
+                        "min": round(mass.min),
+                        "max": round(mass.max),
+                        "points": list,
+                    }),
+                )
+            }
+            Some(k) => {
+                let faces = session.faces(id);
+                let Some(f) = faces.get(k) else {
+                    return if faces.is_empty() {
+                        unknown_body(id)
+                    } else {
+                        ToolResult::error(
+                            "unknown_face",
+                            &format!("{} has faces f0 to f{}", body_id(id), faces.len() - 1),
+                        )
+                    };
+                };
+                let mut list = vec![f.centre];
+                list.extend(corners(f.min, f.max));
+                list.truncate(points);
+                let list: Vec<[f64; 3]> = list.into_iter().map(round).collect();
+                let kind = if f.flat { "plane" } else { "curved" };
+                ToolResult::ok(
+                    format!(
+                        "{}.f{k} of \"{name}\": {kind}, area {} mm², centre {}, {} {}",
+                        body_id(id),
+                        number(f.area),
+                        show(f.centre),
+                        if f.flat { "normal" } else { "mean normal" },
+                        show(f.normal),
+                    ),
+                    json!({
+                        "id": format!("{}.f{k}", body_id(id)),
+                        "type": kind,
+                        "area": number(f.area),
+                        "centre": round(f.centre),
+                        "normal": round(f.normal),
+                        "min": round(f.min),
+                        "max": round(f.max),
+                        "points": list,
+                    }),
+                )
+            }
+        }
+    }
+
+    pub(crate) fn tool_topology(&mut self, arguments: &Value) -> ToolResult {
+        let Some(session) = &mut self.session else {
+            return no_document();
+        };
+        let Some((id, None)) = arguments
+            .get("body")
+            .and_then(Value::as_str)
+            .and_then(parse_id)
+        else {
+            return ToolResult::error("bad_argument", "topology needs `body`, an id such as b1");
+        };
+        let page = limit(arguments, "limit", PAGE, MAX_PAGE);
+        let faces = session.faces(id);
+        let Some((mesh, _)) = session.mesh(id) else {
+            return unknown_body(id);
+        };
+        let edges = mesh.edges.len();
+        let listed: Vec<Value> = faces
+            .iter()
+            .take(page)
+            .map(|f: &FaceInfo| {
+                json!({
+                    "id": format!("{}.f{}", body_id(id), f.index),
+                    "type": if f.flat { "plane" } else { "curved" },
+                    "area": mm(f.area),
+                })
+            })
+            .collect();
+        let text = listed
+            .iter()
+            .map(|f| {
+                format!(
+                    "{} {} {}",
+                    f["id"].as_str().unwrap_or_default(),
+                    f["type"].as_str().unwrap_or_default(),
+                    f["area"]
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let more = faces.len().saturating_sub(listed.len());
+        ToolResult::ok(
+            format!(
+                "{}: {} faces, {edges} edge lines; faces (id type area mm²): {text}{}",
+                body_id(id),
+                faces.len(),
+                if more > 0 {
+                    format!(", {more} more")
+                } else {
+                    String::new()
+                }
+            ),
+            json!({ "body": body_id(id), "faces": listed, "face_count": faces.len(), "edge_lines": edges }),
+        )
+    }
+
+    pub(crate) fn tool_measure(&mut self, arguments: &Value) -> ToolResult {
+        let Some(session) = &mut self.session else {
+            return no_document();
+        };
+        let mut anchor = |name: &str| -> Result<Anchor, ToolResult> {
+            let value = arguments.get(name).ok_or_else(|| {
+                ToolResult::error("missing_argument", &format!("measure needs `{name}`"))
+            })?;
+            if let Some(items) = value.as_array() {
+                let p: Vec<f64> = items.iter().filter_map(Value::as_f64).collect();
+                return match p[..] {
+                    [x, y, z] => Ok(Anchor {
+                        label: show([x, y, z]),
+                        point: [x, y, z],
+                        plane: None,
+                        body: None,
+                    }),
+                    _ => Err(ToolResult::error(
+                        "bad_argument",
+                        &format!("`{name}` must be three numbers"),
+                    )),
+                };
+            }
+            let text = value.as_str().unwrap_or_default();
+            let (id, face) = parse_id(text).ok_or_else(|| {
+                ToolResult::error(
+                    "bad_argument",
+                    &format!("`{name}` must be an id or a point"),
+                )
+            })?;
+            match face {
+                None => {
+                    let (_, mass) = session.mesh(id).ok_or_else(|| unknown_body(id))?;
+                    Ok(Anchor {
+                        label: body_id(id),
+                        point: mass.centroid,
+                        plane: None,
+                        body: Some(id),
+                    })
+                }
+                Some(k) => {
+                    let faces = session.faces(id);
+                    let f = faces.get(k).ok_or_else(|| {
+                        ToolResult::error("unknown_face", &format!("{text} is not a face"))
+                    })?;
+                    Ok(Anchor {
+                        label: format!("{}.f{k}", body_id(id)),
+                        point: f.centre,
+                        plane: f.flat.then_some(f.normal),
+                        body: None,
+                    })
+                }
+            }
+        };
+        let a = match anchor("a") {
+            Ok(a) => a,
+            Err(e) => return e,
+        };
+        let b = match anchor("b") {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let d = sub(b.point, a.point);
+        let distance = dot(d, d).sqrt();
+        let mut text = format!(
+            "{} to {}: centre distance {} mm, delta {}",
+            a.label,
+            b.label,
+            mm(distance),
+            show(d)
+        );
+        let mut data =
+            json!({ "a": a.label, "b": b.label, "distance": mm(distance), "delta": point(d) });
+        if let (Some(na), Some(nb)) = (a.plane, b.plane) {
+            let angle = dot(na, nb).clamp(-1.0, 1.0).acos().to_degrees();
+            text.push_str(&format!("; angle between faces {} deg", mm(angle)));
+            data["angle"] = json!(mm(angle));
+            if angle < 0.01 || angle > 179.99 {
+                let gap = dot(d, na).abs();
+                text.push_str(&format!("; parallel, {} mm apart", mm(gap)));
+                data["plane_distance"] = json!(mm(gap));
+            }
+        }
+        if let (Some(x), Some(y)) = (a.body, b.body) {
+            let sample = |id: StepId, s: &mut Session| -> Vec<[f64; 3]> {
+                s.mesh(id)
+                    .map(|(m, _)| {
+                        let step = (m.positions.len() / GAP_SAMPLES).max(1);
+                        m.positions
+                            .iter()
+                            .step_by(step)
+                            .map(|p| p.map(f64::from))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let (px, py) = (sample(x, session), sample(y, session));
+            let gap = px
+                .iter()
+                .flat_map(|p| py.iter().map(move |q| dot(sub(*p, *q), sub(*p, *q))))
+                .fold(f64::INFINITY, f64::min)
+                .sqrt();
+            if gap.is_finite() {
+                text.push_str(&format!("; nearest points about {} mm apart", mm(gap)));
+                data["gap_estimate"] = json!(mm(gap));
+            }
+        }
+        ToolResult::ok(text, data)
+    }
+
+    pub(crate) fn tool_selection(&mut self, _arguments: &Value) -> ToolResult {
+        if self.session.is_none() {
+            return no_document();
+        }
+        ToolResult::ok(
+            "nothing is selected: a file opened without a window has no selection; name bodies and faces by id".into(),
+            json!({ "selection": [], "more": 0 }),
+        )
+    }
+
+    pub(crate) fn tool_run(&mut self, arguments: &Value) -> ToolResult {
+        let Some(session) = &mut self.session else {
+            return no_document();
+        };
+        let Some(command) = arguments.get("command").and_then(Value::as_str) else {
+            return ToolResult::error("missing_argument", "run needs `command`");
+        };
+        let args = arguments.get("arguments").cloned().unwrap_or(json!({}));
+        match session.run(command, &args) {
+            Ok(done) => {
+                let ids = |list: &[StepId]| list.iter().map(|i| body_id(*i)).collect::<Vec<_>>();
+                let mut parts = Vec::new();
+                for (word, list) in [
+                    ("made", &done.created),
+                    ("changed", &done.changed),
+                    ("used up", &done.deleted),
+                ] {
+                    if !list.is_empty() {
+                        parts.push(format!("{word} {}", ids(list).join(", ")));
+                    }
+                }
+                let volume: Vec<String> = done
+                    .created
+                    .iter()
+                    .chain(&done.changed)
+                    .filter_map(|id| {
+                        session
+                            .mesh(*id)
+                            .map(|(_, m)| format!("{} volume {} mm³", body_id(*id), mm(m.volume)))
+                    })
+                    .collect();
+                ToolResult::ok(
+                    format!(
+                        "{} {command}: {}{}; saved",
+                        step_id(done.step),
+                        parts.join("; "),
+                        if volume.is_empty() {
+                            String::new()
+                        } else {
+                            format!("; {}", volume.join(", "))
+                        }
+                    ),
+                    json!({
+                        "step": step_id(done.step),
+                        "created": ids(&done.created),
+                        "changed": ids(&done.changed),
+                        "deleted": ids(&done.deleted),
+                    }),
+                )
+            }
+            Err((code, message)) => ToolResult::error(&code, &message),
+        }
+    }
+
+    pub(crate) fn tool_undo(&mut self, _arguments: &Value) -> ToolResult {
+        self.undo_or_redo(false)
+    }
+
+    pub(crate) fn tool_redo(&mut self, _arguments: &Value) -> ToolResult {
+        self.undo_or_redo(true)
+    }
+
+    fn undo_or_redo(&mut self, redo: bool) -> ToolResult {
+        let Some(session) = &mut self.session else {
+            return no_document();
+        };
+        let word = if redo { "redid" } else { "undid" };
+        match session.undo(redo) {
+            Ok(Some(label)) => {
+                ToolResult::ok(format!("{word} {label}; saved"), json!({ word: label }))
+            }
+            Ok(None) => ToolResult::ok(
+                format!("nothing to {}", if redo { "redo" } else { "undo" }),
+                json!({ word: null }),
+            ),
+            Err((code, message)) => ToolResult::error(&code, &message),
+        }
+    }
+
+    pub(crate) fn tool_viewport_image(&mut self, arguments: &Value) -> ToolResult {
+        let Some(session) = &mut self.session else {
+            return no_document();
+        };
+        let size = arguments
+            .get("size")
+            .and_then(Value::as_u64)
+            .map_or(IMAGE, |n| (n as u32).clamp(MIN_IMAGE, MAX_IMAGE));
+        match image(session, size) {
+            Ok(png) => {
+                let mut result = ToolResult::ok(
+                    format!("{size}×{size} view of all bodies, from the front right above"),
+                    json!({ "size": size }),
+                );
+                result.image = Some(base64::engine::general_purpose::STANDARD.encode(png));
+                result
+            }
+            Err(e) => ToolResult::error("no_image", &e),
+        }
+    }
+}
+
+fn unknown_body(id: StepId) -> ToolResult {
+    ToolResult::error(
+        "unknown_body",
+        &format!("there is no body {} now; `list` names them", body_id(id)),
+    )
+}
+
+/// The step that made a body last: the latest that created or changed it.
+fn made_by(session: &Session, id: StepId) -> String {
+    session
+        .document()
+        .steps
+        .iter()
+        .rev()
+        .filter(|s| !s.suppressed)
+        .find(|s| {
+            let (created, changed, _) = commands::effect(&s.operation, s.id);
+            created.contains(&id) || changed.contains(&id)
+        })
+        .map_or_else(|| step_id(id), |s| step_id(s.id))
+}
+
+/// A picture of the bodies as PNG.
+fn image(session: &mut Session, size: u32) -> Result<Vec<u8>, String> {
+    use shapeit_render::camera::{Camera, StandardView};
+    use shapeit_render::glam::DVec3;
+    use shapeit_render::viewport::{Headless, MeshData, Scene, Style, Vertex, linear_colour};
+
+    let palette = shapeit_ui_kit::builtin_themes()
+        .iter()
+        .find(|t| t.id == "light")
+        .and_then(|t| shapeit_ui_kit::Palette::resolve(t, "blue"))
+        .ok_or_else(|| "the built-in light theme is missing".to_owned())?;
+    let v = palette.viewport;
+    let ids: Vec<StepId> = session.bodies().keys().copied().collect();
+    let hidden = |id: &StepId| session.document().looks.get(id).is_some_and(|l| l.hidden);
+    let ids: Vec<StepId> = ids.into_iter().filter(|id| !hidden(id)).collect();
+    let mut meshes = Vec::new();
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for id in ids {
+        let Some((mesh, mass)) = session.mesh(id) else {
+            continue;
+        };
+        for i in 0..3 {
+            lo[i] = lo[i].min(mass.min[i]);
+            hi[i] = hi[i].max(mass.max[i]);
+        }
+        let face = linear_colour(v.faces);
+        let edge = linear_colour(v.edges);
+        let mut data = MeshData::default();
+        for &i in &mesh.indices {
+            data.indices.push(data.vertices.len() as u32);
+            data.vertices.push(Vertex {
+                position: mesh.positions[i as usize],
+                normal: mesh.normals[i as usize],
+                colour: face,
+            });
+        }
+        for line in &mesh.edges {
+            for pair in line.windows(2) {
+                for &position in pair {
+                    data.edges.push(Vertex {
+                        position,
+                        normal: [0.0; 3],
+                        colour: edge,
+                    });
+                }
+            }
+        }
+        meshes.push(data);
+    }
+    let mut camera = Camera::default();
+    camera.set_view(StandardView::Isometric);
+    if lo[0].is_finite() {
+        let centre = DVec3::from(
+            (0..3)
+                .map(|i| (lo[i] + hi[i]) / 2.0)
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap_or([0.0; 3]),
+        );
+        let radius = (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f64>().sqrt() / 2.0;
+        camera.frame(centre, radius.max(1.0));
+    }
+    let mut gpu = Headless::new().map_err(|e| format!("no graphics adapter: {e}"))?;
+    gpu.set_meshes(&meshes);
+    let scene = Scene {
+        camera,
+        style: Style {
+            background_top: v.background_top,
+            background_bottom: v.background_bottom,
+            grid_minor: v.grid_minor,
+            grid_major: v.grid_major,
+            axis_x: v.axis_x,
+            axis_y: v.axis_y,
+            axis_z: v.axis_z,
+            high_contrast: palette.high_contrast,
+        },
+        width: size,
+        height: size,
+        pixels_per_point: 1.0,
+        content: 1,
+    };
+    let pixels = gpu.image(&scene).map_err(|e| e.to_string())?;
+    let mut png = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(Cursor::new(&mut png), size, size);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer
+            .write_image_data(&pixels)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(png)
+}

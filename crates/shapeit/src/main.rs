@@ -26,7 +26,10 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     // Help texts come from the .ftl files, see `localized_cli`.
-    Mcp,
+    Mcp {
+        /// The .shapeit file to work on; made if there is none.
+        file: Option<std::path::PathBuf>,
+    },
     Serve,
     Run,
     Export,
@@ -35,7 +38,7 @@ enum Command {
 impl Command {
     fn name(&self) -> &'static str {
         match self {
-            Command::Mcp => "mcp",
+            Command::Mcp { .. } => "mcp",
             Command::Serve => "serve",
             Command::Run => "run",
             Command::Export => "export",
@@ -89,10 +92,20 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Some(Command::Mcp) => {
+        Some(Command::Mcp { file }) => {
+            let server = match file {
+                None => shapeit_mcp::Server::new(),
+                Some(file) => match shapeit_mcp::Server::with_file(&file) {
+                    Ok(server) => server,
+                    Err(reason) => {
+                        eprintln!("{}", tr.tr_args("cli-mcp-failed", &[("reason", &reason)]));
+                        return ExitCode::FAILURE;
+                    }
+                },
+            };
             let stdin = std::io::stdin().lock();
             let stdout = std::io::stdout().lock();
-            match shapeit_mcp::serve(stdin, stdout) {
+            match shapeit_mcp::serve(server, stdin, stdout) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!(
@@ -118,7 +131,10 @@ fn main() -> ExitCode {
 fn localized_cli(tr: &Localizer) -> clap::Command {
     Cli::command()
         .about(tr.tr("cli-about"))
-        .mut_subcommand("mcp", |c| c.about(tr.tr("cli-mcp")))
+        .mut_subcommand("mcp", |c| {
+            c.about(tr.tr("cli-mcp"))
+                .mut_arg("file", |a| a.help(tr.tr("cli-mcp-file")))
+        })
         .mut_subcommand("serve", |c| c.about(tr.tr("cli-serve")))
         .mut_subcommand("run", |c| c.about(tr.tr("cli-run")))
         .mut_subcommand("export", |c| c.about(tr.tr("cli-export")))

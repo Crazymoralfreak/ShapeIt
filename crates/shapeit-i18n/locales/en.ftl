@@ -248,3 +248,4 @@ start-recent = Recent
 start-recent-missing = The file is no longer there.
 start-examples = Examples
 start-examples-missing = Examples not found: the assets folder is damaged or missing. Reinstall or repair the program.
+cli-mcp-file = The .shapeit file to work on; it is made if there is none.

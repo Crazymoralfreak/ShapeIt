@@ -65,14 +65,13 @@ fn commands_tool_lists_the_registry() {
     assert_eq!(r["id"], "a");
     let result = &r["result"];
     assert_eq!(result["isError"], false);
-    let list = result["structuredContent"]["commands"].as_array().unwrap();
+    let list = result["structuredContent"]["window"].as_array().unwrap();
     assert_eq!(list.len(), COMMANDS.len());
-    assert!(
-        list.iter()
-            .any(|c| c["name"] == "view.top" && c["label"] == "Top")
-    );
+    assert!(list.iter().any(|c| c == "view.top"));
     let text = result["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("view.frame (Show all)"));
+    assert!(text.contains("model.box(size at?)"), "{text}");
+    let run = result["structuredContent"]["run"].as_array().unwrap();
+    assert!(run.iter().any(|c| c["name"] == "model.union"));
     // The answer stays small: a quarter of its characters in tokens.
     assert!(r.to_string().len() / 4 < 1200, "{}", r.to_string().len());
 }
@@ -117,10 +116,189 @@ fn serve_answers_line_by_line_until_input_ends() {
         "\n"
     );
     let mut out = Vec::new();
-    serve(input.as_bytes(), &mut out).unwrap();
+    serve(Server::new(), input.as_bytes(), &mut out).unwrap();
     let text = String::from_utf8(out).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 2);
     assert!(lines[0].contains(r#""id":1"#));
     assert!(lines[1].contains(r#""commands""#));
+}
+
+/// Calls tool `name` and returns its result.
+fn tool(s: &mut Server, name: &str, arguments: Value) -> Value {
+    let r = call(
+        s,
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments,"_meta": meta()}}),
+    );
+    r["result"].clone()
+}
+
+fn text(result: &Value) -> &str {
+    result["content"][0]["text"].as_str().unwrap()
+}
+
+/// Phase 1 scenario: make primitives, cut, read the same file back, measure
+/// a face, undo; every answer within its budget (characters / 4 = tokens).
+#[test]
+fn a_file_is_made_read_measured_and_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("деталь.shapeit");
+    let mut s = Server::with_file(&path).unwrap();
+    assert!(path.is_file(), "an empty document is made");
+
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"model.box","arguments":{"size":[40,30,10]}}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(r["structuredContent"]["created"], json!(["b1"]));
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"model.cylinder","arguments":{"radius":5,"height":30,"at":[20,15,-10]}}),
+    );
+    assert_eq!(r["structuredContent"]["created"], json!(["b2"]));
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"model.subtract","arguments":{"target":"b1","tools":["b2"]}}),
+    );
+    assert_eq!(r["structuredContent"]["changed"], json!(["b1"]), "{r}");
+    assert_eq!(r["structuredContent"]["deleted"], json!(["b2"]));
+    assert!(text(&r).contains("saved"));
+
+    // The same file, read by a fresh server (the first still holds the
+    // lock, so this one reads it read-only).
+    let mut other = Server::with_file(&path).unwrap();
+    let summary = tool(&mut other, "document_summary", json!({}));
+    assert_eq!(summary["structuredContent"]["bodies"], 1);
+    assert_eq!(summary["structuredContent"]["steps"], 3);
+    assert_eq!(summary["structuredContent"]["read_only"], true);
+    assert!(summary.to_string().len() / 4 < 400, "{summary}");
+
+    let body = tool(&mut other, "inspect", json!({"id":"b1"}));
+    let volume = body["structuredContent"]["volume"].as_f64().unwrap();
+    let exact = 40.0 * 30.0 * 10.0 - std::f64::consts::PI * 25.0 * 10.0;
+    assert!((volume - exact).abs() / exact < 0.005, "{volume}");
+    assert_eq!(body["structuredContent"]["step"], "s3");
+
+    // Faces: find the top (normal +z) and the bottom; they are 10 mm apart.
+    let topology = tool(&mut other, "topology", json!({"body":"b1"}));
+    let faces = topology["structuredContent"]["faces"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let mut top = None;
+    let mut bottom = None;
+    for f in &faces {
+        let id = f["id"].as_str().unwrap();
+        let face = tool(&mut other, "inspect", json!({"id": id}));
+        assert!(face.to_string().len() / 4 < 250, "{face}");
+        let n = &face["structuredContent"]["normal"];
+        if face["structuredContent"]["type"] == "plane" && n[2].as_f64().unwrap() > 0.99 {
+            top = Some(id.to_owned());
+        }
+        if face["structuredContent"]["type"] == "plane" && n[2].as_f64().unwrap() < -0.99 {
+            bottom = Some(id.to_owned());
+        }
+    }
+    let m = tool(
+        &mut other,
+        "measure",
+        json!({"a": top.unwrap(), "b": bottom.unwrap()}),
+    );
+    assert_eq!(m["structuredContent"]["angle"], 180.0, "{m}");
+    assert_eq!(m["structuredContent"]["plane_distance"], 10.0);
+    let p = tool(&mut other, "measure", json!({"a":[0,0,0], "b":[3,4,0]}));
+    assert_eq!(p["structuredContent"]["distance"], 5.0);
+
+    // The read-only reader cannot change it.
+    let refused = tool(
+        &mut other,
+        "run",
+        json!({"command":"model.sphere","arguments":{"radius":1}}),
+    );
+    assert_eq!(refused["isError"], true);
+    assert_eq!(refused["structuredContent"]["error"], "read_only");
+
+    // Undo brings the cylinder back, in the file too.
+    let u = tool(&mut s, "undo", json!({}));
+    assert!(text(&u).contains("undid subtract"), "{u}");
+    let list = tool(&mut s, "list", json!({}));
+    assert_eq!(list["structuredContent"]["total"], 2);
+    drop(other);
+    let mut again = Server::new();
+    let opened = tool(
+        &mut again,
+        "open",
+        json!({"path": path.display().to_string()}),
+    );
+    assert_eq!(opened["structuredContent"]["bodies"], 2, "{opened}");
+}
+
+#[test]
+fn bad_runs_change_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("a.shapeit")).unwrap();
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"model.sphere","arguments":{"radius":5}}),
+    );
+    assert_eq!(r["isError"], false);
+    for (args, code) in [
+        (json!({"command":"model.nope"}), "unknown_command"),
+        (
+            json!({"command":"model.union","arguments":{"target":"b1","tools":["b7"]}}),
+            "unknown_body",
+        ),
+        (
+            json!({"command":"model.torus","arguments":{"major":1,"minor":2}}),
+            "bad_argument",
+        ),
+    ] {
+        let r = tool(&mut s, "run", args);
+        assert_eq!(r["structuredContent"]["error"], code, "{r}");
+    }
+    // Two spheres apart have nothing in common: the step fails and is taken back.
+    tool(
+        &mut s,
+        "run",
+        json!({"command":"model.sphere","arguments":{"radius":1,"at":[50,0,0]}}),
+    );
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"model.intersect","arguments":{"target":"b1","tools":["b2"]}}),
+    );
+    assert_eq!(r["isError"], true, "{r}");
+    let summary = tool(&mut s, "document_summary", json!({}));
+    assert_eq!(summary["structuredContent"]["steps"], 2);
+    assert_eq!(summary["structuredContent"]["failed_steps"], json!([]));
+    // No document: a reason and what to do.
+    let mut empty = Server::new();
+    let r = tool(&mut empty, "document_summary", json!({}));
+    assert_eq!(r["structuredContent"]["error"], "no_document");
+}
+
+#[test]
+fn the_view_image_is_a_png() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("a.shapeit")).unwrap();
+    tool(
+        &mut s,
+        "run",
+        json!({"command":"model.box","arguments":{"size":[10,10,10]}}),
+    );
+    let r = tool(&mut s, "viewport_image", json!({"size": 64}));
+    if r["isError"] == true {
+        // Machines without any graphics adapter.
+        assert_eq!(r["structuredContent"]["error"], "no_image");
+        return;
+    }
+    let data = r["content"][1]["data"].as_str().unwrap();
+    let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data).unwrap();
+    assert_eq!(&png[1..4], b"PNG");
+    assert_eq!(r["content"][1]["mimeType"], "image/png");
 }

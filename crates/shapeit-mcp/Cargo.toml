@@ -13,5 +13,13 @@ workspace = true
 
 [dependencies]
 shapeit-commands.workspace = true
-shapeit-i18n.workspace = true
 serde_json = "1.0.157"
+shapeit-document.workspace = true
+shapeit-core.workspace = true
+shapeit-render = { path = "../shapeit-render" }
+shapeit-ui-kit.workspace = true
+png = "0.18.1"
+base64 = "0.23.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"

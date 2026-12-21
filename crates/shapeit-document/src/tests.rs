@@ -178,3 +178,82 @@ fn a_second_writer_is_locked_out() {
     // The lock file goes with the lock.
     assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
 }
+
+mod commands {
+    use serde_json::json;
+
+    use crate::Document;
+    use crate::commands::{SPECS, effect, operation, parse_id};
+    use crate::model::{Operation, StepId};
+
+    #[test]
+    fn ids_read_back() {
+        assert_eq!(parse_id("b3"), Some((StepId(3), None)));
+        assert_eq!(parse_id("s12"), Some((StepId(12), None)));
+        assert_eq!(parse_id("b3.f0"), Some((StepId(3), Some(0))));
+        assert_eq!(parse_id("7"), Some((StepId(7), None)));
+        assert_eq!(parse_id("b3.x1"), None);
+        assert_eq!(parse_id("box"), None);
+    }
+
+    #[test]
+    fn commands_make_steps_and_refuse_with_a_reason() {
+        let mut d = Document::new();
+        let op = operation(&d, "model.box", &json!({"size": [10, 20, 30]})).unwrap();
+        let a = d.push(op);
+        let op = operation(
+            &d,
+            "model.cylinder",
+            &json!({"radius": "2,5", "height": 40, "at": [5, 5, -5]}),
+        )
+        .unwrap();
+        let b = d.push(op);
+        let cut = operation(
+            &d,
+            "model.subtract",
+            &json!({"target": "b1", "tools": ["b2"]}),
+        )
+        .unwrap();
+        assert_eq!(effect(&cut, StepId(3)), (vec![], vec![a], vec![b]));
+        let turn = operation(&d, "model.rotate", &json!({"bodies": "b1", "degrees": 90})).unwrap();
+        assert!(matches!(
+            turn,
+            Operation::Rotate {
+                axis: [0.0, 0.0, 1.0],
+                ..
+            }
+        ));
+
+        let refuse =
+            |name: &str, args: serde_json::Value| operation(&d, name, &args).unwrap_err().code;
+        assert_eq!(refuse("model.cube", json!({})), "unknown_command");
+        assert_eq!(refuse("model.sphere", json!({})), "missing_argument");
+        assert_eq!(
+            refuse("model.sphere", json!({"radius": -1})),
+            "bad_argument"
+        );
+        assert_eq!(
+            refuse("model.sphere", json!({"radius": 1, "colour": "red"})),
+            "bad_argument"
+        );
+        assert_eq!(
+            refuse("model.union", json!({"target": "b9", "tools": ["b1"]})),
+            "unknown_body"
+        );
+        assert_eq!(
+            refuse("model.union", json!({"target": "b1", "tools": ["b1"]})),
+            "bad_argument"
+        );
+        assert_eq!(
+            refuse("model.move", json!({"bodies": [], "offset": [1, 0, 0]})),
+            "bad_argument"
+        );
+        assert_eq!(refuse("model.box", json!({"size": [1, 2]})), "bad_argument");
+        // Every command has a summary and named arguments.
+        assert!(
+            SPECS
+                .iter()
+                .all(|s| !s.summary.is_empty() && s.args.iter().all(|a| !a.name.is_empty()))
+        );
+    }
+}
