@@ -149,3 +149,31 @@ fn the_system_accent_is_offered() {
     h.run();
     assert_eq!(h.state().settings.accent, "system");
 }
+
+#[test]
+fn f1_opens_help_about_what_is_on_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.key_press(Key::F1);
+    h.run();
+    assert_eq!(h.state().help.as_ref().map(|w| w.article), Some("start"));
+    assert_eq!(h.query_all_by_label("Getting started").count(), 2);
+
+    h.state_mut().settings_open = true;
+    h.run();
+    h.key_press(Key::F1);
+    h.run();
+    assert_eq!(h.state().help.as_ref().map(|w| w.article), Some("settings"));
+}
+
+#[test]
+fn report_a_problem_shows_a_redacted_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.get_by_label("Help").click();
+    h.run();
+    h.get_by_label("Report a problem…").click();
+    h.run();
+    assert!(h.state().report.is_some());
+    h.get_by_label("Copy");
+}

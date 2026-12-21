@@ -13,13 +13,18 @@ workspace = true
 
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "accesskit", "links", "wayland", "x11"] }
+egui_commonmark = "0.27"
 rfd = "0.18.0"
+serde = { version = "1.0.230", features = ["derive"] }
 shapeit-commands.workspace = true
+shapeit-help = { path = "../shapeit-help" }
 shapeit-i18n.workspace = true
+shapeit-redact = { path = "../shapeit-redact" }
 shapeit-settings.workspace = true
 shapeit-system = { path = "../shapeit-system" }
 shapeit-ui-kit.workspace = true
 shapeit-update.workspace = true
+toml = "1.2.3"
 
 [dev-dependencies]
 egui_kittest = "0.38.1"

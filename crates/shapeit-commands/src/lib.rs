@@ -50,7 +50,6 @@ impl Shortcut {
             && modifiers.alt == self.alt
     }
 
-    /// Text for menus and tooltips, e.g. `Ctrl+Q` or `⌘Q`.
     /// The label with the key named by `layout`: the character the key
     /// types in the current layout, once the program has seen it.
     pub fn label_in(&self, mac: bool, layout: &LayoutMap) -> String {
@@ -63,6 +62,7 @@ impl Shortcut {
         out
     }
 
+    /// Text for menus and tooltips, e.g. `Ctrl+Q` or `⌘Q`.
     pub fn label(&self, mac: bool) -> String {
         let mut out = String::new();
         if mac {
@@ -174,6 +174,10 @@ pub enum CommandId {
     Quit,
     CheckUpdates,
     About,
+    Help,
+    ReportProblem,
+    ExportSettings,
+    ImportSettings,
 }
 
 impl CommandId {
@@ -184,6 +188,10 @@ impl CommandId {
             CommandId::Quit => "app.quit",
             CommandId::CheckUpdates => "app.check-updates",
             CommandId::About => "app.about",
+            CommandId::Help => "app.help",
+            CommandId::ReportProblem => "app.report-problem",
+            CommandId::ExportSettings => "app.export-settings",
+            CommandId::ImportSettings => "app.import-settings",
         }
     }
 }
@@ -197,15 +205,39 @@ pub const COMMANDS: &[Command] = &[
         shortcut: Some(Shortcut::command(Key::Comma)),
     },
     Command {
+        id: CommandId::ExportSettings,
+        menu: Menu::File,
+        label_key: "cmd-export-settings",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::ImportSettings,
+        menu: Menu::File,
+        label_key: "cmd-import-settings",
+        shortcut: None,
+    },
+    Command {
         id: CommandId::Quit,
         menu: Menu::File,
         label_key: "cmd-quit",
         shortcut: Some(Shortcut::command(Key::Q)),
     },
     Command {
+        id: CommandId::Help,
+        menu: Menu::Help,
+        label_key: "cmd-help",
+        shortcut: Some(Shortcut::key(Key::F1)),
+    },
+    Command {
         id: CommandId::CheckUpdates,
         menu: Menu::Help,
         label_key: "cmd-check-updates",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::ReportProblem,
+        menu: Menu::Help,
+        label_key: "cmd-report-problem",
         shortcut: None,
     },
     Command {

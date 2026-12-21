@@ -9,8 +9,14 @@ use shapeit_i18n::{Language, Localizer};
 use shapeit_settings::{LoadNotice, Paths, Settings};
 use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
 
+mod help_window;
+mod report;
 mod theme_editor;
+mod transfer;
 mod updates;
+
+use help_window::HelpWindow;
+use report::ReportWindow;
 
 use theme_editor::{EditorAction, ThemeEditor};
 
@@ -69,6 +75,9 @@ fn wgpu_options(software: bool) -> eframe::egui_wgpu::WgpuConfiguration {
 /// Opens the window and returns when it is closed. If the graphics card
 /// cannot be used, the window opens again with software rendering.
 pub fn run(startup: Startup) -> eframe::Result {
+    if let Some(paths) = &startup.paths {
+        report::install_crash_hook(report::crash_dir(&paths.data));
+    }
     let software = startup.software_render || startup.settings.software_render;
     if software {
         return run_window(startup, true, false);
@@ -98,6 +107,7 @@ fn run_window(startup: Startup, software: bool, fell_back: bool) -> eframe::Resu
             if fell_back {
                 app.notices.push(app.tr.tr("render-fell-back"));
             }
+            app.tell_about_crash();
             app.read_system_look();
             app.apply_theme(&cc.egui_ctx);
             app.start_update_check(&cc.egui_ctx);
@@ -124,6 +134,8 @@ struct ShapeItApp {
     focused: bool,
     /// Characters of the current keyboard layout, for shortcut labels.
     layout: LayoutMap,
+    help: Option<HelpWindow>,
+    report: Option<ReportWindow>,
 }
 
 impl ShapeItApp {
@@ -165,6 +177,112 @@ impl ShapeItApp {
             theme_editor: None,
             focused: true,
             layout: LayoutMap::default(),
+            help: None,
+            report: None,
+        }
+    }
+
+    /// After a crash, the next start says so once.
+    fn tell_about_crash(&mut self) {
+        let Some(paths) = &self.paths else { return };
+        if let Some((time, _)) = report::latest_crash(&report::crash_dir(&paths.data))
+            && self.settings.crash_seen.is_none_or(|seen| seen < time)
+        {
+            self.notices.push(self.tr.tr("crash-last-time"));
+            self.settings.crash_seen = Some(time);
+            self.save_settings();
+        }
+    }
+
+    /// The help article for what is on the screen.
+    fn context_article(&self) -> &'static str {
+        if self.theme_editor.is_some() {
+            "themes"
+        } else if self.settings_open {
+            "settings"
+        } else if self.updater.is_checking() {
+            "updates"
+        } else {
+            shapeit_help::DEFAULT
+        }
+    }
+
+    fn open_report(&mut self) {
+        let crash = self
+            .paths
+            .as_ref()
+            .and_then(|p| report::latest_crash(&report::crash_dir(&p.data)))
+            .map(|(_, text)| text);
+        let facts = report::Facts {
+            install: format!("{:?}", self.updater.kind),
+            software_render: self.settings.software_render,
+            language: match self.tr.language() {
+                Language::Russian => "ru".to_owned(),
+                Language::English => "en".to_owned(),
+            },
+            theme: self.settings.theme.clone(),
+            crash,
+        };
+        let text = report::report_text(&facts, &shapeit_redact::Redactor::for_current_user());
+        self.report = Some(ReportWindow::new(text));
+    }
+
+    fn export_settings(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(self.tr.tr("settings-file-filter"), &["toml"])
+            .set_file_name("ShapeIt-settings.toml")
+            .save_file()
+        else {
+            return;
+        };
+        let text = transfer::export(&self.settings, &self.user_themes);
+        let message = match std::fs::write(&path, text) {
+            Ok(()) => self.tr.tr_args(
+                "settings-exported",
+                &[("path", &path.display().to_string())],
+            ),
+            Err(e) => self
+                .tr
+                .tr_args("settings-export-failed", &[("reason", &e.to_string())]),
+        };
+        self.notices.push(message);
+    }
+
+    fn import_settings(&mut self, ctx: &egui::Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(self.tr.tr("settings-file-filter"), &["toml"])
+            .pick_file()
+        else {
+            return;
+        };
+        let result = std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| transfer::import(&text, &self.settings));
+        match result {
+            Ok(bundle) => {
+                if let Some(paths) = &self.paths {
+                    for theme in &bundle.themes {
+                        let _ = shapeit_ui_kit::user::save(&paths.themes_dir(), theme);
+                    }
+                }
+                for theme in bundle.themes {
+                    self.user_themes.retain(|t| t.id != theme.id);
+                    self.user_themes.push(theme);
+                }
+                self.user_themes.sort_by(|a, b| a.id.cmp(&b.id));
+                self.settings = bundle.settings;
+                self.tr = Localizer::new(language_of(&self.settings));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.tr.tr("app-title")));
+                self.save_settings();
+                self.apply_theme(ctx);
+                self.notices.push(self.tr.tr("settings-imported"));
+            }
+            Err(reason) => self.notices.push(format!(
+                "{} {}",
+                self.tr
+                    .tr_args("settings-import-failed", &[("reason", &reason)]),
+                self.tr.tr("settings-import-failed-next")
+            )),
         }
     }
 
@@ -342,6 +460,16 @@ impl ShapeItApp {
                 self.updater.check(ctx, skipped, true);
             }
             CommandId::About => self.about_open = true,
+            CommandId::Help => {
+                let article = self.context_article();
+                match &mut self.help {
+                    Some(help) => help.article = article,
+                    None => self.help = Some(HelpWindow::new(article)),
+                }
+            }
+            CommandId::ReportProblem => self.open_report(),
+            CommandId::ExportSettings => self.export_settings(),
+            CommandId::ImportSettings => self.import_settings(ctx),
         }
     }
 
@@ -612,6 +740,16 @@ impl ShapeItApp {
         self.settings_window(&ctx);
         self.about_window(&ctx);
         self.theme_editor(&ctx);
+        if let Some(help) = &mut self.help
+            && !help.show(&ctx, &self.tr)
+        {
+            self.help = None;
+        }
+        if let Some(report) = &mut self.report
+            && !report.show(&ctx, &self.tr)
+        {
+            self.report = None;
+        }
         if let Some(Decision::Skip(version)) = self.updater.show(&ctx, &self.tr) {
             self.settings.updates.skipped_version = Some(version);
             self.save_settings();

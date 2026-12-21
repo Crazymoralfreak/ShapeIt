@@ -5,6 +5,7 @@ members = [
   "crates/shapeit-app",
   "crates/shapeit-assets",
   "crates/shapeit-commands",
+  "crates/shapeit-help",
   "crates/shapeit-i18n",
   "crates/shapeit-numbers",
   "crates/shapeit-redact",

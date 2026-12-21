@@ -105,6 +105,8 @@ pub struct Settings {
     /// Draw without the graphics card, with the software rasteriser of the
     /// system (WARP, llvmpipe). Slower; for machines whose driver fails.
     pub software_render: bool,
+    /// Time of the newest crash note the user was told about.
+    pub crash_seen: Option<u64>,
 }
 
 impl Default for Settings {
@@ -115,6 +117,7 @@ impl Default for Settings {
             language: String::new(),
             updates: UpdateSettings::default(),
             software_render: false,
+            crash_seen: None,
         }
     }
 }
