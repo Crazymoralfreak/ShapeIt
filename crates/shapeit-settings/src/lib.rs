@@ -1,0 +1,233 @@
+//! Where ShapeIt keeps its data, and the settings file.
+//!
+//! The installed copy uses the folders of the system (`%APPDATA%`,
+//! `~/Library/Application Support`, `~/.config` and friends). A copy with a
+//! file named `portable` next to the executable keeps everything in a `data`
+//! folder next to itself, so it can live on a USB stick and leave nothing on
+//! the computer.
+//!
+//! Settings are TOML. Unknown keys are ignored and missing keys take their
+//! defaults, so a file of an older or newer version still loads. A file that
+//! cannot be read is set aside as `settings.toml.bak` and the defaults are
+//! used; the window tells the user so. Saving writes a temporary file and
+//! renames it, so a crash never leaves half a file. Secrets never go here:
+//! they live in the system keyring.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// Name of the marker file that turns a copy into a portable one.
+pub const PORTABLE_MARKER: &str = "portable";
+const SETTINGS_FILE: &str = "settings.toml";
+
+/// The folders of one copy of ShapeIt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paths {
+    pub portable: bool,
+    /// Settings, themes, keymaps.
+    pub config: PathBuf,
+    /// Autosaves, logs, crash dumps.
+    pub data: PathBuf,
+    /// Anything that can be rebuilt: thumbnails, tessellation caches.
+    pub cache: PathBuf,
+}
+
+impl Paths {
+    /// The folders for the running executable.
+    pub fn detect() -> Result<Self, PathsError> {
+        let exe = std::env::current_exe().map_err(PathsError::NoExecutable)?;
+        let exe_dir = exe.parent().ok_or(PathsError::NoHome)?;
+        if exe_dir.join(PORTABLE_MARKER).is_file() {
+            return Ok(Self::portable_in(exe_dir));
+        }
+        let dirs = directories::ProjectDirs::from("", "", "ShapeIt").ok_or(PathsError::NoHome)?;
+        Ok(Self {
+            portable: false,
+            config: dirs.config_dir().to_path_buf(),
+            data: dirs.data_local_dir().to_path_buf(),
+            cache: dirs.cache_dir().to_path_buf(),
+        })
+    }
+
+    /// The folders of a portable copy whose executable is in `exe_dir`.
+    pub fn portable_in(exe_dir: &Path) -> Self {
+        let root = exe_dir.join("data");
+        Self {
+            portable: true,
+            config: root.join("config"),
+            data: root.join("data"),
+            cache: root.join("cache"),
+        }
+    }
+
+    pub fn settings_file(&self) -> PathBuf {
+        self.config.join(SETTINGS_FILE)
+    }
+}
+
+#[derive(Debug)]
+pub enum PathsError {
+    NoExecutable(io::Error),
+    /// The system reports no home folder for the user.
+    NoHome,
+}
+
+impl std::fmt::Display for PathsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PathsError::NoExecutable(e) => write!(f, "the path of the program is unknown: {e}"),
+            PathsError::NoHome => f.write_str("the system reports no home folder"),
+        }
+    }
+}
+
+impl std::error::Error for PathsError {}
+
+/// Everything the user chose in the settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Id of the interface theme, see `shapeit_ui_kit::ThemeId`.
+    pub theme: String,
+    /// Id of the accent colour.
+    pub accent: String,
+    /// `ru`, `en`, or empty for the language of the system.
+    pub language: String,
+    pub updates: UpdateSettings,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: "system".to_owned(),
+            accent: "blue".to_owned(),
+            language: String::new(),
+            updates: UpdateSettings::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    /// Check for a new version on start, at most once a day.
+    pub check: bool,
+    /// Unix time of the last check.
+    pub last_check: Option<u64>,
+    /// The version the user chose to skip.
+    pub skipped_version: Option<String>,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            check: true,
+            last_check: None,
+            skipped_version: None,
+        }
+    }
+}
+
+/// What happened while loading the settings, for the window to tell.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoadNotice {
+    /// The file could not be read as settings; it was moved to this path
+    /// and the defaults are used.
+    SetAside(PathBuf),
+}
+
+/// Loads the settings from `file`. Never fails: a missing file gives the
+/// defaults, a broken one is set aside.
+pub fn load(file: &Path) -> (Settings, Option<LoadNotice>) {
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return (Settings::default(), None),
+        Err(_) => return (Settings::default(), set_aside(file)),
+    };
+    match toml::from_str::<Settings>(&text) {
+        Ok(settings) => (settings, None),
+        Err(_) => (Settings::default(), set_aside(file)),
+    }
+}
+
+fn set_aside(file: &Path) -> Option<LoadNotice> {
+    let backup = file.with_extension("toml.bak");
+    fs::rename(file, &backup)
+        .ok()
+        .map(|()| LoadNotice::SetAside(backup))
+}
+
+/// Saves the settings to `file`, creating its folder.
+pub fn save(file: &Path, settings: &Settings) -> io::Result<()> {
+    let text = toml::to_string_pretty(settings).map_err(io::Error::other)?;
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let temporary = file.with_extension("toml.tmp");
+    fs::write(&temporary, text)?;
+    fs::rename(&temporary, file)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_file_gives_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, notice) = load(&dir.path().join("settings.toml"));
+        assert_eq!(settings, Settings::default());
+        assert_eq!(notice, None);
+    }
+
+    #[test]
+    fn saved_settings_load_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("nested").join("settings.toml");
+        let settings = Settings {
+            theme: "graphite".into(),
+            language: "ru".into(),
+            ..Settings::default()
+        };
+        save(&file, &settings).unwrap();
+        assert_eq!(load(&file), (settings, None));
+    }
+
+    #[test]
+    fn unknown_and_missing_keys_are_tolerated() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.toml");
+        fs::write(&file, "theme = \"dark\"\nfuture_option = 3\n").unwrap();
+        let (settings, notice) = load(&file);
+        assert_eq!(settings.theme, "dark");
+        assert_eq!(settings.accent, "blue");
+        assert_eq!(notice, None);
+    }
+
+    #[test]
+    fn broken_file_is_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.toml");
+        fs::write(&file, "theme = [unclosed").unwrap();
+        let (settings, notice) = load(&file);
+        assert_eq!(settings, Settings::default());
+        let backup = dir.path().join("settings.toml.bak");
+        assert_eq!(notice, Some(LoadNotice::SetAside(backup.clone())));
+        assert!(backup.is_file());
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn paths_with_cyrillic_and_spaces_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe_dir = dir.path().join("Мои программы").join("Shape It");
+        let paths = Paths::portable_in(&exe_dir);
+        save(&paths.settings_file(), &Settings::default()).unwrap();
+        assert_eq!(load(&paths.settings_file()).1, None);
+        assert!(paths.config.starts_with(&exe_dir));
+    }
+}

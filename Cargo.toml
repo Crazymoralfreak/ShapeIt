@@ -3,8 +3,12 @@ resolver = "3"
 members = [
   "crates/shapeit",
   "crates/shapeit-app",
+  "crates/shapeit-commands",
   "crates/shapeit-i18n",
+  "crates/shapeit-numbers",
+  "crates/shapeit-settings",
   "crates/shapeit-ui-kit",
+  "xtask",
 ]
 
 [workspace.package]
@@ -17,7 +21,9 @@ repository = "https://github.com/Crazymoralfreak/ShapeIt"
 
 [workspace.dependencies]
 shapeit-app = { path = "crates/shapeit-app" }
+shapeit-commands = { path = "crates/shapeit-commands" }
 shapeit-i18n = { path = "crates/shapeit-i18n" }
+shapeit-settings = { path = "crates/shapeit-settings" }
 shapeit-ui-kit = { path = "crates/shapeit-ui-kit" }
 
 # MY-82 rule 27: library code returns errors instead of panicking. The binary

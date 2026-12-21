@@ -1,0 +1,19 @@
+id = "graphite"
+name_en = "Graphite"
+name_ru = "Графит"
+dark = true
+high_contrast = false
+
+[colors]
+surface = "#242424"
+surface_sunken = "#1A1A1A"
+surface_raised = "#2F2F2F"
+border = "#808080"
+text = "#E6E6E6"
+text_muted = "#B0B0B0"
+danger = "#FF8A80"
+warning = "#F5C26B"
+success = "#7DD69B"
+diff_added = "#6EA8FF"
+diff_removed = "#FFA04D"
+diff_changed = "#E81070"

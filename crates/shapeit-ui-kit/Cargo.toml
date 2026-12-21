@@ -13,3 +13,5 @@ workspace = true
 
 [dependencies]
 egui = { version = "0.38.1", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"

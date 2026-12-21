@@ -1,0 +1,19 @@
+id = "drafting"
+name_en = "Drafting"
+name_ru = "Чертёжная"
+dark = false
+high_contrast = false
+
+[colors]
+surface = "#FBFAF6"
+surface_sunken = "#FFFFFF"
+surface_raised = "#FFFFFF"
+border = "#6B6B6B"
+text = "#111111"
+text_muted = "#4A4A4A"
+danger = "#B42318"
+warning = "#8A4B00"
+success = "#1E6B34"
+diff_added = "#1F5FD1"
+diff_removed = "#B85500"
+diff_changed = "#602858"

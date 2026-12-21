@@ -1,0 +1,15 @@
+[package]
+name = "shapeit-commands"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+egui = { version = "0.38.1", default-features = false }

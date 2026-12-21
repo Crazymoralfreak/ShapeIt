@@ -1,0 +1,19 @@
+id = "dark"
+name_en = "Dark"
+name_ru = "Тёмная"
+dark = true
+high_contrast = false
+
+[colors]
+surface = "#1E2024"
+surface_sunken = "#15171A"
+surface_raised = "#2A2D33"
+border = "#7A828E"
+text = "#E8EAED"
+text_muted = "#AEB4BD"
+danger = "#FF8A80"
+warning = "#F5C26B"
+success = "#7DD69B"
+diff_added = "#6EA8FF"
+diff_removed = "#FFA04D"
+diff_changed = "#E81070"

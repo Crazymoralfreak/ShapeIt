@@ -1,0 +1,19 @@
+id = "blueprint"
+name_en = "Blueprint"
+name_ru = "Синька"
+dark = true
+high_contrast = false
+
+[colors]
+surface = "#0F2747"
+surface_sunken = "#0A1D36"
+surface_raised = "#163259"
+border = "#7F9CC4"
+text = "#EAF2FF"
+text_muted = "#B5C8E6"
+danger = "#FF9C8F"
+warning = "#FFD27A"
+success = "#8FE3A8"
+diff_added = "#8CC4FF"
+diff_removed = "#FFB070"
+diff_changed = "#E82878"

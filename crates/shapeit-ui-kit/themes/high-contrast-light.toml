@@ -1,0 +1,20 @@
+id = "high-contrast-light"
+name_en = "High contrast light"
+name_ru = "Высокий контраст, светлая"
+dark = false
+high_contrast = true
+
+[colors]
+surface = "#FFFFFF"
+surface_sunken = "#FFFFFF"
+surface_raised = "#FFFFFF"
+border = "#000000"
+text = "#000000"
+text_muted = "#2B2B2B"
+danger = "#8B0000"
+warning = "#5C3200"
+success = "#0B4A1E"
+diff_added = "#0033A0"
+diff_removed = "#8A3B00"
+diff_changed = "#582860"
+accent = "#0033A0"

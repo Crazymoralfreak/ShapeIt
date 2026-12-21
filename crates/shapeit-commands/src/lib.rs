@@ -1,0 +1,219 @@
+//! The command registry of ShapeIt.
+//!
+//! Everything the window can do is a command with an id, a label and an
+//! optional shortcut. The keyboard, menus, the command palette, the chat,
+//! MCP and scripts all go through this registry, so they offer the same
+//! things under the same names.
+//!
+//! Shortcuts are bound to physical keys, not to the characters they type:
+//! Ctrl+Q is the key in the place of Q on a US keyboard, so it also works
+//! with the Russian layout, where that key types Й.
+
+use egui::{Key, Modifiers};
+
+/// A keyboard shortcut on a physical key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Shortcut {
+    /// Ctrl on Windows and Linux, ⌘ on macOS.
+    pub command: bool,
+    pub shift: bool,
+    pub alt: bool,
+    /// The key by its position on a US keyboard.
+    pub key: Key,
+}
+
+impl Shortcut {
+    pub const fn key(key: Key) -> Self {
+        Self {
+            command: false,
+            shift: false,
+            alt: false,
+            key,
+        }
+    }
+
+    pub const fn command(key: Key) -> Self {
+        Self {
+            command: true,
+            shift: false,
+            alt: false,
+            key,
+        }
+    }
+
+    /// Whether `modifiers` match exactly.
+    pub fn matches_modifiers(&self, modifiers: Modifiers) -> bool {
+        modifiers.command == self.command
+            && modifiers.shift == self.shift
+            && modifiers.alt == self.alt
+    }
+
+    /// Text for menus and tooltips, e.g. `Ctrl+Q` or `⌘Q`.
+    pub fn label(&self, mac: bool) -> String {
+        let mut out = String::new();
+        if mac {
+            if self.alt {
+                out.push('⌥');
+            }
+            if self.shift {
+                out.push('⇧');
+            }
+            if self.command {
+                out.push('⌘');
+            }
+        } else {
+            for (on, name) in [
+                (self.command, "Ctrl+"),
+                (self.alt, "Alt+"),
+                (self.shift, "Shift+"),
+            ] {
+                if on {
+                    out.push_str(name);
+                }
+            }
+        }
+        out.push_str(self.key.symbol_or_name());
+        out
+    }
+}
+
+/// A command of the registry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Command {
+    pub id: CommandId,
+    /// Fluent key of the label.
+    pub label_key: &'static str,
+    pub shortcut: Option<Shortcut>,
+}
+
+/// Ids of the commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CommandId {
+    OpenSettings,
+    Quit,
+}
+
+impl CommandId {
+    /// The stable name used by MCP, scripts and keymap files.
+    pub fn name(self) -> &'static str {
+        match self {
+            CommandId::OpenSettings => "app.settings",
+            CommandId::Quit => "app.quit",
+        }
+    }
+}
+
+/// All commands, in menu order.
+pub const COMMANDS: &[Command] = &[
+    Command {
+        id: CommandId::OpenSettings,
+        label_key: "cmd-settings",
+        shortcut: Some(Shortcut::command(Key::Comma)),
+    },
+    Command {
+        id: CommandId::Quit,
+        label_key: "cmd-quit",
+        shortcut: Some(Shortcut::command(Key::Q)),
+    },
+];
+
+pub fn find(id: CommandId) -> Option<&'static Command> {
+    COMMANDS.iter().find(|c| c.id == id)
+}
+
+/// The commands whose shortcuts were pressed in this frame, by physical key.
+pub fn triggered(input: &egui::InputState) -> Vec<CommandId> {
+    let mut out = Vec::new();
+    for event in &input.events {
+        if let egui::Event::Key {
+            key,
+            physical_key,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        } = event
+        {
+            let physical = physical_key.unwrap_or(*key);
+            out.extend(
+                COMMANDS
+                    .iter()
+                    .filter(|c| {
+                        c.shortcut
+                            .is_some_and(|s| s.key == physical && s.matches_modifiers(*modifiers))
+                    })
+                    .map(|c| c.id),
+            );
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_do_not_collide() {
+        let mut seen = std::collections::HashSet::new();
+        for c in COMMANDS {
+            if let Some(s) = c.shortcut {
+                assert!(seen.insert(s), "{} reuses {:?}", c.id.name(), s);
+            }
+        }
+    }
+
+    #[test]
+    fn names_are_unique_and_dotted() {
+        let mut names: Vec<_> = COMMANDS.iter().map(|c| c.id.name()).collect();
+        assert!(names.iter().all(|n| n.contains('.') && n.is_ascii()));
+        let count = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), count);
+    }
+
+    fn press(key: Key, physical: Option<Key>, modifiers: Modifiers) -> egui::InputState {
+        let mut input = egui::InputState::default();
+        input.events.push(egui::Event::Key {
+            key,
+            physical_key: physical,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        });
+        input
+    }
+
+    #[test]
+    fn russian_layout_triggers_by_physical_key() {
+        // With the Russian layout the key of Q types Й. egui-winit cannot
+        // name Й, so it reports the physical key as the key too.
+        let input = press(Key::Q, Some(Key::Q), Modifiers::COMMAND);
+        assert_eq!(triggered(&input), vec![CommandId::Quit]);
+    }
+
+    #[test]
+    fn azerty_triggers_by_position_not_by_letter() {
+        // On AZERTY the key in the place of Q types A: Ctrl on that key is
+        // Quit, Ctrl on the key that types Q is not.
+        let input = press(Key::A, Some(Key::Q), Modifiers::COMMAND);
+        assert_eq!(triggered(&input), vec![CommandId::Quit]);
+        let input = press(Key::Q, Some(Key::A), Modifiers::COMMAND);
+        assert!(triggered(&input).is_empty());
+    }
+
+    #[test]
+    fn modifiers_must_match_exactly() {
+        let input = press(Key::Q, Some(Key::Q), Modifiers::COMMAND | Modifiers::SHIFT);
+        assert!(triggered(&input).is_empty());
+        let input = press(Key::Q, Some(Key::Q), Modifiers::NONE);
+        assert!(triggered(&input).is_empty());
+    }
+
+    #[test]
+    fn labels() {
+        let s = Shortcut::command(Key::Q);
+        assert_eq!(s.label(false), "Ctrl+Q");
+        assert_eq!(s.label(true), "⌘Q");
+    }
+}
