@@ -1,0 +1,187 @@
+//! What the pointer lands on while drawing (FR 4.10.4): ends and points,
+//! midpoints, centres, crossings, a curve, the grid.
+
+use crate::Sketch;
+use crate::model::*;
+use crate::regions::{intersections, segments_of};
+
+/// What a snap found.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    /// A point of the sketch: drawing there joins it.
+    Point(PointId),
+    /// The middle of a line.
+    Midpoint(CurveId),
+    /// The centre of a circle, arc or ellipse.
+    Center(CurveId),
+    /// Where two curves cross.
+    Crossing(CurveId, CurveId),
+    /// Somewhere on a curve.
+    On(CurveId),
+    Grid,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snap {
+    pub at: [f64; 2],
+    pub target: Target,
+}
+
+impl Snap {
+    /// The Fluent key naming what was snapped to, for the hint by the
+    /// pointer and for screen readers.
+    pub fn label_key(&self) -> &'static str {
+        match self.target {
+            Target::Point(_) => "snap-point",
+            Target::Midpoint(_) => "snap-midpoint",
+            Target::Center(_) => "snap-center",
+            Target::Crossing(..) => "snap-crossing",
+            Target::On(_) => "snap-on",
+            Target::Grid => "snap-grid",
+        }
+    }
+}
+
+/// Snapping settings.
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    /// How near counts, in sketch units (the view converts pixels).
+    pub radius: f64,
+    /// The grid step; `None` turns the grid off.
+    pub grid: Option<f64>,
+}
+
+/// The best snap for the pointer at `p`, leaving out points in `skip`
+/// (the one being dragged).
+pub fn snap(sketch: &Sketch, p: [f64; 2], options: Options, skip: &[PointId]) -> Option<Snap> {
+    let near = |q: [f64; 2]| (q[0] - p[0]).hypot(q[1] - p[1]);
+    let mut best: Option<(u8, f64, Snap)> = None;
+    let mut offer = |rank: u8, at: [f64; 2], target: Target| {
+        let d = near(at);
+        if d <= options.radius {
+            let better = match &best {
+                None => true,
+                Some((r, bd, _)) => rank < *r || (rank == *r && d < *bd),
+            };
+            if better {
+                best = Some((rank, d, Snap { at, target }));
+            }
+        }
+    };
+    // Points that are the centre of something show as a centre.
+    let centers: Vec<(PointId, CurveId)> = sketch
+        .curves
+        .iter()
+        .filter_map(|c| match c.geometry {
+            Geometry::Arc { center, .. }
+            | Geometry::Circle { center, .. }
+            | Geometry::Ellipse { center, .. } => Some((center, c.id)),
+            _ => None,
+        })
+        .collect();
+    for point in &sketch.points {
+        if skip.contains(&point.id) {
+            continue;
+        }
+        match centers.iter().find(|(c, _)| *c == point.id) {
+            Some((_, curve)) => offer(1, point.at, Target::Center(*curve)),
+            None => offer(0, point.at, Target::Point(point.id)),
+        }
+    }
+    let moving = |c: &Curve| c.geometry.points().iter().any(|q| skip.contains(q));
+    for curve in sketch.curves.iter().filter(|c| !moving(c)) {
+        if let Geometry::Line { a, b } = curve.geometry {
+            let (a, b) = (sketch.at(a), sketch.at(b));
+            offer(
+                1,
+                [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0],
+                Target::Midpoint(curve.id),
+            );
+        }
+    }
+    let pieces: Vec<(CurveId, crate::regions::Segment)> = sketch
+        .curves
+        .iter()
+        .filter(|c| !moving(c))
+        .flat_map(|c| segments_of(sketch, c).into_iter().map(move |s| (c.id, s)))
+        .collect();
+    for (i, (ci, si)) in pieces.iter().enumerate() {
+        for (cj, sj) in &pieces[i + 1..] {
+            if ci == cj {
+                continue;
+            }
+            for (u, _) in intersections(si, sj) {
+                offer(2, si.point_at(u), Target::Crossing(*ci, *cj));
+            }
+        }
+    }
+    for (c, s) in &pieces {
+        if let Some(q) = nearest_on(s, p) {
+            offer(3, q, Target::On(*c));
+        }
+    }
+    if let Some(step) = options.grid.filter(|s| *s > 0.0) {
+        let g = [(p[0] / step).round() * step, (p[1] / step).round() * step];
+        offer(4, g, Target::Grid);
+    }
+    best.map(|(_, _, s)| s)
+}
+
+/// The nearest point of a segment to `p`.
+pub fn nearest_on(s: &crate::regions::Segment, p: [f64; 2]) -> Option<[f64; 2]> {
+    use crate::regions::Segment;
+    match s {
+        Segment::Line { a, b, .. } => {
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let l2 = d[0] * d[0] + d[1] * d[1];
+            if l2 <= 0.0 {
+                return None;
+            }
+            let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0);
+            Some(s.point_at(t))
+        }
+        Segment::Arc {
+            center,
+            start,
+            sweep,
+            ..
+        } => {
+            let angle = (p[1] - center[1]).atan2(p[0] - center[0]);
+            let d = ((angle - start) * sweep.signum()).rem_euclid(std::f64::consts::TAU);
+            let t = if d <= sweep.abs() {
+                d / sweep.abs()
+            } else if (d - sweep.abs()) < (std::f64::consts::TAU - d) {
+                1.0
+            } else {
+                0.0
+            };
+            Some(s.point_at(t))
+        }
+    }
+}
+
+/// A direction a line is drawn close to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Horizontal,
+    Vertical,
+}
+
+/// The direction the drawing implies: a line drawn almost level is
+/// horizontal, almost upright vertical (within `degrees`).
+pub fn implied_direction(a: [f64; 2], b: [f64; 2], degrees: f64) -> Option<Direction> {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    if dx.hypot(dy) < 1e-9 {
+        return None;
+    }
+    let angle = dy.atan2(dx).to_degrees().abs();
+    let level = angle.min(180.0 - angle);
+    let upright = (angle - 90.0).abs();
+    if level <= degrees {
+        Some(Direction::Horizontal)
+    } else if upright <= degrees {
+        Some(Direction::Vertical)
+    } else {
+        None
+    }
+}

@@ -39,6 +39,9 @@ number-empty = Введите число.
 number-several-separators = В числе один десятичный разделитель: 2,5 или 2.5.
 number-invalid = Это не число. Примеры: 12,5 · -3 · 1 500 · 2e3
 number-out-of-range = Слишком большое число.
+expression-unknown = Это имя не переменная и не функция.
+expression-syntax = Выражение не дописано. Примеры: 40/2 · 2*(10+3,5) · sqrt(2)*10
+expression-no-value = У выражения нет значения (деление на ноль?).
 
 # Секреты
 secret-unavailable = Системное хранилище ключей недоступно, поэтому ключ не сохранён.
@@ -358,3 +361,14 @@ path-dialog-name = Имя файла
 path-dialog-open = Открыть
 path-dialog-save = Сохранить
 path-dialog-cancel = Отмена
+
+## Эскиз
+sketch-status-defined = Полностью определён
+sketch-status-under = Определён не полностью
+sketch-status-conflict = Ограничения противоречат друг другу
+snap-point = Точка
+snap-midpoint = Середина
+snap-center = Центр
+snap-crossing = Пересечение
+snap-on = На кривой
+snap-grid = Сетка

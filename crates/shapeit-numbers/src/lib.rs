@@ -9,6 +9,9 @@
 
 use std::fmt;
 
+mod expression;
+pub use expression::{ExpressionError, evaluate, evaluate_plain};
+
 /// Why the text is not a number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NumberError {

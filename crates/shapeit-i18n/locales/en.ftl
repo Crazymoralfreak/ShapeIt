@@ -39,6 +39,9 @@ number-empty = Enter a number.
 number-several-separators = A number has one decimal separator: 2,5 or 2.5.
 number-invalid = This is not a number. Examples: 12,5 · -3 · 1 500 · 2e3
 number-out-of-range = The number is too large.
+expression-unknown = This name is not a variable or a function.
+expression-syntax = The expression is not complete. Examples: 40/2 · 2*(10+3,5) · sqrt(2)*10
+expression-no-value = The expression has no value (division by zero?).
 
 # Secrets
 secret-unavailable = The system keyring is not available, so the key was not saved.
@@ -358,3 +361,14 @@ path-dialog-name = File name
 path-dialog-open = Open
 path-dialog-save = Save
 path-dialog-cancel = Cancel
+
+## Sketch
+sketch-status-defined = Fully defined
+sketch-status-under = Not fully defined
+sketch-status-conflict = Constraints conflict
+snap-point = Point
+snap-midpoint = Midpoint
+snap-center = Centre
+snap-crossing = Intersection
+snap-on = On curve
+snap-grid = Grid
