@@ -20,6 +20,8 @@ shapeit-assets = { path = "../shapeit-assets" }
 shapeit-commands.workspace = true
 shapeit-help = { path = "../shapeit-help" }
 shapeit-render = { path = "../shapeit-render" }
+shapeit-sketch.workspace = true
+shapeit-numbers.workspace = true
 shapeit-i18n.workspace = true
 shapeit-redact = { path = "../shapeit-redact" }
 shapeit-secrets = { path = "../shapeit-secrets" }

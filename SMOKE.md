@@ -28,6 +28,8 @@ The manual checks before every release, on top of the automated install, launch,
 - [ ] Ctrl+L opens the chat; without an address it explains the setup. With a local model (Ollama) and a body selected: **Pin selection**, "make it 10 mm taller" → a proposal from the chat; the key saved in Settings is in the system keyring, not in `settings.toml`.
 - [ ] `shapeit serve` prints an address; it opens the window in a browser, clicks and keys work, and the address without its secret answers 403.
 - [ ] With `local-ai` next to the program and no chat address, the chat answers "add a sphere of radius 5" with a proposal; after 10 idle minutes `llama-server` is gone from the process list.
+- [ ] **S** opens a sketch facing the view; Line: three clicks draw two joined lines held level and upright; typing `40` and Enter while drawing gives a 40 mm line along the pointer. Rectangle, then Dimension on its bottom edge: the value opens, `100/2` and Enter make it 50; the status says "Not fully defined" with an open circle and the degrees of freedom left. A vertical constraint on a level line is refused and named under the status. Ctrl+Z takes back one change; Done leaves the sketch; the Sketches list reopens it.
+- [ ] A sketch on a selected flat face of a box lies on that face.
 - [ ] Light and dark themes switch without a restart.
 - [ ] The interface switches between Russian and English.
 

@@ -152,10 +152,10 @@ fn i18n_check(root: &Path) -> Vec<String> {
         problems.push(format!("en.ftl: missing key {k}"));
     }
 
-    // Keys used by code: arguments of tr()/tr_args(), `label_key: "..."`,
+    // Keys used by code: arguments of tr()/tr_args()/tr_count(), `label_key: "..."`,
     // and the string results of functions named `*_key`.
-    let call =
-        Regex::new(r#"\btr(?:_args)?\(\s*"([a-z][a-z0-9-]*)""#).unwrap_or_else(|_| unreachable!());
+    let call = Regex::new(r#"\btr(?:_args|_count)?\(\s*"([a-z][a-z0-9-]*)""#)
+        .unwrap_or_else(|_| unreachable!());
     let field =
         Regex::new(r#"label_key:\s*"([a-z][a-z0-9-]*)""#).unwrap_or_else(|_| unreachable!());
     let key_fn = Regex::new(r"(?s)fn \w+_keys?\(.*?\n    \}").unwrap_or_else(|_| unreachable!());

@@ -21,6 +21,7 @@ mod path_dialog;
 mod picking;
 mod report;
 pub mod serve;
+mod sketch_mode;
 mod theme_editor;
 mod transfer;
 mod updates;
@@ -200,6 +201,8 @@ struct ShapeItApp {
     chat_key_saved: Option<bool>,
     /// The local chat model (plan Д-29); `None` inside until looked for.
     local_model: Option<Option<std::sync::Arc<shapeit_chat::local::LocalModel>>>,
+    /// Sketch mode, while a sketch is being drawn.
+    sketch: Option<sketch_mode::SketchMode>,
 }
 
 impl ShapeItApp {
@@ -261,6 +264,7 @@ impl ShapeItApp {
             chat_key: String::new(),
             chat_key_saved: None,
             local_model: None,
+            sketch: None,
             measuring: startup.measure.clone().map(measure::Measuring::new),
         }
     }
@@ -312,6 +316,8 @@ impl ShapeItApp {
             "settings"
         } else if self.updater.is_checking() {
             "updates"
+        } else if self.sketch.is_some() {
+            "sketch"
         } else if self.start_closed {
             "viewport"
         } else {
@@ -1039,7 +1045,11 @@ impl ShapeItApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
         }
-        let typing = ctx.egui_wants_keyboard_input();
+        let typing = ctx.egui_wants_keyboard_input()
+            || self
+                .sketch
+                .as_ref()
+                .is_some_and(sketch_mode::SketchMode::wants_keys);
         for id in ctx.input(|i| shapeit_commands::triggered(i, typing)) {
             self.run_command(&ctx, id);
         }
@@ -1075,7 +1085,9 @@ impl ShapeItApp {
                     &palette,
                     &self.tr,
                     &self.workspace,
+                    self.sketch.is_some(),
                 );
+                self.sketch_frame(ui, &palette);
             });
         for action in actions {
             self.viewport_action(&ctx, action);

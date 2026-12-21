@@ -95,6 +95,14 @@ impl Localizer {
         self.format(key, Some(&fluent_args))
     }
 
+    /// The text of `key` with a number `name`, which chooses the plural
+    /// form (`1 степень`, `4 степени`, `5 степеней`).
+    pub fn tr_count(&self, key: &str, name: &str, count: f64) -> String {
+        let mut fluent_args = FluentArgs::new();
+        fluent_args.set(name, FluentValue::from(count));
+        self.format(key, Some(&fluent_args))
+    }
+
     fn format(&self, key: &str, args: Option<&FluentArgs<'_>>) -> String {
         let Some(pattern) = self.bundle.get_message(key).and_then(|m| m.value()) else {
             return key.to_owned();
@@ -155,6 +163,21 @@ mod tests {
         assert_eq!(
             ru.tr_args("cli-not-yet", &[("command", "mcp")]),
             "Команда «mcp» в этой версии пока недоступна."
+        );
+    }
+
+    #[test]
+    fn counts_choose_the_plural_form() {
+        let ru = Localizer::new(Language::Russian);
+        let f = |n: f64| ru.tr_count("sketch-freedom", "count", n);
+        assert!(f(1.0).contains("1 степень"), "{}", f(1.0));
+        assert!(f(4.0).contains("4 степени"), "{}", f(4.0));
+        assert!(f(5.0).contains("5 степеней"), "{}", f(5.0));
+        assert!(f(21.0).contains("21 степень"), "{}", f(21.0));
+        let en = Localizer::new(Language::English);
+        assert!(
+            en.tr_count("sketch-freedom", "count", 1.0)
+                .contains("1 degree ")
         );
     }
 

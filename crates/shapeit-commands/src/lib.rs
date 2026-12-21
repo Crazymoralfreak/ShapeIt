@@ -201,6 +201,7 @@ pub enum CommandId {
     Union,
     Subtract,
     Intersect,
+    NewSketch,
     OpenSettings,
     Quit,
     CheckUpdates,
@@ -241,6 +242,7 @@ impl CommandId {
             CommandId::Union => "model.union",
             CommandId::Subtract => "model.subtract",
             CommandId::Intersect => "model.intersect",
+            CommandId::NewSketch => "sketch.new",
             CommandId::OpenSettings => "app.settings",
             CommandId::Quit => "app.quit",
             CommandId::CheckUpdates => "app.check-updates",
@@ -384,6 +386,12 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::Model,
         label_key: "cmd-intersect",
         shortcut: None,
+    },
+    Command {
+        id: CommandId::NewSketch,
+        menu: Menu::Model,
+        label_key: "cmd-sketch",
+        shortcut: Some(Shortcut::key(Key::S)),
     },
     Command {
         id: CommandId::ViewFrame,

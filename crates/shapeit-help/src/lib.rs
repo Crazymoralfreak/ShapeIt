@@ -35,6 +35,7 @@ pub const ARTICLES: &[Article] = &[
     article!("themes"),
     article!("updates"),
     article!("viewport"),
+    article!("sketch"),
     article!("ai"),
 ];
 

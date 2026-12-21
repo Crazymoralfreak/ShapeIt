@@ -35,6 +35,9 @@ pub struct ViewportPanel {
     software_note_closed: bool,
     /// Where a box selection started, while the left button drags.
     box_from: Option<egui::Pos2>,
+    /// The view's area and its response in the last frame, for sketch
+    /// mode, which draws over it.
+    pub last: Option<(egui::Rect, egui::Response)>,
 }
 
 /// What the panel asks the window to do.
@@ -218,6 +221,7 @@ impl ViewportPanel {
         palette: &Palette,
         tr: &Localizer,
         workspace: &Workspace,
+        sketching: bool,
     ) -> Vec<ViewportAction> {
         let rect = ui.available_rect_before_wrap();
         let response = ui
@@ -237,8 +241,10 @@ impl ViewportPanel {
             let d = p - rect.center();
             DVec2::new(f64::from(d.x), f64::from(d.y))
         };
+        self.last = Some((rect, response.clone()));
         let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-        if response.clicked_by(egui::PointerButton::Primary)
+        if !sketching
+            && response.clicked_by(egui::PointerButton::Primary)
             && let Some(at) = response.interact_pointer_pos()
         {
             actions.push(ViewportAction::Pick {
@@ -248,7 +254,8 @@ impl ViewportPanel {
         }
         // A right click on something not selected selects it first, so the
         // menu acts on what is under the pointer.
-        if response.secondary_clicked()
+        if !sketching
+            && response.secondary_clicked()
             && let Some(at) = response.interact_pointer_pos()
         {
             let hit = picking::at(workspace, view, local(at), workspace.filter);
@@ -261,7 +268,7 @@ impl ViewportPanel {
             }
         }
         // Left drag draws a box.
-        if response.drag_started_by(egui::PointerButton::Primary) {
+        if !sketching && response.drag_started_by(egui::PointerButton::Primary) {
             self.box_from = response.interact_pointer_pos();
         }
         let box_to = ui.input(|i| i.pointer.latest_pos());
@@ -303,7 +310,8 @@ impl ViewportPanel {
                 .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
         };
         Self::draw_vertices(&painter, workspace, palette, screen);
-        if self.box_from.is_none()
+        if !sketching
+            && self.box_from.is_none()
             && !response.dragged()
             && let Some(at) = response.hover_pos()
         {
@@ -326,8 +334,10 @@ impl ViewportPanel {
             );
         }
 
-        self.filter_bar(ui, rect, palette, tr, workspace.filter, &mut actions);
-        response.context_menu(|ui| Self::context_menu(ui, tr, workspace, &mut actions));
+        if !sketching {
+            self.filter_bar(ui, rect, palette, tr, workspace.filter, &mut actions);
+            response.context_menu(|ui| Self::context_menu(ui, tr, workspace, &mut actions));
+        }
         self.orientation_cube(ui, rect, palette, tr);
         if self.gpu.as_ref().is_some_and(|g| g.software)
             && !self.software_note_closed

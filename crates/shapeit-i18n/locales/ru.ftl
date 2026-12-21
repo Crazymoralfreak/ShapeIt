@@ -372,3 +372,24 @@ snap-center = Центр
 snap-crossing = Пересечение
 snap-on = На кривой
 snap-grid = Сетка
+cmd-sketch = Эскиз
+sketch-tool-select = Выбор
+sketch-tool-line = Линия
+sketch-tool-rectangle = Прямоугольник
+sketch-tool-circle = Окружность
+sketch-tool-arc = Дуга
+sketch-tool-polygon = Многоугольник
+sketch-tool-point = Точка
+sketch-tool-dimension = Размер
+sketch-tool-trim = Обрезать
+sketch-tool-construction = Вспомогательная
+sketch-done = Готово
+sketch-dimension-value = Значение
+sketch-freedom = { $count ->
+    [one] осталась { $count } степень свободы
+    [few] осталось { $count } степени свободы
+   *[other] осталось { $count } степеней свободы
+}
+sketch-typing-hint = Введите длину или x;y и нажмите Enter. Esc — шаг назад.
+sketches-heading = Эскизы
+sketch-name = Эскиз { $number }

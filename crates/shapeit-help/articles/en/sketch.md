@@ -1,0 +1,40 @@
+# Sketch
+
+A sketch is curves on a plane that bodies are made from later. To start, press **S** or choose **Model → Sketch**. With a flat face selected the sketch lies on it; otherwise on the XY plane. The view turns to face the sketch.
+
+## Drawing
+
+Choose a tool on the bar at the top of the viewport: line, rectangle, circle, three-point arc, polygon, point.
+
+- A click places a point. Lines go on from the end of the last one; clicking a point that is already there closes the outline.
+- A line drawn nearly level or upright is held so.
+- The pointer snaps to points, midpoints, centres, intersections and curves; a note beside it says to what.
+
+## Typing
+
+While drawing, type a number and press **Enter**:
+
+- one number: the length of a line along the pointer, a circle's radius, a square's side;
+- two numbers separated by a semicolon: a point's coordinates (`20;10`) or a rectangle's width and height.
+
+The decimal separator is a comma or a point: `12,5` and `12.5` are the same. Expressions work: `40/2`, `2*(10+3.5)`. **Esc** takes back a step, then clears the selection, then the tool.
+
+## Dimensions
+
+The **Dimension** tool: a click on a line sets its length, on a circle or arc its radius. Its value opens at once. Double-click any dimension to open it again.
+
+## Status
+
+At the bottom left you see whether the sketch is defined:
+
+- a check mark in a green circle: **fully defined**, nothing can move;
+- an empty circle: **not fully defined**, with the degrees of freedom left; curves and points that can move are in the accent colour;
+- a cross: **constraints conflict**. Such a change is not taken: the sketch stays as it was, and the note under the status names what is in the way.
+
+## Editing
+
+- **Select**: a click selects a point or a curve, Shift adds to the selection, Delete removes it. Drag a free point with the mouse; what is held stays.
+- **Trim**: a click on a piece of a curve between crossings removes it.
+- **Construction**: makes a curve construction geometry (dashed): it helps building but bounds no region.
+
+Every change of the sketch is undone with one **Ctrl+Z**. In the history the whole sketch is one step. **Done** leaves sketch mode; reopen a sketch from the Sketches list on the left.

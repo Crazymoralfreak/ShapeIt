@@ -372,3 +372,23 @@ snap-center = Centre
 snap-crossing = Intersection
 snap-on = On curve
 snap-grid = Grid
+cmd-sketch = Sketch
+sketch-tool-select = Select
+sketch-tool-line = Line
+sketch-tool-rectangle = Rectangle
+sketch-tool-circle = Circle
+sketch-tool-arc = Arc
+sketch-tool-polygon = Polygon
+sketch-tool-point = Point
+sketch-tool-dimension = Dimension
+sketch-tool-trim = Trim
+sketch-tool-construction = Construction
+sketch-done = Done
+sketch-dimension-value = Value
+sketch-freedom = { $count ->
+    [one] { $count } degree of freedom left
+   *[other] { $count } degrees of freedom left
+}
+sketch-typing-hint = Type a length, or x;y, then Enter. Esc steps back.
+sketches-heading = Sketches
+sketch-name = Sketch { $number }

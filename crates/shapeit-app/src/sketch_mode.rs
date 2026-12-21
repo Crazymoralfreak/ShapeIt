@@ -1,0 +1,1101 @@
+//! Sketch mode of the window (FR 4.1): drawing on a sketch's plane with
+//! the mouse or the keyboard, snaps, dimensions edited in place and the
+//! sketch's status shown with an icon and words, never by colour alone.
+//!
+//! Every change goes through the document's `sketch.*` commands, the same
+//! as MCP and the chat use, so it is one undoable change and is solved and
+//! checked the same way.
+
+use eframe::egui;
+use serde_json::{Value, json};
+use shapeit_document::StepId;
+use shapeit_i18n::{Language, Localizer};
+use shapeit_render::camera::Camera;
+use shapeit_render::glam::{DVec2, DVec3};
+use shapeit_sketch::regions::{self, segments_of};
+use shapeit_sketch::{
+    CurveId, DimensionId, Geometry, Measure, PointId, Sketch, Solved, Status, snap,
+};
+use shapeit_ui_kit::Palette;
+
+/// What a click does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Select,
+    Line,
+    Rectangle,
+    Circle,
+    Arc,
+    Polygon,
+    Point,
+    Dimension,
+    Trim,
+    Construction,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 10] = [
+        Tool::Select,
+        Tool::Line,
+        Tool::Rectangle,
+        Tool::Circle,
+        Tool::Arc,
+        Tool::Polygon,
+        Tool::Point,
+        Tool::Dimension,
+        Tool::Trim,
+        Tool::Construction,
+    ];
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Tool::Select => "sketch-tool-select",
+            Tool::Line => "sketch-tool-line",
+            Tool::Rectangle => "sketch-tool-rectangle",
+            Tool::Circle => "sketch-tool-circle",
+            Tool::Arc => "sketch-tool-arc",
+            Tool::Polygon => "sketch-tool-polygon",
+            Tool::Point => "sketch-tool-point",
+            Tool::Dimension => "sketch-tool-dimension",
+            Tool::Trim => "sketch-tool-trim",
+            Tool::Construction => "sketch-tool-construction",
+        }
+    }
+
+    /// Tools that place points, and take numbers typed on the keyboard.
+    pub fn draws(self) -> bool {
+        matches!(
+            self,
+            Tool::Line | Tool::Rectangle | Tool::Circle | Tool::Arc | Tool::Polygon | Tool::Point
+        )
+    }
+
+    /// Clicks that make one shape.
+    fn clicks(self) -> usize {
+        match self {
+            Tool::Point => 1,
+            Tool::Arc => 3,
+            _ => 2,
+        }
+    }
+}
+
+/// A clicked spot: a point of the sketch it snapped to, or coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spot {
+    At([f64; 2]),
+    Point(PointId),
+}
+
+impl Spot {
+    fn at(self, sketch: &Sketch) -> [f64; 2] {
+        match self {
+            Spot::At(p) => p,
+            Spot::Point(id) => sketch.at(id),
+        }
+    }
+
+    fn arg(self) -> Value {
+        match self {
+            Spot::At(p) => json!(p),
+            Spot::Point(id) => json!(id.to_string()),
+        }
+    }
+}
+
+/// What sketch mode asks the window to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SketchAction {
+    /// Run a document command; `after` is told how it went.
+    Run(&'static str, Value),
+    /// Leave sketch mode.
+    Exit,
+}
+
+/// Sketch mode while it is on.
+pub struct SketchMode {
+    pub step: StepId,
+    pub tool: Tool,
+    spots: Vec<Spot>,
+    /// Numbers typed for the shape being drawn.
+    pub typed: String,
+    /// Ids of selected points and curves (`p3`, `c4`).
+    pub selected: Vec<String>,
+    /// A point being dragged and where it is now.
+    dragging: Option<(PointId, [f64; 2])>,
+    /// A dimension being edited and its text.
+    pub editing: Option<(DimensionId, String)>,
+    /// The last sketch solved, and how.
+    solved: Option<(Sketch, Solved)>,
+    /// The last refusal of a command, shown until the next change.
+    pub refusal: Option<String>,
+}
+
+const SNAP_POINTS: f64 = 10.0;
+
+fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+fn length(v: [f64; 2]) -> f64 {
+    v[0].hypot(v[1])
+}
+
+/// The plane of a sketch as the view sees it.
+#[derive(Clone, Copy)]
+pub struct Frame<'a> {
+    pub camera: &'a Camera,
+    pub rect: egui::Rect,
+    pub sketch: &'a Sketch,
+}
+
+impl Frame<'_> {
+    fn width(self) -> f64 {
+        f64::from(self.rect.width())
+    }
+
+    fn height(self) -> f64 {
+        f64::from(self.rect.height())
+    }
+
+    /// The point of the sketch's plane under a screen position.
+    pub fn to_sketch(self, at: egui::Pos2) -> Option<[f64; 2]> {
+        let d = at - self.rect.center();
+        let (origin, direction) = self.camera.ray(
+            DVec2::new(f64::from(d.x), f64::from(d.y)),
+            self.width(),
+            self.height(),
+        );
+        let plane = &self.sketch.plane;
+        let normal = DVec3::from(plane.normal());
+        let across = direction.dot(normal);
+        if across.abs() < 1e-9 {
+            return None;
+        }
+        let t = (DVec3::from(plane.origin) - origin).dot(normal) / across;
+        let hit = origin + direction * t;
+        Some(plane.to_sketch(hit.to_array()))
+    }
+
+    /// Where a sketch point is on the screen.
+    pub fn to_screen(self, p: [f64; 2]) -> Option<egui::Pos2> {
+        let world = DVec3::from(self.sketch.plane.to_world(p));
+        self.camera
+            .project(world, self.width(), self.height())
+            .map(|s| self.rect.center() + egui::vec2(s.x as f32, s.y as f32))
+    }
+
+    /// Sketch units per screen point near the plane's origin.
+    fn units_per_point(self) -> f64 {
+        let o = self.sketch.plane.origin;
+        let (Some(a), Some(b)) = (
+            self.to_screen(self.sketch.plane.to_sketch(o)),
+            self.to_screen({
+                let p = self.sketch.plane.to_sketch(o);
+                [p[0] + 1.0, p[1]]
+            }),
+        ) else {
+            return self.camera.units_per_point(self.height());
+        };
+        1.0 / f64::from((b - a).length()).max(1e-9)
+    }
+}
+
+/// Points along a curve, ends included.
+fn curve_points(sketch: &Sketch, curve: &shapeit_sketch::Curve) -> Vec<[f64; 2]> {
+    let mut points = Vec::new();
+    if let Geometry::Point { point } = curve.geometry {
+        points.push(sketch.at(point));
+    }
+    let segments = segments_of(sketch, curve);
+    for segment in &segments {
+        segment.tessellate(&mut points);
+    }
+    if let Some(last) = segments.last() {
+        points.push(last.end());
+    }
+    points
+}
+
+/// The curve nearest `p` within `radius`.
+pub fn nearest_curve(sketch: &Sketch, p: [f64; 2], radius: f64) -> Option<CurveId> {
+    let mut best: Option<(f64, CurveId)> = None;
+    for curve in &sketch.curves {
+        let points = curve_points(sketch, curve);
+        let d = if points.len() == 1 {
+            length(sub(points[0], p))
+        } else {
+            points
+                .windows(2)
+                .map(|w| distance_to_segment(p, w[0], w[1]))
+                .fold(f64::INFINITY, f64::min)
+        };
+        if d <= radius && best.is_none_or(|(b, _)| d < b) {
+            best = Some((d, curve.id));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+fn distance_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let ab = sub(b, a);
+    let l2 = ab[0] * ab[0] + ab[1] * ab[1];
+    let t = if l2 > 0.0 {
+        (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    length(sub(p, [a[0] + t * ab[0], a[1] + t * ab[1]]))
+}
+
+/// The point of the sketch nearest `p` within `radius`.
+fn nearest_point(sketch: &Sketch, p: [f64; 2], radius: f64) -> Option<PointId> {
+    sketch
+        .points
+        .iter()
+        .map(|q| (length(sub(q.at, p)), q.id))
+        .filter(|(d, _)| *d <= radius)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, id)| id)
+}
+
+/// Reads typed numbers: one, or two separated by `;` (the comma is the
+/// decimal separator). Expressions work: `40/2;10`.
+pub fn read_typed(text: &str) -> Option<Vec<f64>> {
+    let parts: Vec<&str> = text.split(';').map(str::trim).collect();
+    if parts.is_empty() || parts.len() > 2 || parts.iter().any(|p| p.is_empty()) {
+        return None;
+    }
+    parts
+        .iter()
+        .map(|p| shapeit_numbers::evaluate_plain(p).ok())
+        .collect()
+}
+
+impl SketchMode {
+    pub fn new(step: StepId) -> Self {
+        Self {
+            step,
+            tool: Tool::Line,
+            spots: Vec::new(),
+            typed: String::new(),
+            selected: Vec::new(),
+            dragging: None,
+            editing: None,
+            solved: None,
+            refusal: None,
+        }
+    }
+
+    /// Whether keys go to the sketch (numbers typed for a shape, the
+    /// dimension being edited) rather than to shortcuts.
+    pub fn wants_keys(&self) -> bool {
+        self.tool.draws() || self.editing.is_some()
+    }
+
+    /// Escape: stops the shape being drawn, then clears the selection;
+    /// returns false when there was nothing to stop.
+    pub fn cancel(&mut self) -> bool {
+        if self.editing.take().is_some() {
+            return true;
+        }
+        if !self.spots.is_empty() || !self.typed.is_empty() {
+            self.spots.clear();
+            self.typed.clear();
+            return true;
+        }
+        if !self.selected.is_empty() {
+            self.selected.clear();
+            return true;
+        }
+        if self.tool != Tool::Select {
+            self.tool = Tool::Select;
+            return true;
+        }
+        false
+    }
+
+    pub fn set_tool(&mut self, tool: Tool) {
+        self.tool = tool;
+        self.spots.clear();
+        self.typed.clear();
+    }
+
+    /// Delete: the selected points and curves.
+    pub fn delete(&mut self) -> Option<SketchAction> {
+        if self.selected.is_empty() {
+            return None;
+        }
+        let items = std::mem::take(&mut self.selected);
+        Some(self.run("sketch.delete", json!({ "items": items })))
+    }
+
+    fn run(&self, name: &'static str, mut args: Value) -> SketchAction {
+        if let Some(map) = args.as_object_mut() {
+            map.insert("sketch".into(), json!(format!("s{}", self.step.0)));
+        }
+        SketchAction::Run(name, args)
+    }
+
+    /// Told how a command went: a line goes on from its end, a new
+    /// dimension opens for its value, a refusal is shown.
+    pub fn after(
+        &mut self,
+        name: &str,
+        outcome: Result<&Value, &str>,
+        sketch: &Sketch,
+        language: Language,
+    ) {
+        let details = match outcome {
+            Ok(details) => details,
+            Err(message) => {
+                self.refusal = Some(message.to_owned());
+                self.spots.clear();
+                return;
+            }
+        };
+        self.refusal = None;
+        let added = |kind: &str| -> Vec<String> {
+            details["added"][kind]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        match name {
+            "sketch.line" => {
+                let end = added("curves")
+                    .first()
+                    .and_then(|c| c.parse::<CurveId>().ok())
+                    .and_then(|c| sketch.curve(c))
+                    .and_then(|c| c.geometry.points().get(1).copied());
+                // Ending on a point that was there closes the chain.
+                let closed = self
+                    .spots
+                    .last()
+                    .is_some_and(|s| matches!(s, Spot::Point(_)));
+                self.spots.clear();
+                if let (Some(end), false) = (end, closed) {
+                    self.spots.push(Spot::Point(end));
+                }
+            }
+            "sketch.dimension" => {
+                if let Some(d) = added("dimensions")
+                    .first()
+                    .and_then(|d| d.parse::<DimensionId>().ok())
+                    && let Some(dimension) = sketch.dimensions.iter().find(|x| x.id == d)
+                {
+                    let comma = language == Language::Russian;
+                    self.editing = Some((d, shapeit_numbers::format(dimension.value, 3, comma)));
+                }
+            }
+            _ => self.spots.clear(),
+        }
+    }
+
+    /// The shape made by the spots so far, once there are enough.
+    fn complete(&mut self, sketch: &Sketch) -> Option<SketchAction> {
+        if self.spots.len() < self.tool.clicks() {
+            return None;
+        }
+        let s = &self.spots;
+        let action = match self.tool {
+            Tool::Line => self.run(
+                "sketch.line",
+                json!({ "from": s[0].arg(), "to": s[1].arg() }),
+            ),
+            Tool::Rectangle => self.run(
+                "sketch.rectangle",
+                json!({ "corner": s[0].at(sketch), "opposite": s[1].at(sketch) }),
+            ),
+            Tool::Circle => {
+                let centre = s[0].at(sketch);
+                let radius = length(sub(s[1].at(sketch), centre));
+                self.run(
+                    "sketch.circle",
+                    json!({ "center": centre, "radius": radius }),
+                )
+            }
+            Tool::Arc => self.run(
+                "sketch.arc",
+                json!({ "start": s[0].arg(), "end": s[1].arg(), "through": s[2].at(sketch) }),
+            ),
+            Tool::Polygon => self.run(
+                "sketch.polygon",
+                json!({ "center": s[0].at(sketch), "corner": s[1].at(sketch), "sides": 6 }),
+            ),
+            Tool::Point => self.run("sketch.point", json!({ "at": s[0].at(sketch) })),
+            _ => return None,
+        };
+        // A line keeps its spots until `after` knows where it ended.
+        if self.tool != Tool::Line {
+            self.spots.clear();
+        }
+        Some(action)
+    }
+
+    /// Numbers typed and Enter: the next spot, as far along the pointer's
+    /// direction as typed (a length, a radius, `width;height`), or at the
+    /// coordinates typed (`x;y`).
+    fn apply_typed(&mut self, sketch: &Sketch, pointer: Option<[f64; 2]>) -> Option<SketchAction> {
+        let numbers = read_typed(&self.typed)?;
+        self.typed.clear();
+        let last = self.spots.last().map(|s| s.at(sketch));
+        let spot = match (numbers.as_slice(), last) {
+            ([x, y], None) => [*x, *y],
+            ([x, y], Some(_)) if self.tool != Tool::Rectangle => [*x, *y],
+            ([w, h], Some(from)) => {
+                let toward = pointer.map_or([1.0, 1.0], |p| sub(p, from));
+                [
+                    from[0] + w * toward[0].signum(),
+                    from[1] + h * toward[1].signum(),
+                ]
+            }
+            ([d], Some(from)) => {
+                let toward = pointer.map(|p| sub(p, from)).filter(|v| length(*v) > 1e-9);
+                let dir = toward.map_or([1.0, 0.0], |v| [v[0] / length(v), v[1] / length(v)]);
+                if self.tool == Tool::Rectangle {
+                    let sx = if dir[0] < 0.0 { -1.0 } else { 1.0 };
+                    let sy = if dir[1] < 0.0 { -1.0 } else { 1.0 };
+                    [from[0] + d * sx, from[1] + d * sy]
+                } else {
+                    [from[0] + d * dir[0], from[1] + d * dir[1]]
+                }
+            }
+            _ => return None,
+        };
+        self.spots.push(Spot::At(spot));
+        self.complete(sketch)
+    }
+
+    fn solved(&mut self, sketch: &Sketch) -> Solved {
+        if let Some((s, solved)) = &self.solved
+            && s == sketch
+        {
+            return solved.clone();
+        }
+        let mut copy = sketch.clone();
+        let solved = copy.solve();
+        self.solved = Some((sketch.clone(), solved.clone()));
+        solved
+    }
+
+    /// Draws the sketch over the view and handles the pointer and keys on
+    /// it. `response` is the view's.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        response: &egui::Response,
+        frame: Frame<'_>,
+        palette: &Palette,
+        tr: &Localizer,
+    ) -> Vec<SketchAction> {
+        let mut actions = Vec::new();
+        let sketch = frame.sketch;
+        let radius = SNAP_POINTS * frame.units_per_point();
+        let pointer = response.hover_pos().and_then(|p| frame.to_sketch(p));
+        let snapped =
+            pointer.and_then(|p| snap::snap(sketch, p, snap::Options { radius, grid: None }, &[]));
+        let spot_at = |p: [f64; 2]| match &snapped {
+            Some(s) => match s.target {
+                snap::Target::Point(id) => Spot::Point(id),
+                _ => Spot::At(s.at),
+            },
+            None => Spot::At(p),
+        };
+
+        // Keys typed for the shape.
+        if self.editing.is_none() && self.tool.draws() {
+            let (text, enter, back, escape) = ui.input(|i| {
+                let mut text = String::new();
+                for e in &i.events {
+                    if let egui::Event::Text(t) = e {
+                        text.push_str(t);
+                    }
+                }
+                (
+                    text,
+                    i.key_pressed(egui::Key::Enter),
+                    i.key_pressed(egui::Key::Backspace),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            self.typed.extend(
+                text.chars()
+                    .filter(|c| c.is_ascii_digit() || ",.;-+*/()".contains(*c)),
+            );
+            if back {
+                self.typed.pop();
+            }
+            if escape && !self.cancel() {
+                actions.push(SketchAction::Exit);
+            }
+            if enter
+                && !self.typed.is_empty()
+                && let Some(action) = self.apply_typed(sketch, pointer)
+            {
+                actions.push(action);
+            }
+        }
+
+        // Clicks.
+        if response.clicked_by(egui::PointerButton::Primary)
+            && let Some(p) = pointer
+        {
+            self.refusal = None;
+            let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+            match self.tool {
+                tool if tool.draws() => {
+                    self.spots.push(spot_at(p));
+                    if let Some(action) = self.complete(sketch) {
+                        actions.push(action);
+                    }
+                }
+                Tool::Select => {
+                    let hit = nearest_point(sketch, p, radius)
+                        .map(|id| id.to_string())
+                        .or_else(|| nearest_curve(sketch, p, radius).map(|c| c.to_string()));
+                    if !add {
+                        self.selected.clear();
+                    }
+                    if let Some(hit) = hit {
+                        if let Some(i) = self.selected.iter().position(|s| *s == hit) {
+                            self.selected.remove(i);
+                        } else {
+                            self.selected.push(hit);
+                        }
+                    }
+                }
+                Tool::Dimension => {
+                    if let Some(c) = nearest_curve(sketch, p, radius)
+                        && let Some(curve) = sketch.curve(c)
+                    {
+                        let measure = match curve.geometry {
+                            Geometry::Line { .. } => {
+                                Some(json!({ "kind": "length", "line": c.to_string() }))
+                            }
+                            Geometry::Circle { .. } | Geometry::Arc { .. } => {
+                                Some(json!({ "kind": "radius", "curve": c.to_string() }))
+                            }
+                            _ => None,
+                        };
+                        if let Some(measure) = measure {
+                            actions
+                                .push(self.run("sketch.dimension", json!({ "measure": measure })));
+                        }
+                    }
+                }
+                Tool::Trim => {
+                    if let Some(c) = nearest_curve(sketch, p, radius) {
+                        actions.push(
+                            self.run("sketch.trim", json!({ "curve": c.to_string(), "at": p })),
+                        );
+                    }
+                }
+                Tool::Construction => {
+                    if let Some(c) = nearest_curve(sketch, p, radius) {
+                        let on = !sketch.curve(c).is_some_and(|x| x.construction);
+                        actions.push(self.run(
+                            "sketch.construction",
+                            json!({ "curves": [c.to_string()], "on": on }),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Dragging a point with the select tool.
+        if self.tool == Tool::Select {
+            if response.drag_started_by(egui::PointerButton::Primary)
+                && let Some(start) = response
+                    .interact_pointer_pos()
+                    .and_then(|p| frame.to_sketch(p))
+                && let Some(id) = nearest_point(sketch, start, radius)
+            {
+                self.dragging = Some((id, start));
+            }
+            if let (Some((id, _)), Some(p)) = (self.dragging, pointer) {
+                self.dragging = Some((id, p));
+            }
+            if response.drag_stopped()
+                && let Some((id, to)) = self.dragging.take()
+            {
+                actions.push(self.run("sketch.drag", json!({ "point": id.to_string(), "to": to })));
+            }
+        }
+
+        let preview = self.dragging.map(|(id, to)| {
+            let mut copy = sketch.clone();
+            copy.drag(&[(id, to)]);
+            copy
+        });
+        let shown = preview.as_ref().unwrap_or(sketch);
+        let solved = self.solved(sketch);
+        let painter = ui.painter_at(frame.rect);
+        let shown_frame = Frame {
+            sketch: shown,
+            ..frame
+        };
+        self.draw(&painter, shown_frame, &solved, palette);
+        self.draw_dimensions(ui, shown_frame, palette, tr, &mut actions);
+        // The shape being drawn, up to the pointer.
+        if let (Some(last), Some(p)) = (self.spots.last(), pointer) {
+            let to = snapped.as_ref().map_or(p, |s| s.at);
+            if let (Some(a), Some(b)) = (frame.to_screen(last.at(sketch)), frame.to_screen(to)) {
+                let stroke = egui::Stroke::new(1.5, palette.accent);
+                match self.tool {
+                    Tool::Circle => {
+                        painter.circle_stroke(a, (b - a).length(), stroke);
+                    }
+                    Tool::Rectangle => {
+                        painter.rect_stroke(
+                            egui::Rect::from_two_pos(a, b),
+                            0.0,
+                            stroke,
+                            egui::StrokeKind::Middle,
+                        );
+                    }
+                    _ => {
+                        painter.line_segment([a, b], stroke);
+                    }
+                }
+            }
+        }
+        if let Some(s) = snapped.as_ref()
+            && let Some(at) = frame.to_screen(s.at)
+        {
+            painter.circle_stroke(at, 5.0, egui::Stroke::new(1.5, palette.accent));
+            painter.text(
+                at + egui::vec2(8.0, -8.0),
+                egui::Align2::LEFT_BOTTOM,
+                tr.tr(s.label_key()),
+                egui::FontId::proportional(12.0),
+                palette.text_muted,
+            );
+        }
+        if !self.typed.is_empty()
+            && let Some(at) = response.hover_pos()
+        {
+            let rect = painter.text(
+                at + egui::vec2(14.0, 14.0),
+                egui::Align2::LEFT_TOP,
+                &self.typed,
+                egui::FontId::monospace(14.0),
+                palette.text,
+            );
+            painter.rect_stroke(
+                rect.expand(4.0),
+                3.0,
+                egui::Stroke::new(1.0, palette.border),
+                egui::StrokeKind::Outside,
+            );
+        }
+        self.toolbar(ui, frame.rect, palette, tr, &mut actions);
+        self.status(ui, frame.rect, &solved, palette, tr);
+        actions
+    }
+
+    fn draw(&self, painter: &egui::Painter, frame: Frame<'_>, solved: &Solved, palette: &Palette) {
+        let sketch = frame.sketch;
+        // The regions, faintly, so a closed profile shows as one.
+        for region in regions::regions(sketch) {
+            let outline: Vec<egui::Pos2> = region
+                .outer
+                .polygon()
+                .iter()
+                .filter_map(|p| frame.to_screen(*p))
+                .collect();
+            if outline.len() >= 3 {
+                let mut mesh = egui::Mesh::default();
+                let colour = palette.accent.gamma_multiply(0.08);
+                // A fan is right for the convex profiles most sketches
+                // have; others are only tinted unevenly.
+                for p in &outline {
+                    mesh.colored_vertex(*p, colour);
+                }
+                for i in 1..outline.len() as u32 - 1 {
+                    mesh.add_triangle(0, i, i + 1);
+                }
+                painter.add(mesh);
+            }
+        }
+        let conflict = solved.status == Status::Conflict;
+        for curve in &sketch.curves {
+            let free = solved.free_curves.contains(&curve.id);
+            let selected = self.selected.contains(&curve.id.to_string());
+            let colour = if selected {
+                palette.viewport.selection
+            } else if conflict {
+                palette.danger
+            } else if curve.construction {
+                palette.text_muted
+            } else if free {
+                palette.accent
+            } else {
+                palette.text
+            };
+            let points = curve_points(sketch, curve);
+            let screen: Vec<egui::Pos2> =
+                points.iter().filter_map(|p| frame.to_screen(*p)).collect();
+            let stroke = egui::Stroke::new(if selected { 3.0 } else { 2.0 }, colour);
+            if curve.construction {
+                painter.extend(egui::Shape::dashed_line(&screen, stroke, 6.0, 4.0));
+            } else {
+                painter.add(egui::Shape::line(screen, stroke));
+            }
+        }
+        for point in &sketch.points {
+            let Some(at) = frame.to_screen(point.at) else {
+                continue;
+            };
+            let selected = self.selected.contains(&point.id.to_string());
+            let free = solved.free_points.contains(&point.id);
+            let fill = if selected {
+                palette.viewport.selection
+            } else if free {
+                palette.accent
+            } else {
+                palette.text
+            };
+            painter.circle(
+                at,
+                if selected { 4.5 } else { 3.0 },
+                fill,
+                egui::Stroke::NONE,
+            );
+        }
+    }
+
+    /// Dimension values beside what they measure; double-click edits one.
+    fn draw_dimensions(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: Frame<'_>,
+        palette: &Palette,
+        tr: &Localizer,
+        actions: &mut Vec<SketchAction>,
+    ) {
+        let sketch = frame.sketch;
+        let comma = tr.language() == Language::Russian;
+        for dimension in &sketch.dimensions {
+            let (anchor, prefix, suffix) = match &dimension.measure {
+                Measure::Length { line } => match sketch.curve(*line).map(|c| &c.geometry) {
+                    Some(Geometry::Line { a, b }) => {
+                        let (p, q) = (sketch.at(*a), sketch.at(*b));
+                        ([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0], "", "")
+                    }
+                    _ => continue,
+                },
+                Measure::Distance { a, b, .. } => {
+                    let (p, q) = (sketch.at(*a), sketch.at(*b));
+                    ([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0], "", "")
+                }
+                Measure::PointLine { point, .. } => (sketch.at(*point), "", ""),
+                Measure::Radius { curve } | Measure::Diameter { curve } => {
+                    let Some(c) = sketch.curve(*curve) else {
+                        continue;
+                    };
+                    let centre = match c.geometry {
+                        Geometry::Circle { center, .. } | Geometry::Arc { center, .. } => {
+                            sketch.at(center)
+                        }
+                        _ => continue,
+                    };
+                    let r = sketch
+                        .measure(&Measure::Radius { curve: *curve })
+                        .unwrap_or(0.0);
+                    let s = std::f64::consts::FRAC_1_SQRT_2 * r;
+                    let prefix = if matches!(dimension.measure, Measure::Radius { .. }) {
+                        "R"
+                    } else {
+                        "⌀"
+                    };
+                    ([centre[0] + s, centre[1] + s], prefix, "")
+                }
+                Measure::Angle { a, .. } => match sketch.curve(*a).map(|c| &c.geometry) {
+                    Some(Geometry::Line { a, b }) => {
+                        let (p, q) = (sketch.at(*a), sketch.at(*b));
+                        ([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0], "", "°")
+                    }
+                    _ => continue,
+                },
+            };
+            let Some(at) = frame.to_screen(anchor) else {
+                continue;
+            };
+            let at = at + egui::vec2(0.0, -14.0);
+            if let Some((id, text)) = &mut self.editing
+                && *id == dimension.id
+            {
+                let id = *id;
+                let mut done = None;
+                egui::Area::new(egui::Id::unique(("dimension-edit", id.0)))
+                    .fixed_pos(at - egui::vec2(40.0, 12.0))
+                    .order(egui::Order::Foreground)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            let label = ui.label(tr.tr("sketch-dimension-value"));
+                            let edit = ui
+                                .add(egui::TextEdit::singleline(text).desired_width(80.0))
+                                .labelled_by(label.id);
+                            edit.request_focus();
+                            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                done = Some(true);
+                            } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                done = Some(false);
+                            }
+                        });
+                    });
+                match done {
+                    Some(true) => {
+                        let value = text.clone();
+                        self.editing = None;
+                        actions.push(self.run(
+                            "sketch.set",
+                            json!({ "dimension": id.to_string(), "value": value }),
+                        ));
+                    }
+                    Some(false) => self.editing = None,
+                    None => {}
+                }
+                continue;
+            }
+            let text = match &dimension.expression {
+                Some(expression) => format!(
+                    "{prefix}{}{suffix} = {expression}",
+                    shapeit_numbers::format(dimension.value, 2, comma)
+                ),
+                None => format!(
+                    "{prefix}{}{suffix}",
+                    shapeit_numbers::format(dimension.value, 2, comma)
+                ),
+            };
+            let galley = ui.painter().layout_no_wrap(
+                text.clone(),
+                egui::FontId::proportional(13.0),
+                palette.text,
+            );
+            let rect = egui::Align2::CENTER_CENTER
+                .anchor_size(at, galley.size())
+                .expand(3.0);
+            let response = ui
+                .interact(
+                    rect,
+                    ui.scope_id().with(("dimension", dimension.id.0)),
+                    egui::Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::Text);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text.clone()));
+            let painter = ui.painter_at(frame.rect);
+            painter.rect_filled(rect, 3.0, palette.surface_raised);
+            painter.rect_stroke(
+                rect,
+                3.0,
+                egui::Stroke::new(
+                    1.0,
+                    if dimension.driving {
+                        palette.border
+                    } else {
+                        palette.text_muted
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(rect.min + egui::vec2(3.0, 3.0), galley, palette.text);
+            if response.double_clicked() || response.clicked() && self.tool == Tool::Dimension {
+                let value = dimension
+                    .expression
+                    .clone()
+                    .unwrap_or_else(|| shapeit_numbers::format(dimension.value, 3, comma));
+                self.editing = Some((dimension.id, value));
+            }
+        }
+    }
+
+    fn toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        palette: &Palette,
+        tr: &Localizer,
+        actions: &mut Vec<SketchAction>,
+    ) {
+        egui::Area::new(egui::Id::unique("sketch-toolbar"))
+            .fixed_pos(rect.left_top() + egui::vec2(12.0, 8.0))
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(palette.surface_raised)
+                    .show(ui, |ui| {
+                        ui.set_max_width((rect.width() - 48.0).max(200.0));
+                        ui.horizontal_wrapped(|ui| {
+                            for tool in Tool::ALL {
+                                if ui
+                                    .selectable_label(self.tool == tool, tr.tr(tool.label_key()))
+                                    .clicked()
+                                {
+                                    self.set_tool(tool);
+                                }
+                            }
+                            ui.separator();
+                            if ui.button(tr.tr("sketch-done")).clicked() {
+                                actions.push(SketchAction::Exit);
+                            }
+                        });
+                    });
+            });
+    }
+
+    /// The sketch's status: an icon and words, and what can still move.
+    fn status(
+        &self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        solved: &Solved,
+        palette: &Palette,
+        tr: &Localizer,
+    ) {
+        egui::Area::new(egui::Id::unique("sketch-status"))
+            .fixed_pos(rect.left_bottom() + egui::vec2(12.0, -64.0))
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (icon, _) =
+                            ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                        let c = icon.center();
+                        let painter = ui.painter();
+                        match solved.status {
+                            Status::Defined => {
+                                painter.circle_filled(c, 7.0, palette.success);
+                                painter.line(
+                                    vec![
+                                        c + egui::vec2(-3.5, 0.0),
+                                        c + egui::vec2(-1.0, 3.0),
+                                        c + egui::vec2(4.0, -3.0),
+                                    ],
+                                    egui::Stroke::new(2.0, palette.surface),
+                                );
+                            }
+                            Status::Under => {
+                                painter.circle_stroke(
+                                    c,
+                                    6.0,
+                                    egui::Stroke::new(2.0, palette.accent),
+                                );
+                            }
+                            Status::Conflict => {
+                                let s = egui::Stroke::new(2.5, palette.danger);
+                                painter.line_segment(
+                                    [c + egui::vec2(-5.0, -5.0), c + egui::vec2(5.0, 5.0)],
+                                    s,
+                                );
+                                painter.line_segment(
+                                    [c + egui::vec2(-5.0, 5.0), c + egui::vec2(5.0, -5.0)],
+                                    s,
+                                );
+                            }
+                        }
+                        ui.label(tr.tr(solved.status.label_key()));
+                        if solved.status == Status::Under {
+                            ui.label(
+                                egui::RichText::new(tr.tr_count(
+                                    "sketch-freedom",
+                                    "count",
+                                    solved.dof as f64,
+                                ))
+                                .color(palette.text_muted),
+                            );
+                        }
+                    });
+                    if let Some(refusal) = &self.refusal {
+                        ui.label(egui::RichText::new(refusal).color(palette.danger));
+                    } else if self.tool.draws() {
+                        ui.label(
+                            egui::RichText::new(tr.tr("sketch-typing-hint"))
+                                .small()
+                                .color(palette.text_muted),
+                        );
+                    }
+                });
+            });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_numbers_take_a_comma_and_expressions() {
+        assert_eq!(read_typed("12,5"), Some(vec![12.5]));
+        assert_eq!(read_typed("40/2; 10"), Some(vec![20.0, 10.0]));
+        assert_eq!(read_typed("1;2;3"), None);
+        assert_eq!(read_typed(";"), None);
+        assert_eq!(read_typed("abc"), None);
+    }
+
+    #[test]
+    fn a_line_goes_on_from_its_end_until_it_closes() {
+        let mut sketch = Sketch::new(shapeit_sketch::SketchPlane::xy());
+        let mut mode = SketchMode::new(StepId(1));
+        mode.spots.push(Spot::At([0.0, 0.0]));
+        mode.spots.push(Spot::At([10.0, 0.0]));
+        let action = mode.complete(&sketch).unwrap();
+        let SketchAction::Run(name, args) = action else {
+            panic!()
+        };
+        assert_eq!(name, "sketch.line");
+        assert_eq!(args["sketch"], "s1");
+        let line = sketch.add_line([0.0, 0.0], [10.0, 0.0]);
+        let details = json!({ "added": { "curves": [line.to_string()] } });
+        mode.after("sketch.line", Ok(&details), &sketch, Language::English);
+        assert_eq!(
+            mode.spots,
+            vec![Spot::Point(
+                sketch.curve(line).unwrap().geometry.points()[1]
+            )]
+        );
+        // Typing a length goes on along the pointer.
+        mode.typed = "5".into();
+        let SketchAction::Run(_, args) = mode.apply_typed(&sketch, Some([10.0, 20.0])).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(args["to"], json!([10.0, 5.0]));
+        // A refusal is kept to show.
+        mode.after("sketch.line", Err("conflict"), &sketch, Language::English);
+        assert_eq!(mode.refusal.as_deref(), Some("conflict"));
+        assert!(mode.spots.is_empty());
+    }
+
+    #[test]
+    fn escape_steps_back_one_thing_at_a_time() {
+        let mut mode = SketchMode::new(StepId(1));
+        mode.spots.push(Spot::At([0.0, 0.0]));
+        mode.selected.push("c1".into());
+        assert!(mode.cancel());
+        assert!(mode.spots.is_empty());
+        assert!(mode.cancel());
+        assert!(mode.selected.is_empty());
+        assert!(mode.cancel());
+        assert_eq!(mode.tool, Tool::Select);
+        assert!(!mode.cancel());
+    }
+
+    #[test]
+    fn curves_are_found_near_the_pointer() {
+        let mut sketch = Sketch::new(shapeit_sketch::SketchPlane::xy());
+        let line = sketch.add_line([0.0, 0.0], [10.0, 0.0]);
+        let circle = sketch.add_circle([30.0, 0.0], 5.0).unwrap();
+        assert_eq!(nearest_curve(&sketch, [5.0, 0.4], 1.0), Some(line));
+        assert_eq!(nearest_curve(&sketch, [35.2, 0.0], 1.0), Some(circle));
+        assert_eq!(nearest_curve(&sketch, [20.0, 10.0], 1.0), None);
+    }
+}

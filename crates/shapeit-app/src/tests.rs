@@ -1170,3 +1170,76 @@ fn serve_shows_the_window_in_a_browser_and_takes_its_input() {
     stop.store(true, Ordering::Relaxed);
     server.join().unwrap().unwrap();
 }
+
+#[test]
+fn a_sketch_is_drawn_sized_and_left() {
+    use crate::sketch_mode::{SketchAction, Tool};
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    assert!(h.state().sketch.is_some());
+    assert!(
+        h.state().start_closed,
+        "the start card is not left over the sketch"
+    );
+    h.get_by_label("Rectangle").click();
+    h.run();
+    assert_eq!(h.state().sketch.as_ref().unwrap().tool, Tool::Rectangle);
+    // What the tool sends after two clicks, as the window runs it.
+    h.state_mut().sketch_action(SketchAction::Run(
+        "sketch.rectangle",
+        serde_json::json!({"sketch": "s1", "corner": [0, 0], "opposite": [40, 20]}),
+    ));
+    settle(&mut h);
+    h.get_by_label("Not fully defined");
+    h.get_by_label_contains("degrees of freedom left");
+    // A contradiction is refused and shown, the sketch unchanged.
+    let steps = h.state().workspace.document().clone();
+    h.state_mut().sketch_action(SketchAction::Run(
+        "sketch.constrain",
+        serde_json::json!({"sketch": "s1", "constraint": {"kind": "vertical", "line": "c5"}}),
+    ));
+    h.run();
+    assert_eq!(*h.state().workspace.document(), steps);
+    h.get_by_label_contains("contradict");
+    // A dimension opens for its value; Enter applies what is typed.
+    h.state_mut().sketch_action(SketchAction::Run(
+        "sketch.dimension",
+        serde_json::json!({"sketch": "s1", "measure": {"kind": "length", "line": "c5"}}),
+    ));
+    settle(&mut h);
+    assert!(h.state().sketch.as_ref().unwrap().editing.is_some());
+    h.state_mut()
+        .sketch
+        .as_mut()
+        .unwrap()
+        .editing
+        .as_mut()
+        .unwrap()
+        .1 = "50".into();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    let value = match &h.state().workspace.document().steps[0].operation {
+        shapeit_document::Operation::Sketch { sketch } => sketch.dimensions[0].value,
+        _ => 0.0,
+    };
+    assert_eq!(value, 50.0);
+    h.get_by_label("50");
+    // One undo takes back the edit; Done leaves sketch mode.
+    h.get_by_label("Done").click();
+    h.run();
+    assert!(h.state().sketch.is_none());
+    h.get_by_label("Sketch 1").click();
+    h.run();
+    assert!(h.state().sketch.is_some());
+    h.state_mut().run_command(&ctx, CommandId::Undo);
+    settle(&mut h);
+    let value = match &h.state().workspace.document().steps[0].operation {
+        shapeit_document::Operation::Sketch { sketch } => sketch.dimensions[0].value,
+        _ => 0.0,
+    };
+    assert_eq!(value, 40.0);
+}

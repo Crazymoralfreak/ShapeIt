@@ -90,6 +90,9 @@ impl ShapeItApp {
             CommandId::Redo => {
                 self.workspace.redo();
             }
+            CommandId::Delete if self.sketch.is_some() => self.sketch_delete(),
+            CommandId::Cancel if self.sketch.is_some() => self.sketch_cancel(),
+            CommandId::NewSketch => self.start_sketch(),
             CommandId::Delete => self.delete_selected(),
             CommandId::Cancel => {
                 if self.workspace.busy() {
@@ -407,8 +410,39 @@ impl ShapeItApp {
         if let Some((id, add)) = pick {
             self.workspace.select(Some(id), add);
         }
+        self.sketches_list(ui);
         ui.separator();
         self.properties(ui);
+    }
+
+    /// The document's sketches; a click opens one in sketch mode.
+    fn sketches_list(&mut self, ui: &mut egui::Ui) {
+        let sketches: Vec<StepId> = self
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .filter(|s| matches!(s.operation, Operation::Sketch { .. }))
+            .map(|s| s.id)
+            .collect();
+        if sketches.is_empty() {
+            return;
+        }
+        ui.separator();
+        ui.heading(self.tr.tr("sketches-heading"));
+        let mut open = None;
+        for (number, id) in sketches.iter().enumerate() {
+            let editing = self.sketch.as_ref().is_some_and(|m| m.step == *id);
+            let name = self
+                .tr
+                .tr_args("sketch-name", &[("number", &(number + 1).to_string())]);
+            if ui.selectable_label(editing, name).clicked() {
+                open = Some(*id);
+            }
+        }
+        if let Some(id) = open {
+            self.edit_sketch(id);
+        }
     }
 
     fn properties(&mut self, ui: &mut egui::Ui) {
@@ -907,5 +941,161 @@ impl ShapeItApp {
             };
             ui.weak(status);
         });
+    }
+}
+
+/// Sketch mode: starting, the frame over the view, and its commands.
+impl ShapeItApp {
+    /// A new sketch on the selected flat face, or on the ground plane, and
+    /// sketch mode on it.
+    pub(crate) fn start_sketch(&mut self) {
+        if self.refuse_read_only() {
+            return;
+        }
+        self.start_closed = true;
+        let face = self
+            .workspace
+            .parts
+            .iter()
+            .find_map(|&(body, part)| match part {
+                shapeit_document::commands::Part::Face(k) => {
+                    let info = self.workspace.built.meshes.get(&body)?.face_info(k);
+                    info.flat.then_some((body, k, info))
+                }
+                _ => None,
+            });
+        let args = match face {
+            Some((body, k, info)) => serde_json::json!({
+                "face": format!("b{}.f{k}", body.0),
+                "origin": info.centre,
+                "normal": info.normal,
+            }),
+            None => serde_json::json!({ "plane": "xy" }),
+        };
+        let command = match shapeit_document::commands::command(
+            self.workspace.document(),
+            "sketch.new",
+            &args,
+        ) {
+            Ok(command) => command,
+            Err(e) => {
+                self.notices.push(e.message);
+                return;
+            }
+        };
+        let label = self.tr.tr("cmd-sketch");
+        let step = self
+            .workspace
+            .change(&label, |d| shapeit_document::commands::apply(d, command));
+        self.edit_sketch(step);
+    }
+
+    /// Sketch mode on an existing sketch; the view turns to face it.
+    pub(crate) fn edit_sketch(&mut self, step: StepId) {
+        if let Some(Operation::Sketch { sketch }) =
+            self.workspace.document().step(step).map(|s| &s.operation)
+        {
+            use shapeit_render::camera::StandardView;
+            use shapeit_sketch::PlaneSource;
+            match sketch.plane.source {
+                PlaneSource::Xy => self.viewport.set_view(StandardView::Top),
+                PlaneSource::Xz => self.viewport.set_view(StandardView::Front),
+                PlaneSource::Yz => self.viewport.set_view(StandardView::Right),
+                _ => {}
+            }
+            self.sketch = Some(crate::sketch_mode::SketchMode::new(step));
+        }
+    }
+
+    pub(crate) fn sketch_delete(&mut self) {
+        if let Some(action) = self
+            .sketch
+            .as_mut()
+            .and_then(crate::sketch_mode::SketchMode::delete)
+        {
+            self.sketch_action(action);
+        }
+    }
+
+    pub(crate) fn sketch_cancel(&mut self) {
+        if let Some(mode) = &mut self.sketch
+            && !mode.cancel()
+        {
+            self.sketch = None;
+        }
+    }
+
+    /// Draws the sketch over the view and runs what it asks.
+    pub(crate) fn sketch_frame(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {
+        let Some(mode) = &mut self.sketch else {
+            return;
+        };
+        let sketch = match self
+            .workspace
+            .document()
+            .step(mode.step)
+            .map(|s| &s.operation)
+        {
+            Some(Operation::Sketch { sketch }) => sketch.clone(),
+            // Undone, or deleted: nothing to draw on.
+            _ => {
+                self.sketch = None;
+                return;
+            }
+        };
+        let Some((rect, response)) = self.viewport.last.clone() else {
+            return;
+        };
+        let camera = self.viewport.camera;
+        let frame = crate::sketch_mode::Frame {
+            camera: &camera,
+            rect,
+            sketch: &sketch,
+        };
+        let actions = mode.show(ui, &response, frame, palette, &self.tr);
+        for action in actions {
+            self.sketch_action(action);
+        }
+    }
+
+    pub(crate) fn sketch_action(&mut self, action: crate::sketch_mode::SketchAction) {
+        use crate::sketch_mode::SketchAction;
+        match action {
+            SketchAction::Exit => self.sketch = None,
+            SketchAction::Run(name, args) => {
+                if self.refuse_read_only() {
+                    return;
+                }
+                let outcome =
+                    shapeit_document::commands::command(self.workspace.document(), name, &args);
+                let label = self.tr.tr("cmd-sketch");
+                let details = match outcome {
+                    Ok(command) => {
+                        let details = command.details.clone();
+                        self.workspace
+                            .change(&label, |d| shapeit_document::commands::apply(d, command));
+                        Ok(details)
+                    }
+                    Err(e) => Err(e.message),
+                };
+                let language = self.tr.language();
+                let Some(mode) = &mut self.sketch else {
+                    return;
+                };
+                let sketch = match self
+                    .workspace
+                    .document()
+                    .step(mode.step)
+                    .map(|s| &s.operation)
+                {
+                    Some(Operation::Sketch { sketch }) => sketch.clone(),
+                    _ => return,
+                };
+                match &details {
+                    Ok(d) => mode.after(name, Ok(d), &sketch, language),
+                    Err(m) => mode.after(name, Err(m), &sketch, language),
+                }
+            }
+        }
     }
 }
