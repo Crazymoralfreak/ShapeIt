@@ -1,17 +1,18 @@
 //! Applying a downloaded, verified update.
 //!
-//! The installers leave a file named `install-kind` next to the executable
-//! that says how this copy was installed. A copy without it — a portable
-//! archive or a build from source — never replaces itself; it only reports
-//! that a new version is out.
+//! How a copy was installed is read from where it lives: the NSIS
+//! installer leaves `uninstall.exe` next to the program, a macOS copy sits
+//! in a `.app` bundle, an AppImage sets `APPIMAGE`, a `.deb` puts the
+//! program under `/usr`. Anything else — the portable archive, a build from
+//! source — never replaces itself; it only reports that a new version is out.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Name of the file the installers write next to the executable.
-pub const MARKER: &str = "install-kind";
+/// The uninstaller the NSIS installer puts next to the program.
+pub const NSIS_UNINSTALLER: &str = "uninstall.exe";
 
 /// How this copy of ShapeIt was installed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,20 +34,24 @@ pub enum InstallKind {
 impl InstallKind {
     /// The kind of the copy whose executable is `exe`.
     pub fn detect(exe: &Path) -> Self {
-        if std::env::var_os("APPIMAGE").is_some() {
+        Self::detect_with(exe, std::env::var_os("APPIMAGE").is_some())
+    }
+
+    fn detect_with(exe: &Path, appimage: bool) -> Self {
+        if appimage {
             return InstallKind::AppImage;
         }
         let Some(dir) = exe.parent() else {
             return InstallKind::Unmanaged;
         };
-        match fs::read_to_string(dir.join(MARKER))
-            .as_deref()
-            .map(str::trim)
-        {
-            Ok("nsis") => InstallKind::Nsis,
-            Ok("macapp") => InstallKind::MacApp,
-            Ok("deb") => InstallKind::Deb,
-            _ => InstallKind::Unmanaged,
+        if dir.join(NSIS_UNINSTALLER).is_file() {
+            InstallKind::Nsis
+        } else if app_bundle(exe).is_some() {
+            InstallKind::MacApp
+        } else if exe.starts_with("/usr") {
+            InstallKind::Deb
+        } else {
+            InstallKind::Unmanaged
         }
     }
 
@@ -68,9 +73,7 @@ pub fn apply(kind: InstallKind, exe: &Path, data: &[u8]) -> io::Result<()> {
         InstallKind::Nsis => {
             let setup = std::env::temp_dir().join("ShapeIt-update-setup.exe");
             fs::write(&setup, data)?;
-            // /S: silent; /UPDATE: the installer starts ShapeIt when done.
-            Command::new(setup).args(["/S", "/UPDATE"]).spawn()?;
-            Ok(())
+            run_installer_then(&setup, exe)
         }
         InstallKind::MacApp => {
             let bundle =
@@ -87,6 +90,32 @@ pub fn apply(kind: InstallKind, exe: &Path, data: &[u8]) -> io::Result<()> {
             "this copy is updated by downloading the new version",
         )),
     }
+}
+
+/// Runs the installer with a progress window and no questions (`/P`), then
+/// starts the program again. `cmd` waits for the installer; this process
+/// closes meanwhile so its files can be replaced.
+#[cfg(windows)]
+fn run_installer_then(setup: &Path, exe: &Path) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // Windows paths cannot contain quotes, so quoting them is enough; /S
+    // makes cmd strip only the outermost pair.
+    let line = format!(
+        "/S /C \"\"{}\" /P && start \"\" \"{}\"\"",
+        setup.display(),
+        exe.display()
+    );
+    Command::new("cmd")
+        .raw_arg(line)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(not(windows))]
+fn run_installer_then(_setup: &Path, _exe: &Path) -> io::Result<()> {
+    Err(io::Error::other("an NSIS installer runs only on Windows"))
 }
 
 /// Starts the program at `exe` again, detached from this process.
@@ -151,17 +180,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kind_comes_from_the_marker() {
+    fn kind_comes_from_where_the_copy_lives() {
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join("shapeit.exe");
-        if std::env::var_os("APPIMAGE").is_some() {
-            return;
-        }
-        assert_eq!(InstallKind::detect(&exe), InstallKind::Unmanaged);
-        fs::write(dir.path().join(MARKER), "nsis\n").unwrap();
-        assert_eq!(InstallKind::detect(&exe), InstallKind::Nsis);
-        fs::write(dir.path().join(MARKER), "deb").unwrap();
-        assert!(!InstallKind::detect(&exe).self_updating());
+        assert_eq!(
+            InstallKind::detect_with(&exe, false),
+            InstallKind::Unmanaged
+        );
+        assert_eq!(InstallKind::detect_with(&exe, true), InstallKind::AppImage);
+        fs::write(dir.path().join(NSIS_UNINSTALLER), "").unwrap();
+        assert_eq!(InstallKind::detect_with(&exe, false), InstallKind::Nsis);
+        let mac = Path::new("/Applications/ShapeIt.app/Contents/MacOS/shapeit");
+        assert_eq!(InstallKind::detect_with(mac, false), InstallKind::MacApp);
+        let deb = Path::new("/usr/bin/shapeit");
+        assert_eq!(InstallKind::detect_with(deb, false), InstallKind::Deb);
+        assert!(!InstallKind::Deb.self_updating());
     }
 
     #[test]

@@ -19,3 +19,38 @@ shapeit-settings.workspace = true
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_System_Console"] }
+
+[target."cfg(windows)".build-dependencies]
+winresource = "0.1.34"
+
+# Packages, built by cargo-packager in the release workflow (plan §4.2).
+# The portable zip is made by `cargo xtask portable`.
+[package.metadata.packager]
+product-name = "ShapeIt"
+identifier = "io.github.crazymoralfreak.shapeit"
+description = "A CAD for makers and engineers: sketch, model, check, print."
+homepage = "https://github.com/Crazymoralfreak/ShapeIt"
+publisher = "Mityy"
+copyright = "Copyright 2026 Mityy"
+category = "GraphicsAndDesign"
+license-file = "../../LICENSE"
+out-dir = "../../dist"
+binaries = [{ path = "shapeit", main = true }]
+icons = ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/512x512.png", "icons/icon.ico"]
+resources = [
+  { src = "../../assets", target = "assets" },
+  { src = "../../NOTICE", target = "NOTICE" },
+  { src = "../../LICENSE", target = "LICENSE" },
+]
+
+[package.metadata.packager.nsis]
+install-mode = "currentUser"
+installer-icon = "icons/icon.ico"
+languages = ["English", "Russian"]
+
+[package.metadata.packager.macos]
+minimum-system-version = "13.0"
+
+[package.metadata.packager.deb]
+depends = ["libxkbcommon0", "libwayland-client0", "libgl1"]
+section = "graphics"

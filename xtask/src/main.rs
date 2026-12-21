@@ -7,6 +7,16 @@
 //! cargo xtask asset-check   assets/ matches assets/catalog.json: sizes,
 //!                           SHA-256, allowed licences, no unlisted folders
 //! cargo xtask asset-catalog recomputes sizes and SHA-256 in catalog.json
+//! cargo xtask icons        renders crates/shapeit/icons/icon.svg to the PNG
+//!                           sizes and the .ico the packages need
+//! cargo xtask portable <target-triple>
+//!                           dist/ShapeIt-<version>-<target>-portable.zip from
+//!                           target/<triple>/release: the program, assets/,
+//!                           LICENSE, NOTICE and the `portable` marker that
+//!                           keeps settings next to the program
+//! cargo xtask manifest <dir> writes <dir>/latest.json for the update
+//!                           files ShapeIt-<version>-<platform>… in <dir> and
+//!                           their .sig files; notes from <dir>/notes.md
 //! cargo xtask keygen <secret-key-file>
 //!                           new update signing key pair: the public key
 //!                           goes to crates/shapeit-update/updater.pub, the
@@ -42,11 +52,14 @@ fn main() -> ExitCode {
             }
             Err(e) => vec![e.to_string()],
         },
+        "icons" => icons(&root),
+        "portable" => portable(&root, &arg),
+        "manifest" => manifest(&root, Path::new(&arg)),
         "keygen" => keygen(&root, Path::new(&arg)),
         "sign" => sign(Path::new(&arg)),
         _ => {
             eprintln!(
-                "usage: cargo xtask <i18n-check | theme-check | asset-check | asset-catalog | keygen <file> | sign <file>>"
+                "usage: cargo xtask <i18n-check | theme-check | asset-check | asset-catalog | icons | portable <triple> | manifest <dir> | keygen <file> | sign <file>>"
             );
             return ExitCode::from(2);
         }
@@ -282,4 +295,238 @@ fn sign(file: &Path) -> Vec<String> {
         Ok(()) => Vec::new(),
         Err(e) => vec![format!("{}: {e}", Path::new(&sig_path).display())],
     }
+}
+
+fn render_icon(tree: &resvg::usvg::Tree, size: u32) -> Option<resvg::tiny_skia::Pixmap> {
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
+    let scale = size as f32 / tree.size().width();
+    resvg::render(
+        tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    Some(pixmap)
+}
+
+fn icons(root: &Path) -> Vec<String> {
+    let dir = root.join("crates/shapeit/icons");
+    let svg = match fs::read(dir.join("icon.svg")) {
+        Ok(s) => s,
+        Err(e) => return vec![format!("icon.svg: {e}")],
+    };
+    let tree = match resvg::usvg::Tree::from_data(
+        &svg,
+        &resvg::usvg::Options::default(),
+        &resvg::usvg::Resolvers::default(),
+    ) {
+        Ok(t) => t,
+        Err(e) => return vec![format!("icon.svg: {e}")],
+    };
+    let mut problems = Vec::new();
+    for (name, size) in [
+        ("32x32.png", 32),
+        ("128x128.png", 128),
+        ("128x128@2x.png", 256),
+        ("512x512.png", 512),
+    ] {
+        match render_icon(&tree, size).map(|p| p.save_png(dir.join(name))) {
+            Some(Ok(())) => {}
+            _ => problems.push(format!("{name}: could not render")),
+        }
+    }
+    let mut ico = ico::IconDir::new(ico::ResourceType::Icon);
+    for size in [16, 24, 32, 48, 64, 128, 256] {
+        let Some(pixmap) = render_icon(&tree, size) else {
+            problems.push(format!("ico {size}: could not render"));
+            continue;
+        };
+        // tiny-skia keeps premultiplied alpha; ICO wants straight alpha.
+        let rgba: Vec<u8> = pixmap
+            .pixels()
+            .iter()
+            .flat_map(|p| {
+                let c = p.demultiply();
+                [c.red(), c.green(), c.blue(), c.alpha()]
+            })
+            .collect();
+        let image = ico::IconImage::from_rgba_data(size, size, rgba);
+        match ico::IconDirEntry::encode(&image) {
+            Ok(entry) => ico.add_entry(entry),
+            Err(e) => problems.push(format!("ico {size}: {e}")),
+        }
+    }
+    match fs::File::create(dir.join("icon.ico")) {
+        Ok(f) => {
+            if let Err(e) = ico.write(f) {
+                problems.push(format!("icon.ico: {e}"));
+            }
+        }
+        Err(e) => problems.push(format!("icon.ico: {e}")),
+    }
+    problems
+}
+
+fn version(root: &Path) -> String {
+    let text = fs::read_to_string(root.join("Cargo.toml")).unwrap_or_default();
+    Regex::new(r#"(?m)^version = "([^"]+)""#)
+        .ok()
+        .and_then(|re| re.captures(&text).map(|c| c[1].to_owned()))
+        .unwrap_or_else(|| "0.0.0".to_owned())
+}
+
+fn portable(root: &Path, triple: &str) -> Vec<String> {
+    use std::io::Write as _;
+    if triple.is_empty() {
+        return vec!["give the target triple, e.g. x86_64-pc-windows-msvc".into()];
+    }
+    let exe_name = if triple.contains("windows") {
+        "shapeit.exe"
+    } else {
+        "shapeit"
+    };
+    let exe = root
+        .join("target")
+        .join(triple)
+        .join("release")
+        .join(exe_name);
+    if !exe.is_file() {
+        return vec![format!(
+            "{} is missing; build it with --release --target {triple}",
+            exe.display()
+        )];
+    }
+    let dist = root.join("dist");
+    if let Err(e) = fs::create_dir_all(&dist) {
+        return vec![format!("dist: {e}")];
+    }
+    let zip_path = dist.join(format!("ShapeIt-{}-{triple}-portable.zip", version(root)));
+    let file = match fs::File::create(&zip_path) {
+        Ok(f) => f,
+        Err(e) => return vec![format!("{}: {e}", zip_path.display())],
+    };
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let executable = options.unix_permissions(0o755);
+    let mut entries: Vec<(String, PathBuf, bool)> = vec![
+        (format!("ShapeIt/{exe_name}"), exe, true),
+        ("ShapeIt/LICENSE".into(), root.join("LICENSE"), false),
+        ("ShapeIt/NOTICE".into(), root.join("NOTICE"), false),
+    ];
+    let assets = root.join("assets");
+    match shapeit_assets::files(&assets) {
+        Ok(files) => entries.extend(
+            files
+                .into_iter()
+                .map(|rel| (format!("ShapeIt/assets/{rel}"), assets.join(&rel), false)),
+        ),
+        Err(e) => return vec![format!("assets: {e}")],
+    }
+    let mut problems = Vec::new();
+    for (name, path, exec) in entries {
+        let data = match fs::read(&path) {
+            Ok(d) => d,
+            Err(e) => {
+                problems.push(format!("{}: {e}", path.display()));
+                continue;
+            }
+        };
+        let result = zip
+            .start_file(name, if exec { executable } else { options })
+            .map_err(|e| e.to_string())
+            .and_then(|()| zip.write_all(&data).map_err(|e| e.to_string()));
+        if let Err(e) = result {
+            problems.push(e);
+        }
+    }
+    // The marker that makes the copy keep its settings in ./data.
+    let marker = zip
+        .start_file("ShapeIt/portable", options)
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            zip.write_all(b"Settings of this copy are kept in the data folder next to it.\n")
+                .map_err(|e| e.to_string())
+        });
+    if let Err(e) = marker {
+        problems.push(e);
+    }
+    if let Err(e) = zip.finish() {
+        problems.push(e.to_string());
+    }
+    if problems.is_empty() {
+        println!("{}", rel(root, &zip_path));
+    }
+    problems
+}
+
+/// Update files per platform key of `latest.json`, by file name ending.
+const UPDATE_FILES: [(&str, &str); 6] = [
+    ("windows-x86_64", "-setup.exe"),
+    ("windows-aarch64", "-setup.exe"),
+    ("darwin-x86_64", ".app.tar.gz"),
+    ("darwin-aarch64", ".app.tar.gz"),
+    ("linux-x86_64", ".AppImage"),
+    ("linux-aarch64", ".AppImage"),
+];
+
+fn json_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn manifest(root: &Path, dir: &Path) -> Vec<String> {
+    let version = version(root);
+    let base = format!("https://github.com/Crazymoralfreak/ShapeIt/releases/download/v{version}");
+    let notes = fs::read_to_string(dir.join("notes.md")).unwrap_or_default();
+    let mut platforms = Vec::new();
+    let mut problems = Vec::new();
+    for (platform, ending) in UPDATE_FILES {
+        let name = format!("ShapeIt-{version}-{platform}{ending}");
+        if !dir.join(&name).is_file() {
+            continue;
+        }
+        match fs::read_to_string(dir.join(format!("{name}.sig"))) {
+            Ok(sig) => platforms.push(format!(
+                "    {}: {{\n      \"signature\": {},\n      \"url\": {}\n    }}",
+                json_string(platform),
+                json_string(sig.trim()),
+                json_string(&format!("{base}/{name}"))
+            )),
+            Err(e) => problems.push(format!("{name}.sig: {e}")),
+        }
+    }
+    if platforms.is_empty() {
+        problems.push(format!("no update files in {}", dir.display()));
+    }
+    let date = std::process::Command::new("git")
+        .args(["log", "-1", "--format=%cI"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
+    let text = format!(
+        "{{\n  \"version\": {},\n  \"notes\": {},\n  \"pub_date\": {},\n  \"platforms\": {{\n{}\n  }}\n}}\n",
+        json_string(&version),
+        json_string(notes.trim()),
+        json_string(&date),
+        platforms.join(",\n")
+    );
+    if problems.is_empty()
+        && let Err(e) = fs::write(dir.join("latest.json"), text)
+    {
+        problems.push(format!("latest.json: {e}"));
+    }
+    problems
 }

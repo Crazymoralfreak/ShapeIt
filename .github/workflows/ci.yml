@@ -119,3 +119,56 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check ${{ matrix.checks }}
+
+  # MY-82 rules 11 and 29: the installer installs into a path with spaces and
+  # Cyrillic letters, the program starts from there, and the uninstaller
+  # leaves nothing behind. Upgrade from the previous build is added once a
+  # release exists (plan §3.3).
+  installer:
+    name: Installer (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        run: |
+          rustup update stable
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: installer
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager
+
+      - name: Build the installer
+        run: |
+          cargo build --release --locked -p shapeit
+          cargo packager --release --formats nsis -p shapeit
+
+      - name: Install, start, uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem dist -Recurse -Filter '*-setup.exe' | Select-Object -First 1
+          $dir = Join-Path $env:LOCALAPPDATA 'Тест ShapeIt'
+          Start-Process $setup.FullName -ArgumentList '/S', "/D=$dir" -Wait
+          foreach ($f in 'shapeit.exe', 'uninstall.exe', 'assets\catalog.json', 'NOTICE', 'LICENSE') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
+          }
+          $p = Start-Process (Join-Path $dir 'shapeit.exe') -ArgumentList '--version' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "shapeit --version exited with $($p.ExitCode)" }
+          # The window must start and stay up.
+          $w = Start-Process (Join-Path $dir 'shapeit.exe') -PassThru
+          Start-Sleep -Seconds 8
+          if ($w.HasExited) { throw "the window exited with $($w.ExitCode)" }
+          Stop-Process -Id $w.Id
+          Start-Process (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
+          # The uninstaller copies itself away and finishes in the background.
+          for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $dir) {
+            Get-ChildItem $dir -Recurse | ForEach-Object { $_.FullName }
+            throw 'files left after uninstall'
+          }

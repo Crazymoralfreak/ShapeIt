@@ -31,6 +31,12 @@ pub fn language_of(settings: &Settings) -> Language {
     }
 }
 
+/// The icon of the window and the task bar.
+fn window_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../shapeit/icons/128x128@2x.png"))
+        .unwrap_or_default()
+}
+
 /// Opens the window and returns when it is closed.
 pub fn run(startup: Startup) -> eframe::Result {
     let tr = Localizer::new(language_of(&startup.settings));
@@ -38,7 +44,8 @@ pub fn run(startup: Startup) -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title(tr.tr("app-title"))
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([640.0, 480.0]),
+            .with_min_inner_size([640.0, 480.0])
+            .with_icon(window_icon()),
         ..Default::default()
     };
     eframe::run_native(

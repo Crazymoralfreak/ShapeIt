@@ -157,15 +157,16 @@ pub fn write_catalog(root: &Path, catalog: &Catalog) -> io::Result<()> {
     fs::write(root.join(CATALOG), text + "\n")
 }
 
-/// Where the assets folder of this copy is: next to the executable, in
-/// `Resources/assets` of a macOS bundle, or in `share/shapeit/assets` of a
-/// Linux install; in a source tree, the `assets` folder of the workspace.
+/// Where the assets folder of this copy is, as the packages lay it out:
+/// next to the executable (NSIS, portable), in `Contents/Resources` of a
+/// macOS bundle, in `usr/lib/shapeit` of a `.deb` or AppImage; in a source
+/// tree, the `assets` folder of the workspace.
 pub fn locate(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
     let mut candidates = vec![
         dir.join("assets"),
         dir.join("../Resources/assets"),
-        dir.join("../share/shapeit/assets"),
+        dir.join("../lib/shapeit/assets"),
     ];
     // target/debug/shapeit → workspace/assets
     candidates.extend(dir.ancestors().skip(1).take(3).map(|a| a.join("assets")));
