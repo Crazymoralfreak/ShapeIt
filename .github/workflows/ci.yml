@@ -166,7 +166,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-packager
+          tool: cargo-packager@0.11.8
 
       - name: Build the installer
         run: |

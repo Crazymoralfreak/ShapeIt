@@ -6,3 +6,4 @@ assets/catalog.json text eol=lf
 crates/shapeit/nsis/*.nsh -text
 *.shapeit binary
 tests/corpus/** -text
+crates/shapeit/nsis/*.nsi -text

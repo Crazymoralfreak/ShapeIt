@@ -31,7 +31,9 @@ fn harness(app: ShapeItApp) -> Harness<'static, ShapeItApp> {
     // here instead of failing the test.
     h.ctx
         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-    h.run();
+    // The first rebuild may still be running on a slow machine; its
+    // spinner would keep `run` from settling.
+    settle(&mut h);
     h
 }
 

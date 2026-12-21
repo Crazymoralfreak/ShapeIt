@@ -86,7 +86,7 @@ jobs:
           key: release-${{ matrix.target }}
 
       - name: Tools
-        run: cargo install cargo-packager --locked
+        run: cargo install cargo-packager --version 0.11.8 --locked
 
       - name: Signing key
         shell: bash

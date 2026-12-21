@@ -52,6 +52,8 @@ appdata-paths = ["$APPDATA/ShapeIt", "$LOCALAPPDATA/ShapeIt/data", "$LOCALAPPDAT
 installer-icon = "icons/icon.ico"
 languages = ["English", "Russian"]
 custom-language-file = { Russian = "nsis/Russian.nsh" }
+# The packager's template with nested resource folders removed on uninstall.
+template = "nsis/installer.nsi"
 
 [package.metadata.packager.macos]
 minimum-system-version = "13.0"

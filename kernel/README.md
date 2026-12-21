@@ -16,8 +16,11 @@ it is in [`docs/kernel-probe.md`](../docs/kernel-probe.md).
   licence to redistribute.
 - **Changed:** crates are `publish = false`; `homepage` is dropped from the
   manifests; the nightly `rust-toolchain.toml` and workspace dependencies of
-  the dropped crates are gone. The code itself is unchanged so far; every
-  file ShapeIt changes gets a line saying so at its top, and this list grows.
+  the dropped crates are gone. Every file ShapeIt changes gets a line
+  saying so at its top, and this list grows:
+  - `monstertruck-geometry/tests/circle.rs`: the two "honors hint" tests
+    compare with `TOLERANCE`, not `TOLERANCE²`; the search is accurate to
+    about 1e-12 near t = π and failed at random. Library code unchanged.
 
 ## A workspace of its own
 

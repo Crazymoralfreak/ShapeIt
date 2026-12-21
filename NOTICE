@@ -15,6 +15,10 @@ Booleans the kernel cannot do exactly run on meshes with boolmesh
 (https://github.com/komietty/boolmesh), used unchanged from crates.io under
 the Mozilla Public License 2.0; its source is available there.
 
+crates/shapeit/nsis/installer.nsi is the NSIS template of cargo-packager
+0.11.8 (https://github.com/crabnebula-dev/cargo-packager), MIT OR
+Apache-2.0, changed where it says "ShapeIt:".
+
 The third-party libraries ShapeIt is built from keep their own licences;
 they are listed in the SBOM shipped with every build and on the "About"
 page of the application. Assets shipped in assets/ are listed with their
