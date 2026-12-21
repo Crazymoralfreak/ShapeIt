@@ -16,6 +16,9 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 shapeit-document = { path = "../crates/shapeit-document" }
 shapeit-core = { path = "../crates/shapeit-core" }
+shapeit-mcp = { path = "../crates/shapeit-mcp" }
+shapeit-serve-protocol = { path = "../crates/shapeit-serve-protocol" }
+egui = { version = "0.38.1", default-features = false }
 monstertruck-io = { path = "../kernel/monstertruck-io", default-features = false, features = ["step"] }
 monstertruck-modeling = { path = "../kernel/monstertruck-modeling" }
 monstertruck-topology = { path = "../kernel/monstertruck-topology" }
@@ -47,6 +50,20 @@ bench = false
 [[bin]]
 name = "step_seeds"
 path = "src/step_seeds.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp"
+path = "fuzz_targets/mcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "serve"
+path = "fuzz_targets/serve.rs"
 test = false
 doc = false
 bench = false

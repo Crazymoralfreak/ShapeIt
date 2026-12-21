@@ -11,7 +11,6 @@
 //! `Origin` and `Host` headers (DNS rebinding). To watch it from another
 //! computer, forward the port over SSH.
 
-use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -23,7 +22,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use eframe::egui::accesskit;
 use eframe::egui_wgpu::{self, wgpu};
-use serde::Deserialize;
+use shapeit_serve_protocol::{Guard, Inputs, Size, get_target, header};
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::{Message, WebSocket};
 
@@ -130,33 +129,6 @@ fn render_state(software: bool) -> Result<egui_wgpu::RenderState, String> {
         egui_wgpu::RendererOptions::default(),
     ))
     .map_err(|e| e.to_string())
-}
-
-/// The size the browser shows the window at.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Size {
-    width: f32,
-    height: f32,
-    pixels_per_point: f32,
-}
-
-impl Default for Size {
-    fn default() -> Self {
-        Self {
-            width: 1280.0,
-            height: 800.0,
-            pixels_per_point: 1.0,
-        }
-    }
-}
-
-impl Size {
-    fn pixels(&self) -> [u32; 2] {
-        [
-            ((self.width * self.pixels_per_point).round() as u32).clamp(1, 8192),
-            ((self.height * self.pixels_per_point).round() as u32).clamp(1, 8192),
-        ]
-    }
 }
 
 /// Draws egui's output into memory.
@@ -324,96 +296,16 @@ enum Output {
     Text(Arc<String>),
 }
 
-/// A message from the browser.
-#[derive(Deserialize, Debug, PartialEq)]
-#[serde(tag = "t", rename_all = "lowercase")]
-enum ClientMessage {
-    Size {
-        w: f32,
-        h: f32,
-        dpr: f32,
-    },
-    Move {
-        x: f32,
-        y: f32,
-    },
-    Button {
-        x: f32,
-        y: f32,
-        b: u8,
-        down: bool,
-        #[serde(default)]
-        m: Mods,
-    },
-    Wheel {
-        dx: f32,
-        dy: f32,
-        #[serde(default)]
-        m: Mods,
-    },
-    Key {
-        key: String,
-        code: String,
-        down: bool,
-        #[serde(default)]
-        repeat: bool,
-        #[serde(default)]
-        m: Mods,
-    },
-    Text {
-        s: String,
-    },
-    Paste {
-        s: String,
-    },
-    /// A mirror text field got a new value.
-    Set {
-        id: String,
-        s: String,
-    },
-    Leave,
-    Blur,
-}
-
-#[derive(Deserialize, Debug, Default, PartialEq, Clone, Copy)]
-struct Mods {
-    #[serde(default)]
-    a: bool,
-    #[serde(default)]
-    c: bool,
-    #[serde(default)]
-    s: bool,
-    #[serde(default)]
-    m: bool,
-}
-
-impl Mods {
-    fn egui(self) -> egui::Modifiers {
-        egui::Modifiers {
-            alt: self.a,
-            ctrl: self.c,
-            shift: self.s,
-            mac_cmd: self.m,
-            command: self.c || self.m,
-        }
-    }
-}
-
 struct Screen {
     render: egui_wgpu::RenderState,
-    size: Size,
+    inputs: Inputs,
     clients: Vec<(u64, Sender<Output>)>,
-    /// Events for the coming frames, one batch a frame.
-    pending: VecDeque<Vec<egui::Event>>,
-    modifiers: egui::Modifiers,
     started: Instant,
     /// When egui asked for the next frame.
     due: Option<Instant>,
     last_frame: Option<Arc<Vec<u8>>>,
     last_pixels: Vec<u8>,
     last_tree: Option<Arc<String>>,
-    /// The bounds of the mirror's nodes, for text set through the mirror.
-    bounds: std::collections::HashMap<String, egui::Rect>,
     title: String,
 }
 
@@ -421,16 +313,13 @@ impl Screen {
     fn new(render: egui_wgpu::RenderState) -> Self {
         Self {
             render,
-            size: Size::default(),
+            inputs: Inputs::default(),
             clients: Vec::new(),
-            pending: VecDeque::new(),
-            modifiers: egui::Modifiers::NONE,
             started: Instant::now(),
             due: Some(Instant::now()),
             last_frame: None,
             last_pixels: Vec::new(),
             last_tree: None,
-            bounds: std::collections::HashMap::new(),
             title: String::new(),
         }
     }
@@ -443,7 +332,7 @@ impl Screen {
         stop: &AtomicBool,
     ) {
         while !stop.load(Ordering::Relaxed) {
-            let wait = match (self.pending.is_empty(), self.due) {
+            let wait = match (!self.inputs.has_pending(), self.due) {
                 (false, _) => Duration::ZERO,
                 (true, Some(due)) => due.saturating_duration_since(Instant::now()),
                 (true, None) => Duration::from_millis(250),
@@ -460,10 +349,10 @@ impl Screen {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             let due = self.due.is_some_and(|d| d <= Instant::now());
-            if self.pending.is_empty() && !due {
+            if !self.inputs.has_pending() && !due {
                 continue;
             }
-            if self.clients.is_empty() && self.pending.is_empty() {
+            if self.clients.is_empty() && !self.inputs.has_pending() {
                 // Nobody watches: the document still rebuilds, frames wait.
                 self.due = None;
                 continue;
@@ -492,163 +381,22 @@ impl Screen {
                 self.due = Some(self.due.map_or(at, |d| d.min(at)));
             }
             Input::Message(text) => {
-                // A message that is not ours is ignored.
-                if let Ok(message) = serde_json::from_str::<ClientMessage>(&text) {
-                    self.message(message);
-                }
-            }
-        }
-    }
-
-    fn message(&mut self, message: ClientMessage) {
-        let mut events = Vec::new();
-        match message {
-            ClientMessage::Size { w, h, dpr } => {
-                let size = Size {
-                    width: w.clamp(64.0, 4096.0),
-                    height: h.clamp(64.0, 4096.0),
-                    pixels_per_point: dpr.clamp(0.5, 4.0),
-                };
-                if size != self.size {
-                    self.size = size;
+                if self.inputs.text(&text) {
                     self.last_pixels.clear();
-                }
-                self.due = Some(Instant::now());
-            }
-            ClientMessage::Move { x, y } => {
-                events.push(egui::Event::PointerMoved(egui::pos2(x, y)))
-            }
-            ClientMessage::Button { x, y, b, down, m } => {
-                self.set_modifiers(m.egui(), &mut events);
-                let button = match b {
-                    1 => egui::PointerButton::Middle,
-                    2 => egui::PointerButton::Secondary,
-                    3 => egui::PointerButton::Extra1,
-                    4 => egui::PointerButton::Extra2,
-                    _ => egui::PointerButton::Primary,
-                };
-                let pos = egui::pos2(x, y);
-                events.push(egui::Event::PointerMoved(pos));
-                events.push(egui::Event::PointerButton {
-                    pos,
-                    button,
-                    pressed: down,
-                    modifiers: self.modifiers,
-                });
-            }
-            ClientMessage::Wheel { dx, dy, m } => {
-                self.set_modifiers(m.egui(), &mut events);
-                events.push(egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: egui::vec2(dx, dy),
-                    modifiers: self.modifiers,
-                    phase: egui::TouchPhase::Move,
-                    source: egui::MouseWheelSource::Unknown,
-                });
-            }
-            ClientMessage::Key {
-                key,
-                code,
-                down,
-                repeat,
-                m,
-            } => {
-                self.set_modifiers(m.egui(), &mut events);
-                let physical = egui::Key::from_name(&code);
-                let logical = logical_key(&key).or(physical);
-                if let Some(logical) = logical {
-                    if down && self.modifiers.command && !self.modifiers.shift {
-                        match physical.unwrap_or(logical) {
-                            egui::Key::C => events.push(egui::Event::Copy),
-                            egui::Key::X => events.push(egui::Event::Cut),
-                            _ => {}
-                        }
-                    }
-                    events.push(egui::Event::Key {
-                        key: logical,
-                        physical_key: physical,
-                        pressed: down,
-                        repeat,
-                        modifiers: self.modifiers,
-                    });
+                    self.due = Some(Instant::now());
                 }
             }
-            ClientMessage::Text { s } => {
-                if !s.chars().any(char::is_control) {
-                    events.push(egui::Event::Text(s));
-                }
-            }
-            ClientMessage::Paste { s } => events.push(egui::Event::Paste(s)),
-            ClientMessage::Set { id, s } => {
-                // Click into the field, select all, then type the value:
-                // what a person would do, one frame a step.
-                if let Some(rect) = self.bounds.get(&id).copied() {
-                    let pos = rect.center();
-                    for pressed in [true, false] {
-                        self.pending.push_back(vec![
-                            egui::Event::PointerMoved(pos),
-                            egui::Event::PointerButton {
-                                pos,
-                                button: egui::PointerButton::Primary,
-                                pressed,
-                                modifiers: egui::Modifiers::NONE,
-                            },
-                        ]);
-                    }
-                    let all = egui::Modifiers::COMMAND;
-                    self.pending.push_back(vec![egui::Event::Key {
-                        key: egui::Key::A,
-                        physical_key: Some(egui::Key::A),
-                        pressed: true,
-                        repeat: false,
-                        modifiers: all,
-                    }]);
-                    let mut typing = vec![egui::Event::Key {
-                        key: egui::Key::A,
-                        physical_key: Some(egui::Key::A),
-                        pressed: false,
-                        repeat: false,
-                        modifiers: all,
-                    }];
-                    if s.is_empty() {
-                        typing.push(egui::Event::Key {
-                            key: egui::Key::Delete,
-                            physical_key: Some(egui::Key::Delete),
-                            pressed: true,
-                            repeat: false,
-                            modifiers: egui::Modifiers::NONE,
-                        });
-                    } else {
-                        typing.push(egui::Event::Text(s));
-                    }
-                    self.pending.push_back(typing);
-                }
-            }
-            ClientMessage::Leave => events.push(egui::Event::PointerGone),
-            ClientMessage::Blur => {
-                self.modifiers = egui::Modifiers::NONE;
-                events.push(egui::Event::WindowFocused(false));
-            }
-        }
-        if !events.is_empty() {
-            self.pending.push_back(events);
-        }
-    }
-
-    fn set_modifiers(&mut self, modifiers: egui::Modifiers, events: &mut Vec<egui::Event>) {
-        if modifiers != self.modifiers {
-            self.modifiers = modifiers;
-            events.push(egui::Event::ModifiersChanged(modifiers));
         }
     }
 
     /// Runs and paints one frame; `false` once the window closes itself.
     fn frame(&mut self, ctx: &egui::Context, app: &mut ShapeItApp) -> bool {
-        let events = self.pending.pop_front().unwrap_or_default();
+        let events = self.inputs.next_frame();
+        let size = self.inputs.size;
         let mut raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(self.size.width, self.size.height),
+                egui::vec2(size.width, size.height),
             )),
             time: Some(self.started.elapsed().as_secs_f64()),
             events,
@@ -657,7 +405,7 @@ impl Screen {
             ..Default::default()
         };
         if let Some(viewport) = raw.viewports.get_mut(&egui::ViewportId::ROOT) {
-            viewport.native_pixels_per_point = Some(self.size.pixels_per_point);
+            viewport.native_pixels_per_point = Some(size.pixels_per_point);
             viewport.focused = Some(true);
         }
         self.due = None;
@@ -680,12 +428,12 @@ impl Screen {
             }
         }
         self.platform(&output.platform_output);
-        let painted = paint(&self.render, ctx, &output, self.size);
+        let painted = paint(&self.render, ctx, &output, size);
         // Applied by `paint`, or lost with a failed frame: egui must hear so.
         output.textures_delta.clear();
         match painted {
             Ok(pixels) if pixels != self.last_pixels => {
-                if let Ok(frame) = png(&pixels, self.size.pixels()) {
+                if let Ok(frame) = png(&pixels, size.pixels()) {
                     let frame = Arc::new(frame);
                     self.broadcast(&Output::Frame(frame.clone()));
                     self.last_frame = Some(frame);
@@ -697,7 +445,7 @@ impl Screen {
         }
         if let Some(update) = &output.platform_output.accesskit_update {
             let (nodes, bounds) = mirror(update);
-            self.bounds = bounds;
+            self.inputs.set_bounds(bounds);
             let tree = serde_json::json!({"t": "tree", "nodes": nodes}).to_string();
             if self.last_tree.as_deref() != Some(&tree) {
                 let tree = Arc::new(tree);
@@ -731,18 +479,6 @@ impl Screen {
     fn broadcast(&mut self, output: &Output) {
         self.clients
             .retain(|(_, sender)| sender.send(output.clone()).is_ok());
-    }
-}
-
-/// The key a browser's `KeyboardEvent.key` names.
-fn logical_key(key: &str) -> Option<egui::Key> {
-    let mut chars = key.chars();
-    match (chars.next(), chars.next()) {
-        (Some(c), None) => egui::Key::from_name(&c.to_uppercase().to_string()).or(match c {
-            ' ' => Some(egui::Key::Space),
-            _ => None,
-        }),
-        _ => egui::Key::from_name(key),
     }
 }
 
@@ -887,39 +623,6 @@ fn mirror(
 
 // ------------------------------------------------------------------ network
 
-/// What a request must carry to be let in.
-#[derive(Clone)]
-struct Guard {
-    port: u16,
-    secret: String,
-}
-
-impl Guard {
-    /// The `Host` names this server answers to: its own, nothing else.
-    fn host_ok(&self, host: Option<&str>) -> bool {
-        host.is_some_and(|h| {
-            h == format!("127.0.0.1:{}", self.port) || h == format!("localhost:{}", self.port)
-        })
-    }
-
-    /// A browser sends `Origin`; it must be this server's own page.
-    fn origin_ok(&self, origin: Option<&str>) -> bool {
-        origin.is_none_or(|o| {
-            o == format!("http://127.0.0.1:{}", self.port)
-                || o == format!("http://localhost:{}", self.port)
-        })
-    }
-
-    fn secret_ok(&self, query: Option<&str>) -> bool {
-        let given = query
-            .unwrap_or_default()
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("s="))
-            .unwrap_or_default();
-        shapeit_mcp::live::same_secret(given.as_bytes(), self.secret.as_bytes())
-    }
-}
-
 fn accept(listener: TcpListener, guard: Guard, sender: Sender<Input>) {
     for (id, stream) in (1u64..).zip(listener.incoming().flatten()) {
         let guard = guard.clone();
@@ -951,13 +654,6 @@ fn peek_head(stream: &TcpStream) -> Option<String> {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-}
-
-fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
-    head.lines().skip(1).find_map(|line| {
-        let (key, value) = line.split_once(':')?;
-        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
-    })
 }
 
 fn handle(
@@ -1000,19 +696,7 @@ fn handle(
     // A plain request: read it off, answer, close.
     let mut buffer = vec![0u8; head.len() + 4];
     stream.read_exact(&mut buffer)?;
-    let target = head
-        .lines()
-        .next()
-        .and_then(|line| {
-            let mut parts = line.split_whitespace();
-            (parts.next() == Some("GET"))
-                .then(|| parts.next())
-                .flatten()
-        })
-        .unwrap_or_default();
-    let (path, query) = target
-        .split_once('?')
-        .map_or((target, None), |(p, q)| (p, Some(q)));
+    let (path, query) = get_target(&head).unwrap_or_default();
     let allowed = guard.host_ok(header(&head, "host"));
     let (status, kind, body) = match (allowed, path) {
         (false, _) => ("403 Forbidden", "text/plain", "Forbidden"),
@@ -1074,56 +758,4 @@ fn talk(mut socket: WebSocket<TcpStream>, id: u64, sender: &Sender<Input>) {
         }
     }
     let _ = sender.send(Input::Left(id));
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::panic)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn browser_keys_become_egui_keys() {
-        assert_eq!(logical_key("a"), Some(egui::Key::A));
-        assert_eq!(logical_key("Enter"), Some(egui::Key::Enter));
-        assert_eq!(logical_key(" "), Some(egui::Key::Space));
-        assert_eq!(logical_key(","), Some(egui::Key::Comma));
-        assert_eq!(egui::Key::from_name("KeyS"), Some(egui::Key::S));
-        assert_eq!(egui::Key::from_name("Comma"), Some(egui::Key::Comma));
-        assert_eq!(egui::Key::from_name("Digit1"), Some(egui::Key::Num1));
-    }
-
-    #[test]
-    fn messages_are_read_and_unknown_ones_refused() {
-        let m: ClientMessage =
-            serde_json::from_str(r#"{"t":"button","x":1,"y":2,"b":0,"down":true}"#).unwrap();
-        assert_eq!(
-            m,
-            ClientMessage::Button {
-                x: 1.0,
-                y: 2.0,
-                b: 0,
-                down: true,
-                m: Mods::default()
-            }
-        );
-        assert!(serde_json::from_str::<ClientMessage>(r#"{"t":"rm","path":"/"}"#).is_err());
-    }
-
-    #[test]
-    fn only_this_server_with_its_secret_gets_in() {
-        let guard = Guard {
-            port: 4000,
-            secret: "abc".into(),
-        };
-        assert!(guard.host_ok(Some("127.0.0.1:4000")));
-        assert!(guard.host_ok(Some("localhost:4000")));
-        assert!(!guard.host_ok(Some("evil.example:4000")));
-        assert!(!guard.host_ok(None));
-        assert!(guard.origin_ok(None));
-        assert!(guard.origin_ok(Some("http://localhost:4000")));
-        assert!(!guard.origin_ok(Some("http://evil.example")));
-        assert!(guard.secret_ok(Some("x=1&s=abc")));
-        assert!(!guard.secret_ok(Some("s=abd")));
-        assert!(!guard.secret_ok(None));
-    }
 }

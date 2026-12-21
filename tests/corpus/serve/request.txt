@@ -1,0 +1,5 @@
+GET /?s=0123456789abcdef HTTP/1.1
+Host: 127.0.0.1:4000
+Origin: http://localhost:4000
+Upgrade: websocket
+

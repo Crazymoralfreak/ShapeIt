@@ -16,6 +16,7 @@ members = [
   "crates/shapeit-redact",
   "crates/shapeit-render",
   "crates/shapeit-secrets",
+  "crates/shapeit-serve-protocol",
   "crates/shapeit-settings",
   "crates/shapeit-system",
   "crates/shapeit-testkit",
@@ -42,6 +43,7 @@ shapeit-core = { path = "crates/shapeit-core" }
 shapeit-document = { path = "crates/shapeit-document" }
 shapeit-i18n = { path = "crates/shapeit-i18n" }
 shapeit-mcp = { path = "crates/shapeit-mcp" }
+shapeit-serve-protocol = { path = "crates/shapeit-serve-protocol" }
 shapeit-settings = { path = "crates/shapeit-settings" }
 shapeit-ui-kit = { path = "crates/shapeit-ui-kit" }
 shapeit-update = { path = "crates/shapeit-update" }

@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"fuzz"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"accept","arguments":{}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"open","arguments":{"path":"x.shapeit","create":true}}}

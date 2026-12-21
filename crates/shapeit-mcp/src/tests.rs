@@ -510,3 +510,23 @@ fn with_a_window_undo_takes_back_the_proposal_and_failures_leave_nothing() {
     let none = tool(&mut s, "proposal", json!({}));
     assert_eq!(none["structuredContent"]["proposal"], Value::Null);
 }
+
+#[test]
+fn a_server_without_files_opens_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("made.shapeit");
+    let mut server = Server::without_files();
+    let reply = call(
+        &mut server,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "open", "arguments": {"path": path, "create": true}}}),
+    );
+    assert_eq!(reply["result"]["isError"], true);
+    assert!(
+        reply["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("files_off")
+    );
+    assert!(!path.exists());
+}

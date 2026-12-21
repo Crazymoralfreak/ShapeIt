@@ -4655,6 +4655,7 @@ dependencies = [
  "shapeit-redact",
  "shapeit-render",
  "shapeit-secrets",
+ "shapeit-serve-protocol",
  "shapeit-settings",
  "shapeit-system",
  "shapeit-ui-kit",
@@ -4786,6 +4787,15 @@ name = "shapeit-secrets"
 version = "0.0.1"
 dependencies = [
  "keyring",
+]
+
+[[package]]
+name = "shapeit-serve-protocol"
+version = "0.0.1"
+dependencies = [
+ "egui",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

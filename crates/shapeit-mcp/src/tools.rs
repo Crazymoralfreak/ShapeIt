@@ -180,6 +180,9 @@ pub fn image_schema() -> Value {
 
 impl Server {
     pub(crate) fn tool_open(&mut self, arguments: &Value) -> ToolResult {
+        if !self.files {
+            return ToolResult::error("files_off", "this server opens no files");
+        }
         let Some(path) = arguments.get("path").and_then(Value::as_str) else {
             return ToolResult::error("missing_argument", "open needs `path`");
         };

@@ -11,6 +11,8 @@ on:
       - "crates/shapeit-core/**"
       - "tests/corpus/**"
       - "kernel/monstertruck-io/**"
+      - "crates/shapeit-mcp/**"
+      - "crates/shapeit-serve-protocol/**"
       - ".github/workflows/fuzz.yml"
   schedule:
     - cron: "17 2 * * *"
@@ -45,6 +47,13 @@ jobs:
             limit: runs
           - target: step
             corpus: tests/corpus/step
+            limit: runs
+          # The protocols: what an MCP client and a browser send.
+          - target: mcp
+            corpus: tests/corpus/mcp
+            limit: runs
+          - target: serve
+            corpus: tests/corpus/serve
             limit: runs
           # The rebuild behind it: slow per run, so bounded by time.
           - target: shapeit_rebuild

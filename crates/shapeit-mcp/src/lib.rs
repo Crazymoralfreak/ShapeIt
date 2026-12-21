@@ -215,6 +215,8 @@ pub struct Server {
     client: Option<String>,
     /// The chat of the window, not an outside client.
     chat: bool,
+    /// `open` may read and write files; off for fuzzing.
+    files: bool,
 }
 
 impl Default for Server {
@@ -230,6 +232,15 @@ impl Server {
             session: None,
             client: None,
             chat: false,
+            files: true,
+        }
+    }
+
+    /// A server whose `open` refuses: nothing it is sent touches a file.
+    pub fn without_files() -> Self {
+        Self {
+            files: false,
+            ..Self::new()
         }
     }
 
