@@ -107,6 +107,21 @@ pub struct Settings {
     pub software_render: bool,
     /// Time of the newest crash note the user was told about.
     pub crash_seen: Option<u64>,
+    /// Documents opened or saved lately, newest first.
+    pub recent: Vec<String>,
+}
+
+/// How many recent documents are kept.
+pub const RECENT: usize = 8;
+
+impl Settings {
+    /// Puts `path` first among the recent documents.
+    pub fn remember(&mut self, path: &std::path::Path) {
+        let path = path.display().to_string();
+        self.recent.retain(|p| *p != path);
+        self.recent.insert(0, path);
+        self.recent.truncate(RECENT);
+    }
 }
 
 impl Default for Settings {
@@ -118,6 +133,7 @@ impl Default for Settings {
             updates: UpdateSettings::default(),
             software_render: false,
             crash_seen: None,
+            recent: Vec::new(),
         }
     }
 }

@@ -226,7 +226,10 @@ impl Body {
                 triangles.push((corners, face_index as u32));
             }
         }
-        let facets = Facets::from_triangles(&points, &triangles);
+        let mut facets = Facets::from_triangles(&points, &triangles);
+        // Faces meshed one by one can meet with a vertex of one lying on
+        // an edge of the other.
+        facets.close_t_junctions();
         facets.check()?;
         Ok(facets)
     }

@@ -1,0 +1,50 @@
+[
+  {
+    "file": "bushing.shapeit",
+    "title": {
+      "en": "Flanged bushing",
+      "ru": "Втулка с фланцем"
+    },
+    "about": {
+      "en": "Cylinders joined and bored: union and difference.",
+      "ru": "Цилиндры, объединение и расточка: сложение и вычитание тел."
+    },
+    "volume": 9044.13
+  },
+  {
+    "file": "bracket.shapeit",
+    "title": {
+      "en": "Angle bracket",
+      "ru": "Уголковый кронштейн"
+    },
+    "about": {
+      "en": "Two plates and three holes, one of them turned to go through the wall.",
+      "ru": "Две пластины и три отверстия, одно повёрнуто сквозь стенку."
+    },
+    "volume": 16279.374
+  },
+  {
+    "file": "die.shapeit",
+    "title": {
+      "en": "Game die",
+      "ru": "Игральный кубик"
+    },
+    "about": {
+      "en": "Spherical pips cut into a cube: curved faces crossing flat ones.",
+      "ru": "Сферические лунки в кубе: кривые поверхности пересекают плоские."
+    },
+    "volume": 4044.575
+  },
+  {
+    "file": "dumbbell.shapeit",
+    "title": {
+      "en": "Dumbbell",
+      "ru": "Гантель"
+    },
+    "about": {
+      "en": "A bar turned on its side and two balls joined to it.",
+      "ru": "Стержень, повёрнутый набок, и два шара на его концах."
+    },
+    "volume": 7302.829
+  }
+]

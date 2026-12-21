@@ -98,6 +98,8 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
 /// The document of the window.
 pub struct Workspace {
     pub editor: Editor,
+    /// The name of a document without a file yet.
+    name: Option<String>,
     pub path: Option<PathBuf>,
     lock: Option<Lock>,
     /// Another ShapeIt is editing the file.
@@ -124,6 +126,7 @@ impl Workspace {
         let ctx = Arc::new(OnceLock::new());
         let mut workspace = Self {
             editor: Editor::new(Document::new()),
+            name: None,
             path: None,
             lock: None,
             read_only: false,
@@ -245,6 +248,7 @@ impl Workspace {
     /// Replaces the document with an empty one.
     pub fn clear(&mut self) {
         self.editor = Editor::new(Document::new());
+        self.name = None;
         self.path = None;
         self.lock = None;
         self.read_only = false;
@@ -262,6 +266,7 @@ impl Workspace {
             Err(e) => return Err(e),
         };
         self.editor = Editor::new(document);
+        self.name = None;
         self.path = Some(path.to_owned());
         self.lock = lock;
         self.read_only = read_only;
@@ -283,13 +288,26 @@ impl Workspace {
         Ok(())
     }
 
-    /// The window title: the file name, `*` when changed.
-    pub fn title(&self) -> String {
-        let name = self
-            .path
+    /// A new, unsaved document named `name`: an example, say.
+    pub fn open_copy(&mut self, document: Document, name: &str) {
+        self.clear();
+        self.editor = Editor::new(document);
+        self.name = Some(name.to_owned());
+        self.rebuild();
+    }
+
+    /// The name of the document: its file's, or the one it was opened with.
+    pub fn name(&self) -> Option<String> {
+        self.path
             .as_deref()
             .and_then(Path::file_stem)
-            .map(|n| n.to_string_lossy().into_owned());
+            .map(|n| n.to_string_lossy().into_owned())
+            .or_else(|| self.name.clone())
+    }
+
+    /// The window title: the file name, `*` when changed.
+    pub fn title(&self) -> String {
+        let name = self.name();
         let dirty = if self.editor.is_dirty() { "*" } else { "" };
         match name {
             Some(name) => format!("{name}{dirty} — ShapeIt"),

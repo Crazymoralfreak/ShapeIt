@@ -16,6 +16,7 @@ eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "de
 egui_commonmark = "0.27"
 rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
+shapeit-assets = { path = "../shapeit-assets" }
 shapeit-commands.workspace = true
 shapeit-help = { path = "../shapeit-help" }
 shapeit-render = { path = "../shapeit-render" }
@@ -29,6 +30,7 @@ toml = "1.2.3"
 memory-stats = "1.2.0"
 shapeit-core.workspace = true
 shapeit-document.workspace = true
+serde_json = "1.0.157"
 
 [dev-dependencies]
 egui_kittest = "0.38.1"

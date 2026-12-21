@@ -346,3 +346,34 @@ fn exact_booleans_stay_exact() {
     assert!(flush.is_exact());
     assert!(relative_error(flush.mass_properties(FINE).volume, 920.0) < 1e-6);
 }
+
+/// The kernel's mesh of an exact union can have T-junctions along the
+/// intersection curve; they are closed, so the body takes part in a mesh
+/// boolean after it.
+#[test]
+fn exact_results_mesh_closed_for_later_booleans() {
+    let bar = Primitive::Cylinder {
+        radius: 3.0,
+        height: 60.0,
+    }
+    .build([0.0, 0.0, -30.0])
+    .unwrap()
+    .rotated([0.0; 3], [0.0, 1.0, 0.0], 90.0)
+    .unwrap();
+    let ball = |x: f64| {
+        Primitive::Sphere { radius: 9.0 }
+            .build([x, 0.0, 0.0])
+            .unwrap()
+    };
+    let one = bar.boolean(Boolean::Union, &ball(-30.0)).unwrap();
+    let both = one.boolean(Boolean::Union, &ball(30.0)).unwrap();
+    // Two balls, and the bar outside them: the bar is inside a ball where
+    // d² + r² < 81, a cylinder of length √72 and a cap.
+    let d = 72.0_f64.sqrt();
+    let cap = 81.0 * (9.0 - d) - (729.0 - d.powi(3)) / 3.0;
+    let inside = PI * (9.0 * d + cap);
+    let volume =
+        2.0 * Primitive::Sphere { radius: 9.0 }.exact_volume() + PI * 9.0 * 60.0 - 2.0 * inside;
+    let got = both.mass_properties(FINE).volume;
+    assert!(relative_error(got, volume) < 0.003, "{got} vs {volume}");
+}

@@ -16,6 +16,8 @@ use crate::ShapeItApp;
 pub enum Pending {
     New,
     Open(PathBuf),
+    /// An example, by its place in the list.
+    Example(usize),
     Quit,
 }
 
@@ -167,7 +169,7 @@ impl ShapeItApp {
     }
 
     /// Does `pending` now, or asks first if there are unsaved changes.
-    fn ask_or(&mut self, pending: Pending, ctx: &egui::Context) {
+    pub(crate) fn ask_or(&mut self, pending: Pending, ctx: &egui::Context) {
         if self.workspace.editor.is_dirty() {
             self.unsaved = Some(pending);
         } else {
@@ -182,6 +184,7 @@ impl ShapeItApp {
                 self.start_closed = true;
             }
             Pending::Open(path) => self.open_file(&path),
+            Pending::Example(index) => self.open_example(index),
             Pending::Quit => {
                 self.quitting = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -189,9 +192,29 @@ impl ShapeItApp {
         }
     }
 
+    fn open_example(&mut self, index: usize) {
+        let Some(Ok(examples)) = &self.examples else {
+            return;
+        };
+        let Some(example) = examples.list.get(index) else {
+            return;
+        };
+        let title = example.title.get(self.tr.language()).to_owned();
+        match examples.document(example) {
+            Ok(document) => {
+                self.workspace.open_copy(document, &title);
+                self.start_closed = true;
+                self.frame_after_build = true;
+            }
+            Err(e) => self.file_error(&e),
+        }
+    }
+
     pub(crate) fn open_file(&mut self, path: &std::path::Path) {
         match self.workspace.open(path) {
             Ok(()) => {
+                self.settings.remember(path);
+                self.save_settings();
                 self.start_closed = true;
                 self.frame_after_build = true;
                 if self.workspace.read_only {
@@ -217,7 +240,11 @@ impl ShapeItApp {
         let path = match (&self.workspace.path, ask, self.workspace.read_only) {
             (Some(path), false, false) => path.clone(),
             _ => {
-                let name = format!("{}.{EXTENSION}", self.tr.tr("file-default-name"));
+                let stem = self
+                    .workspace
+                    .name()
+                    .unwrap_or_else(|| self.tr.tr("file-default-name"));
+                let name = format!("{stem}.{EXTENSION}");
                 let Some(path) = rfd::FileDialog::new()
                     .add_filter("ShapeIt", &[EXTENSION])
                     .set_file_name(name)
@@ -233,7 +260,11 @@ impl ShapeItApp {
             }
         };
         match self.workspace.save_to(&path) {
-            Ok(()) => true,
+            Ok(()) => {
+                self.settings.remember(&path);
+                self.save_settings();
+                true
+            }
             Err(e) => {
                 self.file_error(&e);
                 false

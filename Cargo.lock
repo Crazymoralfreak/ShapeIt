@@ -4623,6 +4623,8 @@ dependencies = [
  "memory-stats",
  "rfd",
  "serde",
+ "serde_json",
+ "shapeit-assets",
  "shapeit-commands",
  "shapeit-core",
  "shapeit-document",

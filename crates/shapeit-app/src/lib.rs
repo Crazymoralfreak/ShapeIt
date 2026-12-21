@@ -11,6 +11,7 @@ use shapeit_settings::{LoadNotice, Paths, Settings};
 use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
 
 mod document;
+mod examples;
 mod help_window;
 pub mod measure;
 mod model_ui;
@@ -40,6 +41,13 @@ pub struct Startup {
     pub software_render: bool,
     /// `--measure <file>`: measure start and idle, then close.
     pub measure: Option<measure::Measure>,
+    /// The assets folder of this copy, see [`locate_assets`].
+    pub assets: Option<std::path::PathBuf>,
+}
+
+/// The assets folder next to the running program.
+pub fn locate_assets() -> Option<std::path::PathBuf> {
+    shapeit_assets::locate(&std::env::current_exe().ok()?)
 }
 
 /// The language a setting selects: `ru`, `en`, or the system's.
@@ -167,6 +175,9 @@ struct ShapeItApp {
     quitting: bool,
     /// Fit the view to the bodies once the next rebuild arrives.
     frame_after_build: bool,
+    assets: Option<std::path::PathBuf>,
+    /// The examples, read the first time the start card shows.
+    examples: Option<Result<examples::Examples, String>>,
     /// The title last sent to the window.
     title: String,
 }
@@ -219,6 +230,8 @@ impl ShapeItApp {
             unsaved: None,
             quitting: false,
             frame_after_build: false,
+            assets: startup.assets,
+            examples: None,
             title: String::new(),
             measuring: startup.measure.clone().map(measure::Measuring::new),
         }
@@ -798,9 +811,8 @@ impl ShapeItApp {
     }
 
     fn start_screen(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
         ui.heading(self.tr.tr("start-heading"));
-        ui.add_space(12.0);
-        ui.label(self.tr.tr("start-empty"));
         ui.add_space(12.0);
         let size = egui::vec2(160.0, 44.0);
         ui.horizontal(|ui| {
@@ -808,16 +820,67 @@ impl ShapeItApp {
                 .add(egui::Button::new(self.tr.tr("start-new-document")).min_size(size))
                 .clicked()
             {
-                self.start_closed = true;
+                self.ask_or(model_ui::Pending::New, &ctx);
             }
             if ui
                 .add(egui::Button::new(self.tr.tr("cmd-open")).min_size(size))
                 .clicked()
             {
-                let ctx = ui.ctx().clone();
                 self.run_command(&ctx, CommandId::Open);
             }
         });
+        ui.add_space(12.0);
+        ui.strong(self.tr.tr("start-recent"));
+        if self.settings.recent.is_empty() {
+            ui.weak(self.tr.tr("start-empty"));
+        }
+        let mut open = None;
+        for path in &self.settings.recent {
+            let path = std::path::PathBuf::from(path);
+            let name = path
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let exists = path.is_file();
+            let response = ui
+                .add_enabled(exists, egui::Button::new(name).frame(false))
+                .on_hover_text(path.display().to_string())
+                .on_disabled_hover_text(self.tr.tr("start-recent-missing"));
+            if response.clicked() {
+                open = Some(path);
+            }
+        }
+        if let Some(path) = open {
+            self.ask_or(model_ui::Pending::Open(path), &ctx);
+        }
+        ui.add_space(12.0);
+        ui.strong(self.tr.tr("start-examples"));
+        if self.examples.is_none() {
+            self.examples = Some(match &self.assets {
+                Some(root) => examples::Examples::open(root).map_err(|e| e.to_string()),
+                None => Err(String::new()),
+            });
+        }
+        let language = self.tr.language();
+        let mut chosen = None;
+        match &self.examples {
+            Some(Ok(examples)) => {
+                for (index, example) in examples.list.iter().enumerate() {
+                    let response = ui
+                        .add(egui::Button::new(example.title.get(language)).frame(false))
+                        .on_hover_text(example.about.get(language));
+                    if response.clicked() {
+                        chosen = Some(index);
+                    }
+                }
+            }
+            _ => {
+                ui.weak(self.tr.tr("start-examples-missing"));
+            }
+        }
+        if let Some(index) = chosen {
+            self.ask_or(model_ui::Pending::Example(index), &ctx);
+        }
     }
 }
 

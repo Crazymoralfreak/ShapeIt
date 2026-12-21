@@ -1,3 +1,11 @@
 {
-  "packages": []
+  "packages": [
+    {
+      "name": "examples",
+      "size": 3985,
+      "license": "Apache-2.0",
+      "source": "ShapeIt",
+      "sha256": "7115c8b34a27a8c3e87aaca8d98166620501e974c957257383b71312dd10bae5"
+    }
+  ]
 }

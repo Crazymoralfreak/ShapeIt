@@ -77,6 +77,7 @@ fn main() -> ExitCode {
             measure: cli
                 .measure
                 .map(|out| shapeit_app::measure::Measure { out, started }),
+            assets: shapeit_app::locate_assets(),
         }) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

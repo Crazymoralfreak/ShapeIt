@@ -34,6 +34,14 @@ pub enum Operation {
         bodies: Vec<StepId>,
         offset: [f64; 3],
     },
+    /// Turns bodies by `degrees` about the line through `about` along
+    /// `axis` (right-hand rule).
+    Rotate {
+        bodies: Vec<StepId>,
+        about: [f64; 3],
+        axis: [f64; 3],
+        degrees: f64,
+    },
     /// Removes bodies.
     Delete { bodies: Vec<StepId> },
 }

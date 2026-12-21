@@ -244,3 +244,7 @@ core-error-cancelled = The step was stopped.
 core-hint-cancelled = Press Rebuild to carry on.
 body-faceted = Mesh body: exact surfaces were not kept.
 body-faceted-why = The kernel could not do the boolean exactly, so it was done on a fine mesh (off by at most 0.0002 of the size). Volume and shape are right, but STEP gets the body as triangles.
+start-recent = Recent
+start-recent-missing = The file is no longer there.
+start-examples = Examples
+start-examples-missing = Examples not found: the assets folder is damaged or missing. Reinstall or repair the program.

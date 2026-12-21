@@ -161,6 +161,17 @@ fn apply(
                 after.insert(*id, body.translated(*offset));
             }
         }
+        Operation::Rotate {
+            bodies,
+            about,
+            axis,
+            degrees,
+        } => {
+            for id in bodies {
+                let body = before.get(id).ok_or_else(|| missing(*id))?;
+                after.insert(*id, body.rotated(*about, *axis, *degrees)?);
+            }
+        }
         Operation::Delete { bodies } => {
             for id in bodies {
                 after.remove(id).ok_or_else(|| missing(*id))?;

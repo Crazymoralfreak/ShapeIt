@@ -19,6 +19,7 @@ fn app_in(dir: &std::path::Path) -> ShapeItApp {
             load_notice: None,
             software_render: false,
             measure: None,
+            assets: Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")),
         },
     )
 }
@@ -89,6 +90,7 @@ fn a_set_aside_settings_file_is_reported() {
             load_notice: Some(LoadNotice::SetAside("settings.toml.bak".into())),
             software_render: false,
             measure: None,
+            assets: Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")),
         },
     );
     let mut h = harness(app);
@@ -316,4 +318,41 @@ fn closing_with_unsaved_changes_asks_first() {
     settle(&mut h);
     assert!(h.state().workspace.built.meshes.is_empty());
     assert!(!h.state().workspace.editor.is_dirty());
+}
+
+#[test]
+fn an_example_opens_as_a_new_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.get_by_label("Examples");
+    h.get_by_label("Game die").click();
+    settle(&mut h);
+    let state = h.state();
+    assert!(
+        state.workspace.path.is_none(),
+        "the example itself is never written"
+    );
+    assert_eq!(state.workspace.name().as_deref(), Some("Game die"));
+    assert_eq!(state.workspace.built.meshes.len(), 1);
+    assert!(state.workspace.built.errors.is_empty());
+    assert!(state.start_closed);
+}
+
+#[test]
+fn opened_and_saved_files_become_recent() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::AddBox);
+    settle(&mut h);
+    let path = dir.path().join("Плита.shapeit");
+    h.state_mut().workspace.save_to(&path).unwrap();
+    h.state_mut().workspace.clear();
+    h.state_mut().open_file(&path);
+    settle(&mut h);
+    assert_eq!(h.state().settings.recent, vec![path.display().to_string()]);
+    // The start card lists it.
+    h.state_mut().start_closed = false;
+    h.run();
+    h.get_by_label("Плита");
 }

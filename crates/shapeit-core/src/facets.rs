@@ -23,8 +23,15 @@ pub(crate) const MIN_TOLERANCE: f64 = 0.001;
 /// shading keeps a crease instead of smoothing it.
 const CREASE_COS: f64 = 0.5;
 
+/// Points to put on edge `.0 → .1` of a triangle, by their place along it.
+type Split = (u32, u32, Vec<(f64, u32)>);
+
+/// A loose vertex this close to an open edge, relative to the size of a
+/// mesh, lies on it.
+const T_JUNCTION: f64 = 1e-6;
+
 /// Points closer than this share a vertex, relative to the size of a mesh.
-const WELD: f64 = 1e-9;
+const WELD: f64 = 1e-7;
 
 /// A closed, manifold triangle mesh with a face id per triangle.
 #[derive(Clone, Debug, Default)]
@@ -39,7 +46,8 @@ pub(crate) struct Facets {
 
 impl Facets {
     /// Welds points closer than [`WELD`] of the size of the mesh (the ends of
-    /// a seam of a revolved face differ in the last digits) and drops
+    /// a seam of a revolved face, or of an intersection curve seen from its
+    /// two faces, differ in the last digits) and drops
     /// triangles that collapse.
     pub(crate) fn from_triangles(points: &[[f64; 3]], triangles: &[([usize; 3], u32)]) -> Facets {
         let mut min = [f64::INFINITY; 3];
@@ -141,6 +149,105 @@ impl Facets {
         let facets = Facets::from_triangles(&points, &triangles);
         facets.check()?;
         Ok(facets)
+    }
+
+    /// Splits triangles whose edge has open vertices of the other side on
+    /// it, so the two sides share every vertex.
+    pub(crate) fn close_t_junctions(&mut self) {
+        let (min, max) = self.bounds();
+        let size = (0..3)
+            .map(|i| (max[i] - min[i]).max(0.0))
+            .fold(0.0, f64::max);
+        let near = size * T_JUNCTION;
+        for _ in 0..4 {
+            let mut edges: HashMap<(u32, u32), usize> = HashMap::new();
+            for (i, t) in self.triangles.iter().enumerate() {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    edges.insert((a, b), i);
+                }
+            }
+            let open: Vec<((u32, u32), usize)> = edges
+                .iter()
+                .filter(|&(&(a, b), _)| !edges.contains_key(&(b, a)))
+                .map(|(&e, &t)| (e, t))
+                .collect();
+            if open.is_empty() {
+                return;
+            }
+            let mut loose: Vec<u32> = open.iter().flat_map(|&((a, b), _)| [a, b]).collect();
+            loose.sort_unstable();
+            loose.dedup();
+            // For each triangle, the points to put on each of its edges.
+            let mut splits: HashMap<usize, Vec<Split>> = HashMap::new();
+            for &((a, b), t) in &open {
+                let (pa, pb) = (self.positions[a as usize], self.positions[b as usize]);
+                let ab = sub(pb, pa);
+                let length2 = dot(ab, ab);
+                if length2 <= 0.0 {
+                    continue;
+                }
+                let mut on: Vec<(f64, u32)> = loose
+                    .iter()
+                    .filter(|&&v| v != a && v != b)
+                    .filter_map(|&v| {
+                        let pv = self.positions[v as usize];
+                        let s = dot(sub(pv, pa), ab) / length2;
+                        let foot = [pa[0] + ab[0] * s, pa[1] + ab[1] * s, pa[2] + ab[2] * s];
+                        let d = sub(pv, foot);
+                        (s > 1e-9 && s < 1.0 - 1e-9 && dot(d, d) <= near * near).then_some((s, v))
+                    })
+                    .collect();
+                if !on.is_empty() {
+                    on.sort_by(|x, y| x.0.total_cmp(&y.0));
+                    splits.entry(t).or_default().push((a, b, on));
+                }
+            }
+            if splits.is_empty() {
+                return;
+            }
+            let mut triangles = Vec::with_capacity(self.triangles.len() + splits.len() * 2);
+            let mut faces = Vec::with_capacity(triangles.capacity());
+            for (i, t) in self.triangles.iter().enumerate() {
+                let Some(list) = splits.get(&i) else {
+                    triangles.push(*t);
+                    faces.push(self.faces[i]);
+                    continue;
+                };
+                // The polygon of the triangle with the new points inserted.
+                let mut polygon = Vec::new();
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    polygon.push(a);
+                    if let Some((_, _, on)) = list.iter().find(|(x, y, _)| (*x, *y) == (a, b)) {
+                        polygon.extend(on.iter().map(|&(_, v)| v));
+                    }
+                }
+                // Fan from the corner that got no new points opposite it:
+                // a corner of the triangle that is not on a split edge, or
+                // the first corner.
+                let corner = (0..polygon.len())
+                    .find(|&k| {
+                        t.contains(&polygon[k])
+                            && !list
+                                .iter()
+                                .any(|(x, y, _)| *x == polygon[k] || *y == polygon[k])
+                    })
+                    .unwrap_or(0);
+                let n = polygon.len();
+                for k in 1..n - 1 {
+                    let tri = [
+                        polygon[corner],
+                        polygon[(corner + k) % n],
+                        polygon[(corner + k + 1) % n],
+                    ];
+                    if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
+                        triangles.push(tri);
+                        faces.push(self.faces[i]);
+                    }
+                }
+            }
+            self.triangles = triangles;
+            self.faces = faces;
+        }
     }
 
     /// Every edge is shared by exactly two triangles running opposite ways.
