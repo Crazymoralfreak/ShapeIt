@@ -182,6 +182,8 @@ fn apply(
                 after.remove(id).ok_or_else(|| missing(*id))?;
             }
         }
+        // A sketch is solved when it is changed; it makes no body.
+        Operation::Sketch { .. } | Operation::SpaceSketch { .. } => {}
     }
     Ok(after)
 }

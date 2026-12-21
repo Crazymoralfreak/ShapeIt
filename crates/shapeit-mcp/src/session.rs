@@ -161,6 +161,7 @@ impl Session {
         name: &str,
         args: &serde_json::Value,
     ) -> Result<RunResult, (String, String)> {
+        let args = self.with_face_plane(name, args)?;
         let Some(window) = &mut self.window else {
             return Err(("no_window".into(), "there is no window".into()));
         };
@@ -171,9 +172,13 @@ impl Session {
             .proposal
             .get_or_insert_with(|| Proposal::new(base, author));
         let step = proposal
-            .run(name, args)
+            .run(name, &args)
             .map_err(|e| (e.code.to_owned(), e.message))?;
-        let operation = proposal.document.steps.last().map(|s| s.operation.clone());
+        let operation = proposal.document.step(step).map(|s| s.operation.clone());
+        let details = proposal
+            .changes
+            .last()
+            .map_or(serde_json::Value::Null, |c| c.details.clone());
         let shown = proposal.document.clone();
         self.editor = Editor::new(shown);
         self.rebuild();
@@ -208,7 +213,52 @@ impl Session {
             created,
             changed,
             deleted,
+            details,
         })
+    }
+
+    /// `sketch.new` on a `face`: the face's plane, from the model, is added
+    /// as `origin` and `normal` unless they are given.
+    fn with_face_plane(
+        &mut self,
+        name: &str,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, (String, String)> {
+        let mut args = args.clone();
+        let face = args
+            .get("face")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        let (Some(face), "sketch.new") = (face, name) else {
+            return Ok(args);
+        };
+        if args.get("normal").is_some_and(|n| !n.is_null()) {
+            return Ok(args);
+        }
+        let bad = || {
+            (
+                "bad_argument".to_owned(),
+                format!("`face` must be a flat face such as b1.f2; {face} is not one"),
+            )
+        };
+        let (body, index) = match commands::parse_id(&face) {
+            Some((body, Some(index))) => (body, index),
+            _ => return Err(bad()),
+        };
+        let info = self
+            .faces(body)
+            .into_iter()
+            .find(|f| f.index == index)
+            .ok_or_else(bad)?;
+        if !info.flat {
+            return Err(bad());
+        }
+        if let Some(map) = args.as_object_mut() {
+            map.insert("origin".into(), serde_json::json!(info.centre));
+            map.insert("normal".into(), serde_json::json!(info.normal));
+            map.insert("plane".into(), serde_json::json!("custom"));
+        }
+        Ok(args)
     }
 
     /// Takes back the client's last change to the proposal.
@@ -323,17 +373,20 @@ impl Session {
         if self.read_only {
             return Err(read_only());
         }
-        let operation = commands::operation(self.document(), name, args)
+        let args = self.with_face_plane(name, args)?;
+        let command = commands::command(self.document(), name, &args)
             .map_err(|e| (e.code.to_owned(), e.message))?;
         let bodies = self.model.bodies();
-        let used: Vec<StepId> = match &operation {
+        let used: Vec<StepId> = match &command.operation {
             Operation::Boolean { target, tools, .. } => std::iter::once(*target)
                 .chain(tools.iter().copied())
                 .collect(),
             Operation::Move { bodies, .. }
             | Operation::Rotate { bodies, .. }
             | Operation::Delete { bodies } => bodies.clone(),
-            Operation::Primitive { .. } => Vec::new(),
+            Operation::Primitive { .. }
+            | Operation::Sketch { .. }
+            | Operation::SpaceSketch { .. } => Vec::new(),
         };
         if let Some(gone) = used.iter().find(|id| !bodies.contains_key(id)) {
             return Err((
@@ -341,9 +394,10 @@ impl Session {
                 format!("there is no body {} now; `list` names them", body_id(*gone)),
             ));
         }
-        let label = commands::label(&operation);
-        let kept = operation.clone();
-        let step = self.editor.change(&label, |d| d.push(operation));
+        let label = commands::label(&command.operation);
+        let kept = command.operation.clone();
+        let details = command.details.clone();
+        let step = self.editor.change(&label, |d| commands::apply(d, command));
         let (created, changed, deleted) = commands::effect(&kept, step);
         self.rebuild();
         if let Some((_, error)) = self.errors().into_iter().find(|(id, _)| *id == step) {
@@ -357,6 +411,7 @@ impl Session {
             created,
             changed,
             deleted,
+            details,
         })
     }
 
@@ -399,6 +454,8 @@ pub struct RunResult {
     pub created: Vec<StepId>,
     pub changed: Vec<StepId>,
     pub deleted: Vec<StepId>,
+    /// What a sketch command reports; `null` otherwise.
+    pub details: serde_json::Value,
 }
 
 fn step_failed(error: &shapeit_core::CoreError) -> (String, String) {

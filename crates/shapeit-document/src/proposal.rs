@@ -29,8 +29,11 @@ pub enum Author {
 pub struct Change {
     pub command: String,
     pub arguments: Value,
-    /// The step the command added to `Proposal::document`.
+    /// The step the command added to `Proposal::document`, or changed.
     pub step: StepId,
+    /// What the command reported (see `commands::Command::details`).
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub details: Value,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -72,20 +75,25 @@ impl Proposal {
 
     /// Runs command `name` on the proposal's document.
     pub fn run(&mut self, name: &str, arguments: &Value) -> Result<StepId, CommandError> {
-        let operation = commands::operation(&self.document, name, arguments)?;
+        let command = commands::command(&self.document, name, arguments)?;
         // A body it names must still be there at the end of the history.
         let alive = alive(&self.document);
-        if let Some(gone) = uses(&operation).into_iter().find(|b| !alive.contains(b)) {
+        if let Some(gone) = uses(&command.operation)
+            .into_iter()
+            .find(|b| !alive.contains(b))
+        {
             return Err(CommandError::new(
                 "missing_body",
                 format!("{} is not there any more", body_id(gone)),
             ));
         }
-        let step = self.document.push(operation);
+        let details = command.details.clone();
+        let step = commands::apply(&mut self.document, command);
         self.changes.push(Change {
             command: name.to_owned(),
             arguments: arguments.clone(),
             step,
+            details,
         });
         Ok(step)
     }
@@ -149,6 +157,7 @@ impl Proposal {
             .steps
             .iter()
             .filter(|s| self.changes.iter().any(|c| c.step == s.id))
+            .filter(|s| self.base.step(s.id) != Some(*s))
             .map(|s| commands::label(&s.operation))
             .collect::<Vec<_>>()
             .join(", ")
@@ -171,7 +180,9 @@ pub fn alive(document: &Document) -> BTreeSet<StepId> {
 /// Every body `operation` names.
 fn uses(operation: &Operation) -> Vec<StepId> {
     match operation {
-        Operation::Primitive { .. } => Vec::new(),
+        Operation::Primitive { .. } | Operation::Sketch { .. } | Operation::SpaceSketch { .. } => {
+            Vec::new()
+        }
         Operation::Boolean { target, tools, .. } => std::iter::once(*target)
             .chain(tools.iter().copied())
             .collect(),
@@ -185,6 +196,15 @@ fn uses(operation: &Operation) -> Vec<StepId> {
 /// keeping the part: "b5.f2" becomes "b9.f2".
 fn rename(value: &Value, renamed: &BTreeMap<StepId, StepId>) -> Value {
     match value {
+        Value::String(text)
+            if text.starts_with('s')
+                && text[1..]
+                    .parse::<u64>()
+                    .is_ok_and(|n| renamed.contains_key(&StepId(n))) =>
+        {
+            let n = text[1..].parse::<u64>().unwrap_or(0);
+            Value::String(format!("s{}", renamed[&StepId(n)].0))
+        }
         Value::String(text) => match parse_ref(text) {
             Some((id, part)) if renamed.contains_key(&id) => {
                 let new = body_id(renamed[&id]);

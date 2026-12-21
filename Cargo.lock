@@ -4774,6 +4774,8 @@ dependencies = [
  "serde",
  "serde_json",
  "shapeit-core",
+ "shapeit-numbers",
+ "shapeit-sketch",
  "tempfile",
  "zip",
 ]

@@ -57,7 +57,7 @@ const fn optional(
 const AT: Arg = optional("at", "vector", "mm", "[0,0,0]");
 
 /// The commands, in the order they are listed.
-pub const SPECS: &[Spec] = &[
+const BODY_SPECS: &[Spec] = &[
     Spec {
         name: "model.box",
         summary: "Box from `at` along +x, +y, +z.",
@@ -131,6 +131,64 @@ pub const SPECS: &[Spec] = &[
         args: &[arg("bodies", "bodies", "")],
     },
 ];
+
+/// Every command: those on bodies, then those on sketches.
+pub fn specs() -> impl Iterator<Item = &'static Spec> {
+    BODY_SPECS.iter().chain(crate::sketching::SPECS)
+}
+
+/// What a command does to a document.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Command {
+    /// `None`: a new step is added; otherwise the step whose operation is
+    /// replaced (a sketch being edited).
+    pub replaces: Option<StepId>,
+    pub operation: Operation,
+    /// What changed, for the one who ran it (ids of new sketch items, the
+    /// sketch's status); `null` for body commands.
+    pub details: Value,
+}
+
+/// Command `name` with `args` as a change of `document`.
+pub fn command(document: &Document, name: &str, args: &Value) -> Result<Command, CommandError> {
+    let spec = specs().find(|s| s.name == name).ok_or_else(|| {
+        CommandError::new(
+            "unknown_command",
+            format!("there is no command {name}; `commands` lists them"),
+        )
+    })?;
+    check_names(spec, args)?;
+    if crate::sketching::is_sketch_command(name) {
+        return crate::sketching::command(document, spec, args);
+    }
+    Ok(Command {
+        replaces: None,
+        operation: operation(document, name, args)?,
+        details: Value::Null,
+    })
+}
+
+/// Makes the change; returns the step added or replaced.
+pub fn apply(document: &mut Document, command: Command) -> StepId {
+    match command.replaces {
+        Some(step) if document.replace(step, command.operation.clone()) => step,
+        _ => document.push(command.operation),
+    }
+}
+
+fn check_names(spec: &Spec, args: &Value) -> Result<(), CommandError> {
+    if let Some(object) = args.as_object()
+        && let Some(extra) = object
+            .keys()
+            .find(|k| !spec.args.iter().any(|a| a.name == *k))
+    {
+        return Err(CommandError::new(
+            "bad_argument",
+            format!("{} has no argument `{extra}`", spec.name),
+        ));
+    }
+    Ok(())
+}
 
 /// Why a command was refused: a code and one sentence.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -292,23 +350,16 @@ fn bodies(
 }
 
 /// The step `name` with `args` makes; nothing changes yet.
+/// A command on bodies as the step it adds; sketch commands go through
+/// [`command`].
 pub fn operation(document: &Document, name: &str, args: &Value) -> Result<Operation, CommandError> {
-    let spec = SPECS.iter().find(|s| s.name == name).ok_or_else(|| {
+    let spec = BODY_SPECS.iter().find(|s| s.name == name).ok_or_else(|| {
         CommandError::new(
             "unknown_command",
             format!("there is no command {name}; `commands` lists them"),
         )
     })?;
-    if let Some(object) = args.as_object()
-        && let Some(extra) = object
-            .keys()
-            .find(|k| !spec.args.iter().any(|a| a.name == *k))
-    {
-        return Err(CommandError::new(
-            "bad_argument",
-            format!("{name} has no argument `{extra}`"),
-        ));
-    }
+    check_names(spec, args)?;
     let n = |field: &str| number(spec, args, field, 0.0);
     let primitive = |primitive: Primitive| -> Result<Operation, CommandError> {
         primitive
@@ -396,6 +447,7 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
             (vec![], bodies.clone(), vec![])
         }
         Operation::Delete { bodies } => (vec![], vec![], bodies.clone()),
+        Operation::Sketch { .. } | Operation::SpaceSketch { .. } => (vec![], vec![], vec![]),
     }
 }
 
@@ -419,5 +471,6 @@ pub fn label(operation: &Operation) -> String {
         Operation::Move { .. } => "move".to_owned(),
         Operation::Rotate { .. } => "rotate".to_owned(),
         Operation::Delete { .. } => "delete".to_owned(),
+        Operation::Sketch { .. } | Operation::SpaceSketch { .. } => "sketch".to_owned(),
     }
 }

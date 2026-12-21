@@ -7,6 +7,7 @@ pub mod history;
 pub mod model;
 pub mod proposal;
 pub mod regen;
+pub mod sketching;
 
 pub use file::{FileError, Lock};
 pub use history::Editor;

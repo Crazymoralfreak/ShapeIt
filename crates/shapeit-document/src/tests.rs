@@ -183,7 +183,7 @@ mod commands {
     use serde_json::json;
 
     use crate::Document;
-    use crate::commands::{SPECS, effect, operation, parse_id};
+    use crate::commands::{effect, operation, parse_id, specs};
     use crate::model::{Operation, StepId};
 
     #[test]
@@ -258,9 +258,254 @@ mod commands {
         assert_eq!(refuse("model.box", json!({"size": [1, 2]})), "bad_argument");
         // Every command has a summary and named arguments.
         assert!(
-            SPECS
-                .iter()
-                .all(|s| !s.summary.is_empty() && s.args.iter().all(|a| !a.name.is_empty()))
+            specs().all(|s| !s.summary.is_empty() && s.args.iter().all(|a| !a.name.is_empty()))
+        );
+    }
+}
+
+mod sketches {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+    use serde_json::{Value, json};
+
+    use crate::commands::{apply, command};
+    use crate::proposal::{Author, Proposal};
+    use crate::{Document, Editor, Operation};
+
+    fn run(d: &mut Document, name: &str, args: Value) -> Value {
+        let c = command(d, name, &args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let details = c.details.clone();
+        apply(d, c);
+        details
+    }
+
+    fn sketch(d: &Document) -> shapeit_sketch::Sketch {
+        match &d.steps[0].operation {
+            Operation::Sketch { sketch } => sketch.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_profile_is_drawn_held_and_sized_in_one_step() {
+        let mut d = Document::new();
+        run(
+            &mut d,
+            "sketch.new",
+            json!({"plane": "xz", "origin": [0, 0, 5]}),
+        );
+        let r = run(
+            &mut d,
+            "sketch.rectangle",
+            json!({"sketch": "s1", "corner": [0, 0], "opposite": [40, 20]}),
+        );
+        assert_eq!(r["status"], "under");
+        assert_eq!(r["added"]["curves"].as_array().unwrap().len(), 4);
+        assert_eq!(r["regions"].as_array().unwrap().len(), 1);
+        let first = r["added"]["points"][0].as_str().unwrap().to_owned();
+        let lines: Vec<String> = r["added"]["curves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap().to_owned())
+            .collect();
+        run(
+            &mut d,
+            "sketch.constrain",
+            json!({"sketch": "s1", "constraint": {"kind": "fix", "point": first, "at": [0, 0]}}),
+        );
+        run(
+            &mut d,
+            "sketch.dimension",
+            json!({"sketch": "s1", "measure": {"kind": "length", "line": lines[0]}, "value": "80/2"}),
+        );
+        let r = run(
+            &mut d,
+            "sketch.dimension",
+            json!({"sketch": "s1", "measure": {"kind": "length", "line": lines[1]}, "value": 25}),
+        );
+        assert_eq!(r["status"], "defined", "{r}");
+        assert_eq!(r["degrees_of_freedom"], 0);
+        let dim = r["added"]["dimensions"][0].as_str().unwrap().to_owned();
+        let r = run(
+            &mut d,
+            "sketch.set",
+            json!({"sketch": "s1", "dimension": dim, "value": "12,5"}),
+        );
+        assert!(
+            (r["regions"][0]["area"].as_f64().unwrap() - 40.0 * 12.5).abs() < 1e-6,
+            "{r}"
+        );
+        // One step in the history, on the plane asked for.
+        assert_eq!(d.steps.len(), 1);
+        let s = sketch(&d);
+        assert_eq!(s.plane.origin, [0.0, 0.0, 5.0]);
+        assert_eq!(s.dimensions[0].expression.as_deref(), Some("80/2"));
+        // A file keeps it.
+        let text = serde_json::to_string(&d).unwrap();
+        assert!(text.contains("\"op\":\"sketch\""), "{text}");
+        assert_eq!(serde_json::from_str::<Document>(&text).unwrap(), d);
+    }
+
+    #[test]
+    fn contradictions_and_mistakes_are_refused_and_change_nothing() {
+        let mut d = Document::new();
+        run(&mut d, "sketch.new", json!({}));
+        let r = run(
+            &mut d,
+            "sketch.line",
+            json!({"sketch": "s1", "from": [0, 0], "to": [10, 0.1]}),
+        );
+        let line = r["added"]["curves"][0].as_str().unwrap().to_owned();
+        let before = d.clone();
+        let e = command(
+            &d,
+            "sketch.constrain",
+            &json!({"sketch": "s1", "constraint": {"kind": "vertical", "line": line}}),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "conflict", "{e:?}");
+        assert!(e.message.contains('k'), "{e:?}");
+        for (name, args, code) in [
+            (
+                "sketch.line",
+                json!({"sketch": "s9", "from": [0, 0], "to": [1, 1]}),
+                "unknown_sketch",
+            ),
+            (
+                "sketch.line",
+                json!({"sketch": "s1", "from": [0, 0]}),
+                "missing_argument",
+            ),
+            (
+                "sketch.circle",
+                json!({"sketch": "s1", "center": [0, 0], "radius": -1}),
+                "bad_value",
+            ),
+            (
+                "sketch.constrain",
+                json!({"sketch": "s1", "constraint": {"kind": "tangent", "a": "c1"}}),
+                "bad_argument",
+            ),
+            (
+                "sketch.delete",
+                json!({"sketch": "s1", "items": ["c99"]}),
+                "unknown_item",
+            ),
+            ("sketch.new", json!({"plane": "top"}), "bad_argument"),
+            (
+                "sketch.line",
+                json!({"sketch": "s1", "from": [0, 0], "to": [1, 1], "color": 1}),
+                "bad_argument",
+            ),
+        ] {
+            assert_eq!(
+                command(&d, name, &args).unwrap_err().code,
+                code,
+                "{name} {args}"
+            );
+        }
+        assert_eq!(d, before);
+    }
+
+    #[test]
+    fn lines_can_share_points_and_curves_be_edited() {
+        let mut d = Document::new();
+        run(&mut d, "sketch.new", json!({"plane": "xy"}));
+        let r = run(
+            &mut d,
+            "sketch.polyline",
+            json!({"sketch": "s1", "points": [[0, 0], [20, 0], [20, 20], [0, 20]], "closed": true}),
+        );
+        assert_eq!(r["regions"].as_array().unwrap().len(), 1, "{r}");
+        let corner = r["added"]["points"][1].as_str().unwrap().to_owned();
+        let r = run(
+            &mut d,
+            "sketch.fillet",
+            json!({"sketch": "s1", "point": corner, "radius": 4}),
+        );
+        assert_eq!(r["added"]["curves"].as_array().unwrap().len(), 1, "{r}");
+        let r = run(
+            &mut d,
+            "sketch.line",
+            json!({"sketch": "s1", "from": "p1", "to": [10, 30]}),
+        );
+        let shared = sketch(&d)
+            .curve(r["added"]["curves"][0].as_str().unwrap().parse().unwrap())
+            .unwrap()
+            .geometry
+            .points()[0];
+        assert_eq!(shared.to_string(), "p1");
+        let r = run(
+            &mut d,
+            "sketch.circle",
+            json!({"sketch": "s1", "center": [10, 10], "radius": 3}),
+        );
+        let circle = r["added"]["curves"][0].clone();
+        run(
+            &mut d,
+            "sketch.construction",
+            json!({"sketch": "s1", "curves": [circle.clone()]}),
+        );
+        run(
+            &mut d,
+            "sketch.delete",
+            json!({"sketch": "s1", "items": [circle]}),
+        );
+        assert_eq!(d.steps.len(), 1);
+    }
+
+    #[test]
+    fn a_sketch_in_space_takes_three_coordinates() {
+        let mut d = Document::new();
+        run(&mut d, "sketch.new", json!({"plane": "space"}));
+        let r = run(
+            &mut d,
+            "sketch.polyline",
+            json!({"sketch": "s1", "points": [[0, 0, 0], [10, 0, 0], [10, 0, 10]]}),
+        );
+        assert_eq!(r["curves"], 2);
+        run(
+            &mut d,
+            "sketch.constrain",
+            json!({"sketch": "s1", "constraint": {"kind": "along_axis", "line": "c4", "axis": "z"}}),
+        );
+        let e = command(
+            &d,
+            "sketch.circle",
+            &json!({"sketch": "s1", "center": [0, 0], "radius": 2}),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "unsuitable");
+    }
+
+    #[test]
+    fn a_proposal_edits_its_own_sketch_and_replays() {
+        let mut p = Proposal::new(Document::new(), Author::Chat);
+        let s = p.run("sketch.new", &json!({})).unwrap();
+        let again = p
+            .run(
+                "sketch.circle",
+                &json!({"sketch": format!("s{}", s.0), "center": [0, 0], "radius": 5}),
+            )
+            .unwrap();
+        assert_eq!(s, again);
+        assert_eq!(p.document.steps.len(), 1);
+        assert_eq!(p.summary(), "sketch");
+        // The document gained a box meanwhile: the sketch is renumbered.
+        let mut current = Document::new();
+        current.push(
+            crate::commands::operation(&current, "model.box", &json!({"size": [1, 1, 1]})).unwrap(),
+        );
+        let replayed = p.replay(&current).unwrap();
+        assert_eq!(replayed.document.steps.len(), 2);
+        assert!(
+            matches!(&replayed.document.steps[1].operation, Operation::Sketch { sketch } if sketch.curves.len() == 1)
+        );
+        let mut editor = Editor::new(current);
+        replayed.accept(&mut editor, "chat").unwrap();
+        assert!(p.undo());
+        assert!(
+            matches!(&p.document.steps[0].operation, Operation::Sketch { sketch } if sketch.curves.is_empty())
         );
     }
 }

@@ -47,6 +47,13 @@ pub enum Operation {
     },
     /// Removes bodies.
     Delete { bodies: Vec<StepId> },
+    /// A sketch on a plane; makes no body. Its sketch commands change this
+    /// step in place.
+    Sketch { sketch: shapeit_sketch::Sketch },
+    /// A sketch in space (lines, arcs and splines anywhere).
+    SpaceSketch {
+        sketch: shapeit_sketch::space::Sketch3,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -117,6 +124,17 @@ impl Document {
             suppressed: false,
         });
         id
+    }
+
+    /// Puts `operation` in place of step `id`'s; false if there is none.
+    pub fn replace(&mut self, id: StepId, operation: Operation) -> bool {
+        match self.steps.iter_mut().find(|s| s.id == id) {
+            Some(step) => {
+                step.operation = operation;
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn step(&self, id: StepId) -> Option<&Step> {

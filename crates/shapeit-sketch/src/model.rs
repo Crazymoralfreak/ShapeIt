@@ -3,19 +3,19 @@
 use serde::{Deserialize, Serialize};
 
 /// A point of a sketch: `p<n>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PointId(pub u32);
 
 /// A curve: `c<n>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CurveId(pub u32);
 
 /// A constraint: `k<n>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ConstraintId(pub u32);
 
 /// A dimension: `d<n>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DimensionId(pub u32);
 
 macro_rules! named {
@@ -32,6 +32,31 @@ macro_rules! named {
                     .and_then(|n| n.parse().ok())
                     .map(Self)
                     .ok_or(())
+            }
+        }
+        /// Written as its text id (`p3`); read from that or a bare number.
+        impl Serialize for $t {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.collect_str(self)
+            }
+        }
+        impl<'de> Deserialize<'de> for $t {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                #[derive(Deserialize)]
+                #[serde(untagged)]
+                enum Raw {
+                    Text(String),
+                    Number(u32),
+                }
+                match Raw::deserialize(d)? {
+                    Raw::Number(n) => Ok(Self(n)),
+                    Raw::Text(t) => t.parse().map_err(|()| {
+                        serde::de::Error::custom(format!(
+                            concat!("`{}` is not an id like ", $prefix, "3"),
+                            t
+                        ))
+                    }),
+                }
             }
         }
     };

@@ -368,9 +368,20 @@ impl Server {
                 .map(|(_, e)| e.detail);
             let parameters = serde_json::to_value(&step.operation).unwrap_or(Value::Null);
             let label = commands::label(&step.operation);
+            let state = match &step.operation {
+                shapeit_document::Operation::Sketch { sketch } => {
+                    shapeit_document::sketching::summary(&mut sketch.clone())
+                }
+                _ => Value::Null,
+            };
+            let state_text = state
+                .get("status")
+                .and_then(Value::as_str)
+                .map(|s| format!(" ({s}) "))
+                .unwrap_or_default();
             return ToolResult::ok(
                 format!(
-                    "{} {label}: {}{}",
+                    "{} {label}{state_text}: {}{}",
                     step_id(id),
                     parameters,
                     error
@@ -378,7 +389,7 @@ impl Server {
                         .map(|e| format!("; failed: {e}"))
                         .unwrap_or_default()
                 ),
-                json!({ "id": step_id(id), "type": label, "parameters": parameters, "error": error }),
+                json!({ "id": step_id(id), "type": label, "parameters": parameters, "error": error, "state": state }),
             );
         }
         let Some((id, part)) = parse_ref(text) else {
@@ -966,6 +977,28 @@ impl Server {
                 } else {
                     "saved"
                 };
+                if let Some(status) = done.details.get("status").and_then(Value::as_str) {
+                    let freedom = done
+                        .details
+                        .get("degrees_of_freedom")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    parts.push(format!(
+                        "sketch {status}, {freedom} degrees of freedom left"
+                    ));
+                    if let Some(added) = done.details.get("added").and_then(Value::as_object) {
+                        let new: Vec<String> = added
+                            .values()
+                            .filter_map(Value::as_array)
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect();
+                        if !new.is_empty() {
+                            parts.push(format!("added {}", new.join(", ")));
+                        }
+                    }
+                }
                 ToolResult::ok(
                     format!(
                         "{} {command}: {}{}; {where_}",
@@ -977,12 +1010,20 @@ impl Server {
                             format!("; {}", volume.join(", "))
                         }
                     ),
-                    json!({
-                        "step": step_id(done.step),
-                        "created": ids(&done.created),
-                        "changed": ids(&done.changed),
-                        "deleted": ids(&done.deleted),
-                    }),
+                    {
+                        let mut out = json!({
+                            "step": step_id(done.step),
+                            "created": ids(&done.created),
+                            "changed": ids(&done.changed),
+                            "deleted": ids(&done.deleted),
+                        });
+                        if let (Some(map), Some(details)) =
+                            (out.as_object_mut(), done.details.as_object())
+                        {
+                            map.extend(details.clone());
+                        }
+                        out
+                    },
                 )
             }
             Err((code, message)) => ToolResult::error(&code, &message),

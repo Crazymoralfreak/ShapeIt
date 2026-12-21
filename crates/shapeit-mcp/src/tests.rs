@@ -530,3 +530,59 @@ fn a_server_without_files_opens_none() {
     );
     assert!(!path.exists());
 }
+
+#[test]
+fn sketches_are_drawn_on_faces_through_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("эскиз.shapeit")).unwrap();
+    tool(
+        &mut s,
+        "run",
+        json!({"command":"model.box","arguments":{"size":[40,30,10]}}),
+    );
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"sketch.new","arguments":{"face":"b1.f0"}}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(r["structuredContent"]["step"], "s2");
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"sketch.circle","arguments":{"sketch":"s2","center":[5,5],"radius":"6/2"}}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(r["structuredContent"]["status"], "under");
+    assert_eq!(r["structuredContent"]["added"]["curves"], json!(["c2"]));
+    assert!(text(&r).contains("added"), "{r}");
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"sketch.new","arguments":{"face":"b1.f99"}}),
+    );
+    assert_eq!(r["isError"], true);
+    let listed = tool(&mut s, "commands", json!({}));
+    assert!(text(&listed).contains("sketch.constrain"));
+    let sketching = tool(&mut s, "commands", json!({"group": "sketch"}));
+    assert!(
+        text(&sketching).contains("sketch.constrain(sketch constraint)"),
+        "{sketching}"
+    );
+    assert!(
+        sketching.to_string().len() / 4 < 2500,
+        "{}",
+        sketching.to_string().len()
+    );
+    let summary = tool(&mut s, "document_summary", json!({}));
+    assert_eq!(summary["structuredContent"]["steps"], 2, "{summary}");
+    let seen = tool(&mut s, "inspect", json!({"id": "s2"}));
+    assert_eq!(
+        seen["structuredContent"]["state"]["regions"][0]["holes"], 0,
+        "{seen}"
+    );
+    assert_eq!(
+        seen["structuredContent"]["parameters"]["sketch"]["plane"]["source"]["face"],
+        "b1.f0"
+    );
+}

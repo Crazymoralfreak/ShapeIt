@@ -437,6 +437,34 @@ impl Sketch {
         Ok(())
     }
 
+    /// Curves that have shrunk to nothing: a line with both ends together,
+    /// a circle or arc without radius. Constraints that only hold that way
+    /// are as good as contradicting each other.
+    pub fn collapsed(&self) -> Vec<CurveId> {
+        const NOTHING: f64 = 1e-6;
+        let gap = |a: PointId, b: PointId| {
+            let (p, q) = (self.at(a), self.at(b));
+            (p[0] - q[0]).hypot(p[1] - q[1])
+        };
+        self.curves
+            .iter()
+            .filter(|c| match &c.geometry {
+                Geometry::Line { a, b } => gap(*a, *b) < NOTHING,
+                Geometry::Arc { center, start, end } => {
+                    gap(*center, *start) < NOTHING || gap(*start, *end) < NOTHING
+                }
+                Geometry::Circle { radius, .. } => *radius < NOTHING,
+                Geometry::Ellipse {
+                    center,
+                    major,
+                    minor,
+                } => gap(*center, *major) < NOTHING || *minor < NOTHING,
+                Geometry::Spline { .. } | Geometry::Point { .. } => false,
+            })
+            .map(|c| c.id)
+            .collect()
+    }
+
     /// Moves the points to satisfy every constraint and driving dimension,
     /// changing as little as it must, and updates reference dimensions.
     pub fn solve(&mut self) -> Solved {
