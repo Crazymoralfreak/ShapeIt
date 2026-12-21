@@ -4,7 +4,7 @@
 //! idle window does not wake the processor (MY-82, rule 24).
 
 use eframe::egui;
-use shapeit_commands::{COMMANDS, CommandId, Menu};
+use shapeit_commands::{COMMANDS, CommandId, LayoutMap, Menu};
 use shapeit_i18n::{Language, Localizer};
 use shapeit_settings::{LoadNotice, Paths, Settings};
 use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
@@ -80,6 +80,8 @@ struct ShapeItApp {
     /// Whether the window had focus last frame: the system look is read
     /// again when it comes back, instead of polling.
     focused: bool,
+    /// Characters of the current keyboard layout, for shortcut labels.
+    layout: LayoutMap,
 }
 
 impl ShapeItApp {
@@ -120,6 +122,7 @@ impl ShapeItApp {
             system_look: SystemLook::default(),
             theme_editor: None,
             focused: true,
+            layout: LayoutMap::default(),
         }
     }
 
@@ -316,7 +319,7 @@ impl ShapeItApp {
                     for command in COMMANDS.iter().filter(|c| c.menu == menu) {
                         let mut button = egui::Button::new(self.tr.tr(command.label_key));
                         if let Some(s) = command.shortcut {
-                            button = button.shortcut_text(s.label(mac));
+                            button = button.shortcut_text(s.label_in(mac, &self.layout));
                         }
                         if ui.add(button).clicked() {
                             chosen = Some(command.id);
@@ -545,6 +548,7 @@ impl ShapeItApp {
             self.apply_theme(&ctx);
         }
         self.focused = focused;
+        ctx.input(|i| self.layout.observe(&i.events));
         for id in ctx.input(shapeit_commands::triggered) {
             self.run_command(&ctx, id);
         }

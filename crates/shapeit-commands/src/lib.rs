@@ -9,6 +9,8 @@
 //! Ctrl+Q is the key in the place of Q on a US keyboard, so it also works
 //! with the Russian layout, where that key types Й.
 
+use std::collections::HashMap;
+
 use egui::{Key, Modifiers};
 
 /// A keyboard shortcut on a physical key.
@@ -49,6 +51,18 @@ impl Shortcut {
     }
 
     /// Text for menus and tooltips, e.g. `Ctrl+Q` or `⌘Q`.
+    /// The label with the key named by `layout`: the character the key
+    /// types in the current layout, once the program has seen it.
+    pub fn label_in(&self, mac: bool, layout: &LayoutMap) -> String {
+        let mut out = self.label(mac);
+        if let Some(c) = layout.char_of(self.key) {
+            let latin = self.key.symbol_or_name();
+            out.truncate(out.len() - latin.len());
+            out.extend(c.to_uppercase());
+        }
+        out
+    }
+
     pub fn label(&self, mac: bool) -> String {
         let mut out = String::new();
         if mac {
@@ -74,6 +88,52 @@ impl Shortcut {
         }
         out.push_str(self.key.symbol_or_name());
         out
+    }
+}
+
+/// Which character each physical key types in the current layout, learnt
+/// from typing: a key press followed in the same frame by the text it
+/// produced. Nothing asks the system, so this works the same on every
+/// platform; until a key has been typed its label stays Latin.
+#[derive(Clone, Debug, Default)]
+pub struct LayoutMap {
+    chars: HashMap<Key, char>,
+}
+
+impl LayoutMap {
+    pub fn char_of(&self, key: Key) -> Option<char> {
+        self.chars.get(&key).copied()
+    }
+
+    /// Learns from the events of one frame. Returns whether a label changed.
+    pub fn observe(&mut self, events: &[egui::Event]) -> bool {
+        let mut changed = false;
+        let mut pending: Option<Key> = None;
+        for event in events {
+            match event {
+                egui::Event::Key {
+                    key,
+                    physical_key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if !modifiers.command && !modifiers.ctrl && !modifiers.alt => {
+                    pending = Some(physical_key.unwrap_or(*key));
+                }
+                egui::Event::Text(text) => {
+                    let mut chars = text.chars();
+                    if let (Some(key), Some(c), None) = (pending.take(), chars.next(), chars.next())
+                        && c.is_alphanumeric()
+                    {
+                        // Shift may be held: keep the unshifted form.
+                        let c = c.to_lowercase().next().unwrap_or(c);
+                        changed |= self.chars.insert(key, c) != Some(c);
+                    }
+                }
+                _ => pending = None,
+            }
+        }
+        changed
     }
 }
 
@@ -247,6 +307,44 @@ mod tests {
         assert!(triggered(&input).is_empty());
         let input = press(Key::Q, Some(Key::Q), Modifiers::NONE);
         assert!(triggered(&input).is_empty());
+    }
+
+    #[test]
+    fn labels_follow_the_typed_layout() {
+        let mut layout = LayoutMap::default();
+        let s = Shortcut::command(Key::Q);
+        assert_eq!(s.label_in(false, &layout), "Ctrl+Q");
+        let typed = |key, physical, text: &str| {
+            vec![
+                egui::Event::Key {
+                    key,
+                    physical_key: Some(physical),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                },
+                egui::Event::Text(text.to_owned()),
+            ]
+        };
+        // Russian: the key of Q types й.
+        assert!(layout.observe(&typed(Key::Q, Key::Q, "й")));
+        assert_eq!(s.label_in(false, &layout), "Ctrl+Й");
+        assert_eq!(s.label_in(true, &layout), "⌘Й");
+        assert!(!layout.observe(&typed(Key::Q, Key::Q, "Й")));
+        // AZERTY: the key in the place of Q types a.
+        let mut azerty = LayoutMap::default();
+        azerty.observe(&typed(Key::A, Key::Q, "a"));
+        assert_eq!(s.label_in(false, &azerty), "Ctrl+A");
+        // Russian: the key of the comma types б, so Ctrl+, reads Ctrl+Б.
+        layout.observe(&typed(Key::Comma, Key::Comma, "б"));
+        assert_eq!(
+            Shortcut::command(Key::Comma).label_in(false, &layout),
+            "Ctrl+Б"
+        );
+        // Punctuation and text from an input method are not learnt.
+        let mut other = LayoutMap::default();
+        assert!(!other.observe(&typed(Key::Slash, Key::Slash, ".")));
+        assert!(!other.observe(&typed(Key::W, Key::W, "ab")));
     }
 
     #[test]
