@@ -1,0 +1,27 @@
+# Architecture
+
+ShapeIt is one Rust workspace that builds one executable, `shapeit`. Without arguments it opens the window; subcommands (`shapeit mcp`, `shapeit serve`, `shapeit run`, `shapeit export`) run without it. The full plan, with the reasons behind each part, is in [docs/PLAN.md](docs/PLAN.md).
+
+## Layers
+
+```
+shapeit (binary)          window, subcommands, update, crash handling
+  shapeit-app             panels, viewport, chat, the command palette
+  shapeit-ui-kit          design tokens, themes, shared dialogs
+  shapeit-mcp / -serve    local MCP server, browser mirror
+  shapeit-document        document, history, variables, requirements, .shapeit files
+  shapeit-core            facade over the kernel; every kernel call is isolated
+  kernel/                 fork of the truck B-rep kernel
+```
+
+Lower layers never depend on higher ones. Everything the window can do goes through the command registry, so the same commands are reachable from the keyboard, the chat, MCP and scripts.
+
+## Rules that shape the code
+
+- Library crates deny `unwrap`, `expect` and `panic`; errors reach the user as "what happened / what to do".
+- No polling when idle: the window redraws only on input or animation.
+- All user-visible text is in Fluent files (Russian and English); colours come only from theme tokens.
+- The network is used only as listed in [PRIVACY.md](PRIVACY.md); secrets live in the system keyring.
+- Heavy assets (materials, HDRI, examples, fonts) ship as files in `assets/` next to the executable, listed in `assets/catalog.json` with their licence and SHA-256.
+
+The crates appear as the phases of the plan add them; this file is updated in the same pull request.

@@ -1,0 +1,23 @@
+# Build output
+/target/
+/dist/
+
+# Fuzzing: build output, generated inputs and findings
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/coverage/
+
+# Signing keys never belong in the repository
+*.key
+*.key.pub
+.env
+.env.*
+
+# Editors, tools and the system
+.vscode/
+.idea/
+.cursor/
+*.swp
+Thumbs.db
+.DS_Store
