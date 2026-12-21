@@ -710,7 +710,9 @@ mod tests {
 
     #[test]
     fn draws_a_body_over_the_grid() {
-        let Some(mut gpu) = headless() else { return };
+        let Some((_one_at_a_time, mut gpu)) = headless() else {
+            return;
+        };
         let (w, h) = (160, 120);
         let mut camera = Camera::default();
         camera.set_view(StandardView::Top);
@@ -753,9 +755,16 @@ mod tests {
         assert!(far[1] < 200 || far[0] > 40, "{far:?}");
     }
 
-    fn headless() -> Option<Headless> {
+    /// Tests draw one at a time: the software adapter of the Windows ARM64
+    /// runners crashes when several devices draw at once.
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn headless() -> Option<(std::sync::MutexGuard<'static, ()>, Headless)> {
+        let lock = GPU
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match Headless::new() {
-            Ok(h) => Some(h),
+            Ok(h) => Some((lock, h)),
             Err(e) => {
                 // Machines without any adapter cannot run this test; CI
                 // runners have a software one.
@@ -767,7 +776,9 @@ mod tests {
 
     #[test]
     fn draws_background_axes_and_grid() {
-        let Some(mut gpu) = headless() else { return };
+        let Some((_one_at_a_time, mut gpu)) = headless() else {
+            return;
+        };
         let (w, h) = (160, 120);
         let mut camera = Camera::default();
         camera.set_view(StandardView::Top);
@@ -801,7 +812,9 @@ mod tests {
 
     #[test]
     fn the_same_scene_is_not_drawn_twice() {
-        let Some(mut gpu) = headless() else { return };
+        let Some((_one_at_a_time, mut gpu)) = headless() else {
+            return;
+        };
         let scene = Scene {
             camera: Camera::default(),
             style: style(),
@@ -820,7 +833,9 @@ mod tests {
 
     #[test]
     fn far_from_the_origin_the_grid_stays_put() {
-        let Some(mut gpu) = headless() else { return };
+        let Some((_one_at_a_time, mut gpu)) = headless() else {
+            return;
+        };
         let (w, h) = (96, 64);
         let mut camera = Camera::default();
         camera.set_view(StandardView::Top);
