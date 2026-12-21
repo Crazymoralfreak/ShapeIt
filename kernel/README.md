@@ -36,6 +36,8 @@ it is in [`docs/kernel-probe.md`](../docs/kernel-probe.md).
     is an error instead of `unimplemented!`, and in `src/ast/de/subsuper.rs`
     a value without its key is an error instead of `unreachable!`. Found by
     fuzzing (`tests/corpus/step/regress-not-an-entity-reference.step`).
+    The whole copy is formatted with rustfmt, since `cargo fmt --all` in
+    the ShapeIt workspace reaches it; that changes no behaviour.
   - `monstertruck-traits/src/algo/surface/division_budget_tests.rs`: the
     work-meter test checks the process-wide totals with `>=`; other tests
     running beside it add to them, and it failed at random.
