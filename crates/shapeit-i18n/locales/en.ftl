@@ -285,3 +285,19 @@ status-edge = { $body }, edge e{ $edge }: { $length } mm
 status-vertex = { $body }, vertex v{ $vertex }: { $x }; { $y }; { $z } mm
 status-face = { $body }, face f{ $face }
 status-parts = Selected: { $count }
+
+## Proposals
+proposal-from-chat = Proposal from the chat
+proposal-from-client = Proposal from { $client }
+proposal-changes = Changes: { $list }
+proposal-building = Rebuilding the proposal…
+proposal-volume = Volume { $before } → { $after } mm³ ({ $delta })
+proposal-size = Size { $before } → { $after } mm
+proposal-legend-added = New or changed
+proposal-legend-removed = Taken away
+proposal-accept = Accept
+proposal-reject = Reject
+proposal-replay = Play again
+proposal-stale = The document changed after this proposal was made.
+proposal-replay-failed = Change { $number } of the proposal cannot be played again: { $reason }
+proposal-undo-label = Accept proposal

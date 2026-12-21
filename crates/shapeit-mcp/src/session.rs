@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use shapeit_core::{Body, Cancel, MassProperties, Mesh, isolate};
+use shapeit_core::{Body, Cancel, FaceInfo, MassProperties, Mesh, isolate};
 use shapeit_document::commands::{self, body_id};
 use shapeit_document::{Document, Editor, FileError, Lock, Model, Operation, StepId, file};
 
@@ -14,9 +14,6 @@ use shapeit_document::{Document, Editor, FileError, Lock, Model, Operation, Step
 const TOLERANCE: f64 = 0.05;
 /// Chord tolerance for volume and area: finer, as a number is read.
 const MASS_TOLERANCE: f64 = 0.01;
-
-/// Two face normals closer than this (1 − cos) make a flat face.
-const FLAT: f64 = 1e-6;
 
 /// An edge of a body: its polyline from the mesh.
 pub struct EdgeInfo {
@@ -41,18 +38,6 @@ pub struct Session {
     pub read_only: bool,
     /// Meshes of the bodies, made when an answer needs them.
     meshes: BTreeMap<StepId, (Mesh, MassProperties)>,
-}
-
-/// What a face is, from its mesh.
-pub struct FaceInfo {
-    pub index: usize,
-    pub flat: bool,
-    pub area: f64,
-    pub centre: [f64; 3],
-    /// The normal of a flat face; the mean normal of a curved one.
-    pub normal: [f64; 3],
-    pub min: [f64; 3],
-    pub max: [f64; 3],
 }
 
 impl Session {
@@ -129,7 +114,7 @@ impl Session {
         mesh.faces
             .iter()
             .enumerate()
-            .map(|(index, &(start, end))| face_info(mesh, index, start, end))
+            .map(|(index, _)| mesh.face_info(index))
             .collect()
     }
 
@@ -253,60 +238,6 @@ fn read_only() -> (String, String) {
     )
 }
 
-fn face_info(mesh: &Mesh, index: usize, start: u32, end: u32) -> FaceInfo {
-    let mut area = 0.0;
-    let mut centre = [0.0; 3];
-    let mut normal = [0.0; 3];
-    let mut first: Option<[f64; 3]> = None;
-    let mut flat = true;
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
-    for t in start..end {
-        let corner = |k: usize| {
-            let i = mesh.indices[t as usize * 3 + k] as usize;
-            mesh.positions[i].map(f64::from)
-        };
-        let (a, b, c) = (corner(0), corner(1), corner(2));
-        for p in [a, b, c] {
-            for i in 0..3 {
-                min[i] = min[i].min(p[i]);
-                max[i] = max[i].max(p[i]);
-            }
-        }
-        let n = cross(sub(b, a), sub(c, a));
-        let doubled = dot(n, n).sqrt();
-        if doubled <= 0.0 {
-            continue;
-        }
-        let unit = n.map(|v| v / doubled);
-        match first {
-            None => first = Some(unit),
-            Some(f) => flat &= 1.0 - dot(f, unit) < FLAT,
-        }
-        area += doubled / 2.0;
-        for i in 0..3 {
-            centre[i] += (a[i] + b[i] + c[i]) / 3.0 * doubled / 2.0;
-            normal[i] += n[i];
-        }
-    }
-    if area > 0.0 {
-        centre = centre.map(|v| v / area);
-    }
-    let length = dot(normal, normal).sqrt();
-    if length > 0.0 {
-        normal = normal.map(|v| v / length);
-    }
-    FaceInfo {
-        index,
-        flat,
-        area,
-        centre,
-        normal,
-        min,
-        max,
-    }
-}
-
 fn edge_info(index: usize, line: &[[f32; 3]]) -> EdgeInfo {
     let points: Vec<[f64; 3]> = line.iter().map(|p| p.map(f64::from)).collect();
     let lengths: Vec<f64> = points
@@ -353,14 +284,6 @@ fn edge_info(index: usize, line: &[[f32; 3]]) -> EdgeInfo {
 
 pub fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-pub fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 pub fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {

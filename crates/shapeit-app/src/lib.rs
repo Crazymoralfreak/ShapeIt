@@ -974,10 +974,12 @@ impl ShapeItApp {
         for id in ctx.input(|i| shapeit_commands::triggered(i, typing)) {
             self.run_command(&ctx, id);
         }
+        let palette = self.palette(&ctx);
         egui::Panel::top("menu").show(ui, |ui| {
             self.menu_bar(ui);
             self.newer_file_bar(ui);
             self.notices(ui);
+            self.proposal_bar(ui, &palette);
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_line(ui));
         egui::Panel::left("bodies")
@@ -986,7 +988,6 @@ impl ShapeItApp {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.bodies_panel(ui));
             });
-        let palette = self.palette(&ctx);
         let mut viewport_rect = egui::Rect::NOTHING;
         let mut actions = Vec::new();
         egui::CentralPanel::default()

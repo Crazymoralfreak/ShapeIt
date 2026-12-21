@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 use shapeit_document::StepId;
 use shapeit_document::commands::{self, Part, body_id, parse_id, parse_ref, step_id};
 
-use crate::session::{FaceInfo, Session, dot, sub};
+use shapeit_core::FaceInfo;
+
+use crate::session::{Session, dot, sub};
 use crate::{Server, ToolResult};
 
 /// Points an answer lists by default, and at most.

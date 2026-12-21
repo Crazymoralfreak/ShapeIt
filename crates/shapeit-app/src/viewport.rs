@@ -89,14 +89,69 @@ impl ViewportPanel {
         workspace.selection.hash(&mut key);
         workspace.parts.hash(&mut key);
         let v = &palette.viewport;
-        v.faces.hash(&mut key);
-        v.edges.hash(&mut key);
-        v.selection.hash(&mut key);
+        for colour in [v.faces, v.edges, v.selection, v.added, v.removed] {
+            colour.hash(&mut key);
+        }
+        let hidden = |id: &StepId| document.looks.get(id).is_some_and(|l| l.hidden);
+        for id in workspace.built.meshes.keys() {
+            hidden(id).hash(&mut key);
+        }
         let mut out = Vec::new();
+
+        // A proposal shows what it makes, its new and changed faces in the
+        // "added" colour, over the bodies as they are now, seen through,
+        // with the faces it takes away in the "removed" colour.
+        if let Some(after) = &workspace.proposal_built {
+            for (id, mesh) in &after.meshes {
+                if hidden(id) {
+                    continue;
+                }
+                let added = workspace
+                    .diff
+                    .get(id)
+                    .map(|d| d.added.as_slice())
+                    .unwrap_or(&[]);
+                out.push(body_mesh(
+                    mesh,
+                    |face| {
+                        linear_colour(if added.contains(&face) {
+                            v.added
+                        } else {
+                            v.faces
+                        })
+                    },
+                    |_| linear_colour(v.edges),
+                    false,
+                ));
+            }
+            for (id, mesh) in &workspace.built.meshes {
+                let Some(diff) = workspace.diff.get(id) else {
+                    continue;
+                };
+                if hidden(id) || diff.removed.is_empty() {
+                    continue;
+                }
+                out.push(body_mesh(
+                    mesh,
+                    |face| {
+                        let (colour, alpha) = if diff.removed.contains(&face) {
+                            (v.removed, 0.6)
+                        } else {
+                            (v.faces, 0.15)
+                        };
+                        let mut c = linear_colour(colour);
+                        c[3] = alpha;
+                        c
+                    },
+                    |_| linear_colour(v.edges),
+                    true,
+                ));
+            }
+            return (out, key.finish());
+        }
+
         for (id, mesh) in &workspace.built.meshes {
-            let hidden = document.looks.get(id).is_some_and(|l| l.hidden);
-            hidden.hash(&mut key);
-            if hidden {
+            if hidden(id) {
                 continue;
             }
             let selected = workspace.selection.contains(id);
@@ -106,47 +161,29 @@ impl ViewportPanel {
                 v.faces
             };
             let picked = |part: Part| workspace.parts.contains(&(*id, part));
-            let mut data = MeshData::default();
-            for (face, &(start, end)) in mesh.faces.iter().enumerate() {
-                let colour = if picked(Part::Face(face)) {
-                    linear_colour(v.selection)
-                } else {
-                    linear_colour(base)
-                };
-                for t in start..end {
-                    for k in 0..3 {
-                        let i = mesh.indices[t as usize * 3 + k] as usize;
-                        data.indices.push(data.vertices.len() as u32);
-                        data.vertices.push(Vertex {
-                            position: mesh.positions[i],
-                            normal: mesh.normals[i],
-                            colour,
-                        });
-                    }
-                }
-            }
             let body_edge = if selected && !workspace.parts.iter().any(|(b, _)| b == id) {
                 v.selection
             } else {
                 v.edges
             };
-            for (k, line) in mesh.edges.iter().enumerate() {
-                let colour = linear_colour(if picked(Part::Edge(k)) {
-                    v.selection
-                } else {
-                    body_edge
-                });
-                for pair in line.windows(2) {
-                    for &position in pair {
-                        data.edges.push(Vertex {
-                            position,
-                            normal: [0.0; 3],
-                            colour,
-                        });
-                    }
-                }
-            }
-            out.push(data);
+            out.push(body_mesh(
+                mesh,
+                |face| {
+                    linear_colour(if picked(Part::Face(face)) {
+                        v.selection
+                    } else {
+                        base
+                    })
+                },
+                |edge| {
+                    linear_colour(if picked(Part::Edge(edge)) {
+                        v.selection
+                    } else {
+                        body_edge
+                    })
+                },
+                false,
+            ));
         }
         (out, key.finish())
     }
@@ -703,6 +740,47 @@ impl ViewportPanel {
             });
         help
     }
+}
+
+/// The mesh of one body as the renderer wants it, each face and edge in
+/// its colour.
+fn body_mesh(
+    mesh: &shapeit_core::Mesh,
+    face_colour: impl Fn(usize) -> [f32; 4],
+    edge_colour: impl Fn(usize) -> [f32; 4],
+    ghost: bool,
+) -> MeshData {
+    let mut data = MeshData {
+        ghost,
+        ..MeshData::default()
+    };
+    for (face, &(start, end)) in mesh.faces.iter().enumerate() {
+        let colour = face_colour(face);
+        for t in start..end {
+            for k in 0..3 {
+                let i = mesh.indices[t as usize * 3 + k] as usize;
+                data.indices.push(data.vertices.len() as u32);
+                data.vertices.push(Vertex {
+                    position: mesh.positions[i],
+                    normal: mesh.normals[i],
+                    colour,
+                });
+            }
+        }
+    }
+    for (k, line) in mesh.edges.iter().enumerate() {
+        let colour = edge_colour(k);
+        for pair in line.windows(2) {
+            for &position in pair {
+                data.edges.push(Vertex {
+                    position,
+                    normal: [0.0; 3],
+                    colour,
+                });
+            }
+        }
+    }
+    data
 }
 
 /// The horizontal width of the convex polygon `corners` on the line

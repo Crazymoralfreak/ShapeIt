@@ -8,6 +8,7 @@ use eframe::egui;
 use shapeit_commands::CommandId;
 use shapeit_core::{Boolean, Primitive};
 use shapeit_document::commands::Part;
+use shapeit_document::proposal::Author;
 use shapeit_document::{FileError, Operation, StepId};
 
 use crate::ShapeItApp;
@@ -552,5 +553,112 @@ impl ShapeItApp {
                 ));
             }
         });
+    }
+}
+
+impl ShapeItApp {
+    /// The proposal waiting for an answer: what it changes, in words and
+    /// numbers, the colours of the view, and the buttons.
+    pub(crate) fn proposal_bar(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {
+        let Some(proposal) = &self.workspace.proposal else {
+            return;
+        };
+        let who = match &proposal.author {
+            Author::Chat => self.tr.tr("proposal-from-chat"),
+            Author::External(client) => self
+                .tr
+                .tr_args("proposal-from-client", &[("client", client.as_str())]),
+        };
+        let changes = proposal.summary();
+        let stale = self.workspace.proposal_stale();
+        let numbers = self.workspace.proposal_numbers();
+        let busy = self.workspace.proposal_busy();
+        let mut accept = false;
+        let mut reject = false;
+        let mut replay = false;
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(who);
+            ui.label(
+                self.tr
+                    .tr_args("proposal-changes", &[("list", changes.as_str())]),
+            );
+            if busy {
+                ui.spinner();
+                ui.label(self.tr.tr("proposal-building"));
+            }
+        });
+        if let Some(n) = numbers {
+            let size = |s: [f64; 3]| format!("{:.1} × {:.1} × {:.1}", s[0], s[1], s[2]);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(self.tr.tr_args(
+                    "proposal-volume",
+                    &[
+                        ("before", &format!("{:.1}", n.volume_before)),
+                        ("after", &format!("{:.1}", n.volume_after)),
+                        (
+                            "delta",
+                            &format!("{:+.1}", n.volume_after - n.volume_before),
+                        ),
+                    ],
+                ));
+                ui.label(self.tr.tr_args(
+                    "proposal-size",
+                    &[
+                        ("before", &size(n.size_before)),
+                        ("after", &size(n.size_after)),
+                    ],
+                ));
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            let swatch = |ui: &mut egui::Ui, colour: egui::Color32, text: String| {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 2.0, colour);
+                ui.label(text);
+            };
+            swatch(
+                ui,
+                palette.viewport.added,
+                self.tr.tr("proposal-legend-added"),
+            );
+            swatch(
+                ui,
+                palette.viewport.removed,
+                self.tr.tr("proposal-legend-removed"),
+            );
+            ui.separator();
+            if stale {
+                ui.colored_label(ui.visuals().warn_fg_color, self.tr.tr("proposal-stale"));
+                replay = ui.button(self.tr.tr("proposal-replay")).clicked();
+            } else {
+                accept = ui
+                    .add_enabled(!busy, egui::Button::new(self.tr.tr("proposal-accept")))
+                    .clicked();
+            }
+            reject = ui.button(self.tr.tr("proposal-reject")).clicked();
+        });
+        if accept {
+            if self.refuse_read_only() {
+                return;
+            }
+            let label = self.tr.tr("proposal-undo-label");
+            if self.workspace.accept_proposal(&label).is_err() {
+                self.notices.push(self.tr.tr("proposal-stale"));
+            }
+        } else if replay {
+            if let Err(e) = self.workspace.replay_proposal() {
+                self.notices.push(self.tr.tr_args(
+                    "proposal-replay-failed",
+                    &[
+                        ("number", &(e.change + 1).to_string()),
+                        ("reason", &e.error.message),
+                    ],
+                ));
+            }
+        } else if reject {
+            self.workspace.reject_proposal();
+        }
     }
 }

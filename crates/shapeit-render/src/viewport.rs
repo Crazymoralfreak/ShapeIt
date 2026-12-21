@@ -60,6 +60,9 @@ pub struct MeshData {
     pub indices: Vec<u32>,
     /// Edge segments: two vertices each.
     pub edges: Vec<Vertex>,
+    /// Seen through: drawn last, over the grid, without hiding what is
+    /// behind it (the old body while a proposal is compared).
+    pub ghost: bool,
 }
 
 /// A colour of the theme as the body shader wants it: linear, with alpha.
@@ -72,6 +75,8 @@ struct GpuMeshes {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
+    /// Indices past this are of ghost meshes.
+    solid_count: u32,
     edges: wgpu::Buffer,
     edge_count: u32,
 }
@@ -187,6 +192,7 @@ pub struct Viewport {
     background: wgpu::RenderPipeline,
     grid: wgpu::RenderPipeline,
     faces: wgpu::RenderPipeline,
+    ghosts: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
     meshes: Option<GpuMeshes>,
     uniforms: wgpu::Buffer,
@@ -297,43 +303,45 @@ impl Viewport {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
         };
-        let body_pipeline =
-            |entry: &str, topology: wgpu::PrimitiveTopology, bias: wgpu::DepthBiasState| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(entry),
-                    layout: Some(&pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &body_module,
-                        entry_point: Some("vs_body"),
-                        buffers: &[Some(vertex_layout.clone())],
-                        compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    },
-                    primitive: wgpu::PrimitiveState {
-                        topology,
-                        ..Default::default()
-                    },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: DEPTH_FORMAT,
-                        depth_write_enabled: Some(true),
-                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                        stencil: wgpu::StencilState::default(),
-                        bias,
-                    }),
-                    multisample: wgpu::MultisampleState::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: &body_module,
-                        entry_point: Some(entry),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: COLOR_FORMAT,
-                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                        compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
+        let body_pipeline = |entry: &str,
+                             topology: wgpu::PrimitiveTopology,
+                             bias: wgpu::DepthBiasState,
+                             depth_write: bool| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &body_module,
+                    entry_point: Some("vs_body"),
+                    buffers: &[Some(vertex_layout.clone())],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(depth_write),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: wgpu::StencilState::default(),
+                    bias,
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &body_module,
+                    entry_point: Some(entry),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOR_FORMAT,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         // Faces are pushed back a little so their own edges, at the same
         // depth, are drawn over them.
         let faces = body_pipeline(
@@ -344,16 +352,25 @@ impl Viewport {
                 slope_scale: 1.0,
                 clamp: 0.0,
             },
+            true,
+        );
+        let ghosts = body_pipeline(
+            "fs_body",
+            wgpu::PrimitiveTopology::TriangleList,
+            wgpu::DepthBiasState::default(),
+            false,
         );
         let edges = body_pipeline(
             "fs_edge",
             wgpu::PrimitiveTopology::LineList,
             wgpu::DepthBiasState::default(),
+            true,
         );
         Self {
             background,
             grid,
             faces,
+            ghosts,
             edges,
             meshes: None,
             uniforms,
@@ -383,11 +400,20 @@ impl Viewport {
         let mut vertices: Vec<Vertex> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
         let mut edges: Vec<Vertex> = Vec::new();
-        for mesh in meshes {
-            let base = vertices.len() as u32;
-            vertices.extend_from_slice(&mesh.vertices);
-            indices.extend(mesh.indices.iter().map(|i| i + base));
-            edges.extend_from_slice(&mesh.edges);
+        let mut solid_count = 0;
+        // Solid meshes first, ghosts after, so one buffer holds both.
+        for ghost in [false, true] {
+            for mesh in meshes.iter().filter(|m| m.ghost == ghost) {
+                let base = vertices.len() as u32;
+                vertices.extend_from_slice(&mesh.vertices);
+                indices.extend(mesh.indices.iter().map(|i| i + base));
+                if !ghost {
+                    edges.extend_from_slice(&mesh.edges);
+                }
+            }
+            if !ghost {
+                solid_count = indices.len() as u32;
+            }
         }
         if indices.is_empty() && edges.is_empty() {
             self.meshes = None;
@@ -413,6 +439,7 @@ impl Viewport {
                 wgpu::BufferUsages::INDEX,
             ),
             index_count: indices.len() as u32,
+            solid_count,
             edges: buffer(
                 "shapeit-edges",
                 bytemuck::cast_slice(&edges),
@@ -520,11 +547,11 @@ impl Viewport {
             pass.set_pipeline(&self.background);
             pass.draw(0..3, 0..1);
             if let Some(meshes) = &self.meshes {
-                if meshes.index_count > 0 {
+                if meshes.solid_count > 0 {
                     pass.set_pipeline(&self.faces);
                     pass.set_vertex_buffer(0, meshes.vertices.slice(..));
                     pass.set_index_buffer(meshes.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..meshes.index_count, 0, 0..1);
+                    pass.draw_indexed(0..meshes.solid_count, 0, 0..1);
                 }
                 if meshes.edge_count > 0 {
                     pass.set_pipeline(&self.edges);
@@ -534,6 +561,14 @@ impl Viewport {
             }
             pass.set_pipeline(&self.grid);
             pass.draw(0..3, 0..1);
+            if let Some(meshes) = &self.meshes
+                && meshes.index_count > meshes.solid_count
+            {
+                pass.set_pipeline(&self.ghosts);
+                pass.set_vertex_buffer(0, meshes.vertices.slice(..));
+                pass.set_index_buffer(meshes.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(meshes.solid_count..meshes.index_count, 0, 0..1);
+            }
         }
         queue.submit([encoder.finish()]);
         self.drawn = Some(*scene);
@@ -732,6 +767,7 @@ mod tests {
             ],
             indices: vec![0, 1, 2, 0, 2, 3],
             edges: Vec::new(),
+            ghost: false,
         };
         gpu.set_meshes(&[square]);
         let scene = Scene {
@@ -753,6 +789,53 @@ mod tests {
         // Outside it the axis still shows.
         let far = pixel(&image, w, w - 4, h / 2);
         assert!(far[1] < 200 || far[0] > 40, "{far:?}");
+    }
+
+    #[test]
+    fn a_ghost_in_front_lets_the_body_behind_show_through() {
+        let Some((_one_at_a_time, mut gpu)) = headless() else {
+            return;
+        };
+        let (w, h) = (160, 120);
+        let mut camera = Camera::default();
+        camera.set_view(StandardView::Top);
+        let square = |z: f32, colour: [f32; 4], ghost: bool| {
+            let corner = |x: f32, y: f32| Vertex {
+                position: [x, y, z],
+                normal: [0.0, 0.0, 1.0],
+                colour,
+            };
+            MeshData {
+                vertices: vec![
+                    corner(-30.0, -30.0),
+                    corner(30.0, -30.0),
+                    corner(30.0, 30.0),
+                    corner(-30.0, 30.0),
+                ],
+                indices: vec![0, 1, 2, 0, 2, 3],
+                edges: Vec::new(),
+                ghost,
+            }
+        };
+        // A red ghost above a green body: listed first, drawn last.
+        gpu.set_meshes(&[
+            square(5.0, [1.0, 0.0, 0.0, 0.5], true),
+            square(1.0, [0.0, 1.0, 0.0, 1.0], false),
+        ]);
+        let scene = Scene {
+            camera,
+            style: style(),
+            width: w,
+            height: h,
+            pixels_per_point: 1.0,
+            content: 1,
+        };
+        let image = gpu.image(&scene).unwrap();
+        let centre = pixel(&image, w, w / 2 + 3, h / 2 + 3);
+        assert!(
+            centre[0] > 100 && centre[1] > 100 && centre[2] < 60,
+            "{centre:?}"
+        );
     }
 
     /// Tests draw one at a time: the software adapter of the Windows ARM64

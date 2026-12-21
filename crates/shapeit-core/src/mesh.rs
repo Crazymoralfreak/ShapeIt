@@ -77,6 +77,100 @@ impl Mesh {
     }
 }
 
+/// A summary of one face of a mesh, in millimetres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceInfo {
+    pub index: usize,
+    pub flat: bool,
+    pub area: f64,
+    pub centre: [f64; 3],
+    /// The normal of a flat face; the mean normal of a curved one.
+    pub normal: [f64; 3],
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+/// Triangles whose normals differ less than this (1 − cos) are one plane.
+const FLAT: f64 = 1e-6;
+
+impl Mesh {
+    /// Face `index` summed up from its triangles; an empty summary past the
+    /// last face.
+    pub fn face_info(&self, index: usize) -> FaceInfo {
+        let (start, end) = <[_]>::get(&self.faces, index).copied().unwrap_or((0, 0));
+        let mut area = 0.0;
+        let mut centre = [0.0; 3];
+        let mut normal = [0.0; 3];
+        let mut first: Option<[f64; 3]> = None;
+        let mut flat = true;
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for t in start as usize..end as usize {
+            let corner = |k: usize| {
+                let i = <[_]>::get(&self.indices, t * 3 + k).copied().unwrap_or(0) as usize;
+                <[_]>::get(&self.positions, i)
+                    .copied()
+                    .unwrap_or_default()
+                    .map(f64::from)
+            };
+            let (a, b, c) = (corner(0), corner(1), corner(2));
+            for p in [a, b, c] {
+                for i in 0..3 {
+                    min[i] = min[i].min(p[i]);
+                    max[i] = max[i].max(p[i]);
+                }
+            }
+            let n = cross(sub(b, a), sub(c, a));
+            let doubled = dot(n, n).sqrt();
+            if doubled <= 0.0 {
+                continue;
+            }
+            let unit = n.map(|v| v / doubled);
+            match first {
+                None => first = Some(unit),
+                Some(f) => flat &= 1.0 - dot(f, unit) < FLAT,
+            }
+            area += doubled / 2.0;
+            for i in 0..3 {
+                centre[i] += (a[i] + b[i] + c[i]) / 3.0 * doubled / 2.0;
+                normal[i] += n[i];
+            }
+        }
+        if area > 0.0 {
+            centre = centre.map(|v| v / area);
+        }
+        let length = dot(normal, normal).sqrt();
+        if length > 0.0 {
+            normal = normal.map(|v| v / length);
+        }
+        FaceInfo {
+            index,
+            flat,
+            area,
+            centre,
+            normal,
+            min,
+            max,
+        }
+    }
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
 /// Points closer than this, in millimetres, are one point.
 pub const SAME_POINT: f64 = 1e-6;
 

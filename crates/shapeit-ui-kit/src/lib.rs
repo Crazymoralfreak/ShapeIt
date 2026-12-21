@@ -63,6 +63,35 @@ pub struct ViewportColors {
     pub axis_z: String,
     pub edges: String,
     pub faces: String,
+    /// Faces a proposal adds or changes, and faces it takes away. The
+    /// defaults, blue and vermilion, stay apart for every common kind of
+    /// colour blindness.
+    #[serde(default = "default_added", skip_serializing_if = "is_default_added")]
+    pub added: String,
+    #[serde(
+        default = "default_removed",
+        skip_serializing_if = "is_default_removed"
+    )]
+    pub removed: String,
+}
+
+const DEFAULT_ADDED: &str = "#0072B2";
+const DEFAULT_REMOVED: &str = "#D55E00";
+
+fn default_added() -> String {
+    DEFAULT_ADDED.into()
+}
+
+fn default_removed() -> String {
+    DEFAULT_REMOVED.into()
+}
+
+fn is_default_added(value: &str) -> bool {
+    value.eq_ignore_ascii_case(DEFAULT_ADDED)
+}
+
+fn is_default_removed(value: &str) -> bool {
+    value.eq_ignore_ascii_case(DEFAULT_REMOVED)
 }
 
 /// The resolved colours of the 3D view.
@@ -79,6 +108,9 @@ pub struct ViewportPalette {
     pub faces: Color32,
     /// Selected things: the accent.
     pub selection: Color32,
+    /// What a proposal adds or changes, and what it takes away.
+    pub added: Color32,
+    pub removed: Color32,
 }
 
 /// Minimal contrast of the major grid lines with the background; the minor
@@ -103,6 +135,8 @@ impl ViewportColors {
                 axis_z: "#0000FF".into(),
                 edges: "#000000".into(),
                 faces: "#C0C0C0".into(),
+                added: default_added(),
+                removed: default_removed(),
             })
     }
 
@@ -118,6 +152,8 @@ impl ViewportColors {
             edges: parse_hex(&self.edges)?,
             faces: parse_hex(&self.faces)?,
             selection,
+            added: parse_hex(&self.added)?,
+            removed: parse_hex(&self.removed)?,
         })
     }
 }
@@ -528,6 +564,8 @@ fn fallback_palette() -> Palette {
             edges: grey(20),
             faces: grey(190),
             selection: grey(40),
+            added: grey(40),
+            removed: grey(120),
         },
     }
 }

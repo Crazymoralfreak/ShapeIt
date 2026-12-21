@@ -4,6 +4,7 @@
 //! [`isolate::run`] (plan, Д-33).
 
 pub mod body;
+pub mod compare;
 pub mod error;
 mod facets;
 pub mod isolate;
@@ -12,7 +13,7 @@ pub mod mesh;
 pub use body::{Body, Boolean, Primitive};
 pub use error::{CoreError, ErrorKind, Result};
 pub use isolate::Cancel;
-pub use mesh::{MassProperties, Mesh};
+pub use mesh::{FaceInfo, MassProperties, Mesh};
 
 #[cfg(test)]
 mod tests;

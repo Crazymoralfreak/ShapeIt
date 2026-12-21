@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 
 use eframe::egui;
+use shapeit_core::compare::{self, Comparison};
 use shapeit_core::{Cancel, CoreError, MassProperties, Mesh, isolate, mesh::DISPLAY_TOLERANCE};
 use shapeit_document::commands::Part;
+use shapeit_document::proposal::{AcceptError, Author, Proposal, ReplayError};
 use shapeit_document::{Document, Editor, FileError, Lock, Model, StepId, file};
 use shapeit_render::glam::DVec3;
 
@@ -25,16 +27,26 @@ pub struct Built {
     pub cancelled: bool,
 }
 
+/// Which document a rebuild is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Document,
+    Proposal,
+}
+
 struct Request {
+    kind: Kind,
     document: Document,
     cancel: Cancel,
     serial: u64,
 }
 
-/// The worker thread that owns the model.
+/// The worker thread that owns the model. The document and a proposal on
+/// it share the model: the proposal is the document with steps added, so
+/// the model's cache of steps serves both.
 struct Rebuilder {
     requests: mpsc::Sender<Request>,
-    results: mpsc::Receiver<(u64, Built)>,
+    results: mpsc::Receiver<(Kind, u64, Built)>,
 }
 
 impl Rebuilder {
@@ -45,17 +57,26 @@ impl Rebuilder {
             .name("shapeit-rebuild".into())
             .spawn(move || {
                 let mut model = Model::new();
-                while let Ok(mut request) = inbox.recv() {
-                    // Only the newest document matters.
+                while let Ok(first) = inbox.recv() {
+                    // Only the newest of each kind matters; the document
+                    // goes first.
+                    let mut newest: [Option<Request>; 2] = [None, None];
+                    let mut keep = |r: Request| {
+                        let slot = usize::from(r.kind == Kind::Proposal);
+                        newest[slot] = Some(r);
+                    };
+                    keep(first);
                     while let Ok(newer) = inbox.try_recv() {
-                        request = newer;
+                        keep(newer);
                     }
-                    let built = build(&mut model, &request.document, &request.cancel);
-                    if outbox.send((request.serial, built)).is_err() {
-                        return;
-                    }
-                    if let Some(ctx) = ctx.get() {
-                        ctx.request_repaint();
+                    for request in newest.into_iter().flatten() {
+                        let built = build(&mut model, &request.document, &request.cancel);
+                        if outbox.send((request.kind, request.serial, built)).is_err() {
+                            return;
+                        }
+                        if let Some(ctx) = ctx.get() {
+                            ctx.request_repaint();
+                        }
                     }
                 }
             });
@@ -123,8 +144,27 @@ pub struct Workspace {
     /// Serial of the last request and of the result on screen.
     asked: u64,
     shown: u64,
-    /// Bumped whenever `built` changes, for the viewport.
+    /// Bumped whenever `built` or the proposal shown changes, for the
+    /// viewport.
     pub content: u64,
+    /// Changes the chat or an outside MCP client propose, not yet accepted.
+    pub proposal: Option<Proposal>,
+    /// The proposal's model, once rebuilt.
+    pub proposal_built: Option<Built>,
+    proposal_asked: u64,
+    proposal_shown: u64,
+    /// Per body, what the proposal adds and takes away: added faces are of
+    /// the body in `proposal_built`, removed ones of the body in `built`.
+    pub diff: BTreeMap<StepId, Comparison>,
+}
+
+/// The proposal in numbers: how the volume and the overall size change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProposalNumbers {
+    pub volume_before: f64,
+    pub volume_after: f64,
+    pub size_before: [f64; 3],
+    pub size_after: [f64; 3],
 }
 
 impl Workspace {
@@ -147,6 +187,11 @@ impl Workspace {
             asked: 0,
             shown: 0,
             content: 0,
+            proposal: None,
+            proposal_built: None,
+            proposal_asked: 0,
+            proposal_shown: 0,
+            diff: BTreeMap::new(),
         };
         workspace.rebuild();
         workspace
@@ -162,6 +207,7 @@ impl Workspace {
         self.cancel = Cancel::new();
         self.asked += 1;
         let request = Request {
+            kind: Kind::Document,
             document: self.editor.document().clone(),
             cancel: self.cancel.clone(),
             serial: self.asked,
@@ -175,13 +221,26 @@ impl Workspace {
     pub fn poll(&mut self, ctx: &egui::Context) -> bool {
         let _ = self.ctx.set(ctx.clone());
         let mut changed = false;
-        while let Ok((serial, built)) = self.rebuilder.results.try_recv() {
-            if serial >= self.shown {
-                self.shown = serial;
-                self.built = built;
-                self.content += 1;
-                changed = true;
+        let mut proposal_changed = false;
+        while let Ok((kind, serial, built)) = self.rebuilder.results.try_recv() {
+            match kind {
+                Kind::Document if serial >= self.shown => {
+                    self.shown = serial;
+                    self.built = built;
+                    self.content += 1;
+                    changed = true;
+                }
+                Kind::Proposal if serial >= self.proposal_shown && self.proposal.is_some() => {
+                    self.proposal_shown = serial;
+                    self.proposal_built = Some(built);
+                    self.content += 1;
+                    proposal_changed = true;
+                }
+                _ => {}
             }
+        }
+        if changed || proposal_changed {
+            self.compare();
         }
         if changed {
             let bodies = &self.built.meshes;
@@ -203,6 +262,143 @@ impl Workspace {
     /// A rebuild is under way.
     pub fn busy(&self) -> bool {
         self.shown < self.asked
+    }
+
+    /// The proposal, begun on the current document if there is none.
+    /// The chat and the MCP bridge (phase 2) start proposals with it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn propose(&mut self, author: Author) -> &mut Proposal {
+        let document = self.editor.document().clone();
+        self.proposal
+            .get_or_insert_with(|| Proposal::new(document, author))
+    }
+
+    /// Rebuilds the proposal after a change to it.
+    pub fn rebuild_proposal(&mut self) {
+        let Some(proposal) = &self.proposal else {
+            return;
+        };
+        self.proposal_asked += 1;
+        let request = Request {
+            kind: Kind::Proposal,
+            document: proposal.document.clone(),
+            cancel: self.cancel.clone(),
+            serial: self.proposal_asked,
+        };
+        if self.rebuilder.requests.send(request).is_err() {
+            eprintln!("the rebuild thread is gone");
+        }
+    }
+
+    /// The proposal is still being rebuilt.
+    pub fn proposal_busy(&self) -> bool {
+        self.proposal.is_some() && self.proposal_shown < self.proposal_asked
+    }
+
+    /// The document changed since the proposal was made.
+    pub fn proposal_stale(&self) -> bool {
+        self.proposal
+            .as_ref()
+            .is_some_and(|p| p.is_stale(self.editor.document()))
+    }
+
+    /// Makes the proposal part of the document as one step of undo.
+    pub fn accept_proposal(&mut self, label: &str) -> Result<(), AcceptError> {
+        let Some(proposal) = &self.proposal else {
+            return Err(AcceptError::Empty);
+        };
+        proposal.accept(&mut self.editor, label)?;
+        self.drop_proposal();
+        self.rebuild();
+        Ok(())
+    }
+
+    /// Throws the proposal away; the document stays as it is.
+    pub fn reject_proposal(&mut self) {
+        self.drop_proposal();
+    }
+
+    /// Plays a stale proposal again on the document as it is now.
+    pub fn replay_proposal(&mut self) -> Result<(), ReplayError> {
+        let Some(proposal) = &self.proposal else {
+            return Ok(());
+        };
+        let again = proposal.replay(self.editor.document())?;
+        self.proposal = Some(again);
+        self.rebuild_proposal();
+        Ok(())
+    }
+
+    fn drop_proposal(&mut self) {
+        self.proposal = None;
+        self.proposal_built = None;
+        self.proposal_shown = self.proposal_asked;
+        self.diff.clear();
+        self.content += 1;
+    }
+
+    /// What the proposal changes, face by face.
+    fn compare(&mut self) {
+        self.diff.clear();
+        let Some(after) = &self.proposal_built else {
+            return;
+        };
+        let before = &self.built;
+        for (id, new) in &after.meshes {
+            let comparison = match before.meshes.get(id) {
+                Some(old) => {
+                    let size = after.mass.get(id).map_or(1.0, |m| {
+                        (0..3).map(|i| m.max[i] - m.min[i]).fold(0.0, f64::max)
+                    });
+                    compare::faces(old, new, compare::tolerance(size))
+                }
+                None => Comparison {
+                    added: (0..new.faces.len()).collect(),
+                    removed: Vec::new(),
+                },
+            };
+            if !comparison.is_empty() {
+                self.diff.insert(*id, comparison);
+            }
+        }
+        for (id, old) in &before.meshes {
+            if !after.meshes.contains_key(id) {
+                self.diff.insert(
+                    *id,
+                    Comparison {
+                        added: Vec::new(),
+                        removed: (0..old.faces.len()).collect(),
+                    },
+                );
+            }
+        }
+    }
+
+    /// The volume and overall size before and after the proposal.
+    pub fn proposal_numbers(&self) -> Option<ProposalNumbers> {
+        let after = self.proposal_built.as_ref()?;
+        let sum = |built: &Built| -> (f64, [f64; 3]) {
+            let mut volume = 0.0;
+            let mut lo = [f64::INFINITY; 3];
+            let mut hi = [f64::NEG_INFINITY; 3];
+            for mass in built.mass.values() {
+                volume += mass.volume;
+                for i in 0..3 {
+                    lo[i] = lo[i].min(mass.min[i]);
+                    hi[i] = hi[i].max(mass.max[i]);
+                }
+            }
+            let size = [0, 1, 2].map(|i| (hi[i] - lo[i]).max(0.0));
+            (volume, size)
+        };
+        let (volume_before, size_before) = sum(&self.built);
+        let (volume_after, size_after) = sum(after);
+        Some(ProposalNumbers {
+            volume_before,
+            volume_after,
+            size_before,
+            size_after,
+        })
     }
 
     /// Stops the rebuild under way (Esc).
@@ -237,7 +433,7 @@ impl Workspace {
     #[cfg(test)]
     pub fn wait(&mut self, ctx: &egui::Context) {
         let started = std::time::Instant::now();
-        while self.busy() && started.elapsed() < isolate::DEFAULT_LIMIT {
+        while (self.busy() || self.proposal_busy()) && started.elapsed() < isolate::DEFAULT_LIMIT {
             if !self.poll(ctx) {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
@@ -312,6 +508,7 @@ impl Workspace {
         self.newer = None;
         self.selection.clear();
         self.parts.clear();
+        self.drop_proposal();
         self.rebuild();
     }
 
@@ -340,6 +537,7 @@ impl Workspace {
         self.read_only = read_only;
         self.selection.clear();
         self.parts.clear();
+        self.drop_proposal();
         self.rebuild();
         Ok(())
     }

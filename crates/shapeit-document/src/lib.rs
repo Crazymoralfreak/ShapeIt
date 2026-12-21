@@ -5,6 +5,7 @@ pub mod commands;
 pub mod file;
 pub mod history;
 pub mod model;
+pub mod proposal;
 pub mod regen;
 
 pub use file::{FileError, Lock};

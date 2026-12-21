@@ -28,6 +28,9 @@ it is in [`docs/kernel-probe.md`](../docs/kernel-probe.md).
     are refused before the `step-p21` parser panics on them; a file without
     a DATA section is an error, not a panic. Found by fuzzing
     (`tests/corpus/step/regress-*.step`).
+  - `monstertruck-traits/src/algo/surface/division_budget_tests.rs`: the
+    work-meter test checks the process-wide totals with `>=`; other tests
+    running beside it add to them, and it failed at random.
 
 ## A workspace of its own
 

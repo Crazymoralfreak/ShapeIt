@@ -1,3 +1,4 @@
+// ShapeIt: changed; see kernel/README.md.
 //! Unit tests for the parent module (`division_budget_tests`).
 //!
 //! Split out of the module file so the source stays readable. The module
@@ -152,7 +153,10 @@ fn the_work_meter_charges_what_the_division_spends() {
     let work = take_division_work();
     assert_eq!(work.cells, budgeted.cells);
     assert!(work.truncated);
+    // The totals are process-wide: tests running beside this one add to
+    // them, so they hold at least this division (ShapeIt: was `==`, which
+    // failed whenever another test divided a surface at the same time).
     let (total, truncations) = take_division_totals();
-    assert_eq!(total, budgeted.cells);
-    assert_eq!(truncations, 1);
+    assert!(total >= budgeted.cells, "{total} < {}", budgeted.cells);
+    assert!(truncations >= 1);
 }

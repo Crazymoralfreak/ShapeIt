@@ -597,3 +597,111 @@ fn the_pick_filter_and_hiding_work_from_the_viewport() {
     h.state_mut().viewport_action(&ctx, ViewportAction::ShowAll);
     assert!(!h.state().workspace.document().looks[&body].hidden);
 }
+
+#[test]
+fn a_proposal_is_shown_compared_and_accepted_as_one_step() {
+    use serde_json::json;
+    use shapeit_document::proposal::Author;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().workspace.change("Box", |d| {
+        d.push(shapeit_document::Operation::Primitive {
+            primitive: shapeit_core::Primitive::Box {
+                size: [20.0, 20.0, 10.0],
+            },
+            at: [0.0, 0.0, 0.0],
+        })
+    });
+    settle(&mut h);
+    let before = h.state().workspace.document().clone();
+
+    // The chat proposes a hole.
+    let workspace = &mut h.state_mut().workspace;
+    let proposal = workspace.propose(Author::Chat);
+    let pin = proposal
+        .run(
+            "model.cylinder",
+            &json!({"radius": 3, "height": 30, "at": [10, 10, -10]}),
+        )
+        .unwrap();
+    proposal
+        .run(
+            "model.subtract",
+            &json!({"target": "b1", "tools": [format!("b{}", pin.0)]}),
+        )
+        .unwrap();
+    workspace.rebuild_proposal();
+    settle(&mut h);
+
+    // The document waits; the view compares.
+    assert_eq!(h.state().workspace.document(), &before);
+    h.get_by_label("Proposal from the chat");
+    h.get_by_label("Changes: cylinder, subtract");
+    let diff = &h.state().workspace.diff;
+    let body = shapeit_document::StepId(1);
+    assert_eq!(diff[&body].removed.len(), 2, "{diff:?}");
+    assert!(diff[&body].added.len() >= 3, "{diff:?}");
+    let numbers = h.state().workspace.proposal_numbers().unwrap();
+    let hole = std::f64::consts::PI * 9.0 * 10.0;
+    assert!((numbers.volume_before - numbers.volume_after - hole).abs() < hole * 0.02);
+
+    // Accepted: one step of undo, and the bar is gone.
+    h.get_by_label("Accept").click();
+    settle(&mut h);
+    assert!(h.state().workspace.proposal.is_none());
+    assert_eq!(h.state().workspace.document().steps.len(), 3);
+    assert!(h.query_by_label("Proposal from the chat").is_none());
+    h.state_mut().workspace.undo();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document(), &before);
+}
+
+#[test]
+fn a_stale_proposal_is_played_again_and_a_rejected_one_leaves_nothing() {
+    use serde_json::json;
+    use shapeit_document::proposal::Author;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let workspace = &mut h.state_mut().workspace;
+    workspace
+        .propose(Author::External("Claude Desktop".into()))
+        .run("model.sphere", &json!({"radius": 4}))
+        .unwrap();
+    workspace.rebuild_proposal();
+    settle(&mut h);
+    h.get_by_label("Proposal from Claude Desktop");
+
+    // The person adds a box meanwhile: the proposal is stale.
+    h.state_mut().workspace.change("Box", |d| {
+        d.push(shapeit_document::Operation::Primitive {
+            primitive: shapeit_core::Primitive::Box {
+                size: [5.0, 5.0, 5.0],
+            },
+            at: [20.0, 0.0, 0.0],
+        })
+    });
+    settle(&mut h);
+    h.get_by_label("The document changed after this proposal was made.");
+    assert!(h.query_by_label("Accept").is_none());
+    h.get_by_label("Play again").click();
+    settle(&mut h);
+    h.get_by_label("Accept");
+    assert_eq!(
+        h.state()
+            .workspace
+            .proposal_built
+            .as_ref()
+            .unwrap()
+            .meshes
+            .len(),
+        2
+    );
+
+    h.get_by_label("Reject").click();
+    settle(&mut h);
+    assert!(h.state().workspace.proposal.is_none());
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+}

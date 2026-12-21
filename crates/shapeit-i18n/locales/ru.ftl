@@ -285,3 +285,19 @@ status-edge = { $body }, ребро e{ $edge }: { $length } мм
 status-vertex = { $body }, вершина v{ $vertex }: { $x }; { $y }; { $z } мм
 status-face = { $body }, грань f{ $face }
 status-parts = Выбрано: { $count }
+
+## Предложения
+proposal-from-chat = Предложение из чата
+proposal-from-client = Предложение от { $client }
+proposal-changes = Изменения: { $list }
+proposal-building = Предложение пересчитывается…
+proposal-volume = Объём { $before } → { $after } мм³ ({ $delta })
+proposal-size = Габарит { $before } → { $after } мм
+proposal-legend-added = Новое или изменённое
+proposal-legend-removed = Убранное
+proposal-accept = Принять
+proposal-reject = Отклонить
+proposal-replay = Проиграть заново
+proposal-stale = Документ изменился после того, как предложение было сделано.
+proposal-replay-failed = Изменение { $number } предложения не проигрывается заново: { $reason }
+proposal-undo-label = Принять предложение
