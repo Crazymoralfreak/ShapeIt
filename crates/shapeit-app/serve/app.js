@@ -112,7 +112,11 @@ function showTree(nodes) {
     } else {
       el.removeAttribute("aria-label");
     }
+    // A toggled button is pressed; other roles that toggle are checked.
+    el.removeAttribute("aria-pressed");
+    el.removeAttribute("aria-checked");
     if (node.role === "checkbox") el.checked = !!node.checked;
+    else if (node.checked !== undefined && node.role === "button") el.setAttribute("aria-pressed", String(node.checked));
     else if (node.checked !== undefined) el.setAttribute("aria-checked", String(node.checked));
     if (node.disabled) el.setAttribute("aria-disabled", "true");
     else el.removeAttribute("aria-disabled");

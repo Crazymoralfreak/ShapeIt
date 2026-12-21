@@ -1,0 +1,14 @@
+{
+  "name": "shapeit-e2e",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Browser tests of `shapeit serve`: Playwright and axe.",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1"
+  }
+}

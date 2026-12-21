@@ -209,6 +209,56 @@ jobs:
             throw 'files left after uninstall'
           }
 
+  # `shapeit serve` in a real browser: Playwright drives it by role and
+  # name through the accessibility mirror, axe checks the page.
+  browser:
+    name: Browser tests (serve)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux libraries and a software Vulkan
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-x11-0 mesa-vulkan-drivers
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: browser
+
+      - name: Build ShapeIt
+        run: cargo build --locked -p shapeit
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Playwright and its browser
+        working-directory: e2e
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Run them
+        working-directory: e2e
+        run: npx playwright test
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-tests
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+
   # BUDGET.toml (MY-82 rule 22): start time, idle wake-ups and memory of the
   # window, measured by the program itself (`--measure`), and its size. The
   # runners have no graphics card, so the window draws in software
