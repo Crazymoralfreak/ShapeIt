@@ -28,6 +28,14 @@ it is in [`docs/kernel-probe.md`](../docs/kernel-probe.md).
     are refused before the `step-p21` parser panics on them; a file without
     a DATA section is an error, not a panic. Found by fuzzing
     (`tests/corpus/step/regress-*.step`).
+  - `step-p21/` (new): a copy of
+    [step-p21](https://github.com/virtualritz/step-p21) 0.1.1 (Apache-2.0),
+    the STEP reader monstertruck uses, taken from crates.io without its
+    tests (they need crates that were not published). In
+    `src/tables.rs` a reference to a value or a constant (`@1`, `#NAME`)
+    is an error instead of `unimplemented!`, and in `src/ast/de/subsuper.rs`
+    a value without its key is an error instead of `unreachable!`. Found by
+    fuzzing (`tests/corpus/step/regress-not-an-entity-reference.step`).
   - `monstertruck-traits/src/algo/surface/division_budget_tests.rs`: the
     work-meter test checks the process-wide totals with `>=`; other tests
     running beside it add to them, and it failed at random.

@@ -3,7 +3,7 @@
 
 use monstertruck_io::step::load::Table;
 
-/// Every `regress-*.step` in the ShapeIt corpus loads to an error, without
+/// Every `regress-*.step` in the ShapeIt corpus is read or refused without
 /// a panic or a stack overflow.
 #[test]
 fn files_fuzzing_found_are_refused() {
@@ -19,7 +19,17 @@ fn files_fuzzing_found_are_refused() {
             continue;
         }
         let bytes = std::fs::read(entry.path()).unwrap();
-        assert!(Table::from_step_bytes(&bytes).is_err(), "{name} loaded");
+        // A broken file is refused or read without its broken parts; it
+        // never panics, here or when its solids and shells become topology,
+        // the way the fuzz target goes.
+        if let Ok(table) = Table::from_step_bytes(&bytes) {
+            for brep in table.manifold_solid_brep.values() {
+                let _ = table.to_compressed_solid(brep);
+            }
+            for shell in table.shell.values() {
+                let _ = table.to_compressed_shell(shell);
+            }
+        }
         seen += 1;
     }
     assert!(seen >= 2, "found {seen} regression files in {dir}");

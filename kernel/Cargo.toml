@@ -7,6 +7,8 @@
 
 [workspace]
 resolver = "2"
+# ShapeIt: a dependency copied in for a fix, not built or tested as ours.
+exclude = ["step-p21"]
 members = [
     "monstertruck-assembly",
     "monstertruck-core",
@@ -55,7 +57,7 @@ rkyv = { version = "0.8", features = ["alloc"] }
 rclite = "0.4.2"
 rustc-hash = "2"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
-step-p21 = "0.1"
+step-p21 = { path = "step-p21" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 smallvec = "1"
