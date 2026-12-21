@@ -24,7 +24,7 @@ pub enum Pending {
 }
 
 /// The file type in open and save dialogs.
-const EXTENSION: &str = "shapeit";
+pub(crate) const EXTENSION: &str = "shapeit";
 
 /// Default sizes of new primitives, in millimetres.
 fn default_primitive(id: CommandId) -> Option<Primitive> {
@@ -65,7 +65,13 @@ impl ShapeItApp {
         match id {
             CommandId::New => self.ask_or(Pending::New, ctx),
             CommandId::Open => {
-                if let Some(path) = rfd::FileDialog::new()
+                if self.headless {
+                    self.path_dialog = Some(crate::path_dialog::PathDialog::new(
+                        crate::path_dialog::Purpose::Open,
+                        self.workspace.path.as_deref(),
+                        "",
+                    ));
+                } else if let Some(path) = rfd::FileDialog::new()
                     .add_filter("ShapeIt", &[EXTENSION])
                     .pick_file()
                 {
@@ -251,6 +257,15 @@ impl ShapeItApp {
                     .name()
                     .unwrap_or_else(|| self.tr.tr("file-default-name"));
                 let name = format!("{stem}.{EXTENSION}");
+                if self.headless {
+                    // Answered later in the dialog; nothing is saved now.
+                    self.path_dialog = Some(crate::path_dialog::PathDialog::new(
+                        crate::path_dialog::Purpose::SaveAs,
+                        self.workspace.path.as_deref(),
+                        &name,
+                    ));
+                    return false;
+                }
                 let Some(path) = rfd::FileDialog::new()
                     .add_filter("ShapeIt", &[EXTENSION])
                     .set_file_name(name)
@@ -265,15 +280,39 @@ impl ShapeItApp {
                 }
             }
         };
-        match self.workspace.save_to(&path) {
+        self.save_at(&path)
+    }
+
+    pub(crate) fn save_at(&mut self, path: &std::path::Path) -> bool {
+        match self.workspace.save_to(path) {
             Ok(()) => {
-                self.settings.remember(&path);
+                self.settings.remember(path);
                 self.save_settings();
                 true
             }
             Err(e) => {
                 self.file_error(&e);
                 false
+            }
+        }
+    }
+
+    /// The file dialog of `serve`, while it is open.
+    pub(crate) fn path_dialog_window(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.path_dialog else {
+            return;
+        };
+        let purpose = dialog.purpose;
+        let Some(answer) = dialog.show(ctx, &self.tr) else {
+            return;
+        };
+        self.path_dialog = None;
+        if let crate::path_dialog::Answer::Chosen(path) = answer {
+            match purpose {
+                crate::path_dialog::Purpose::Open => self.ask_or(Pending::Open(path), ctx),
+                crate::path_dialog::Purpose::SaveAs => {
+                    self.save_at(&path);
+                }
             }
         }
     }

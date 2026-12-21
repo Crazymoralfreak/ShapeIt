@@ -155,11 +155,16 @@ pub fn check_secret(reader: &mut impl BufRead, secret: &str) -> bool {
     while line.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
         line.pop();
     }
-    let expected = secret.as_bytes();
-    if line.len() != expected.len() {
+    same_secret(&line, secret.as_bytes())
+}
+
+/// Compares two secrets in time that does not depend on where they differ.
+pub fn same_secret(given: &[u8], expected: &[u8]) -> bool {
+    if given.len() != expected.len() {
         return false;
     }
-    line.iter()
+    given
+        .iter()
         .zip(expected)
         .fold(0u8, |acc, (a, b)| acc | (a ^ b))
         == 0

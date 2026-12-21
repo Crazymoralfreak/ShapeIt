@@ -887,3 +887,209 @@ fn the_chat_proposes_what_the_model_asks_for() {
         shapeit_document::proposal::Author::Chat
     );
 }
+
+// ------------------------------------------------------------------- serve
+
+/// A plain HTTP GET; returns the status line and the whole answer.
+fn http_get(port: u16, target: &str, host: &str) -> (String, String) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        stream,
+        "GET {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let status = answer.lines().next().unwrap_or_default().to_owned();
+    (status, answer)
+}
+
+type Socket = tungstenite::WebSocket<std::net::TcpStream>;
+
+fn ws_connect(port: u16, path: &str, origin: Option<&str>) -> Result<Socket, String> {
+    use tungstenite::client::IntoClientRequest;
+    let mut request = format!("ws://127.0.0.1:{port}{path}")
+        .into_client_request()
+        .unwrap();
+    if let Some(origin) = origin {
+        request
+            .headers_mut()
+            .insert("Origin", origin.parse().unwrap());
+    }
+    let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    tungstenite::client(request, stream)
+        .map(|(socket, _)| socket)
+        .map_err(|e| e.to_string())
+}
+
+/// Reads until a tree arrives in which `found` holds, keeping the last frame.
+fn wait_for_tree(
+    socket: &mut Socket,
+    frame: &mut Option<Vec<u8>>,
+    found: impl Fn(&[serde_json::Value]) -> bool,
+) -> Vec<serde_json::Value> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < std::time::Duration::from_secs(120) {
+        match socket.read().unwrap() {
+            tungstenite::Message::Binary(bytes) => *frame = Some(bytes.to_vec()),
+            tungstenite::Message::Text(text) => {
+                let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+                if value["t"] == "tree" {
+                    let nodes = value["nodes"].as_array().unwrap().clone();
+                    if found(&nodes) {
+                        return nodes;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("the tree never showed what was expected");
+}
+
+fn named<'a>(nodes: &'a [serde_json::Value], name: &str) -> Option<&'a serde_json::Value> {
+    nodes.iter().find(|n| n["name"] == name)
+}
+
+fn click(socket: &mut Socket, node: &serde_json::Value) {
+    let x = node["x"].as_f64().unwrap() + node["w"].as_f64().unwrap() / 2.0;
+    let y = node["y"].as_f64().unwrap() + node["h"].as_f64().unwrap() / 2.0;
+    for down in [true, false] {
+        let message = serde_json::json!({"t": "button", "x": x, "y": y, "b": 0, "down": down});
+        socket
+            .send(tungstenite::Message::Text(message.to_string().into()))
+            .unwrap();
+    }
+}
+
+#[test]
+#[ignore = "not yet run to the end; cargo test -- --ignored serve_shows"]
+fn serve_shows_the_window_in_a_browser_and_takes_its_input() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let startup = Startup {
+        paths: Some(Paths::portable_in(dir.path())),
+        settings: Settings {
+            language: "en".into(),
+            ..Settings::default()
+        },
+        load_notice: None,
+        software_render: false,
+        measure: None,
+        assets: Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let (ready, address) = std::sync::mpsc::channel();
+    let server = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            serve::serve(startup, serve::ServeOptions::default(), stop, |s| {
+                ready.send((s.port, s.secret.clone())).unwrap();
+            })
+        })
+    };
+    let (port, secret) = address
+        .recv_timeout(std::time::Duration::from_secs(120))
+        .unwrap();
+    let host = format!("127.0.0.1:{port}");
+
+    // The page wants the secret and this server's own name.
+    assert!(http_get(port, "/", &host).0.contains("403"));
+    assert!(
+        http_get(port, &format!("/?s={secret}"), "evil.example")
+            .0
+            .contains("403")
+    );
+    let (status, page) = http_get(port, &format!("/?s={secret}"), &host);
+    assert!(status.contains("200"), "{status}");
+    assert!(page.contains("Content-Security-Policy: default-src 'none'"));
+    assert!(http_get(port, "/app.js", &host).0.contains("200"));
+
+    // So does the socket, and no other site's page may open it.
+    assert!(ws_connect(port, "/ws?s=wrong", None).is_err());
+    assert!(
+        ws_connect(
+            port,
+            &format!("/ws?s={secret}"),
+            Some("http://evil.example")
+        )
+        .is_err()
+    );
+    let mut socket = ws_connect(
+        port,
+        &format!("/ws?s={secret}"),
+        Some(&format!("http://127.0.0.1:{port}")),
+    )
+    .unwrap();
+    let size = serde_json::json!({"t": "size", "w": 1024, "h": 700, "dpr": 1});
+    socket
+        .send(tungstenite::Message::Text(size.to_string().into()))
+        .unwrap();
+
+    // Frames come at the browser's size, with the start card in the mirror.
+    let mut frame = None;
+    let nodes = wait_for_tree(&mut socket, &mut frame, |nodes| {
+        named(nodes, "Start").is_some() && named(nodes, "File").is_some()
+    });
+    let started = std::time::Instant::now();
+    while frame.as_ref().is_none_or(|f| {
+        let decoder = png::Decoder::new(std::io::Cursor::new(f.clone()));
+        decoder
+            .read_info()
+            .map(|r| (r.info().width, r.info().height) != (1024, 700))
+            .unwrap_or(true)
+    }) && started.elapsed() < std::time::Duration::from_secs(60)
+    {
+        if let tungstenite::Message::Binary(bytes) = socket.read().unwrap() {
+            frame = Some(bytes.to_vec());
+        }
+    }
+    let decoder = png::Decoder::new(std::io::Cursor::new(frame.clone().unwrap()));
+    let info = decoder.read_info().unwrap();
+    assert_eq!((info.info().width, info.info().height), (1024, 700));
+
+    // A click in the picture opens the menu.
+    click(&mut socket, named(&nodes, "File").unwrap());
+    wait_for_tree(&mut socket, &mut frame, |nodes| {
+        nodes
+            .iter()
+            .any(|n| n["name"].as_str().is_some_and(|s| s.starts_with("Save as")))
+    });
+    let escape = serde_json::json!({"t": "key", "key": "Escape", "code": "Escape", "down": true});
+    socket
+        .send(tungstenite::Message::Text(escape.to_string().into()))
+        .unwrap();
+
+    // Keys arrive by their place on the keyboard: Ctrl+, opens the settings.
+    for down in [true, false] {
+        let key = serde_json::json!({
+            "t": "key", "key": ",", "code": "Comma", "down": down, "m": {"c": true}
+        });
+        socket
+            .send(tungstenite::Message::Text(key.to_string().into()))
+            .unwrap();
+    }
+    let nodes = wait_for_tree(&mut socket, &mut frame, |nodes| {
+        named(nodes, "Chat model address").is_some()
+    });
+    // A mirror text field takes a new value, as a browser test types it.
+    let field = nodes
+        .iter()
+        .find(|n| n["role"] == "textbox" && n["name"] == "Chat model address")
+        .unwrap();
+    let set = serde_json::json!({"t": "set", "id": field["id"], "s": "http://localhost:11434/v1"});
+    socket
+        .send(tungstenite::Message::Text(set.to_string().into()))
+        .unwrap();
+    wait_for_tree(&mut socket, &mut frame, |nodes| {
+        nodes
+            .iter()
+            .any(|n| n["name"] == "Chat model address" && n["value"] == "http://localhost:11434/v1")
+    });
+
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap().unwrap();
+}

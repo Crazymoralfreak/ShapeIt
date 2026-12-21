@@ -17,8 +17,10 @@ mod examples;
 mod help_window;
 pub mod measure;
 mod model_ui;
+mod path_dialog;
 mod picking;
 mod report;
+pub mod serve;
 mod theme_editor;
 mod transfer;
 mod updates;
@@ -189,6 +191,9 @@ struct ShapeItApp {
     chat: chat::ChatPanel,
     /// Where keys are kept: the system keyring, or memory in tests.
     secrets: std::sync::Arc<dyn shapeit_secrets::SecretStore>,
+    /// Drawn without a window (`serve`): no system dialogs.
+    headless: bool,
+    path_dialog: Option<path_dialog::PathDialog>,
     /// The chat key as typed, until it is saved.
     chat_key: String,
     /// Whether a chat key is saved, read once.
@@ -249,6 +254,8 @@ impl ShapeItApp {
             bridge: bridge::Bridge::new(),
             chat: chat::ChatPanel::default(),
             secrets: std::sync::Arc::new(shapeit_secrets::SystemStore),
+            headless: false,
+            path_dialog: None,
             chat_key: String::new(),
             chat_key_saved: None,
             measuring: startup.measure.clone().map(measure::Measuring::new),
@@ -1073,6 +1080,7 @@ impl ShapeItApp {
         self.start_card(&ctx, viewport_rect);
         self.unsaved_dialog(&ctx);
         self.settings_window(&ctx);
+        self.path_dialog_window(&ctx);
         self.about_window(&ctx);
         self.theme_editor(&ctx);
         if let Some(help) = &mut self.help

@@ -250,6 +250,11 @@ start-recent-missing = The file is no longer there.
 start-examples = Examples
 start-examples-missing = Examples not found: the assets folder is damaged or missing. Reinstall or repair the program.
 cli-mcp-file = The .shapeit file to work on; it is made if there is none. Without it, the open ShapeIt window, if there is one.
+cli-serve-file = The .shapeit file to open.
+cli-serve-port = The port on 127.0.0.1; 0 picks a free one.
+cli-serve-ready = ShapeIt is at { $url }
+cli-serve-ready-next = Open it in a browser on this computer; to watch from another one, forward the port over SSH. Ctrl+C stops it.
+cli-serve-failed = ShapeIt could not start in a browser: { $reason }
 file-newer-opened = This file was saved in ShapeIt { $version }. Update the program to edit it; until then it is open to view only, and what this version does not know is not shown.
 file-newer-schema = schema
 file-newer-check = Check for updates
@@ -344,3 +349,10 @@ settings-chat-key-save = Save key
 settings-chat-key-remove = Remove key
 settings-chat-key-saved = The key is in the system keyring.
 settings-chat-key-none = No key saved.
+
+## The file dialog of serve
+path-dialog-up = Up
+path-dialog-name = File name
+path-dialog-open = Open
+path-dialog-save = Save
+path-dialog-cancel = Cancel

@@ -30,7 +30,11 @@ enum Command {
         /// The .shapeit file to work on; made if there is none.
         file: Option<std::path::PathBuf>,
     },
-    Serve,
+    Serve {
+        file: Option<std::path::PathBuf>,
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+    },
     Run,
     Info {
         file: std::path::PathBuf,
@@ -54,7 +58,7 @@ impl Command {
     fn name(&self) -> &'static str {
         match self {
             Command::Mcp { .. } => "mcp",
-            Command::Serve => "serve",
+            Command::Serve { .. } => "serve",
             Command::Run => "run",
             Command::Info { .. } => "info",
             Command::Regen { .. } => "regen",
@@ -109,6 +113,36 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(Command::Serve { file, port }) => {
+            let startup = shapeit_app::Startup {
+                paths,
+                settings,
+                load_notice,
+                software_render: cli.software_render,
+                measure: None,
+                assets: shapeit_app::locate_assets(),
+            };
+            let options = shapeit_app::serve::ServeOptions {
+                port,
+                file,
+                software_render: cli.software_render,
+            };
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let result = shapeit_app::serve::serve(startup, options, stop, |serving| {
+                println!(
+                    "{}",
+                    tr.tr_args("cli-serve-ready", &[("url", &serving.url)])
+                );
+                println!("{}", tr.tr("cli-serve-ready-next"));
+            });
+            match result {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(reason) => {
+                    eprintln!("{}", tr.tr_args("cli-serve-failed", &[("reason", &reason)]));
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(Command::Mcp { file }) => {
             // Without a file, work on the open window if there is one.
             if file.is_none()
@@ -178,7 +212,11 @@ fn localized_cli(tr: &Localizer) -> clap::Command {
             c.about(tr.tr("cli-mcp"))
                 .mut_arg("file", |a| a.help(tr.tr("cli-mcp-file")))
         })
-        .mut_subcommand("serve", |c| c.about(tr.tr("cli-serve")))
+        .mut_subcommand("serve", |c| {
+            c.about(tr.tr("cli-serve"))
+                .mut_arg("file", |a| a.help(tr.tr("cli-serve-file")))
+                .mut_arg("port", |a| a.help(tr.tr("cli-serve-port")))
+        })
         .mut_subcommand("run", |c| c.about(tr.tr("cli-run")))
         .mut_subcommand("info", |c| {
             c.about(tr.tr("cli-info"))

@@ -250,6 +250,11 @@ start-recent-missing = Файла больше нет на этом месте.
 start-examples = Примеры
 start-examples-missing = Примеры не найдены: папка assets повреждена или отсутствует. Переустановите или восстановите программу.
 cli-mcp-file = Файл .shapeit, с которым работать; если его нет, он будет создан. Без него — открытое окно ShapeIt, если оно есть.
+cli-serve-file = Файл .shapeit, который открыть.
+cli-serve-port = Порт на 127.0.0.1; 0 — выбрать свободный.
+cli-serve-ready = ShapeIt доступен по адресу { $url }
+cli-serve-ready-next = Откройте его в браузере на этом компьютере; чтобы смотреть с другого, пробросьте порт через SSH. Ctrl+C останавливает.
+cli-serve-failed = ShapeIt не удалось запустить в браузере: { $reason }
 file-newer-opened = Файл сохранён в ShapeIt { $version }. Обновите программу, чтобы его редактировать; пока он открыт только для просмотра, и то, чего эта версия не знает, не показано.
 file-newer-schema = схема
 file-newer-check = Проверить обновления
@@ -344,3 +349,10 @@ settings-chat-key-save = Сохранить ключ
 settings-chat-key-remove = Удалить ключ
 settings-chat-key-saved = Ключ хранится в системном хранилище ключей.
 settings-chat-key-none = Ключ не сохранён.
+
+## Диалог файлов serve
+path-dialog-up = Вверх
+path-dialog-name = Имя файла
+path-dialog-open = Открыть
+path-dialog-save = Сохранить
+path-dialog-cancel = Отмена
