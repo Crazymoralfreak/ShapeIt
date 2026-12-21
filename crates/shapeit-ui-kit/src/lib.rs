@@ -8,13 +8,14 @@
 //! high contrast themes) and the comparison colours for colour blindness.
 
 pub mod color;
+pub mod user;
 
 use std::sync::OnceLock;
 
 use egui::{Color32, Stroke, Theme, ThemePreference, Visuals};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-pub use color::{contrast_ratio, parse_hex};
+pub use color::{contrast_ratio, parse_hex, to_hex};
 
 const BUILTIN_SOURCES: [&str; 8] = [
     include_str!("../themes/light.toml"),
@@ -36,7 +37,7 @@ pub const HIGH_TEXT_CONTRAST: f32 = 7.0;
 pub const UI_CONTRAST: f32 = 3.0;
 
 /// A theme as written in its TOML file.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ThemeSpec {
     pub id: String,
     pub name_en: String,
@@ -47,7 +48,7 @@ pub struct ThemeSpec {
 }
 
 /// The colour tokens of a theme file, as `#RRGGBB`.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ThemeColors {
     pub surface: String,
     pub surface_sunken: String,
@@ -62,6 +63,7 @@ pub struct ThemeColors {
     pub diff_removed: String,
     pub diff_changed: String,
     /// A fixed accent; themes that have one ignore the accent setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
 }
 
@@ -128,15 +130,26 @@ impl Palette {
     /// The palette of `theme` with `accent_id`; an unknown accent falls back
     /// to the first one.
     pub fn resolve(theme: &ThemeSpec, accent_id: &str) -> Option<Self> {
+        Self::resolve_with(theme, accent_id, None)
+    }
+
+    /// Like [`Palette::resolve`]; the accent `system` takes `system_accent`,
+    /// fitted to the theme like any other accent.
+    pub fn resolve_with(
+        theme: &ThemeSpec,
+        accent_id: &str,
+        system_accent: Option<Color32>,
+    ) -> Option<Self> {
         let c = &theme.colors;
         let surface = parse_hex(&c.surface)?;
         let surface_sunken = parse_hex(&c.surface_sunken)?;
         let surface_raised = parse_hex(&c.surface_raised)?;
         let surfaces = [surface, surface_sunken, surface_raised];
 
-        let base_accent = match &c.accent {
-            Some(fixed) => parse_hex(fixed)?,
-            None => {
+        let base_accent = match (&c.accent, system_accent) {
+            (Some(fixed), _) => parse_hex(fixed)?,
+            (None, Some(system)) if accent_id == SYSTEM_ACCENT => system,
+            (None, _) => {
                 let all = accents();
                 let spec = all
                     .iter()
@@ -217,24 +230,119 @@ impl Palette {
 /// The theme setting: one of the built-in ids, or `system`.
 pub const SYSTEM_THEME: &str = "system";
 
+/// A pair of colours of a palette whose contrast is below its minimum.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContrastProblem {
+    /// Token names, e.g. `text_muted` and `surface_raised`.
+    pub foreground: &'static str,
+    pub background: &'static str,
+    pub ratio: f32,
+    pub minimum: f32,
+}
+
+/// Every pair of `palette` that is below its minimum contrast: text and
+/// marks on each surface, and text on the accent.
+pub fn contrast_problems(p: &Palette) -> Vec<ContrastProblem> {
+    let text_min = if p.high_contrast {
+        HIGH_TEXT_CONTRAST
+    } else {
+        TEXT_CONTRAST
+    };
+    let mut problems = Vec::new();
+    let surfaces = [
+        ("surface", p.surface),
+        ("surface_sunken", p.surface_sunken),
+        ("surface_raised", p.surface_raised),
+    ];
+    for (background, bg) in surfaces {
+        for (foreground, fg, minimum) in [
+            ("text", p.text, text_min),
+            ("text_muted", p.text_muted, text_min),
+            ("accent", p.accent, text_min),
+            ("danger", p.danger, text_min),
+            ("warning", p.warning, text_min),
+            ("success", p.success, text_min),
+            ("border", p.border, UI_CONTRAST),
+            ("diff_added", p.diff_added, UI_CONTRAST),
+            ("diff_removed", p.diff_removed, UI_CONTRAST),
+            ("diff_changed", p.diff_changed, UI_CONTRAST),
+        ] {
+            let ratio = contrast_ratio(fg, bg);
+            if ratio < minimum {
+                problems.push(ContrastProblem {
+                    foreground,
+                    background,
+                    ratio,
+                    minimum,
+                });
+            }
+        }
+    }
+    let ratio = contrast_ratio(p.on_accent, p.accent);
+    if ratio < text_min {
+        problems.push(ContrastProblem {
+            foreground: "on_accent",
+            background: "accent",
+            ratio,
+            minimum: text_min,
+        });
+    }
+    problems
+}
+
+/// The accent id that follows the accent colour of the system.
+pub const SYSTEM_ACCENT: &str = "system";
+
+/// What the system says about appearance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SystemLook {
+    pub accent: Option<Color32>,
+    /// With the `system` theme, the high-contrast themes are used.
+    pub high_contrast: bool,
+}
+
+impl SystemLook {
+    /// From the accent of the system as sRGB bytes.
+    pub fn new(accent: Option<(u8, u8, u8)>, high_contrast: bool) -> Self {
+        Self {
+            accent: accent.map(|(r, g, b)| Color32::from_rgb(r, g, b)),
+            high_contrast,
+        }
+    }
+}
+
 /// Installs the theme `theme_id` with `accent_id` into `ctx`. `system`
 /// follows the light or dark setting of the system with the Light and Dark
-/// themes. An unknown id falls back to `system`. Switching needs no restart.
-pub fn apply(ctx: &egui::Context, theme_id: &str, accent_id: &str) {
-    let find = |id: &str| builtin_themes().iter().find(|t| t.id == id);
-    let palette = |id: &str| find(id).and_then(|t| Palette::resolve(t, accent_id));
+/// themes, or the high-contrast ones when the system asks for high
+/// contrast. An unknown id falls back to `system`. Switching needs no
+/// restart. `extra` are the user's own themes.
+pub fn apply(
+    ctx: &egui::Context,
+    theme_id: &str,
+    accent_id: &str,
+    system: SystemLook,
+    extra: &[ThemeSpec],
+) {
+    let find = |id: &str| extra.iter().chain(builtin_themes()).find(|t| t.id == id);
+    let palette =
+        |id: &str| find(id).and_then(|t| Palette::resolve_with(t, accent_id, system.accent));
+    let (light_id, dark_id) = if system.high_contrast {
+        ("high-contrast-light", "high-contrast-dark")
+    } else {
+        ("light", "dark")
+    };
 
-    match find(theme_id).and_then(|t| Palette::resolve(t, accent_id)) {
+    match palette(theme_id) {
         Some(p) if theme_id != SYSTEM_THEME => {
             let slot = if p.dark { Theme::Dark } else { Theme::Light };
             ctx.set_visuals_of(slot, p.visuals());
             ctx.set_theme(slot);
         }
         _ => {
-            if let Some(light) = palette("light") {
+            if let Some(light) = palette(light_id) {
                 ctx.set_visuals_of(Theme::Light, light.visuals());
             }
-            if let Some(dark) = palette("dark") {
+            if let Some(dark) = palette(dark_id) {
                 ctx.set_visuals_of(Theme::Dark, dark.visuals());
             }
             ctx.set_theme(ThemePreference::System);

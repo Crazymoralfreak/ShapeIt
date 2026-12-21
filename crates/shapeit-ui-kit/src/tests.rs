@@ -1,4 +1,4 @@
-#![allow(clippy::panic)]
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use super::color::{Deficiency, delta_e, linear};
 use super::*;
@@ -50,39 +50,18 @@ fn ids_are_unique_and_names_present() {
 #[test]
 fn every_theme_with_every_accent_has_enough_contrast() {
     for (name, p) in all_palettes() {
-        let text_min = if p.high_contrast {
-            HIGH_TEXT_CONTRAST
-        } else {
-            TEXT_CONTRAST
-        };
-        let surfaces = [
-            ("surface", p.surface),
-            ("surface_sunken", p.surface_sunken),
-            ("surface_raised", p.surface_raised),
-        ];
-        for (bg_name, bg) in surfaces {
-            for (fg_name, fg, min) in [
-                ("text", p.text, text_min),
-                ("text_muted", p.text_muted, text_min),
-                ("accent", p.accent, text_min),
-                ("danger", p.danger, text_min),
-                ("warning", p.warning, text_min),
-                ("success", p.success, text_min),
-                ("border", p.border, UI_CONTRAST),
-                ("diff_added", p.diff_added, UI_CONTRAST),
-                ("diff_removed", p.diff_removed, UI_CONTRAST),
-                ("diff_changed", p.diff_changed, UI_CONTRAST),
-            ] {
-                let ratio = contrast_ratio(fg, bg);
-                assert!(
-                    ratio >= min,
-                    "{name}: {fg_name} on {bg_name} is {ratio:.2}:1, needs {min}:1"
-                );
-            }
-        }
-        let ratio = contrast_ratio(p.on_accent, p.accent);
-        assert!(ratio >= text_min, "{name}: text on accent is {ratio:.2}:1");
+        let problems = contrast_problems(&p);
+        assert!(problems.is_empty(), "{name}: {problems:?}");
     }
+}
+
+#[test]
+fn a_poor_palette_is_reported() {
+    let mut theme = builtin_themes()[0].clone();
+    theme.colors.text_muted = theme.colors.surface.clone();
+    let p = Palette::resolve(&theme, "blue").unwrap();
+    let problems = contrast_problems(&p);
+    assert!(problems.iter().any(|c| c.foreground == "text_muted"));
 }
 
 #[test]

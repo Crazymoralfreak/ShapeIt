@@ -10,6 +10,7 @@ members = [
   "crates/shapeit-redact",
   "crates/shapeit-secrets",
   "crates/shapeit-settings",
+  "crates/shapeit-system",
   "crates/shapeit-ui-kit",
   "crates/shapeit-update",
   "xtask",

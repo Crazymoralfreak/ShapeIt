@@ -4,6 +4,11 @@
 use egui::Color32;
 
 /// Parses `#RRGGBB`.
+/// `#RRGGBB` of `c`, alpha left out.
+pub fn to_hex(c: Color32) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
+}
+
 pub fn parse_hex(text: &str) -> Option<Color32> {
     let hex = text.strip_prefix('#')?;
     if hex.len() != 6 || !hex.is_ascii() {

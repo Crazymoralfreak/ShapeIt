@@ -13,9 +13,11 @@ workspace = true
 
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "accesskit", "links", "wayland", "x11"] }
+rfd = "0.18.0"
 shapeit-commands.workspace = true
 shapeit-i18n.workspace = true
 shapeit-settings.workspace = true
+shapeit-system = { path = "../shapeit-system" }
 shapeit-ui-kit.workspace = true
 shapeit-update.workspace = true
 

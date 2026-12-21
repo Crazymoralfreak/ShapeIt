@@ -50,7 +50,7 @@
 | `assets/`, `catalog.json` | ✅ | `shapeit-assets`, `xtask asset-check` в CI; пакеты появляются с фазы 1 |
 | Установщики, portable, иконка, SBOM, `release.yml` | 🟨 | Иконка, cargo-packager (NSIS, .app/dmg, AppImage, deb), `xtask portable`, `xtask manifest`, `release.yml`, SBOM CycloneDX. Осталось: удаление настроек деинсталлятором (свой шаблон NSIS), проверка живого релиза |
 | CI: install / launch / smoke / upgrade / uninstall, offline, idle, budget | 🟨 | Windows: установка в путь с кириллицей, запуск, удаление. Осталось: macOS/Linux, upgrade, offline, idle, budget |
-| Системный акцент, авто-высокий контраст, редактор тем, подписи клавиш по раскладке | ⬜ | |
+| Системный акцент, авто-высокий контраст, редактор тем, подписи клавиш по раскладке | 🟨 | Системный акцент и высокий контраст (Windows, macOS, GNOME), свои темы с редактором, импортом и экспортом. Осталось: подписи клавиш по раскладке |
 | Запасной рендер, «Сообщить о проблеме», экспорт настроек, справка F1 | ⬜ | |
 | Вьюпорт с сеткой и камерой | ⬜ | |
 | Каркас MCP, `shapeit-testkit` | ⬜ | |

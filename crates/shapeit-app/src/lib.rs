@@ -7,9 +7,12 @@ use eframe::egui;
 use shapeit_commands::{COMMANDS, CommandId, Menu};
 use shapeit_i18n::{Language, Localizer};
 use shapeit_settings::{LoadNotice, Paths, Settings};
-use shapeit_ui_kit::{SYSTEM_THEME, ThemeSpec};
+use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
 
+mod theme_editor;
 mod updates;
+
+use theme_editor::{EditorAction, ThemeEditor};
 
 use updates::{Decision, Updater};
 
@@ -53,6 +56,7 @@ pub fn run(startup: Startup) -> eframe::Result {
         options,
         Box::new(move |cc| {
             let mut app = ShapeItApp::new(tr, startup);
+            app.read_system_look();
             app.apply_theme(&cc.egui_ctx);
             app.start_update_check(&cc.egui_ctx);
             Ok(Box::new(app))
@@ -69,11 +73,35 @@ struct ShapeItApp {
     notices: Vec<String>,
     about_open: bool,
     updater: Updater,
+    /// Themes from the `themes` folder of the settings.
+    user_themes: Vec<ThemeSpec>,
+    system_look: SystemLook,
+    theme_editor: Option<ThemeEditor>,
+    /// Whether the window had focus last frame: the system look is read
+    /// again when it comes back, instead of polling.
+    focused: bool,
 }
 
 impl ShapeItApp {
     fn new(tr: Localizer, startup: Startup) -> Self {
         let mut notices = Vec::new();
+        let user_themes = match &startup.paths {
+            Some(paths) => {
+                let (themes, problems) = shapeit_ui_kit::user::load_dir(&paths.themes_dir());
+                for (path, e) in problems {
+                    notices.push(format!(
+                        "{} {}",
+                        tr.tr_args(
+                            "theme-import-failed",
+                            &[("reason", &format!("{}: {e}", path.display()))]
+                        ),
+                        tr.tr("theme-import-failed-next")
+                    ));
+                }
+                themes
+            }
+            None => Vec::new(),
+        };
         if let Some(LoadNotice::SetAside(path)) = &startup.load_notice {
             notices.push(tr.tr_args(
                 "settings-set-aside",
@@ -88,7 +116,16 @@ impl ShapeItApp {
             notices,
             about_open: false,
             updater: Updater::new(),
+            user_themes,
+            system_look: SystemLook::default(),
+            theme_editor: None,
+            focused: true,
         }
+    }
+
+    fn read_system_look(&mut self) {
+        let a = shapeit_system::appearance();
+        self.system_look = SystemLook::new(a.accent.map(|c| (c.0, c.1, c.2)), a.high_contrast);
     }
 
     /// The automatic check on start: at most once a day, only if the user
@@ -109,7 +146,131 @@ impl ShapeItApp {
     }
 
     fn apply_theme(&self, ctx: &egui::Context) {
-        shapeit_ui_kit::apply(ctx, &self.settings.theme, &self.settings.accent);
+        match &self.theme_editor {
+            // The editor previews its draft.
+            Some(editor) => shapeit_ui_kit::apply(
+                ctx,
+                &editor.draft.id,
+                &self.settings.accent,
+                self.system_look,
+                std::slice::from_ref(&editor.draft),
+            ),
+            None => shapeit_ui_kit::apply(
+                ctx,
+                &self.settings.theme,
+                &self.settings.accent,
+                self.system_look,
+                &self.user_themes,
+            ),
+        }
+    }
+
+    fn all_themes(&self) -> impl Iterator<Item = &ThemeSpec> {
+        shapeit_ui_kit::builtin_themes()
+            .iter()
+            .chain(self.user_themes.iter())
+    }
+
+    /// The theme the editor starts from: the chosen one, or Light/Dark for
+    /// `system`.
+    fn editable_theme(&self, ctx: &egui::Context) -> Option<ThemeSpec> {
+        let fallback = if ctx.theme() == egui::Theme::Dark {
+            "dark"
+        } else {
+            "light"
+        };
+        self.all_themes()
+            .find(|t| t.id == self.settings.theme)
+            .or_else(|| self.all_themes().find(|t| t.id == fallback))
+            .cloned()
+    }
+
+    fn theme_editor(&mut self, ctx: &egui::Context) {
+        let Some(editor) = &mut self.theme_editor else {
+            return;
+        };
+        let before = editor.draft.clone();
+        let action = editor.show(ctx, &self.tr, &self.settings.accent);
+        let changed = editor.draft != before;
+        match action {
+            EditorAction::None => {
+                if changed {
+                    self.apply_theme(ctx);
+                }
+            }
+            EditorAction::Cancel => {
+                self.theme_editor = None;
+                self.apply_theme(ctx);
+            }
+            EditorAction::Save(theme) => {
+                let Some(paths) = &self.paths else { return };
+                match shapeit_ui_kit::user::save(&paths.themes_dir(), &theme) {
+                    Ok(_) => {
+                        self.user_themes.retain(|t| t.id != theme.id);
+                        self.settings.theme = theme.id.clone();
+                        self.user_themes.push(*theme);
+                        self.user_themes.sort_by(|a, b| a.id.cmp(&b.id));
+                        self.theme_editor = None;
+                        self.save_settings();
+                        self.apply_theme(ctx);
+                    }
+                    Err(e) => self.notices.push(
+                        self.tr
+                            .tr_args("theme-save-failed", &[("reason", &e.to_string())]),
+                    ),
+                }
+            }
+            EditorAction::Delete(id) => {
+                if let Some(paths) = &self.paths
+                    && let Err(e) = shapeit_ui_kit::user::delete(&paths.themes_dir(), &id)
+                {
+                    self.notices.push(
+                        self.tr
+                            .tr_args("theme-save-failed", &[("reason", &e.to_string())]),
+                    );
+                    return;
+                }
+                self.user_themes.retain(|t| t.id != id);
+                if self.settings.theme == id {
+                    self.settings.theme = SYSTEM_THEME.to_owned();
+                    self.save_settings();
+                }
+                self.theme_editor = None;
+                self.apply_theme(ctx);
+            }
+        }
+    }
+
+    fn import_theme(&mut self, ctx: &egui::Context) {
+        let Some(result) = theme_editor::import(&self.tr) else {
+            return;
+        };
+        let saved = result.and_then(|mut theme| {
+            theme.id = shapeit_ui_kit::user::new_id(&theme.name_en, &self.user_themes);
+            let paths = self.paths.as_ref().ok_or_else(String::new)?;
+            shapeit_ui_kit::user::save(&paths.themes_dir(), &theme)
+                .map(|_| theme)
+                .map_err(|e| e.to_string())
+        });
+        match saved {
+            Ok(theme) => {
+                self.notices.push(
+                    self.tr
+                        .tr_args("theme-imported", &[("name", &self.theme_name(&theme))]),
+                );
+                self.settings.theme = theme.id.clone();
+                self.user_themes.push(theme);
+                self.user_themes.sort_by(|a, b| a.id.cmp(&b.id));
+                self.save_settings();
+                self.apply_theme(ctx);
+            }
+            Err(reason) => self.notices.push(format!(
+                "{} {}",
+                self.tr
+                    .tr_args("theme-import-failed", &[("reason", &reason)]),
+                self.tr.tr("theme-import-failed-next")
+            )),
+        }
     }
 
     fn save_settings(&mut self) {
@@ -189,6 +350,8 @@ impl ShapeItApp {
         let mut changed = false;
         let mut language_changed = false;
         let mut changed_updates = false;
+        let mut edit_theme = false;
+        let mut import_theme = false;
         egui::Window::new(self.tr.tr("settings-title"))
             .open(&mut open)
             .collapsible(false)
@@ -199,10 +362,14 @@ impl ShapeItApp {
                     .spacing([16.0, 12.0])
                     .show(ui, |ui| {
                         let theme_label = ui.label(self.tr.tr("settings-theme")).id;
-                        let current = shapeit_ui_kit::builtin_themes()
-                            .iter()
+                        let current = self
+                            .all_themes()
                             .find(|t| t.id == self.settings.theme)
                             .map_or_else(|| self.tr.tr("theme-system"), |t| self.theme_name(t));
+                        let themes: Vec<(String, String)> = self
+                            .all_themes()
+                            .map(|t| (t.id.clone(), self.theme_name(t)))
+                            .collect();
                         let system_name = self.tr.tr("theme-system");
                         egui::ComboBox::from_id_salt("theme")
                             .selected_text(current)
@@ -214,14 +381,9 @@ impl ShapeItApp {
                                         system_name,
                                     )
                                     .changed();
-                                for theme in shapeit_ui_kit::builtin_themes() {
-                                    let name = self.theme_name(theme);
+                                for (id, name) in themes {
                                     changed |= ui
-                                        .selectable_value(
-                                            &mut self.settings.theme,
-                                            theme.id.clone(),
-                                            name,
-                                        )
+                                        .selectable_value(&mut self.settings.theme, id, name)
                                         .changed();
                                 }
                             })
@@ -229,12 +391,31 @@ impl ShapeItApp {
                             .labelled_by(theme_label);
                         ui.end_row();
 
+                        ui.label("");
+                        ui.horizontal(|ui| {
+                            if ui.button(self.tr.tr("theme-edit")).clicked() {
+                                edit_theme = true;
+                            }
+                            if ui.button(self.tr.tr("theme-import")).clicked() {
+                                import_theme = true;
+                            }
+                        });
+                        ui.end_row();
+
                         ui.label(self.tr.tr("settings-accent"));
-                        let fixed = shapeit_ui_kit::builtin_themes()
-                            .iter()
-                            .any(|t| t.id == self.settings.theme && t.high_contrast);
+                        let fixed = self
+                            .all_themes()
+                            .any(|t| t.id == self.settings.theme && t.colors.accent.is_some());
+                        let system_accent = self.tr.tr("accent-system");
                         ui.add_enabled_ui(!fixed, |ui| {
                             ui.horizontal(|ui| {
+                                changed |= ui
+                                    .selectable_value(
+                                        &mut self.settings.accent,
+                                        SYSTEM_ACCENT.to_owned(),
+                                        system_accent,
+                                    )
+                                    .changed();
                                 for accent in shapeit_ui_kit::accents() {
                                     let name = match self.tr.language() {
                                         Language::Russian => &accent.name_ru,
@@ -298,6 +479,13 @@ impl ShapeItApp {
         if changed || language_changed || changed_updates {
             self.save_settings();
         }
+        if edit_theme && let Some(base) = self.editable_theme(ctx) {
+            self.theme_editor = Some(ThemeEditor::new(&base, &self.tr, &self.user_themes));
+            self.apply_theme(ctx);
+        }
+        if import_theme {
+            self.import_theme(ctx);
+        }
     }
 
     fn about_window(&mut self, ctx: &egui::Context) {
@@ -351,6 +539,12 @@ impl ShapeItApp {
     /// can drive it without a real window.
     fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        if focused && !self.focused {
+            self.read_system_look();
+            self.apply_theme(&ctx);
+        }
+        self.focused = focused;
         for id in ctx.input(shapeit_commands::triggered) {
             self.run_command(&ctx, id);
         }
@@ -361,6 +555,7 @@ impl ShapeItApp {
         egui::CentralPanel::default().show(ui, |ui| self.start_screen(ui));
         self.settings_window(&ctx);
         self.about_window(&ctx);
+        self.theme_editor(&ctx);
         if let Some(Decision::Skip(version)) = self.updater.show(&ctx, &self.tr) {
             self.settings.updates.skipped_version = Some(version);
             self.save_settings();

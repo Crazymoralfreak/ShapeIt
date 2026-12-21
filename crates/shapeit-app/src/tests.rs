@@ -115,3 +115,35 @@ fn help_menu_opens_about_and_the_update_setting_is_saved() {
     let (saved, _) = shapeit_settings::load(&file);
     assert!(!saved.updates.check);
 }
+
+#[test]
+fn a_new_theme_is_made_in_the_editor_and_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().settings_open = true;
+    h.run();
+    h.get_by_label("Edit theme…").click();
+    h.run();
+    h.get_by_label("Theme editor");
+    h.get_by_label("Save").click();
+    h.run();
+    assert!(h.state().theme_editor.is_none());
+    assert_eq!(h.state().settings.theme, "user-my-theme");
+    let paths = Paths::portable_in(dir.path());
+    assert!(paths.themes_dir().join("user-my-theme.toml").is_file());
+
+    // The saved theme is offered again on the next start.
+    let again = app_in(dir.path());
+    assert!(again.user_themes.iter().any(|t| t.id == "user-my-theme"));
+}
+
+#[test]
+fn the_system_accent_is_offered() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().settings_open = true;
+    h.run();
+    h.get_by_label("System").click();
+    h.run();
+    assert_eq!(h.state().settings.accent, "system");
+}

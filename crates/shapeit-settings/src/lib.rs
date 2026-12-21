@@ -63,6 +63,11 @@ impl Paths {
         }
     }
 
+    /// The user's own themes.
+    pub fn themes_dir(&self) -> PathBuf {
+        self.config.join("themes")
+    }
+
     pub fn settings_file(&self) -> PathBuf {
         self.config.join(SETTINGS_FILE)
     }
