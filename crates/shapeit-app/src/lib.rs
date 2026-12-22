@@ -30,6 +30,7 @@ mod report;
 mod requirements_ui;
 mod scripts_ui;
 pub mod serve;
+mod sheet_ui;
 mod sidebar;
 mod size_edit;
 mod size_labels;
@@ -260,6 +261,8 @@ struct ShapeItApp {
     trace: Option<trace_ui::TraceDialog>,
     /// An enclosure being set for a board (Д-3).
     enclosure: Option<trace_ui::EnclosureDialog>,
+    /// The flat pattern and nesting windows (phase 8).
+    sheet: sheet_ui::SheetUi,
     /// A file to open, once unsaved changes are answered.
     pending_open: Option<std::path::PathBuf>,
     /// The export waiting for the path dialog of `serve`.
@@ -361,6 +364,7 @@ impl ShapeItApp {
             exchange: exchange_ui::ExchangeUi::default(),
             trace: None,
             enclosure: None,
+            sheet: sheet_ui::SheetUi::default(),
             pending_open: None,
             pending_export: None,
             repaint: std::sync::Arc::default(),
@@ -1424,6 +1428,8 @@ impl ShapeItApp {
         self.import_report(&ctx, viewport_rect);
         self.fit_card(&ctx, viewport_rect);
         self.compare_window(&ctx);
+        self.flat_window(&ctx);
+        self.nest_window(&ctx);
         self.trace_window(&ctx);
         self.enclosure_window(&ctx);
         self.part_card(&ctx, viewport_rect);

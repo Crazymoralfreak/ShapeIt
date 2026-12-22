@@ -186,6 +186,21 @@ fn apply(
             })?;
             after.insert(step.id, body);
         }
+        Operation::SheetBase { .. } => {
+            let sheet = crate::sheet::checked(document, step.id, step.id)?;
+            let body = isolate::run(limit, cancel, move || sheet.body())?;
+            after.insert(step.id, body);
+        }
+        Operation::Flange { body, .. }
+        | Operation::Fold { body, .. }
+        | Operation::SheetCut { body, .. } => {
+            if !before.contains_key(body) {
+                return Err(missing(*body));
+            }
+            let sheet = crate::sheet::checked(document, *body, step.id)?;
+            let built = isolate::run(limit, cancel, move || sheet.body())?;
+            after.insert(*body, built);
+        }
         Operation::Import { data, .. } => {
             let data = data.clone();
             let body = isolate::run(limit, cancel, move || data.build())?;

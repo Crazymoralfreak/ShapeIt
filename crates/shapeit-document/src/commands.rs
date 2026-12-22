@@ -171,6 +171,7 @@ pub fn specs() -> impl Iterator<Item = &'static Spec> {
         .chain(crate::parts::specs())
         .chain(crate::blanks::SPECS.iter())
         .chain(crate::scripts::SPECS.iter())
+        .chain(crate::sheet::SPECS.iter())
 }
 
 /// What a command does to a document.
@@ -468,6 +469,16 @@ pub fn operation(document: &Document, name: &str, args: &Value) -> Result<Operat
     if name == crate::blanks::BLANK {
         return crate::blanks::command(args);
     }
+    if crate::sheet::is_sheet_command(name) {
+        check_names(
+            crate::sheet::SPECS
+                .iter()
+                .find(|s| s.name == name)
+                .ok_or_else(|| CommandError::new("unknown_command", name))?,
+            args,
+        )?;
+        return crate::sheet::operation(document, name, args);
+    }
     if name == crate::scripts::SCRIPT {
         return crate::scripts::command(args);
     }
@@ -613,6 +624,9 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         | Operation::Draft { body, .. }
         | Operation::Hole { body, .. }
         | Operation::Pattern { body, .. }
+        | Operation::Flange { body, .. }
+        | Operation::Fold { body, .. }
+        | Operation::SheetCut { body, .. }
         | Operation::Mirror {
             body,
             separate: false,
@@ -623,6 +637,7 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         | Operation::Frame { .. }
         | Operation::Import { .. }
         | Operation::Enclosure { .. }
+        | Operation::SheetBase { .. }
         | Operation::Blank { .. }
         | Operation::Script { .. } => (vec![step], vec![], vec![]),
     }
@@ -674,6 +689,11 @@ pub fn label(operation: &Operation) -> String {
         Operation::Enclosure { lid: false, .. } => "enclosure".to_owned(),
         Operation::Enclosure { lid: true, .. } => "enclosure lid".to_owned(),
         Operation::Scan { name, .. } => format!("scan {name}"),
+        Operation::SheetBase { gauge, .. } => format!("sheet {} mm", gauge.thickness),
+        Operation::Flange { flange, .. } if flange.angle >= 180.0 => "hem".to_owned(),
+        Operation::Flange { flange, .. } => format!("flange {}°", flange.angle),
+        Operation::Fold { degrees, .. } => format!("fold {degrees}°"),
+        Operation::SheetCut { .. } => "sheet cut".to_owned(),
         Operation::Script { name, params, .. } => {
             let values: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
             format!("script {name} {}", values.join(" "))

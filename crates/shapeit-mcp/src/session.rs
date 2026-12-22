@@ -462,12 +462,16 @@ impl Session {
             | Operation::Draft { body, .. }
             | Operation::Hole { body, .. }
             | Operation::Mirror { body, .. }
-            | Operation::Pattern { body, .. } => vec![*body],
+            | Operation::Pattern { body, .. }
+            | Operation::Flange { body, .. }
+            | Operation::Fold { body, .. }
+            | Operation::SheetCut { body, .. } => vec![*body],
             Operation::Primitive { .. }
             | Operation::Part { .. }
             | Operation::Frame { .. }
             | Operation::Import { .. }
             | Operation::Enclosure { .. }
+            | Operation::SheetBase { .. }
             | Operation::Scan { .. }
             | Operation::Blank { .. }
             | Operation::Script { .. }

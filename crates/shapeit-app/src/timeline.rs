@@ -58,6 +58,11 @@ pub fn command_of(operation: &Operation) -> CommandId {
         Operation::Frame { .. } => CommandId::Frame,
         Operation::Import { .. } | Operation::Scan { .. } => CommandId::Import,
         Operation::Enclosure { .. } => CommandId::Enclosure,
+        Operation::SheetBase { .. } => CommandId::SheetBase,
+        Operation::Flange { flange, .. } if flange.angle >= 180.0 => CommandId::Hem,
+        Operation::Flange { .. } => CommandId::Flange,
+        Operation::Fold { .. } => CommandId::Fold,
+        Operation::SheetCut { .. } => CommandId::SheetCut,
         Operation::Script { .. } => CommandId::Script,
         Operation::Blank { .. } => CommandId::Parts,
     }

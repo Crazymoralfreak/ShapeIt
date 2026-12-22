@@ -93,6 +93,13 @@ impl ShapeItApp {
             CommandId::Export => self.open_export(),
             CommandId::QuickExport => self.quick_export(),
             CommandId::FitScan => self.open_fit(),
+            CommandId::SheetBase
+            | CommandId::Flange
+            | CommandId::Hem
+            | CommandId::Fold
+            | CommandId::SheetCut
+            | CommandId::FlatPattern
+            | CommandId::Nesting => self.start_sheet(id),
             CommandId::CompareFiles => self.ask_compare(),
             CommandId::Undo => {
                 self.workspace.undo();

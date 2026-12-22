@@ -3414,3 +3414,50 @@ fn a_saved_script_is_found_by_name_and_runs_on_the_document() {
     h.state_mut().workspace.undo();
     assert!(h.state().workspace.document().steps.is_empty());
 }
+
+#[test]
+fn a_sheet_is_made_from_a_sketch_and_its_flat_pattern_is_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    let ctx = h.ctx.clone();
+    // No sheet yet: the flat pattern says how to make one.
+    let before = h.state().notices.len();
+    h.state_mut().run_command(&ctx, CommandId::FlatPattern);
+    h.run();
+    assert_eq!(h.state().notices.len(), before + 1);
+    add_step(&mut h, "sketch.new", serde_json::json!({"plane": "xy"}));
+    add_step(
+        &mut h,
+        "sketch.rectangle",
+        serde_json::json!({"sketch": 1, "corner": [0, 0], "opposite": [80, 50]}),
+    );
+    h.state_mut().run_command(&ctx, CommandId::SheetBase);
+    settle(&mut h);
+    assert!(h.query_by_label("Steel").is_some());
+    h.get_by_label("Aluminium").click_accesskit();
+    settle(&mut h);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    let body = h.state().workspace.document().steps.last().unwrap().id;
+    assert!(matches!(
+        &h.state().workspace.document().steps.last().unwrap().operation,
+        shapeit_document::Operation::SheetBase { material: Some(m), .. } if m == "aluminium"
+    ));
+    add_step(
+        &mut h,
+        "sheet.flange",
+        serde_json::json!({"body": format!("b{}", body.0), "at": [40, 0, 0], "length": 20}),
+    );
+    h.state_mut().workspace.selection = vec![body];
+    h.state_mut().run_command(&ctx, CommandId::FlatPattern);
+    settle(&mut h);
+    assert!(h.query_by_label("Save DXF…").is_some());
+    assert!(h.query_by_label("Allowance").is_some());
+    h.state_mut().run_command(&ctx, CommandId::Nesting);
+    settle(&mut h);
+    assert!(h.state().sheet.nest.is_some());
+}

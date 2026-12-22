@@ -88,7 +88,7 @@ fn commands_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables", "part"], "description": "Default model: primitives and booleans, with the others by name. part: standard parts (screws, nuts, bearings, gears, pulleys, springs, profiles, plastic features) with their sizes and the choices each size takes, model.frame (profile bars along a sketch in space) and model.blank with the blanks the user saved. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass)." }
+            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables", "part", "sheet"], "description": "Default model: primitives and booleans, with the others by name. part: standard parts (screws, nuts, bearings, gears, pulleys, springs, profiles, plastic features) with their sizes and the choices each size takes, model.frame (profile bars along a sketch in space) and model.blank with the blanks the user saved. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass). sheet: sheet metal (sheet.base from a sketch, flange, hem, fold, cut); the flat_pattern and nesting tools unfold and lay it out." }
         },
         "additionalProperties": false
     })
@@ -141,6 +141,25 @@ const TOOLS: &[Tool] = &[
                       same, moved, changed (faces new, changed and gone), added or removed.",
         input_schema: tools::compare_schema,
         call: Server::tool_compare,
+    },
+    Tool {
+        name: "flat_pattern",
+        title: "Flat pattern",
+        description: "The flat pattern of a sheet metal body: size, bend table (angle, \
+                      radius, up or down, length, allowance), cuts, walls that overlap and \
+                      broken bending rules; with `path` it is also saved as DXF (outline, \
+                      cuts and bend lines on layers, 1:1 mm) or SVG.",
+        input_schema: tools::flat_schema,
+        call: Server::tool_flat,
+    },
+    Tool {
+        name: "nesting",
+        title: "Nesting",
+        description: "Lays the flat patterns of sheet metal bodies out on stock sheets: \
+                      how many sheets, usage, where each part goes; with `path` the layout \
+                      is saved as DXF, a layer per sheet.",
+        input_schema: tools::nesting_schema,
+        call: Server::tool_nesting,
     },
     Tool {
         name: "document_summary",
@@ -540,12 +559,15 @@ impl Server {
     fn tool_commands(&mut self, arguments: &Value) -> ToolResult {
         let group = match arguments.get("group").and_then(Value::as_str) {
             None => "model",
-            Some(g @ ("model" | "sketch" | "feature" | "construction" | "variables" | "part")) => g,
+            Some(
+                g @ ("model" | "sketch" | "feature" | "construction" | "variables" | "part"
+                | "sheet"),
+            ) => g,
             Some(other) => {
                 return ToolResult::error(
                     "bad_argument",
                     &format!(
-                        "group is model, feature, sketch, construction, variables or part, not {other}"
+                        "group is model, feature, sketch, construction, variables, part or sheet, not {other}"
                     ),
                 );
             }
@@ -560,6 +582,8 @@ impl Server {
                 "variables"
             } else if is_library(s.name) {
                 "part"
+            } else if s.name.starts_with("sheet.") {
+                "sheet"
             } else if s.name == "model.plane" || s.name == "model.axis" {
                 "construction"
             } else if shapeit_document::features::is_feature(s.name) {
@@ -598,9 +622,12 @@ impl Server {
             .collect();
         // Parts are many; outside their group they are named once.
         let mut others: Vec<&str> = shapeit_document::commands::specs()
-            .filter(|s| !in_group(s) && !is_library(s.name))
+            .filter(|s| !in_group(s) && !is_library(s.name) && !s.name.starts_with("sheet."))
             .map(|s| s.name)
             .collect();
+        if group != "sheet" {
+            others.push("sheet.* (sheet metal: base, flange, hem, fold, cut: group sheet)");
+        }
         if group != "part" {
             others.push(
                 "part.*, model.frame and model.blank (standard parts, frames, the user's blanks: group part)",

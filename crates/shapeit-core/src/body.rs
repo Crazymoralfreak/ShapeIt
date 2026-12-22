@@ -298,10 +298,17 @@ fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean) -> Result<Body> {
         let (a, b) = (to_unit(a), to_unit(b));
         let mut last = String::new();
         for tol in BOOLEAN_TOLERANCES {
-            let result = match operation {
-                Boolean::Union => monstertruck_solid::or(&a, &b, tol),
-                Boolean::Difference => monstertruck_solid::difference(&a, &b, tol),
-                Boolean::Intersection => monstertruck_solid::and(&a, &b, tol),
+            // A panic deep in the kernel is a failed try: the mesh path
+            // after the loop still gets its turn.
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match operation {
+                    Boolean::Union => monstertruck_solid::or(&a, &b, tol),
+                    Boolean::Difference => monstertruck_solid::difference(&a, &b, tol),
+                    Boolean::Intersection => monstertruck_solid::and(&a, &b, tol),
+                }));
+            let Ok(result) = result else {
+                last = "the kernel failed".to_owned();
+                continue;
             };
             match result
                 .map_err(|e| e.to_string())

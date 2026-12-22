@@ -761,3 +761,55 @@ fn the_users_blanks_are_listed_and_put_in_by_name() {
     assert_eq!(r["isError"], true, "{r}");
     assert!(r.to_string().contains("at least 5"), "{r}");
 }
+
+/// A sheet metal part made through `run`, unfolded, saved as DXF and laid
+/// out on stock.
+#[test]
+fn a_sheet_part_is_unfolded_and_nested() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sheet.shapeit");
+    let mut s = Server::with_file(&path).unwrap();
+    for (command, arguments) in [
+        ("sketch.new", json!({"plane": "xy"})),
+        (
+            "sketch.rectangle",
+            json!({"sketch": "s1", "corner": [0, 0], "opposite": [100, 60]}),
+        ),
+        ("sheet.base", json!({"sketch": "s1", "thickness": 2})),
+        (
+            "sheet.flange",
+            json!({"body": "b2", "at": [50, 0, 0], "length": 25}),
+        ),
+        (
+            "sheet.flange",
+            json!({"body": "b2", "at": [50, 60, 0], "length": 25, "down": true}),
+        ),
+    ] {
+        let r = tool(
+            &mut s,
+            "run",
+            json!({"command": command, "arguments": arguments}),
+        );
+        assert_eq!(r["isError"], false, "{command}: {r}");
+    }
+    let dxf = dir.path().join("flat.dxf");
+    let r = tool(
+        &mut s,
+        "flat_pattern",
+        json!({"body": "b2", "path": dxf.to_string_lossy()}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    let bends = r["structuredContent"]["bends"].as_array().unwrap();
+    assert_eq!(bends.len(), 2);
+    assert_eq!(bends[1]["up"], false);
+    assert!(dxf.is_file());
+    let r = tool(
+        &mut s,
+        "nesting",
+        json!({"parts": [{"body": "b2", "count": 12}], "width": 500, "height": 300}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    assert!(r["structuredContent"]["sheets"].as_u64().unwrap() >= 2);
+    let r = tool(&mut s, "flat_pattern", json!({"body": "b9"}));
+    assert_eq!(r["isError"], true);
+}

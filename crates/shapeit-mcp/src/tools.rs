@@ -1484,3 +1484,183 @@ impl Server {
         )
     }
 }
+
+pub fn flat_schema() -> Value {
+    schema(
+        json!({
+            "body": {"type": "string", "description": "a sheet metal body, such as b3"},
+            "path": {"type": "string", "description": "where to save it: .dxf or .svg; left out: not saved"}
+        }),
+        &["body"],
+    )
+}
+
+pub fn nesting_schema() -> Value {
+    schema(
+        json!({
+            "parts": {
+                "type": "array",
+                "description": "sheet metal bodies and how many of each",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "body": {"type": "string"},
+                        "count": {"type": "integer", "minimum": 1}
+                    },
+                    "required": ["body"]
+                }
+            },
+            "width": {"type": "number", "description": "mm, default 1250"},
+            "height": {"type": "number", "description": "mm, default 2500"},
+            "gap": {"type": "number", "description": "mm between parts and from the edges, default 5"},
+            "turn_step": {"type": "number", "description": "degrees between the turns tried: 90 (default), 45, or 0 to keep parts as drawn"},
+            "grain": {"type": "boolean", "description": "parts turn only by 180° to follow the grain"},
+            "path": {"type": "string", "description": "where to save the layout as .dxf"}
+        }),
+        &["parts"],
+    )
+}
+
+fn body_arg(value: Option<&Value>) -> Option<shapeit_document::StepId> {
+    let text = value?.as_str()?;
+    shapeit_document::commands::parse_id(text)
+        .filter(|(_, f)| f.is_none())
+        .map(|(id, _)| id)
+}
+
+impl Server {
+    fn save_file(&self, path: &str, bytes: &[u8]) -> Result<(), ToolResult> {
+        if !self.files {
+            return Err(ToolResult::error(
+                "files_off",
+                "this server writes no files",
+            ));
+        }
+        let path = std::path::Path::new(path);
+        let partial = path.with_extension("partial");
+        std::fs::write(&partial, bytes)
+            .and_then(|()| std::fs::rename(&partial, path))
+            .map_err(|e| ToolResult::error("file_error", &e.to_string()))
+    }
+
+    pub(crate) fn tool_flat(&mut self, arguments: &Value) -> ToolResult {
+        let Some(session) = &self.session else {
+            return no_document();
+        };
+        let Some(body) = body_arg(arguments.get("body")) else {
+            return ToolResult::error("missing_argument", "flat_pattern needs `body`, such as b3");
+        };
+        let document = session.document();
+        if !shapeit_document::sheet::is_sheet(document, body) {
+            return ToolResult::error(
+                "unsuitable",
+                &format!("b{} is not a sheet metal body", body.0),
+            );
+        }
+        let (sheet, flat, findings) = match shapeit_document::sheet::flat_of(document, body) {
+            Ok(x) => x,
+            Err(why) => return ToolResult::error("sheet_error", &why),
+        };
+        let mut data = shapeit_document::sheet::flat_json(&sheet, &flat, &findings);
+        if let Some(path) = arguments.get("path").and_then(Value::as_str) {
+            let bytes = if path.to_lowercase().ends_with(".svg") {
+                flat.svg()
+            } else if path.to_lowercase().ends_with(".dxf") {
+                flat.dxf()
+            } else {
+                return ToolResult::error("bad_argument", "`path` must end in .dxf or .svg");
+            };
+            if let Err(e) = self.save_file(path, &bytes) {
+                return e;
+            }
+            data["saved"] = json!(path);
+        }
+        let size = flat.size();
+        ToolResult::ok(
+            format!(
+                "flat {:.2} × {:.2} mm, {} bends, {} rule notes",
+                size[0],
+                size[1],
+                flat.table.len(),
+                findings.len()
+            ),
+            data,
+        )
+    }
+
+    pub(crate) fn tool_nesting(&mut self, arguments: &Value) -> ToolResult {
+        let Some(session) = &self.session else {
+            return no_document();
+        };
+        let document = session.document();
+        let Some(list) = arguments.get("parts").and_then(Value::as_array) else {
+            return ToolResult::error("missing_argument", "nesting needs `parts`");
+        };
+        let mut parts = Vec::new();
+        for item in list {
+            let Some(body) = body_arg(item.get("body")) else {
+                return ToolResult::error("bad_argument", "each part needs a `body`, such as b3");
+            };
+            let count = item.get("count").and_then(Value::as_u64).unwrap_or(1) as usize;
+            let flat = match shapeit_document::sheet::flat_of(document, body) {
+                Ok((_, f, _)) => f,
+                Err(why) => return ToolResult::error("sheet_error", &why),
+            };
+            let Some(part) = flat.nest_part(&format!("b{}", body.0), count) else {
+                return ToolResult::error(
+                    "sheet_error",
+                    &format!("the flat pattern of b{} does not close", body.0),
+                );
+            };
+            parts.push(part);
+        }
+        let number = |name: &str, default: f64| {
+            arguments
+                .get(name)
+                .and_then(Value::as_f64)
+                .unwrap_or(default)
+        };
+        let stock = shapeit_sheetmetal::nest::Stock {
+            width: number("width", 1250.0),
+            height: number("height", 2500.0),
+            gap: number("gap", 5.0),
+            step: number("turn_step", 90.0),
+            grain: arguments
+                .get("grain")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        };
+        let layout = match shapeit_sheetmetal::nest::nest(&parts, &stock) {
+            Ok(l) => l,
+            Err(e) => return ToolResult::error("bad_argument", &e.detail),
+        };
+        let mut data = json!({
+            "sheets": layout.sheets,
+            "usage": layout.usage,
+            "placed": layout.placed.iter().map(|p| json!({
+                "part": parts[p.part].name,
+                "sheet": p.sheet + 1,
+                "angle": p.angle,
+                "at": p.at,
+            })).collect::<Vec<_>>(),
+        });
+        if let Some(path) = arguments.get("path").and_then(Value::as_str) {
+            if !path.to_lowercase().ends_with(".dxf") {
+                return ToolResult::error("bad_argument", "`path` must end in .dxf");
+            }
+            if let Err(e) = self.save_file(path, &layout.dxf(&stock)) {
+                return e;
+            }
+            data["saved"] = json!(path);
+        }
+        ToolResult::ok(
+            format!(
+                "{} parts on {} sheets, {:.0}% used",
+                layout.placed.len(),
+                layout.sheets,
+                layout.usage * 100.0
+            ),
+            data,
+        )
+    }
+}

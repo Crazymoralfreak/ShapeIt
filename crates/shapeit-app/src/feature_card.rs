@@ -120,9 +120,39 @@ pub enum Kind {
         origin: [f64; 3],
         normal: Option<[f64; 3]>,
     },
+    /// A sheet metal body from the card's sketch regions.
+    SheetBase,
+    /// A flange (`hem`: folded back flat on itself) on the sheet edge at a
+    /// point.
+    Flange {
+        body: StepId,
+        at: [f64; 3],
+        hem: bool,
+    },
+    /// A wall of the sheet folded along the line `from` → `to`.
+    Fold {
+        body: StepId,
+        from: [f64; 3],
+        to: [f64; 3],
+    },
+    /// The card's sketch regions cut through the sheet.
+    SheetCut {
+        body: StepId,
+    },
 }
 
+/// The materials a sheet can be, as `sheet.base` names them.
+pub const MATERIALS: [&str; 4] = ["steel", "aluminium", "stainless", "copper"];
+
 impl Kind {
+    /// Whether the card makes a sheet metal step.
+    pub fn is_sheet(&self) -> bool {
+        matches!(
+            self,
+            Kind::SheetBase | Kind::Flange { .. } | Kind::Fold { .. } | Kind::SheetCut { .. }
+        )
+    }
+
     pub fn label_key(&self) -> &'static str {
         match self {
             Kind::Extrude => "cmd-extrude",
@@ -146,6 +176,11 @@ impl Kind {
             Kind::DeleteFaces { .. } => "cmd-delete-faces",
             Kind::Draft { .. } => "cmd-draft",
             Kind::Axis { .. } => "cmd-axis",
+            Kind::SheetBase => "cmd-sheet-base",
+            Kind::Flange { hem: false, .. } => "cmd-flange",
+            Kind::Flange { hem: true, .. } => "cmd-hem",
+            Kind::Fold { .. } => "cmd-fold",
+            Kind::SheetCut { .. } => "cmd-sheet-cut",
         }
     }
 }
@@ -220,6 +255,8 @@ impl FeatureCard {
                 Kind::Hole { .. } => "6",
                 Kind::Split { .. } | Kind::Plane { .. } => "0",
                 Kind::OffsetFaces { .. } => "1",
+                Kind::SheetBase => "2",
+                Kind::Flange { hem: false, .. } => "20",
                 _ => "10",
             }
             .into(),
@@ -232,8 +269,16 @@ impl FeatureCard {
             count: "3".into(),
             depth: String::new(),
             head: 0,
-            head_size: "11".into(),
-            head_depth: "6".into(),
+            head_size: if kind.is_sheet() {
+                String::new()
+            } else {
+                "11".into()
+            },
+            head_depth: if kind.is_sheet() {
+                String::new()
+            } else {
+                "6".into()
+            },
             base: match &kind {
                 Kind::Plane { face: Some(_), .. } => "face".into(),
                 _ => "xy".into(),
@@ -241,6 +286,7 @@ impl FeatureCard {
             degrees: match kind {
                 Kind::Plane { .. } => "0",
                 Kind::Draft { .. } => "3",
+                Kind::Flange { .. } | Kind::Fold { .. } => "90",
                 _ => "360",
             }
             .into(),
@@ -460,6 +506,65 @@ impl FeatureCard {
                     json!({ "body": format!("b{}", body.0), "origin": origin, "normal": unit }),
                 );
             }
+            Kind::SheetBase => {
+                let mut args = json!({
+                    "sketch": format!("s{}", self.sketch.0),
+                    "thickness": length,
+                    "material": MATERIALS[self.head.min(MATERIALS.len() - 1)],
+                });
+                if !self.regions.is_empty() {
+                    args["regions"] = json!(self.regions);
+                }
+                if !self.head_size.trim().is_empty() {
+                    args["radius"] = crate::units::typed_length(&self.head_size, self.units);
+                }
+                return ("sheet.base", args);
+            }
+            Kind::Flange { body, at, hem } => {
+                let mut args = json!({
+                    "body": format!("b{}", body.0),
+                    "at": at,
+                    "length": length,
+                    "down": self.flip,
+                });
+                if *hem {
+                    if !self.head_depth.trim().is_empty() {
+                        args["gap"] = crate::units::typed_length(&self.head_depth, self.units);
+                    }
+                    return ("sheet.hem", args);
+                }
+                args["angle"] = json!(self.degrees.trim());
+                if !self.head_size.trim().is_empty() {
+                    args["radius"] = crate::units::typed_length(&self.head_size, self.units);
+                }
+                if !self.depth.trim().is_empty() {
+                    args["inset"] = crate::units::typed_length(&self.depth, self.units);
+                }
+                return ("sheet.flange", args);
+            }
+            Kind::Fold { body, from, to } => {
+                let mut args = json!({
+                    "body": format!("b{}", body.0),
+                    "from": from,
+                    "to": to,
+                    "degrees": self.degrees.trim(),
+                    "flip": self.flip,
+                });
+                if !self.head_size.trim().is_empty() {
+                    args["radius"] = crate::units::typed_length(&self.head_size, self.units);
+                }
+                return ("sheet.fold", args);
+            }
+            Kind::SheetCut { body } => {
+                let mut args = json!({
+                    "body": format!("b{}", body.0),
+                    "sketch": format!("s{}", self.sketch.0),
+                });
+                if !self.regions.is_empty() {
+                    args["regions"] = json!(self.regions);
+                }
+                return ("sheet.cut", args);
+            }
             Kind::Extrude | Kind::Revolve | Kind::Sweep { .. } | Kind::Loft { .. } => {}
         }
         let sketch = format!("s{}", self.sketch.0);
@@ -618,6 +723,10 @@ impl FeatureCard {
                             }
                             Kind::Axis { .. } => self.axis_kind_fields(ui, tr),
                             Kind::Hole { .. } => self.hole_fields(ui, tr),
+                            Kind::SheetBase
+                            | Kind::Flange { .. }
+                            | Kind::Fold { .. }
+                            | Kind::SheetCut { .. } => self.sheet_fields(ui, palette, tr),
                         };
                         if changed {
                             action = Some(CardAction::Changed);
@@ -880,6 +989,93 @@ impl FeatureCard {
         changed
     }
 
+    /// The fields of a sheet metal card. Empty radius, inset and gap fields
+    /// take the sheet's values, written as a hint in them.
+    fn sheet_fields(&mut self, ui: &mut egui::Ui, palette: &Palette, tr: &Localizer) -> bool {
+        let unit = crate::units::unit_name(tr, self.units);
+        let mut changed = false;
+        let optional = |ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str| -> bool {
+            let label = ui.label(label);
+            ui.horizontal(|ui| {
+                let r = ui
+                    .add(
+                        egui::TextEdit::singleline(text)
+                            .hint_text(hint)
+                            .desired_width(120.0),
+                    )
+                    .labelled_by(label.id);
+                ui.label(&unit);
+                r.changed()
+            })
+            .inner
+        };
+        match self.kind.clone() {
+            Kind::SheetBase => {
+                changed |=
+                    Self::length_field(ui, &tr.tr("feature-thickness"), &mut self.distance, &unit);
+                changed |= optional(
+                    ui,
+                    &tr.tr("sheet-radius"),
+                    &mut self.head_size,
+                    &tr.tr("sheet-as-thickness"),
+                );
+                ui.label(tr.tr("sheet-material"));
+                ui.horizontal_wrapped(|ui| {
+                    for (i, m) in MATERIALS.iter().enumerate() {
+                        let text = tr.tr(material_key(m));
+                        if sheet_chip(ui, palette, &text, self.head == i).clicked()
+                            && self.head != i
+                        {
+                            self.head = i;
+                            changed = true;
+                        }
+                    }
+                });
+            }
+            Kind::Flange { hem: false, .. } => {
+                changed |=
+                    Self::length_field(ui, &tr.tr("sheet-length"), &mut self.distance, &unit);
+                changed |= Self::number_field(ui, &tr.tr("feature-degrees"), &mut self.degrees);
+                changed |= optional(
+                    ui,
+                    &tr.tr("sheet-radius"),
+                    &mut self.head_size,
+                    &tr.tr("sheet-as-sheet"),
+                );
+                changed |= optional(ui, &tr.tr("sheet-inset"), &mut self.depth, "0");
+                changed |= ui.checkbox(&mut self.flip, tr.tr("sheet-down")).changed();
+            }
+            Kind::Flange { hem: true, .. } => {
+                changed |=
+                    Self::length_field(ui, &tr.tr("sheet-length"), &mut self.distance, &unit);
+                changed |= optional(
+                    ui,
+                    &tr.tr("sheet-gap"),
+                    &mut self.head_depth,
+                    &tr.tr("sheet-as-thickness"),
+                );
+                changed |= ui.checkbox(&mut self.flip, tr.tr("sheet-down")).changed();
+            }
+            Kind::Fold { .. } => {
+                changed |= Self::number_field(ui, &tr.tr("feature-degrees"), &mut self.degrees);
+                changed |= optional(
+                    ui,
+                    &tr.tr("sheet-radius"),
+                    &mut self.head_size,
+                    &tr.tr("sheet-as-sheet"),
+                );
+                changed |= ui
+                    .checkbox(&mut self.flip, tr.tr("sheet-fold-other"))
+                    .changed();
+            }
+            Kind::SheetCut { .. } => {
+                ui.label(tr.tr("sheet-cut-hint"));
+            }
+            _ => {}
+        }
+        changed
+    }
+
     fn extrude_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
         let mut changed = false;
         if !self.through {
@@ -969,6 +1165,33 @@ impl FeatureCard {
             .labelled_by(label.id);
         let turned = Self::number_field(ui, &tr.tr("feature-degrees"), &mut self.degrees);
         turned || self.axis != before
+    }
+}
+
+/// A choice shown as a rounded chip, filled with the accent when chosen.
+fn sheet_chip(ui: &mut egui::Ui, palette: &Palette, text: &str, on: bool) -> egui::Response {
+    let (fill, color, stroke) = if on {
+        (palette.accent, palette.on_accent, palette.accent)
+    } else {
+        (palette.surface, palette.text, palette.border)
+    };
+    let button = egui::Button::new(egui::RichText::new(text).color(color).size(12.5))
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, stroke))
+        .corner_radius(12.0)
+        .min_size(egui::vec2(0.0, 24.0));
+    let response = ui.add(button);
+    let name = text.to_owned();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, &name));
+    response
+}
+
+fn material_key(material: &str) -> &'static str {
+    match material {
+        "aluminium" => "sheet-material-aluminium",
+        "stainless" => "sheet-material-stainless",
+        "copper" => "sheet-material-copper",
+        _ => "sheet-material-steel",
     }
 }
 

@@ -2029,3 +2029,102 @@ mod design_table {
         assert_eq!(d.variables[0].expression, "1");
     }
 }
+
+mod sheet_steps {
+    #![allow(clippy::panic, clippy::unwrap_used)]
+    use serde_json::{Value, json};
+
+    use crate::commands::{apply, command};
+    use crate::{Document, Model, StepId};
+
+    fn run(d: &mut Document, name: &str, args: Value) -> StepId {
+        let c = command(d, name, &args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        apply(d, c)
+    }
+
+    #[test]
+    fn a_tray_is_built_unfolded_and_saved() {
+        let mut d = Document::new();
+        run(&mut d, "sketch.new", json!({"plane": "xy"}));
+        run(
+            &mut d,
+            "sketch.rectangle",
+            json!({"sketch": "s1", "corner": [0, 0], "opposite": [80, 50]}),
+        );
+        let body = run(
+            &mut d,
+            "sheet.base",
+            json!({"sketch": "s1", "thickness": 1.5, "material": "aluminium"}),
+        );
+        for at in [
+            [40.0, 0.0, 0.0],
+            [80.0, 25.0, 0.0],
+            [40.0, 50.0, 0.0],
+            [0.0, 25.0, 0.0],
+        ] {
+            run(
+                &mut d,
+                "sheet.flange",
+                json!({"body": format!("b{}", body.0), "at": at, "length": 20, "inset": 2}),
+            );
+        }
+        run(
+            &mut d,
+            "sketch.new",
+            json!({"plane": "xy", "origin": [0, 0, 1.5]}),
+        );
+        let hole = d.steps.last().unwrap().id;
+        run(
+            &mut d,
+            "sketch.circle",
+            json!({"sketch": format!("s{}", hole.0), "center": [40, 25], "radius": 6}),
+        );
+        run(
+            &mut d,
+            "sheet.cut",
+            json!({"body": format!("b{}", body.0), "sketch": format!("s{}", hole.0)}),
+        );
+        let mut model = Model::new();
+        model.rebuild_all(&d);
+        assert!(model.errors().is_empty(), "{:?}", model.errors());
+        assert_eq!(model.bodies().len(), 1);
+        let (sheet, flat, _) = crate::sheet::flat_of(&d, body).unwrap();
+        assert_eq!(flat.table.len(), 4);
+        assert_eq!(flat.cuts.len(), 1);
+        assert!((sheet.gauge.k_factor - 0.43).abs() < 1e-9);
+        // The file keeps the steps and reads back the same.
+        let text = serde_json::to_string(&d).unwrap();
+        let back: Document = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.steps, d.steps);
+        // A fifth flange on a used edge fails as a step, not the model.
+        run(
+            &mut d,
+            "sheet.flange",
+            json!({"body": format!("b{}", body.0), "at": [40, 0, 0], "length": 10}),
+        );
+        model.rebuild_all(&d);
+        assert_eq!(model.errors().len(), 1);
+        assert_eq!(model.bodies().len(), 1);
+    }
+
+    #[test]
+    fn sheet_commands_check_what_they_get() {
+        let mut d = Document::new();
+        run(&mut d, "sketch.new", json!({"plane": "xy"}));
+        run(
+            &mut d,
+            "sketch.rectangle",
+            json!({"sketch": "s1", "corner": [0, 0], "opposite": [80, 50]}),
+        );
+        assert!(command(&d, "sheet.base", &json!({"sketch": "s1", "thickness": 0})).is_err());
+        let box_ = run(&mut d, "model.box", json!({"size": [10, 10, 10]}));
+        assert!(
+            command(
+                &d,
+                "sheet.flange",
+                &json!({"body": format!("b{}", box_.0), "at": [0, 0, 0], "length": 10})
+            )
+            .is_err()
+        );
+    }
+}

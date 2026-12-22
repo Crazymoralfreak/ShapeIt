@@ -163,6 +163,10 @@ at that point fails; the file is still valid and the step is shown as failed.
 | `import` | `name`; `data`: `{kind: "step", text}` — a STEP file of one body — or `{kind: "mesh", points, triangles, faces}` — base64 of little-endian `f32` x, y, z per point, `u32` three corners per triangle, `u32` the recognised face of each triangle | A new body from a file, carried in the document so it opens without that file |
 | `scan` | `name`; `points`: base64 of little-endian `f32` x, y, z, at most 2 000 000 points | A cloud of points from a scan to fit planes and axes to; no body |
 | `enclosure` | `board`: `{min, max, thickness, holes: [[[x, y], d], …], openings: [{edge: 0–3 (−x, +x, −y, +y), from, to, bottom}]}`; `params`: `{wall, floor, clearance, standoff, above, lid, port, fit}`; `lid`: `true` for the lid | A new body: the base of a box round the board's rectangle, with standoffs and openings, or its lid |
+| `sheet_base` | `sketch`, `regions` (empty: all; one region), `gauge`: `{thickness, radius, k_factor}`, `material` (optional) | A new sheet metal body: the base wall on the side of the sketch's normal |
+| `flange` | `body`, `at` (a point on the edge), `flange`: `{angle (deg, 180 = hem), length, radius (optional), inset, down}` | A flange on the sheet edge nearest `at` |
+| `fold` | `body`, `from`, `to`, `degrees`, `radius` (optional), `flip` | The wall the line lies on folded along it |
+| `sheet_cut` | `body`, `sketch`, `regions` | Regions of a sketch on a wall cut through it, square to the wall |
 
 `extent`, by `kind`: `distance` with `distance` (negative: against the
 normal); `symmetric` with `distance` (half each way); `two_sides` with

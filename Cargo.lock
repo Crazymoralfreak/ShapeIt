@@ -4899,6 +4899,7 @@ dependencies = [
  "shapeit-secrets",
  "shapeit-serve-protocol",
  "shapeit-settings",
+ "shapeit-sheetmetal",
  "shapeit-sketch",
  "shapeit-system",
  "shapeit-table",
@@ -4963,6 +4964,7 @@ dependencies = [
  "shapeit-library",
  "shapeit-mesh",
  "shapeit-numbers",
+ "shapeit-sheetmetal",
  "shapeit-sketch",
  "tempfile",
  "zip 9.10.0",
@@ -5044,6 +5046,7 @@ dependencies = [
  "shapeit-io",
  "shapeit-library",
  "shapeit-render",
+ "shapeit-sheetmetal",
  "shapeit-ui-kit",
  "tempfile",
 ]
@@ -5104,6 +5107,15 @@ dependencies = [
  "serde",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "shapeit-sheetmetal"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "shapeit-core",
+ "shapeit-io",
 ]
 
 [[package]]

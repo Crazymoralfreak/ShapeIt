@@ -39,6 +39,12 @@ pub const GROUPS: &[&[CommandId]] = &[
         CommandId::Mirror,
         CommandId::Pattern,
     ],
+    &[
+        CommandId::SheetBase,
+        CommandId::Flange,
+        CommandId::Fold,
+        CommandId::FlatPattern,
+    ],
     &[CommandId::Undo, CommandId::Redo],
     &[CommandId::ViewFrame, CommandId::ViewIsometric],
 ];
@@ -70,6 +76,10 @@ pub fn short_key(id: CommandId) -> &'static str {
         CommandId::Parts => "tb-parts",
         CommandId::Frame => "tb-bars",
         CommandId::Script => "tb-script",
+        CommandId::SheetBase => "tb-sheet",
+        CommandId::Flange => "tb-flange",
+        CommandId::Fold => "tb-fold",
+        CommandId::FlatPattern => "tb-flat",
         CommandId::Undo => "tb-undo",
         CommandId::Redo => "tb-redo",
         CommandId::ViewFrame => "tb-frame",
@@ -502,6 +512,102 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
                 s,
                 egui::StrokeKind::Middle,
             );
+        }
+        CommandId::SheetBase => {
+            // A thin plate seen from above at an angle.
+            poly(&[(0.08, 0.6), (0.6, 0.36), (0.92, 0.5), (0.4, 0.74)], fill);
+            poly(
+                &[(0.08, 0.6), (0.4, 0.74), (0.4, 0.82), (0.08, 0.68)],
+                clear,
+            );
+            poly(
+                &[(0.4, 0.74), (0.92, 0.5), (0.92, 0.58), (0.4, 0.82)],
+                clear,
+            );
+        }
+        CommandId::Flange => {
+            // A plate with a leg bent up at its edge, a round bend between.
+            poly(
+                &[(0.08, 0.66), (0.56, 0.84), (0.56, 0.92), (0.08, 0.74)],
+                fill,
+            );
+            poly(&[(0.64, 0.12), (0.9, 0.2), (0.9, 0.78), (0.64, 0.7)], fill);
+            line(
+                p,
+                vec![at(r, 0.56, 0.84), at(r, 0.64, 0.82), at(r, 0.66, 0.7)],
+                s,
+            );
+        }
+        CommandId::Hem => {
+            // An edge folded back flat on itself.
+            line(p, vec![at(r, 0.08, 0.36), at(r, 0.74, 0.36)], s);
+            line(p, ellipse(r, 0.74, 0.5, 0.14, 0.14, -PI / 2.0, PI / 2.0), s);
+            line(p, vec![at(r, 0.74, 0.64), at(r, 0.3, 0.64)], s);
+        }
+        CommandId::Fold => {
+            // Two plates meeting at a fold, the fold line dashed.
+            poly(&[(0.08, 0.7), (0.5, 0.5), (0.5, 0.58), (0.08, 0.78)], fill);
+            poly(&[(0.5, 0.5), (0.88, 0.16), (0.92, 0.22), (0.5, 0.58)], fill);
+            for k in 0..3 {
+                let y = 0.18 + 0.26 * k as f32;
+                line(p, vec![at(r, 0.5, y), at(r, 0.5, y + 0.12)], thin);
+            }
+        }
+        CommandId::FlatPattern => {
+            // A cross-shaped blank with dashed bend lines.
+            poly(
+                &[(0.32, 0.08), (0.68, 0.08), (0.68, 0.92), (0.32, 0.92)],
+                fill,
+            );
+            poly(
+                &[(0.08, 0.32), (0.92, 0.32), (0.92, 0.68), (0.08, 0.68)],
+                fill,
+            );
+            for (a, b) in [
+                ((0.32, 0.32), (0.68, 0.32)),
+                ((0.32, 0.68), (0.68, 0.68)),
+                ((0.32, 0.32), (0.32, 0.68)),
+                ((0.68, 0.32), (0.68, 0.68)),
+            ] {
+                for k in 0..3 {
+                    let t0 = k as f32 / 3.0;
+                    let t1 = t0 + 0.18;
+                    let lerp = |t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                    let (p0, p1) = (lerp(t0), lerp(t1));
+                    line(p, vec![at(r, p0.0, p0.1), at(r, p1.0, p1.1)], thin);
+                }
+            }
+        }
+        CommandId::SheetCut => {
+            poly(&[(0.08, 0.6), (0.6, 0.36), (0.92, 0.5), (0.4, 0.74)], fill);
+            p.add(Shape::convex_polygon(
+                ellipse(r, 0.5, 0.55, 0.12, 0.06, 0.0, TAU),
+                clear,
+                s,
+            ));
+        }
+        CommandId::Nesting => {
+            p.rect(
+                Rect::from_min_max(at(r, 0.08, 0.14), at(r, 0.92, 0.86)),
+                1.0,
+                clear,
+                s,
+                egui::StrokeKind::Middle,
+            );
+            for (x, y, w, h) in [
+                (0.16, 0.22, 0.3, 0.28),
+                (0.52, 0.22, 0.32, 0.2),
+                (0.16, 0.56, 0.22, 0.22),
+                (0.44, 0.48, 0.4, 0.3),
+            ] {
+                p.rect(
+                    Rect::from_min_max(at(r, x, y), at(r, x + w, y + h)),
+                    1.0,
+                    fill,
+                    s,
+                    egui::StrokeKind::Middle,
+                );
+            }
         }
         _ => circle(0.5, 0.5, 0.3, fill, s),
     }

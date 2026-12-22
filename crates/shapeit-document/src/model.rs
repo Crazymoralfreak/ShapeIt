@@ -239,6 +239,40 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         lid: bool,
     },
+    /// A new sheet metal body: its base wall from regions of a sketch on
+    /// the side of the sketch's normal (phase 8).
+    SheetBase {
+        sketch: StepId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        regions: Vec<[f64; 2]>,
+        gauge: shapeit_sheetmetal::Gauge,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        material: Option<String>,
+    },
+    /// A flange (or, at 180°, a hem) on the sheet edge nearest `at`.
+    Flange {
+        body: StepId,
+        at: [f64; 3],
+        flange: shapeit_sheetmetal::Flange,
+    },
+    /// A wall of the sheet folded along the line `from` → `to`.
+    Fold {
+        body: StepId,
+        from: [f64; 3],
+        to: [f64; 3],
+        degrees: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        radius: Option<f64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flip: bool,
+    },
+    /// Regions of a sketch on a wall cut through the sheet.
+    SheetCut {
+        body: StepId,
+        sketch: StepId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        regions: Vec<[f64; 2]>,
+    },
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
