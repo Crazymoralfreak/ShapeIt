@@ -87,7 +87,7 @@ fn commands_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables", "part"], "description": "Default model: primitives and booleans, with the others by name. part: standard parts (screws, nuts, bearings, gears, pulleys, springs, profiles, plastic features) with their sizes and the choices each size takes. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass)." }
+            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables", "part"], "description": "Default model: primitives and booleans, with the others by name. part: standard parts (screws, nuts, bearings, gears, pulleys, springs, profiles, plastic features) with their sizes and the choices each size takes, and model.frame (profile bars along a sketch in space). feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass)." }
         },
         "additionalProperties": false
     })
@@ -524,7 +524,9 @@ impl Server {
                 || s.name.starts_with("variant.")
             {
                 "variables"
-            } else if shapeit_document::parts::is_part_command(s.name) {
+            } else if shapeit_document::parts::is_part_command(s.name)
+                || s.name == shapeit_document::parts::FRAME
+            {
                 "part"
             } else if s.name == "model.plane" || s.name == "model.axis" {
                 "construction"
@@ -564,11 +566,15 @@ impl Server {
             .collect();
         // Parts are many; outside their group they are named once.
         let mut others: Vec<&str> = shapeit_document::commands::specs()
-            .filter(|s| !in_group(s) && !shapeit_document::parts::is_part_command(s.name))
+            .filter(|s| {
+                !in_group(s)
+                    && !shapeit_document::parts::is_part_command(s.name)
+                    && s.name != shapeit_document::parts::FRAME
+            })
             .map(|s| s.name)
             .collect();
         if group != "part" {
-            others.push("part.* (standard parts: group part)");
+            others.push("part.* and model.frame (standard parts and frames: group part)");
         }
         let run_text = shapeit_document::commands::specs()
             .filter(in_group)

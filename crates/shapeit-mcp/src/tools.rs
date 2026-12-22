@@ -372,6 +372,40 @@ impl Server {
                 shapeit_document::Operation::Sketch { sketch } => {
                     shapeit_document::sketching::summary(&mut sketch.clone())
                 }
+                shapeit_document::Operation::Frame { .. } => {
+                    match shapeit_document::parts::cut_list(session.document(), id) {
+                        Ok(members) => json!({
+                            "cut_list": members
+                                .iter()
+                                .map(|m| json!({
+                                    "line": m.line + 1,
+                                    "length_mm": (m.length * 10.0).round() / 10.0,
+                                    "end_cuts_deg": m.cuts,
+                                }))
+                                .collect::<Vec<_>>(),
+                            "total_mm": (members.iter().map(|m| m.length).sum::<f64>() * 10.0).round() / 10.0,
+                        }),
+                        Err(e) => json!({ "cut_list_error": e }),
+                    }
+                }
+                shapeit_document::Operation::Part { part, params, .. } => {
+                    match shapeit_library::generator(part).and_then(|g| g.calculate(params)) {
+                        Some(Ok(outcomes)) => json!({
+                            "calculation": outcomes
+                                .iter()
+                                .map(|o| json!({
+                                    "name": o.name,
+                                    "value": o.value,
+                                    "unit": o.unit,
+                                    "standard": o.standard,
+                                    "safety_factor": o.safety,
+                                }))
+                                .collect::<Vec<_>>(),
+                        }),
+                        Some(Err(e)) => json!({ "calculation_error": e.detail }),
+                        None => Value::Null,
+                    }
+                }
                 _ => Value::Null,
             };
             let state_text = state

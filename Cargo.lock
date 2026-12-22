@@ -4930,6 +4930,7 @@ dependencies = [
  "shapeit-commands",
  "shapeit-core",
  "shapeit-document",
+ "shapeit-library",
  "shapeit-render",
  "shapeit-ui-kit",
  "tempfile",

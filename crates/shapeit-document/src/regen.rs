@@ -157,6 +157,26 @@ fn apply(
             let body = isolate::run(limit, cancel, move || generator.build(&params, at))?;
             after.insert(step.id, body);
         }
+        Operation::Frame {
+            sketch,
+            section,
+            rotation,
+        } => {
+            let Some(Operation::SpaceSketch { sketch: drawn }) =
+                document.step(*sketch).map(|s| &s.operation)
+            else {
+                return Err(CoreError::new(
+                    ErrorKind::InvalidInput,
+                    format!("the sketch s{} of the frame is gone", sketch.0),
+                ));
+            };
+            let lines = crate::parts::lines_of(drawn);
+            let (section, rotation) = (section.clone(), *rotation);
+            let body = isolate::run(limit, cancel, move || {
+                shapeit_library::frames::frame(&lines, &section, rotation).map(|f| f.body)
+            })?;
+            after.insert(step.id, body);
+        }
         Operation::Boolean {
             operation,
             target,

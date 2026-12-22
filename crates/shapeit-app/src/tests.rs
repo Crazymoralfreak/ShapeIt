@@ -23,6 +23,7 @@ fn app_in(dir: &std::path::Path) -> ShapeItApp {
             software_render: false,
             measure: None,
             assets: Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")),
+            open: None,
         },
     );
     // Tests never touch the keyring of the machine.
@@ -99,6 +100,7 @@ fn a_set_aside_settings_file_is_reported() {
             software_render: false,
             measure: None,
             assets: Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")),
+            open: None,
         },
     );
     let mut h = harness(app);
@@ -1068,6 +1070,7 @@ fn serve_shows_the_window_in_a_browser_and_takes_its_input() {
         software_render: false,
         measure: None,
         assets: Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")),
+        open: None,
     };
     let stop = Arc::new(AtomicBool::new(false));
     let (ready, address) = std::sync::mpsc::channel();
@@ -3117,4 +3120,42 @@ fn a_safety_factor_of_a_part_becomes_a_requirement() {
         shapeit_document::requirements::Rule::Calculation { .. }
     ));
     assert!(h.query_by_label("✓ Requirements met").is_some());
+}
+
+#[test]
+fn a_frame_is_put_on_the_last_sketch_in_space_with_its_cut_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    let ctx = h.ctx.clone();
+    // Without a sketch in space it says what to draw first.
+    let before = h.state().notices.len();
+    h.state_mut().run_command(&ctx, CommandId::Frame);
+    h.run();
+    assert_eq!(h.state().notices.len(), before + 1);
+    assert!(h.state().workspace.document().steps.is_empty());
+    add_step(&mut h, "sketch.new", serde_json::json!({"plane": "space"}));
+    add_step(
+        &mut h,
+        "sketch.polyline",
+        serde_json::json!({"sketch": 1, "points": [[0,0,0],[500,0,0],[500,0,400]]}),
+    );
+    h.state_mut().run_command(&ctx, CommandId::Frame);
+    settle(&mut h);
+    let steps = h.state().workspace.document().steps.clone();
+    assert_eq!(steps.len(), 2);
+    assert!(h.state().workspace.built.meshes.contains_key(&steps[1].id));
+    assert!(h.query_by_label("Cut list").is_some() || h.query_by_label("CUT LIST").is_some());
+    // Another section replaces the same step.
+    h.state_mut().parts.frame.as_mut().unwrap().section = "tube_sq_40x2".into();
+    h.state_mut().frame_changed();
+    settle(&mut h);
+    let steps = h.state().workspace.document().steps.clone();
+    assert_eq!(steps.len(), 2);
+    assert!(matches!(
+        &steps[1].operation,
+        shapeit_document::Operation::Frame { section, .. } if section == "tube_sq_40x2"
+    ));
 }

@@ -465,6 +465,7 @@ impl Session {
             | Operation::Pattern { body, .. } => vec![*body],
             Operation::Primitive { .. }
             | Operation::Part { .. }
+            | Operation::Frame { .. }
             | Operation::Sketch { .. }
             | Operation::SpaceSketch { .. }
             | Operation::Plane { .. }

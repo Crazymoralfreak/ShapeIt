@@ -107,6 +107,7 @@ impl ShapeItApp {
             CommandId::Shell => self.start_shell(),
             CommandId::Hole => self.start_hole(),
             CommandId::Parts => self.parts.open = !self.parts.open,
+            CommandId::Frame => self.start_frame(),
             CommandId::Sweep => self.start_along(false),
             CommandId::Loft => self.start_along(true),
             CommandId::Mirror | CommandId::Pattern => self.start_copies(id == CommandId::Pattern),

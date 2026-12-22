@@ -11,10 +11,13 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use shapeit_i18n::Localizer;
 
 #[derive(Parser)]
-#[command(name = "shapeit", version)]
+#[command(name = "shapeit", version, args_conflicts_with_subcommands = true)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
+    /// A .shapeit file to open in the window.
+    #[arg(value_name = "FILE")]
+    file: Option<std::path::PathBuf>,
     /// Help text comes from the .ftl files, see `localized_cli`.
     #[arg(long, global = true)]
     software_render: bool,
@@ -102,6 +105,7 @@ fn main() -> ExitCode {
                 .measure
                 .map(|out| shapeit_app::measure::Measure { out, started }),
             assets: shapeit_app::locate_assets(),
+            open: cli.file,
         }) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -121,6 +125,7 @@ fn main() -> ExitCode {
                 software_render: cli.software_render,
                 measure: None,
                 assets: shapeit_app::locate_assets(),
+                open: None,
             };
             let options = shapeit_app::serve::ServeOptions {
                 port,
@@ -235,6 +240,7 @@ fn localized_cli(tr: &Localizer) -> clap::Command {
                 .mut_arg("tolerance", |a| a.help(tr.tr("cli-arg-tolerance")))
         })
         .mut_arg("software_render", |a| a.help(tr.tr("cli-software-render")))
+        .mut_arg("file", |a| a.help(tr.tr("cli-open-file")))
 }
 
 #[cfg(windows)]

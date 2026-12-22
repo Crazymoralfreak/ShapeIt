@@ -103,3 +103,44 @@ fn every_part_command_is_listed_with_its_arguments() {
     assert!(bolt.args.iter().any(|a| a.name == "size"));
     assert!(bolt.args.iter().any(|a| a.name == "at"));
 }
+
+#[test]
+fn a_frame_follows_the_lines_of_a_sketch_in_space_and_gives_a_cut_list() {
+    let mut d = Document::new();
+    let c = command(&d, "sketch.new", &json!({"plane": "space"})).unwrap();
+    let sketch = apply(&mut d, c);
+    let c = command(
+        &d,
+        "sketch.polyline",
+        &json!({"sketch": sketch.0, "points": [[0,0,0],[600,0,0],[600,400,0],[0,400,0]], "closed": true}),
+    )
+    .unwrap();
+    apply(&mut d, c);
+    let c = command(
+        &d,
+        "model.frame",
+        &json!({"sketch": format!("s{}", sketch.0), "section": "tube_sq_40x2"}),
+    )
+    .unwrap();
+    let frame = apply(&mut d, c);
+    let mut model = Model::new();
+    model.rebuild_all(&d);
+    assert!(model.errors().is_empty(), "{:?}", model.errors());
+    let (lo, hi) = model.bodies().get(&frame).unwrap().bounding_box();
+    assert!((hi[0] - lo[0] - 640.0).abs() < 1.0, "{lo:?} {hi:?}");
+    let cuts = shapeit_document::parts::cut_list(&d, frame).unwrap();
+    assert_eq!(cuts.len(), 4);
+    assert!(cuts.iter().all(|m| m.cuts == [45.0, 45.0]));
+    let lengths: Vec<f64> = cuts.iter().map(|m| m.length.round()).collect();
+    assert_eq!(lengths, vec![640.0, 440.0, 640.0, 440.0]);
+    // Not a sketch in space, or a section that is not in the list.
+    assert!(command(&d, "model.frame", &json!({"sketch": frame.0})).is_err());
+    assert!(
+        command(
+            &d,
+            "model.frame",
+            &json!({"sketch": sketch.0, "section": "girder"})
+        )
+        .is_err()
+    );
+}

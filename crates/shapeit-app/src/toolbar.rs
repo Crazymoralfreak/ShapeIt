@@ -18,6 +18,7 @@ pub const GROUPS: &[&[CommandId]] = &[
         CommandId::NewSketch,
         CommandId::ConstructionPlane,
         CommandId::Parts,
+        CommandId::Frame,
     ],
     &[
         CommandId::PushPull,
@@ -66,6 +67,7 @@ pub fn short_key(id: CommandId) -> &'static str {
         CommandId::Mirror => "tb-mirror",
         CommandId::Pattern => "tb-pattern",
         CommandId::Parts => "tb-parts",
+        CommandId::Frame => "tb-bars",
         CommandId::Undo => "tb-undo",
         CommandId::Redo => "tb-redo",
         CommandId::ViewFrame => "tb-frame",
@@ -387,6 +389,25 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
                     egui::StrokeKind::Middle,
                 );
             }
+        }
+        CommandId::Frame => {
+            // A square frame of tube with mitred corners.
+            poly(
+                &[(0.08, 0.08), (0.92, 0.08), (0.74, 0.26), (0.26, 0.26)],
+                fill,
+            );
+            poly(
+                &[(0.92, 0.08), (0.92, 0.92), (0.74, 0.74), (0.74, 0.26)],
+                fill,
+            );
+            poly(
+                &[(0.92, 0.92), (0.08, 0.92), (0.26, 0.74), (0.74, 0.74)],
+                fill,
+            );
+            poly(
+                &[(0.08, 0.92), (0.08, 0.08), (0.26, 0.26), (0.26, 0.74)],
+                fill,
+            );
         }
         CommandId::Parts => {
             // A hexagon nut on a washer.

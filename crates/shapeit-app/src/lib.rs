@@ -64,6 +64,9 @@ pub struct Startup {
     pub measure: Option<measure::Measure>,
     /// The assets folder of this copy, see [`locate_assets`].
     pub assets: Option<std::path::PathBuf>,
+    /// A .shapeit file to open at once: given on the command line, or by
+    /// a double click on the file.
+    pub open: Option<std::path::PathBuf>,
 }
 
 /// The assets folder next to the running program.
@@ -145,6 +148,7 @@ fn run_window(startup: Startup, software: bool, fell_back: bool) -> eframe::Resu
         "ShapeIt",
         options,
         Box::new(move |cc| {
+            let open = startup.open.clone();
             let mut app = ShapeItApp::new(tr, startup);
             app.render = cc.wgpu_render_state.clone();
             if fell_back {
@@ -154,6 +158,9 @@ fn run_window(startup: Startup, software: bool, fell_back: bool) -> eframe::Resu
             app.find_orphans();
             app.read_system_look();
             app.apply_theme(&cc.egui_ctx);
+            if let Some(path) = &open {
+                app.open_file(path);
+            }
             // A measurement must not depend on the network.
             if app.measuring.is_none() {
                 app.start_update_check(&cc.egui_ctx);
@@ -1356,6 +1363,7 @@ impl ShapeItApp {
         }
         self.parts_window(&ctx, viewport_rect);
         self.part_card(&ctx, viewport_rect);
+        self.frame_card(&ctx, viewport_rect);
         self.start_card(&ctx, viewport_rect);
         self.lesson_card(&ctx, viewport_rect);
         self.lessons_window(&ctx);

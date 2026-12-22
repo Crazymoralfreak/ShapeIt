@@ -216,6 +216,7 @@ fn uses(operation: &Operation) -> Vec<StepId> {
     match operation {
         Operation::Primitive { .. }
         | Operation::Part { .. }
+        | Operation::Frame { .. }
         | Operation::Sketch { .. }
         | Operation::SpaceSketch { .. }
         | Operation::Plane { .. }

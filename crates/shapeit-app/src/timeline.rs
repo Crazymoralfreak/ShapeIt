@@ -55,6 +55,7 @@ pub fn command_of(operation: &Operation) -> CommandId {
         Operation::Mirror { .. } => CommandId::Mirror,
         Operation::Pattern { .. } => CommandId::Pattern,
         Operation::Part { .. } => CommandId::Parts,
+        Operation::Frame { .. } => CommandId::Frame,
     }
 }
 
@@ -196,7 +197,9 @@ impl ShapeItApp {
                             response.context_menu(|ui| {
                                 if matches!(
                                     step.operation,
-                                    Operation::Sketch { .. } | Operation::Part { .. }
+                                    Operation::Sketch { .. }
+                                        | Operation::Part { .. }
+                                        | Operation::Frame { .. }
                                 ) && ui.button(self.tr.tr("timeline-edit")).clicked()
                                 {
                                     action = Some(TimelineAction::Edit(step.id));
@@ -277,6 +280,7 @@ impl ShapeItApp {
                 match self.workspace.document().step(id).map(|s| &s.operation) {
                     Some(Operation::Sketch { .. }) => self.edit_sketch(id),
                     Some(Operation::Part { .. }) => self.edit_part(id),
+                    Some(Operation::Frame { .. }) => self.edit_frame(id),
                     _ => {}
                 }
             }

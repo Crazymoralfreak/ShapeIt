@@ -676,4 +676,36 @@ fn standard_parts_are_listed_with_their_sizes_and_made_through_run() {
     assert_eq!(r["isError"], true, "{r}");
     let summary = tool(&mut s, "document_summary", json!({}));
     assert_eq!(summary["structuredContent"]["bodies"], 1, "{summary}");
+    let seen = tool(&mut s, "inspect", json!({"id": "s1"}));
+    let calc = &seen["structuredContent"]["state"]["calculation"];
+    assert!(
+        calc.as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["name"] == "stress_area"),
+        "{seen}"
+    );
+    // A frame on a sketch in space, with its cut list.
+    tool(
+        &mut s,
+        "run",
+        json!({"command":"sketch.new","arguments":{"plane":"space"}}),
+    );
+    tool(
+        &mut s,
+        "run",
+        json!({"command":"sketch.polyline","arguments":{"sketch":"s2","points":[[0,0,0],[300,0,0],[300,0,300]]}}),
+    );
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"model.frame","arguments":{"sketch":"s2","section":"al_2020"}}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    let seen = tool(&mut s, "inspect", json!({"id": "s3"}));
+    let cuts = seen["structuredContent"]["state"]["cut_list"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cuts.len(), 2, "{seen}");
+    assert_eq!(cuts[0]["end_cuts_deg"], json!([0.0, 45.0]));
 }

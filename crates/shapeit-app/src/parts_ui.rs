@@ -24,7 +24,24 @@ pub struct PartsUi {
     pub search: String,
     pub group: Option<Category>,
     pub card: Option<PartCard>,
+    pub frame: Option<FrameCard>,
 }
+
+/// The card of a frame step.
+pub struct FrameCard {
+    pub step: StepId,
+    pub section: String,
+    pub rotation: String,
+    pub error: Option<String>,
+    /// The cut list and the step and sketch it was made from: building the
+    /// bars takes a while, so it is made again only when they change.
+    cut_list: Option<(CutKey, Result<Vec<shapeit_library::frames::Member>, String>)>,
+}
+
+type CutKey = (
+    shapeit_document::Operation,
+    Option<shapeit_document::Operation>,
+);
 
 /// The card of a part step: the text of each field.
 pub struct PartCard {
@@ -138,13 +155,16 @@ fn section_text(tr: &Localizer, name: &str) -> String {
         return tr.tr_args("section-al", &[("size", series)]);
     }
     let (kind, dims) = name.rsplit_once('_').unwrap_or((name, ""));
-    let key = match kind {
+    tr.tr_args(section_key(kind), &[("size", &size(dims))])
+}
+
+fn section_key(kind: &str) -> &'static str {
+    match kind {
         "angle" => "section-angle",
         "tube_sq" => "section-tube-sq",
         "tube_rd" => "section-tube-rd",
         _ => "section-flat",
-    };
-    tr.tr_args(key, &[("size", &size(dims))])
+    }
 }
 
 /// The text of a choice in a field or a title.
@@ -577,6 +597,310 @@ impl ShapeItApp {
             self.parts.card = None;
         }
     }
+}
+
+impl ShapeItApp {
+    /// Puts a frame on the selected sketch in space, or the last one.
+    pub(crate) fn start_frame(&mut self) {
+        if self.refuse_read_only() {
+            return;
+        }
+        let document = self.workspace.document();
+        let is_space = |id: &StepId| {
+            matches!(
+                document.step(*id).map(|s| &s.operation),
+                Some(shapeit_document::Operation::SpaceSketch { .. })
+            )
+        };
+        let sketch = self
+            .workspace
+            .selection
+            .iter()
+            .copied()
+            .find(is_space)
+            .or_else(|| {
+                document
+                    .steps
+                    .iter()
+                    .rev()
+                    .map(|s| s.id)
+                    .find(|id| is_space(id))
+            });
+        let Some(sketch) = sketch else {
+            self.notices.push(self.tr.tr("frame-needs-sketch"));
+            return;
+        };
+        let args = json!({ "sketch": sketch.0, "section": "al_2020" });
+        let command = match shapeit_document::commands::command(document, "model.frame", &args) {
+            Ok(c) => c,
+            Err(e) => {
+                self.notices.push(e.message);
+                return;
+            }
+        };
+        let label = self.tr.tr("cmd-frame");
+        let name = format!(
+            "{} {}",
+            self.tr.tr("tb-bars"),
+            choice_text(&self.tr, "section", "al_2020")
+        );
+        let step = self.workspace.change(&label, |d| {
+            let step = shapeit_document::commands::apply(d, command);
+            d.look_mut(step).name = name;
+            step
+        });
+        self.workspace.select(Some(step), false);
+        self.edit_frame(step);
+    }
+
+    pub(crate) fn edit_frame(&mut self, step: StepId) {
+        if let Some(shapeit_document::Operation::Frame {
+            section, rotation, ..
+        }) = self.workspace.document().step(step).map(|s| &s.operation)
+        {
+            self.parts.frame = Some(FrameCard {
+                step,
+                section: section.clone(),
+                rotation: number_text(*rotation),
+                error: None,
+                cut_list: None,
+            });
+        }
+    }
+
+    pub(crate) fn frame_changed(&mut self) {
+        let Some(card) = &mut self.parts.frame else {
+            return;
+        };
+        let Some(shapeit_document::Operation::Frame { sketch, .. }) = self
+            .workspace
+            .document()
+            .step(card.step)
+            .map(|s| s.operation.clone())
+        else {
+            self.parts.frame = None;
+            return;
+        };
+        let rotation = match shapeit_numbers::evaluate_plain(&card.rotation) {
+            Ok(r) => json!(r),
+            Err(_) => json!(card.rotation.trim()),
+        };
+        let args = json!({ "sketch": sketch.0, "section": card.section, "rotation": rotation });
+        match shapeit_document::commands::command(self.workspace.document(), "model.frame", &args) {
+            Err(e) => card.error = Some(e.message),
+            Ok(command) => {
+                card.error = None;
+                let step = card.step;
+                let name = |op: &shapeit_document::Operation| match op {
+                    shapeit_document::Operation::Frame { section, .. } => Some(format!(
+                        "{} {}",
+                        self.tr.tr("tb-bars"),
+                        choice_text(&self.tr, "section", section)
+                    )),
+                    _ => None,
+                };
+                let before = self
+                    .workspace
+                    .document()
+                    .step(step)
+                    .and_then(|s| name(&s.operation));
+                let after = name(&command.operation);
+                self.workspace.amend(|d| {
+                    d.replace_from(step, command.operation, command.source);
+                    if let (Some(before), Some(after)) = (before, after)
+                        && d.looks.get(&step).is_some_and(|l| l.name == before)
+                    {
+                        d.look_mut(step).name = after;
+                    }
+                });
+            }
+        }
+    }
+
+    /// The card of the frame being edited, with its cut list.
+    pub(crate) fn frame_card(&mut self, ctx: &egui::Context, viewport: Rect) {
+        let Some(card) = &self.parts.frame else {
+            return;
+        };
+        let step = card.step;
+        let document = self.workspace.document();
+        let Some(operation) = document.step(step).map(|s| s.operation.clone()) else {
+            self.parts.frame = None;
+            return;
+        };
+        let sketch = match &operation {
+            shapeit_document::Operation::Frame { sketch, .. } => {
+                document.step(*sketch).map(|s| s.operation.clone())
+            }
+            _ => None,
+        };
+        let key = (operation, sketch);
+        let fresh = card.cut_list.as_ref().is_some_and(|(k, _)| *k == key);
+        let cut_list = if fresh {
+            card.cut_list.as_ref().map(|(_, c)| c.clone())
+        } else {
+            None
+        }
+        .unwrap_or_else(|| shapeit_document::parts::cut_list(document, step));
+        if let Some(card) = &mut self.parts.frame {
+            card.cut_list = Some((key, cut_list.clone()));
+        }
+        let palette = self.palette(ctx);
+        let tr = &self.tr;
+        let comma = tr.language() == shapeit_i18n::Language::Russian;
+        let units = self.workspace.document().units;
+        let unit = crate::units::unit_name(tr, units);
+        let mut changed = false;
+        let mut done = false;
+        let Some(card) = &mut self.parts.frame else {
+            return;
+        };
+        let width = 312.0;
+        egui::Area::new(egui::Id::unique("frame-card"))
+            .fixed_pos(pos2(viewport.right() - width - 12.0, viewport.top() + 8.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(palette.surface_raised)
+                    .corner_radius(10.0)
+                    .inner_margin(egui::Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 24.0);
+                        ui.horizontal(|ui| {
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+                            part_icon(ui.painter(), rect, "profile_bar", &palette);
+                            ui.label(RichText::new(tr.tr("cmd-frame")).strong().size(15.0));
+                        });
+                        ui.add_space(6.0);
+                        egui::Grid::new("frame-fields")
+                            .num_columns(2)
+                            .spacing(vec2(8.0, 6.0))
+                            .show(ui, |ui| {
+                                let label = ui.label(
+                                    RichText::new(tr.tr("part-section")).color(palette.text_muted),
+                                );
+                                let before = card.section.clone();
+                                egui::ComboBox::from_id_salt("frame-section")
+                                    .width(170.0)
+                                    .selected_text(choice_text(tr, "section", &card.section))
+                                    .show_ui(ui, |ui| {
+                                        for s in shapeit_library::standards::SECTIONS {
+                                            ui.selectable_value(
+                                                &mut card.section,
+                                                (*s).to_owned(),
+                                                choice_text(tr, "section", s),
+                                            );
+                                        }
+                                    })
+                                    .response
+                                    .labelled_by(label.id);
+                                changed |= card.section != before;
+                                ui.end_row();
+                                let label = ui.label(
+                                    RichText::new(tr.tr("frame-rotation"))
+                                        .color(palette.text_muted),
+                                );
+                                let before = card.rotation.clone();
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut card.rotation)
+                                            .desired_width(80.0),
+                                    )
+                                    .labelled_by(label.id);
+                                    ui.label(RichText::new("°").color(palette.text_muted));
+                                });
+                                changed |= card.rotation != before
+                                    && shapeit_numbers::evaluate_plain(&card.rotation).is_ok();
+                                ui.end_row();
+                            });
+                        ui.add_space(8.0);
+                        section(ui, &palette, &tr.tr("frame-cut-list"));
+                        match &cut_list {
+                            Ok(members) => {
+                                cut_table(ui, tr, &palette, members, units, &unit, comma)
+                            }
+                            Err(e) => {
+                                ui.colored_label(palette.warning, e);
+                            }
+                        }
+                        if let Some(error) = &card.error {
+                            ui.colored_label(palette.danger, error);
+                        }
+                        ui.add_space(8.0);
+                        let button = egui::Button::new(
+                            RichText::new(tr.tr("parts-done")).color(palette.on_accent),
+                        )
+                        .fill(palette.accent)
+                        .corner_radius(6.0);
+                        if ui.add(button).clicked() {
+                            done = true;
+                        }
+                    });
+            });
+        if changed {
+            self.frame_changed();
+        }
+        if done {
+            self.parts.frame = None;
+        }
+    }
+}
+
+/// The cut list: equal bars counted together, with the total length.
+fn cut_table(
+    ui: &mut egui::Ui,
+    tr: &Localizer,
+    palette: &Palette,
+    members: &[shapeit_library::frames::Member],
+    units: shapeit_document::Units,
+    unit: &str,
+    comma: bool,
+) {
+    let mut rows: Vec<(f64, [f64; 2], usize)> = Vec::new();
+    for m in members {
+        let mut cuts = m.cuts;
+        cuts.sort_by(f64::total_cmp);
+        match rows.iter_mut().find(|r| {
+            (r.0 - m.length).abs() < 0.05
+                && (r.1[0] - cuts[0]).abs() < 0.05
+                && (r.1[1] - cuts[1]).abs() < 0.05
+        }) {
+            Some(r) => r.2 += 1,
+            None => rows.push((m.length, cuts, 1)),
+        }
+    }
+    let length = |mm: f64| shapeit_numbers::format(mm / units.millimetres(), 1, comma);
+    let angle = |d: f64| shapeit_numbers::format(d, 1, comma);
+    egui::Grid::new("frame-cuts")
+        .num_columns(3)
+        .striped(true)
+        .spacing(vec2(12.0, 4.0))
+        .show(ui, |ui| {
+            for head in [
+                tr.tr("frame-count"),
+                tr.tr("frame-length"),
+                tr.tr("frame-cuts"),
+            ] {
+                ui.label(RichText::new(head).small().color(palette.text_muted));
+            }
+            ui.end_row();
+            for (l, cuts, n) in &rows {
+                ui.label(format!("{n} ×"));
+                ui.label(RichText::new(format!("{} {unit}", length(*l))).strong());
+                ui.label(format!("{}° / {}°", angle(cuts[0]), angle(cuts[1])));
+                ui.end_row();
+            }
+        });
+    let total: f64 = members.iter().map(|m| m.length).sum();
+    ui.label(
+        RichText::new(tr.tr_args(
+            "frame-total",
+            &[("length", &format!("{} {unit}", length(total)))],
+        ))
+        .small()
+        .color(palette.text_muted),
+    );
 }
 
 /// Whether a part matches the search: its name, group, standard, sizes.

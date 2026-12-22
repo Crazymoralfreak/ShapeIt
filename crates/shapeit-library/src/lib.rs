@@ -15,6 +15,7 @@ use shapeit_core::{Body, CoreError, Result};
 
 mod calc;
 mod fasteners;
+pub mod frames;
 mod gears;
 mod motion;
 mod plastic;

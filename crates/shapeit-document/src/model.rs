@@ -195,6 +195,20 @@ pub enum Operation {
         params: BTreeMap<String, serde_json::Value>,
         at: [f64; 3],
     },
+    /// A new body: bars of profile `section` along the lines of the sketch
+    /// in space `sketch`, mitred where two meet (plan Д-21).
+    Frame {
+        sketch: StepId,
+        section: String,
+        /// Turn of the section about each bar, degrees.
+        #[serde(default, skip_serializing_if = "no_turn")]
+        rotation: f64,
+    },
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn no_turn(v: &f64) -> bool {
+    *v == 0.0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
