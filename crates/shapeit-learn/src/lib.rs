@@ -64,6 +64,12 @@ pub enum Done {
     Volume { min: f64, max: f64 },
     /// Something done in the window: `orbit`, `zoom`, `pan`, `view`.
     Event { name: String },
+    /// Variable `name` has a value between `min` and `max`.
+    Variable { name: String, min: f64, max: f64 },
+    /// A step of `op` added in the lesson follows a variable.
+    Follows { op: String },
+    /// The document has at least `min` design variants.
+    Variants { min: usize },
     /// All of these.
     All { of: Vec<Done> },
 }
@@ -147,6 +153,16 @@ impl Done {
                 .is_some_and(|n| n >= *min),
             Done::Volume { min, max } => (*min..=*max).contains(&facts.volume),
             Done::Event { name } => facts.events.iter().any(|e| e == name),
+            Done::Variable { name, min, max } => {
+                shapeit_document::variables::values(facts.document)
+                    .0
+                    .get(name)
+                    .is_some_and(|x| (*min..=*max).contains(x))
+            }
+            Done::Follows { op } => added()
+                .filter(|s| op_of(s).is_some_and(|v| v["op"] == op.as_str()))
+                .any(|s| s.source.is_some()),
+            Done::Variants { min } => facts.document.variants.len() >= *min,
             Done::All { of } => of.iter().all(|d| d.met(facts)),
         }
     }
@@ -193,6 +209,24 @@ pub fn load(root: &std::path::Path) -> Result<Vec<Lesson>, LessonError> {
         .collect()
 }
 
+/// Runs a command of a lesson's solution: a step, or a change of the
+/// variables or the variants.
+pub fn run(
+    document: &mut Document,
+    command: &str,
+    args: &Value,
+) -> Result<(), shapeit_document::commands::CommandError> {
+    if shapeit_document::variables::is_variable_command(command) {
+        shapeit_document::variables::change(document, command, args)?;
+    } else if shapeit_document::variants::is_variant_command(command) {
+        shapeit_document::variants::change(document, command, args)?;
+    } else {
+        let c = shapeit_document::commands::command(document, command, args)?;
+        shapeit_document::commands::apply(document, c);
+    }
+    Ok(())
+}
+
 /// Passes `lesson` by its solutions on an empty document; the error names
 /// the first step that is already done before its solution, or not done
 /// after it.
@@ -220,9 +254,8 @@ pub fn rehearse(lesson: &Lesson) -> Result<(), String> {
         for m in &step.solution {
             match m {
                 Move::Command { command, args } => {
-                    let c = shapeit_document::commands::command(&document, command, args)
+                    run(&mut document, command, args)
                         .map_err(|e| format!("{name}: {command}: {e:?}"))?;
-                    shapeit_document::commands::apply(&mut document, c);
                 }
                 Move::Event { event } => events.push(event.clone()),
             }

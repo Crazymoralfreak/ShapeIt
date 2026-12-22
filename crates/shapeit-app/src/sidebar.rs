@@ -180,6 +180,7 @@ impl ShapeItApp {
                 ui.add_space(2.0);
                 ui.label(RichText::new(self.tr.tr("variables-empty")).color(palette.text_muted));
             });
+            self.configurations(ui, palette);
             return;
         }
         // Values in order, each seeing those above it.
@@ -393,6 +394,7 @@ impl ShapeItApp {
         if let Some((name, up)) = moved {
             let _ = self.change_variables(|d| d.move_variable(&name, up));
         }
+        self.configurations(ui, palette);
     }
 
     /// Runs a change of the variables as one step of the undo history; a

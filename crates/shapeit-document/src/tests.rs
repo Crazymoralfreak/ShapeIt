@@ -1935,3 +1935,97 @@ mod variants {
         assert_eq!(p.document.variant_document(1).unwrap().steps.len(), 1);
     }
 }
+
+mod design_table {
+    #![allow(clippy::unwrap_used)]
+    use serde_json::json;
+
+    use crate::Document;
+    use crate::commands::{apply, command};
+    use crate::design_table::{DesignTable, TableError};
+
+    fn grid(rows: &[&[&str]]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|r| r.iter().map(|c| (*c).to_owned()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn a_row_sets_the_variables_and_the_model_follows() {
+        let mut d = Document::new();
+        d.set_variable("size", "10", None).unwrap();
+        let c = command(&d, "model.box", &json!({"size": ["size", "size", "size"]})).unwrap();
+        apply(&mut d, c);
+        d.table = Some(
+            DesignTable::from_grid(&grid(&[
+                &["Исполнение", "size", "wall"],
+                &["Малый", "5,5", "2"],
+                &["Большой", "20", ""],
+            ]))
+            .unwrap(),
+        );
+        let t = d.table.as_ref().unwrap();
+        assert_eq!(t.rows[0].values, ["5.5", "2"]);
+        d.apply_table_row(0).unwrap();
+        assert_eq!(
+            d.variables
+                .iter()
+                .find(|v| v.name == "size")
+                .unwrap()
+                .expression,
+            "5.5"
+        );
+        assert!(d.variables.iter().any(|v| v.name == "wall"), "added");
+        let op = serde_json::to_string(&d.steps[0].operation).unwrap();
+        assert!(op.contains("5.5"), "{op}");
+        // By name through the command; an empty cell leaves wall alone.
+        crate::variables::change(&mut d, "var.configuration", &json!({"row": "Большой"})).unwrap();
+        assert_eq!(d.table.as_ref().unwrap().active, Some(1));
+        assert_eq!(
+            d.variables
+                .iter()
+                .find(|v| v.name == "wall")
+                .unwrap()
+                .expression,
+            "2"
+        );
+        // Out and back with decimal commas.
+        let out = d.table.as_ref().unwrap().to_grid("Исполнение", true);
+        assert_eq!(out[1], ["Малый", "5,5", "2"]);
+        assert_eq!(
+            DesignTable::from_grid(&out).unwrap().rows,
+            d.table.as_ref().unwrap().rows
+        );
+        // A new row holds the values now.
+        d.add_table_row("Средний");
+        assert_eq!(d.table.as_ref().unwrap().rows[2].values, ["20", "2"]);
+    }
+
+    #[test]
+    fn bad_tables_are_refused_with_the_reason() {
+        assert_eq!(
+            DesignTable::from_grid(&grid(&[&["name"]])),
+            Err(TableError::NoColumns)
+        );
+        assert!(matches!(
+            DesignTable::from_grid(&grid(&[&["name", "2x"], &["a", "1"]])),
+            Err(TableError::BadColumn(..))
+        ));
+        assert_eq!(
+            DesignTable::from_grid(&grid(&[&["name", "a", "a"], &["x", "1", "2"]])),
+            Err(TableError::Twice("a".into()))
+        );
+        assert_eq!(
+            DesignTable::from_grid(&grid(&[&["name", "a"]])),
+            Err(TableError::NoRows)
+        );
+        // A value that is no expression leaves every variable as it was.
+        let mut d = Document::new();
+        d.set_variable("a", "1", None).unwrap();
+        d.table =
+            Some(DesignTable::from_grid(&grid(&[&["n", "a", "b"], &["x", "2", "1+"]])).unwrap());
+        assert!(d.apply_table_row(0).is_err());
+        assert_eq!(d.variables.len(), 1);
+        assert_eq!(d.variables[0].expression, "1");
+    }
+}

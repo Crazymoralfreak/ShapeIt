@@ -59,6 +59,13 @@ jobs:
           - target: shapeit_rebuild
             corpus: tests/corpus/shapeit-json
             limit: time
+          # Expressions of variables and design tables (plan phase 5).
+          - target: expressions
+            corpus: tests/corpus/expressions
+            limit: runs
+          - target: table
+            corpus: tests/corpus/table
+            limit: runs
           # Batches of commands with wrong input (plan phase 4).
           - target: commands
             corpus: tests/corpus/commands

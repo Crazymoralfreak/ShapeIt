@@ -248,6 +248,9 @@ pub struct Document {
     /// it are kept but not built, and new steps go in after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback: Option<StepId>,
+    /// Configurations: rows of variable values (plan phase 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<crate::design_table::DesignTable>,
     /// Design variants (Д-36); empty when there is only the history.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variants: Vec<crate::variants::Variant>,
@@ -345,6 +348,7 @@ impl Default for Document {
             versions: Vec::new(),
             variants: Vec::new(),
             variant: 0,
+            table: None,
             next_id: 1,
         }
     }

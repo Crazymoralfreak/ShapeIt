@@ -4,6 +4,7 @@
 pub mod autosave;
 pub mod commands;
 pub mod datums;
+pub mod design_table;
 pub mod features;
 pub mod file;
 pub mod history;

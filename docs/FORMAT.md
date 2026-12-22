@@ -78,6 +78,14 @@ them so they read back to the same `f64`.
 that step. Later steps are kept but not built; a new step is inserted after
 the marker and becomes the marker. Absent: every step is built.
 
+### Design table
+
+`"table": { "columns": ["size", "wall"], "rows": [ { "name": "small", "values": ["10", "2"] }, … ], "active": 0 }`,
+optional. Configurations: each row gives values (expressions, decimal
+point) to the variables named by `columns`; an empty value leaves the
+variable as it is. `active` is the row applied last. In CSV and XLSX the
+first row is the header, its first cell heads the names of the rows.
+
 ### Variants
 
 `"variants": [ { "id": 1, "name": "A", "steps": [ … ], "rollback": 3 }, … ]` and

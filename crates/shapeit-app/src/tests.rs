@@ -2998,3 +2998,52 @@ fn add_step(h: &mut Harness<'static, ShapeItApp>, name: &str, args: serde_json::
         .change("add", |d| shapeit_document::commands::apply(d, c));
     settle(h);
 }
+
+#[test]
+fn a_configuration_is_imported_and_applied_from_the_variables_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    h.state_mut()
+        .workspace
+        .change("var", |d| d.set_variable("size", "10", None).unwrap());
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": ["size", "size", "size"]}),
+    );
+    h.get_by_label("Variables").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("A configuration is a named set")
+            .is_some()
+    );
+    // A CSV as a spreadsheet in Russian writes it.
+    let csv = dir.path().join("t.csv");
+    std::fs::write(&csv, "Исполнение;size\nsmall;5,5\nlarge;20\n").unwrap();
+    h.state_mut().load_table(&csv);
+    settle(&mut h);
+    assert_eq!(h.query_all_by_label("small").count(), 2);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "large")
+        .click();
+    settle(&mut h);
+    let d = h.state().workspace.document();
+    assert_eq!(d.table.as_ref().unwrap().active, Some(1));
+    assert_eq!(d.variables[0].expression, "20");
+    let size: f64 = h
+        .state()
+        .workspace
+        .built
+        .mass
+        .values()
+        .map(|m| m.volume)
+        .sum();
+    assert!((size - 8000.0).abs() < 1.0, "{size}");
+    // Out as XLSX and back.
+    let xlsx = dir.path().join("t.xlsx");
+    h.state_mut().save_table(&xlsx);
+    let back = shapeit_table::read_xlsx(&std::fs::read(&xlsx).unwrap()).unwrap();
+    assert_eq!(back[2], ["large", "20"]);
+}

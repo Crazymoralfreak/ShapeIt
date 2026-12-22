@@ -30,6 +30,7 @@ mod sidebar;
 mod size_edit;
 mod size_labels;
 mod sketch_mode;
+mod table_ui;
 mod theme_editor;
 mod timeline;
 mod toolbar;

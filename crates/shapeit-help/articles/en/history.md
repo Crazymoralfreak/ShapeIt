@@ -61,3 +61,14 @@ A variant is another branch of the history in the same document: a case with rib
 - Variables, requirements and versions belong to the whole document.
 
 The chat and MCP work with variants through `variant.*` commands; the AI can propose a change as a variant of its own.
+
+## Configurations
+
+A configuration is a named set of variable values: a small and a large version of one part. The **Configurations** section is under the variables in the **Variables** tab.
+
+- **+ Row** adds a configuration holding the values now.
+- A click on a configuration's card sets the variables to its values and the model is rebuilt. The chosen one is marked.
+- **File → Import CSV or XLSX…**: the first row of the table names the configurations column and the variables; the configurations follow. An empty cell leaves the variable as it is. A decimal comma and a point read the same.
+- **File → Export…** saves the table as XLSX or CSV.
+
+The chat and MCP apply a configuration with `var.configuration`.

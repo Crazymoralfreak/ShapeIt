@@ -362,6 +362,11 @@ fn mentions(value: &Value, name: &str) -> bool {
 /// Commands that change the variables rather than add a step.
 pub const SPECS: &[Spec] = &[
     Spec {
+        name: "var.configuration",
+        summary: "Applies configuration `row` of the design table (its name, or its number from 1): sets the variables of its columns to its values.",
+        args: &[arg("row", "text", "")],
+    },
+    Spec {
         name: "var.set",
         summary: "Sets variable `name` to `expression` (a number or an expression of variables above it; mm for lengths, degrees for angles), adding it if new. Number arguments of other commands may then be expressions such as \"2*wall\": the step follows the variable.",
         args: &[
@@ -402,6 +407,32 @@ pub fn change(
             })
     };
     let wrong = |e: VariableError| CommandError::new("bad_variable", e.to_string());
+    if name == "var.configuration" {
+        let wanted = args.get("row").cloned().unwrap_or(Value::Null);
+        let table = document
+            .table
+            .clone()
+            .ok_or_else(|| CommandError::new("bad_variable", "the document has no design table"))?;
+        let index = match &wanted {
+            Value::Number(n) => n
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .and_then(|n| n.checked_sub(1)),
+            Value::String(s) => table.rows.iter().position(|r| r.name == s.trim()),
+            _ => None,
+        }
+        .ok_or_else(|| CommandError::new("bad_argument", format!("no configuration {wanted}")))?;
+        let before: Vec<_> = document.steps.clone();
+        document
+            .apply_table_row(index)
+            .map_err(|e| CommandError::new("bad_variable", e.to_string()))?;
+        return Ok(document
+            .steps
+            .iter()
+            .filter(|s| !before.contains(s))
+            .map(|s| s.id)
+            .collect());
+    }
     let target = text("name")?;
     match name {
         "var.set" => {
