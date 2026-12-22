@@ -397,6 +397,13 @@ impl ShapeItApp {
             "updates"
         } else if self.sketch.is_some() {
             "sketch"
+        } else if self.scripts.editor.is_some()
+            || self.scripts.card.is_some()
+            || self.blanks.card.is_some()
+            || self.blanks.save.is_some()
+            || self.parts.open
+        {
+            "parts"
         } else if self.start_closed {
             "viewport"
         } else {

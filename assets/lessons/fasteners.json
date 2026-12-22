@@ -1,0 +1,33 @@
+{
+  "id": "fasteners",
+  "title": { "en": "Threads and fasteners", "ru": "Резьба и крепёж" },
+  "about": { "en": "Drill a clearance hole for an M6 bolt, put the bolt in from the library and check that it holds the load.", "ru": "Просверлите отверстие под болт M6, вставьте болт из библиотеки и проверьте, что он держит нагрузку." },
+  "steps": [
+    {
+      "text": { "en": "Place a box (B) and make it a plate 60 × 40 × 8 mm in its card.", "ru": "Поставьте куб (B) и сделайте в карточке пластину 60 × 40 × 8 мм." },
+      "highlight": "model.box",
+      "done": { "kind": "all", "of": [
+        { "kind": "step", "op": "primitive" },
+        { "kind": "volume", "min": 5000, "max": 1000000 }
+      ] },
+      "solution": [{ "command": "model.box", "args": { "size": [60, 40, 8] } }]
+    },
+    {
+      "text": { "en": "Faces filter, click the top face, then Model ▸ Hole. An M6 bolt passes a 6.6 mm hole (ISO 273, medium fit): type 6.6.", "ru": "Фильтр «Грани», щёлкните верхнюю грань, затем Модель ▸ Отверстие. Болт M6 проходит в отверстие 6,6 мм (ISO 273, средний ряд): введите 6,6." },
+      "highlight": "model.hole",
+      "done": { "kind": "value", "op": "hole", "pointer": "/hole/diameter", "min": 6.4, "max": 7.0 },
+      "solution": [{ "command": "model.hole", "args": { "body": "b1", "at": [30, 20, 8], "diameter": 6.6 } }]
+    },
+    {
+      "text": { "en": "Open Model ▸ Parts library, Fasteners, Hex bolt. Choose M6 and a length of 20 mm or more: it goes through the 8 mm plate with room for a nut.", "ru": "Откройте Модель ▸ Библиотека деталей, «Крепёж», «Болт с шестигранной головкой». Выберите M6 и длину от 20 мм: он пройдёт пластину 8 мм с запасом под гайку." },
+      "highlight": "model.parts",
+      "done": { "kind": "value", "op": "part", "pointer": "/params/length", "min": 20, "max": 500 },
+      "solution": [{ "command": "part.bolt_hex", "args": { "size": "M6", "length": 20, "at": [30, 20, 8] } }]
+    },
+    {
+      "text": { "en": "In the bolt's card type an axial load of 2000 N. The card works out the safety factor (VDI 2230): above 1 the bolt holds.", "ru": "В карточке болта введите осевую нагрузку 2000 Н. Карточка посчитает запас прочности (VDI 2230): больше 1 — болт держит." },
+      "done": { "kind": "value", "op": "part", "pointer": "/params/axial", "min": 1, "max": 10000000 },
+      "solution": [{ "command": "part.bolt_hex", "args": { "size": "M6", "length": 20, "axial": 2000, "at": [30, 20, 8] } }]
+    }
+  ]
+}
