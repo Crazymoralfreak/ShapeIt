@@ -186,6 +186,7 @@ impl ViewportPanel {
             if let Some(look) = document.looks.get(id) {
                 look.material.hash(&mut key);
                 look.colour.hash(&mut key);
+                look.print.is_part().hash(&mut key);
             }
         }
         for m in &document.materials {
@@ -282,6 +283,10 @@ impl ViewportPanel {
             } else {
                 v.edges
             };
+            // A modifier or a support body only tells the slicer something:
+            // it is seen through (plan Д-18).
+            let helper = document.looks.get(id).is_some_and(|l| !l.print.is_part());
+            let opacity = if helper { opacity.min(0.35) } else { opacity };
             let glass = opacity < 0.999;
             out.push(body_mesh(
                 mesh,

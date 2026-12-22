@@ -1681,3 +1681,6 @@ assembly-screw-socket = Socket head screw
 assembly-screw-hex = Hex head bolt
 assembly-screw-hint = Pick the wall of a hole to put in a screw that fits.
 assembly-screw-done = Put in { $size } × { $length }
+make-ears = Add ears
+make-ears-hint = Thin discs under the corners of the selected body so it does not lift off the bed
+make-ear-name = Ear

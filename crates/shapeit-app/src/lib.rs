@@ -1238,7 +1238,10 @@ impl ShapeItApp {
                 ui.set_clip_rect(rect);
                 egui::Frame::window(ui.style()).show(ui, |ui| {
                     ui.set_max_width(width);
-                    self.start_screen(ui);
+                    // A low window scrolls; the close button stays in sight.
+                    egui::ScrollArea::vertical()
+                        .max_height((rect.height() - 110.0).max(120.0))
+                        .show(ui, |ui| self.start_screen(ui));
                     ui.add_space(8.0);
                     if ui.button(self.tr.tr("start-close")).clicked() {
                         self.start_closed = true;
@@ -1311,14 +1314,16 @@ impl ShapeItApp {
         let mut chosen = None;
         match &self.examples {
             Some(Ok(examples)) => {
-                for (index, example) in examples.list.iter().enumerate() {
-                    let response = ui
-                        .add(egui::Button::new(example.title.get(language)).frame(false))
-                        .on_hover_text(example.about.get(language));
-                    if response.clicked() {
-                        chosen = Some(index);
+                ui.horizontal_wrapped(|ui| {
+                    for (index, example) in examples.list.iter().enumerate() {
+                        let response = ui
+                            .button(example.title.get(language))
+                            .on_hover_text(example.about.get(language));
+                        if response.clicked() {
+                            chosen = Some(index);
+                        }
                     }
-                }
+                });
             }
             _ => {
                 ui.weak(self.tr.tr("start-examples-missing"));
@@ -1341,15 +1346,13 @@ impl ShapeItApp {
             ui.add_space(12.0);
             ui.strong(self.tr.tr("start-lessons"));
             let mut chosen = None;
-            for (index, (title, about)) in lessons.iter().enumerate() {
-                if ui
-                    .add(egui::Button::new(title).frame(false))
-                    .on_hover_text(about)
-                    .clicked()
-                {
-                    chosen = Some(index);
+            ui.horizontal_wrapped(|ui| {
+                for (index, (title, about)) in lessons.iter().enumerate() {
+                    if ui.button(title).on_hover_text(about).clicked() {
+                        chosen = Some(index);
+                    }
                 }
-            }
+            });
             if let Some(index) = chosen {
                 self.start_lesson(index, false);
                 self.start_closed = true;

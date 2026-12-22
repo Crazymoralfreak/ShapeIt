@@ -4117,3 +4117,25 @@ fn the_assembly_card_offers_a_screw_for_a_picked_hole() {
     assert_eq!(h.state().workspace.built.bodies.len(), 2);
     assert_eq!(h.state().workspace.document().steps.len(), 4);
 }
+
+#[test]
+fn ears_go_under_the_four_corners() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    let command = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [40, 20, 10]}),
+    )
+    .unwrap();
+    h.state_mut().workspace.change("x", |d| {
+        d.push(command.operation);
+    });
+    settle(&mut h);
+    h.state_mut().add_ears();
+    settle(&mut h);
+    let built = &h.state().workspace.built;
+    assert_eq!(built.bodies.len(), 5);
+    assert!(built.errors.is_empty());
+}

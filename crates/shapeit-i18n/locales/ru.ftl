@@ -1688,3 +1688,6 @@ assembly-screw-socket = Винт с внутренним шестигранни�
 assembly-screw-hex = Болт с шестигранной головкой
 assembly-screw-hint = Выберите стенку отверстия, чтобы вставить винт подходящего размера.
 assembly-screw-done = Вставлен { $size } × { $length }
+make-ears = Добавить «уши»
+make-ears-hint = Тонкие диски под углами выбранного тела, чтобы оно не отрывалось от стола
+make-ear-name = Ухо

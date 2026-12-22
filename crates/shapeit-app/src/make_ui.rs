@@ -11,10 +11,15 @@ use egui::RichText;
 use shapeit_analysis::orient::turn_to_bed;
 use shapeit_analysis::{Material, Orientation, Profile, estimate, orient};
 use shapeit_commands::CommandId;
+use shapeit_core::Primitive;
 use shapeit_core::{Body, MoldOptions};
 use shapeit_document::commands::Part;
 use shapeit_document::process::{LatticePattern, Picture, Process};
 use shapeit_document::{Operation, PrintRole, StepId};
+
+/// An ear: a disc of this radius and height, mm; one layer or two.
+const EAR_RADIUS: f64 = 5.0;
+const EAR_HEIGHT: f64 = 0.4;
 use shapeit_io::slicer::{Flavour, Item, Role, Volume};
 use shapeit_mesh::Soup;
 use shapeit_printers::{Kind, Printer, SliceJob, Slicer};
@@ -220,6 +225,35 @@ impl ShapeItApp {
             self.notices.push(self.tr.tr("make-needs-body"));
         }
         body
+    }
+
+    /// "Ears" (plan Д-18): flat discs under the corners of the selected
+    /// body, or of the only one, so that they do not lift off the bed.
+    pub(crate) fn add_ears(&mut self) {
+        if self.refuse_read_only() {
+            return;
+        }
+        let Some(body) = self.make_body() else { return };
+        let Some(solid) = self.workspace.built.bodies.get(&body) else {
+            return;
+        };
+        let (lo, hi) = solid.bounding_box();
+        let label = self.tr.tr("make-ears");
+        let name = self.tr.tr("make-ear-name");
+        self.workspace.change(&label, |d| {
+            for x in [lo[0], hi[0]] {
+                for y in [lo[1], hi[1]] {
+                    let id = d.push(Operation::Primitive {
+                        primitive: Primitive::Cylinder {
+                            radius: EAR_RADIUS,
+                            height: EAR_HEIGHT,
+                        },
+                        at: [x, y, lo[2]],
+                    });
+                    d.looks.entry(id).or_default().name = name.clone();
+                }
+            }
+        });
     }
 
     fn soup_of(&self, body: StepId) -> Option<Soup> {
@@ -865,6 +899,7 @@ impl ShapeItApp {
                     })
                     .collect();
                 let mut edits: Vec<(StepId, u8, PrintRole)> = Vec::new();
+                let mut ears = false;
                 let mut save = false;
                 card(ctx, "make-slicer", viewport, 360.0, &palette, |ui| {
                     title(ui, self.tr.tr("cmd-slicer-export"));
@@ -916,11 +951,18 @@ impl ShapeItApp {
                                 });
                             }
                         });
+                    ears = ui
+                        .button(self.tr.tr("make-ears"))
+                        .on_hover_text(self.tr.tr("make-ears-hint"))
+                        .clicked();
                     ui.horizontal(|ui| {
                         save = primary(ui, &palette, true, self.tr.tr("make-save-3mf"));
                         close = ui.button(self.tr.tr("show-done")).clicked();
                     });
                 });
+                if ears {
+                    self.add_ears();
+                }
                 if !edits.is_empty() {
                     let label = self.tr.tr("cmd-slicer-export");
                     self.workspace.change(&label, |d| {

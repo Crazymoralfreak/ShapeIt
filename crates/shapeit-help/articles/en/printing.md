@@ -19,3 +19,7 @@
 **Prepare 3MF** gives bodies extruders and roles: part, modifier, no supports, supports here. PrusaSlicer, OrcaSlicer and Bambu Studio read them.
 
 **Send to printer** works with Moonraker (Klipper), OctoPrint and PrusaLink on your local network. Send a ready G-code, or slice the model with an installed PrusaSlicer or OrcaSlicer using your settings. The printer's key is kept in the system password store. ShapeIt talks to the printer only when you press a button.
+
+## Ears against warping
+
+On the slicer hand-off card, **Add ears** puts discs of 5 mm radius and 0.4 mm height under the four corners of the selected body. Delete the ones you do not need in the list of bodies. Modifier and support bodies are shown seen through.
