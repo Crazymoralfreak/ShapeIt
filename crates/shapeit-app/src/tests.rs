@@ -1751,3 +1751,69 @@ fn a_hole_is_drilled_into_the_selected_face() {
         Some(shapeit_document::Operation::Hole { .. })
     ));
 }
+
+#[test]
+fn a_sweep_and_a_loft_are_made_from_the_model_menu() {
+    use serde_json::json;
+    use shapeit_commands::CommandId;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let run = |h: &mut Harness<'static, ShapeItApp>, name: &str, args: serde_json::Value| {
+        let c = shapeit_document::commands::command(h.state().workspace.document(), name, &args)
+            .unwrap();
+        h.state_mut()
+            .workspace
+            .change(name, |d| shapeit_document::commands::apply(d, c));
+    };
+    run(&mut h, "sketch.new", json!({}));
+    run(
+        &mut h,
+        "sketch.rectangle",
+        json!({"sketch": "s1", "corner": [-5, -5], "opposite": [5, 5]}),
+    );
+    run(&mut h, "sketch.new", json!({"plane": "xz"}));
+    run(
+        &mut h,
+        "sketch.polyline",
+        json!({"sketch": "s2", "points": [[0, 0], [0, 40], [40, 40]]}),
+    );
+    settle(&mut h);
+    h.state_mut().run_command(&ctx, CommandId::Sweep);
+    settle(&mut h);
+    let card = h.state().feature.as_ref().unwrap();
+    assert_eq!(card.sketch.0, 1);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    let swept = h.state().workspace.document().steps.last().unwrap().id;
+    let volume = h.state().workspace.built.mass[&swept].volume;
+    assert!((volume - 8_000.0).abs() < 5.0, "{volume}");
+
+    // A smaller square higher up: a loft from it to the first.
+    run(&mut h, "sketch.new", json!({"origin": [0, 0, -30]}));
+    let top = h.state().workspace.document().steps.last().unwrap().id.0;
+    run(
+        &mut h,
+        "sketch.rectangle",
+        json!({"sketch": format!("s{top}"), "corner": [-2, -2], "opposite": [2, 2]}),
+    );
+    settle(&mut h);
+    h.state_mut().run_command(&ctx, CommandId::Loft);
+    settle(&mut h);
+    let card = h.state_mut().feature.as_mut().unwrap();
+    // Sections offered: s1 (a plane) and s2 (the path, also a plane).
+    if let crate::feature_card::Kind::Loft { sections, .. } = &mut card.kind {
+        *sections = vec![shapeit_document::StepId(1)];
+    }
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    let lofted = h.state().workspace.document().steps.last().unwrap().id;
+    let volume = h.state().workspace.built.mass[&lofted].volume;
+    let expected = 30.0 / 3.0 * (100.0 + 16.0 + 40.0);
+    assert!((volume - expected).abs() < 5.0, "{volume}");
+}

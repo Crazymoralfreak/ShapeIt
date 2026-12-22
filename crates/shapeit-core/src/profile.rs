@@ -29,6 +29,11 @@ pub enum Segment {
 }
 
 impl Segment {
+    /// The point a fraction `t` along the piece.
+    pub(crate) fn point(&self, t: f64) -> [f64; 2] {
+        self.at(t)
+    }
+
     fn at(&self, t: f64) -> [f64; 2] {
         match *self {
             Segment::Line { a, b } => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])],
@@ -100,6 +105,12 @@ impl Profile {
             x[2] * y[0] - x[0] * y[2],
             x[0] * y[1] - x[1] * y[0],
         ]
+    }
+
+    /// A point of the plane in space.
+    pub(crate) fn world_point(&self, p: [f64; 2]) -> [f64; 3] {
+        let w = self.world(p);
+        [w.x, w.y, w.z]
     }
 
     fn world(&self, p: [f64; 2]) -> Point3 {

@@ -189,9 +189,10 @@ fn uses(operation: &Operation) -> Vec<StepId> {
         Operation::Move { bodies, .. }
         | Operation::Rotate { bodies, .. }
         | Operation::Delete { bodies } => bodies.clone(),
-        Operation::Extrude { target, .. } | Operation::Revolve { target, .. } => {
-            target.iter().copied().collect()
-        }
+        Operation::Extrude { target, .. }
+        | Operation::Revolve { target, .. }
+        | Operation::Sweep { target, .. }
+        | Operation::Loft { target, .. } => target.iter().copied().collect(),
         Operation::Fillet { body, .. }
         | Operation::Shell { body, .. }
         | Operation::PushPull { body, .. }

@@ -1050,3 +1050,70 @@ mod body_features {
         );
     }
 }
+
+mod sweeps_and_lofts {
+    #![allow(clippy::panic)]
+    use serde_json::{Value, json};
+
+    use crate::Document;
+    use crate::commands::{apply, command};
+    use crate::{Model, StepId};
+
+    fn run(d: &mut Document, name: &str, args: Value) -> StepId {
+        let c = command(d, name, &args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        apply(d, c)
+    }
+
+    fn volume(d: &Document, body: StepId) -> f64 {
+        let mut model = Model::new();
+        model.rebuild_all(d);
+        assert!(model.errors().is_empty(), "{:?}", model.errors());
+        model.bodies()[&body].mass_properties(0.01).volume
+    }
+
+    fn square(d: &mut Document, plane: Value, half: f64) {
+        run(d, "sketch.new", plane);
+        let s = format!("s{}", d.steps.last().map(|s| s.id.0).unwrap_or(0));
+        run(
+            d,
+            "sketch.rectangle",
+            json!({"sketch": s, "corner": [-half, -half], "opposite": [half, half]}),
+        );
+    }
+
+    #[test]
+    fn a_square_is_swept_along_an_l_and_lofted_between_sketches() {
+        let mut d = Document::new();
+        square(&mut d, json!({}), 5.0);
+        // The path on the XZ plane: up 40, then along X 40.
+        run(&mut d, "sketch.new", json!({"plane": "xz"}));
+        let path = format!("s{}", d.steps[1].id.0);
+        run(
+            &mut d,
+            "sketch.polyline",
+            json!({"sketch": path, "points": [[0, 0], [0, 40], [40, 40]]}),
+        );
+        let profile = format!("s{}", d.steps[0].id.0);
+        let swept = run(
+            &mut d,
+            "model.sweep",
+            json!({"sketch": profile, "path": path}),
+        );
+        let v = volume(&d, swept);
+        assert!((v - 8_000.0).abs() < 5.0, "{v}");
+
+        let mut d = Document::new();
+        square(&mut d, json!({}), 10.0);
+        square(&mut d, json!({"origin": [0, 0, 30]}), 5.0);
+        let (a, b) = (d.steps[0].id.0, d.steps[1].id.0);
+        let lofted = run(
+            &mut d,
+            "model.loft",
+            json!({"sketch": format!("s{a}"), "sections": [format!("s{b}")]}),
+        );
+        // A frustum of a square pyramid: h/3 (A + B + sqrt(AB)).
+        let expected = 30.0 / 3.0 * (400.0 + 100.0 + 200.0);
+        let v = volume(&d, lofted);
+        assert!((v - expected).abs() < 5.0, "{v}");
+    }
+}

@@ -10,6 +10,7 @@ mod facets;
 pub mod fillet;
 pub mod hole;
 pub mod isolate;
+pub mod loft;
 pub mod measure;
 pub mod mesh;
 pub mod profile;

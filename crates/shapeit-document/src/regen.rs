@@ -202,7 +202,10 @@ fn apply(
         Operation::Fillet { .. } => {
             crate::features::apply_fillet(&step.operation, before, &mut after, limit, cancel)?;
         }
-        Operation::Extrude { .. } | Operation::Revolve { .. } => {
+        Operation::Extrude { .. }
+        | Operation::Revolve { .. }
+        | Operation::Sweep { .. }
+        | Operation::Loft { .. } => {
             crate::features::apply(
                 document,
                 step.id,

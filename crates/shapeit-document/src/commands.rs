@@ -468,6 +468,12 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         }
         | Operation::Revolve {
             combine, target, ..
+        }
+        | Operation::Sweep {
+            combine, target, ..
+        }
+        | Operation::Loft {
+            combine, target, ..
         } => match crate::features::changes_target(*combine, *target) {
             Some(target) => (vec![], vec![target], vec![]),
             None => (vec![step], vec![], vec![]),
@@ -509,6 +515,8 @@ pub fn label(operation: &Operation) -> String {
         Operation::Sketch { .. } | Operation::SpaceSketch { .. } => "sketch".to_owned(),
         Operation::Extrude { .. } => "extrude".to_owned(),
         Operation::Revolve { .. } => "revolve".to_owned(),
+        Operation::Sweep { .. } => "sweep".to_owned(),
+        Operation::Loft { .. } => "loft".to_owned(),
         Operation::Fillet { chamfer: false, .. } => "fillet".to_owned(),
         Operation::Fillet { chamfer: true, .. } => "chamfer".to_owned(),
         Operation::Shell { .. } => "shell".to_owned(),

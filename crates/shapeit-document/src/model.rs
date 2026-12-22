@@ -66,6 +66,30 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<StepId>,
     },
+    /// Regions of a sketch carried along the curves of another sketch.
+    Sweep {
+        sketch: StepId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        regions: Vec<[f64; 2]>,
+        /// A sketch (on a plane or in space) whose curves make one chain.
+        path: StepId,
+        #[serde(default)]
+        combine: crate::features::Combine,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<StepId>,
+    },
+    /// A region of a sketch joined through one region of each sketch in
+    /// `sections`, in order.
+    Loft {
+        sketch: StepId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        regions: Vec<[f64; 2]>,
+        sections: Vec<StepId>,
+        #[serde(default)]
+        combine: crate::features::Combine,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<StepId>,
+    },
     /// Regions of a sketch turned about an axis in it.
     Revolve {
         sketch: StepId,

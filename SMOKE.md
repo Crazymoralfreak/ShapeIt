@@ -39,6 +39,7 @@ The manual checks before every release, on top of the automated install, launch,
 - [ ] A double click on an edge's size label of a box opens a field; 35 and Enter make that side 35 mm in one undo step. Right click ▸ Pin sizes keeps the label with nothing selected; it follows the next change. A click on a label puts its value on the clipboard. With centimetres, the side panel, the fillet card and sketch dimensions show and take centimetres.
 - [ ] Handles: a box's top face shows an arrow; dragging it up pulls the face, the value shows by the pointer and in the card, letting go is one undo step. A selected body shows X/Y/Z arrows that move it; a selected edge shows a grip that rounds it. Esc during a drag leaves nothing.
 - [ ] Model ▸ Hole on a selected top face drills a 6 mm hole through; Counterbore shows an 11 mm recess 6 mm deep live; Done keeps it as one step.
+- [ ] A 10 mm square in one sketch and an L of lines in another: Model ▸ Sweep with that path makes a mitred bar live; a circle and a square in two sketches: Model ▸ Loft makes a smooth body; Ctrl+Z takes either back in one step.
 - [ ] Light and dark themes switch without a restart.
 - [ ] The interface switches between Russian and English.
 

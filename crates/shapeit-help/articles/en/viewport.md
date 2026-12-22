@@ -69,9 +69,15 @@ Turn on the **Edges** filter, click an edge (Shift for another), then **Model �
 
 When the kernel cannot round the edges exactly — two edges meeting at a corner, say — ShapeIt cuts the corner away by its profile. The shape is right, but the body becomes a mesh, and another fillet on it is not possible. Round such edges in one step.
 
-## Shell, mirror and pattern
+## Shell, mirror, pattern and hole
 
 **Hole**: select a flat face with the **Faces** filter, then **Model ▸ Hole**. The hole goes square into the face from its middle. An empty depth goes through; a blind hole ends in a 118° drill point. A counterbore (diameter and depth for a bolt head) or a countersink (diameter and angle for a flat-head screw) can be added.
+
+## Sweep and loft
+
+**Sweep**: draw the profile in one sketch and the path with lines and arcs in another (on a plane or in space), then **Model ▸ Sweep** and pick the path. The profile follows the path, keeping its place relative to the path's start; corners of the path are mitred, arcs followed in small steps. The path is one open chain; the profile must not lie along it.
+
+**Loft**: draw each section in a sketch of its own, then **Model ▸ Loft** and tick the sections. The body runs through them in history order. The profile and each section are one loop without holes; a circle and a square join smoothly.
 
 **Shell** hollows a body. Select the body or, with the **Faces** filter, the faces to leave open (Shift for another), then **Model ▸ Shell** and set the wall thickness. The wall is measured inward. A shelled body is a mesh.
 

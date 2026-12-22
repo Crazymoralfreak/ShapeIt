@@ -117,6 +117,28 @@ pub(crate) const SPECS: &[Spec] = &[
         ],
     },
     Spec {
+        name: "model.sweep",
+        summary: "Carries sketch regions along `path`: a sketch (on a plane or in space) whose curves make one open chain; corners are mitred, arcs followed closely.",
+        args: &[
+            arg("sketch", "sketch", ""),
+            arg("path", "sketch", ""),
+            REGIONS,
+            COMBINE,
+            TARGET,
+        ],
+    },
+    Spec {
+        name: "model.loft",
+        summary: "Joins a region of `sketch` through one region of each sketch in `sections`, in order; each profile one loop without holes.",
+        args: &[
+            arg("sketch", "sketch", ""),
+            arg("sections", "sketches", ""),
+            REGIONS,
+            COMBINE,
+            TARGET,
+        ],
+    },
+    Spec {
         name: "model.revolve",
         summary: "Turns sketch regions about x, y or a sketch line.",
         args: &[
@@ -250,6 +272,37 @@ fn text<'a>(args: &'a Value, name: &str) -> Result<Option<&'a str>, CommandError
 }
 
 /// The sketch a feature sweeps.
+/// A step id given as `s3` or 3.
+fn step_value(value: &Value) -> Option<StepId> {
+    match value {
+        Value::String(s) => parse_id(s).filter(|(_, f)| f.is_none()).map(|(id, _)| id),
+        Value::Number(n) => n.as_u64().map(StepId),
+        _ => None,
+    }
+}
+
+/// The sketch step (on a plane or in space) named by argument `name`.
+fn step_arg(
+    document: &Document,
+    spec: &Spec,
+    args: &Value,
+    name: &str,
+) -> Result<StepId, CommandError> {
+    let value = args
+        .get(name)
+        .filter(|v| !v.is_null())
+        .ok_or_else(|| missing(spec, name))?;
+    let id =
+        step_value(value).ok_or_else(|| bad(format!("`{name}` must be a sketch id such as s2")))?;
+    match document.step(id).map(|s| &s.operation) {
+        Some(Operation::Sketch { .. } | Operation::SpaceSketch { .. }) => Ok(id),
+        _ => Err(CommandError::new(
+            "not_a_sketch",
+            format!("{} is not a sketch", step_id(id)),
+        )),
+    }
+}
+
 fn sketch_of<'a>(
     document: &'a Document,
     spec: &Spec,
@@ -411,6 +464,43 @@ pub(crate) fn operation(
                 sketch: sketch_step,
                 regions,
                 extent,
+                combine,
+                target,
+            })
+        }
+        "model.sweep" => Ok(Operation::Sweep {
+            sketch: sketch_step,
+            regions,
+            path: step_arg(document, spec, args, "path")?,
+            combine,
+            target,
+        }),
+        "model.loft" => {
+            let list = args
+                .get("sections")
+                .and_then(Value::as_array)
+                .ok_or_else(|| missing(spec, "sections"))?;
+            let mut sections = Vec::new();
+            for value in list {
+                let id = step_value(value)
+                    .ok_or_else(|| bad("`sections` lists sketch ids such as s2"))?;
+                match document.step(id).map(|s| &s.operation) {
+                    Some(Operation::Sketch { .. }) => sections.push(id),
+                    _ => {
+                        return Err(CommandError::new(
+                            "not_a_sketch",
+                            format!("{} is not a sketch on a plane", step_id(id)),
+                        ));
+                    }
+                }
+            }
+            if sections.is_empty() {
+                return Err(bad("`sections` needs at least one more sketch"));
+            }
+            Ok(Operation::Loft {
+                sketch: sketch_step,
+                regions,
+                sections,
                 combine,
                 target,
             })
@@ -963,6 +1053,118 @@ fn axis_line(sketch: &Sketch, axis: &Axis) -> Result<([f64; 2], [f64; 2]), CoreE
     }
 }
 
+/// The curves of the sketch step `id` (before `step`) as one chain of
+/// points in space.
+fn path_before(document: &Document, id: StepId, step: StepId) -> Result<Vec<[f64; 3]>, CoreError> {
+    let bad = |m: String| CoreError::new(ErrorKind::InvalidInput, m);
+    let at = |s: StepId| document.steps.iter().position(|x| x.id == s);
+    let pieces: Vec<Vec<[f64; 3]>> = match (at(id), at(step)) {
+        (Some(i), Some(j)) if i < j && !document.steps[i].suppressed => {
+            match &document.steps[i].operation {
+                Operation::SpaceSketch { sketch } => sketch
+                    .curves
+                    .iter()
+                    .filter(|c| !c.construction)
+                    .map(|c| sketch.polyline(c.id))
+                    .collect(),
+                Operation::Sketch { sketch } => {
+                    let mut out = Vec::new();
+                    for c in sketch.curves.iter().filter(|c| !c.construction) {
+                        let flat: Vec<[f64; 2]> = match &c.geometry {
+                            Geometry::Line { a, b } => vec![sketch.at(*a), sketch.at(*b)],
+                            Geometry::Arc { center, start, end } => {
+                                let (o, s, e) =
+                                    (sketch.at(*center), sketch.at(*start), sketch.at(*end));
+                                let r = (s[0] - o[0]).hypot(s[1] - o[1]);
+                                let a0 = (s[1] - o[1]).atan2(s[0] - o[0]);
+                                let mut sweep = (e[1] - o[1]).atan2(e[0] - o[0]) - a0;
+                                if sweep <= 0.0 {
+                                    sweep += std::f64::consts::TAU;
+                                }
+                                let n = ((sweep.to_degrees() / 5.0).ceil() as usize).max(2);
+                                (0..=n)
+                                    .map(|k| {
+                                        let t = a0 + sweep * k as f64 / n as f64;
+                                        [o[0] + r * t.cos(), o[1] + r * t.sin()]
+                                    })
+                                    .collect()
+                            }
+                            _ => {
+                                return Err(bad(format!(
+                                    "the path {} may hold only lines and arcs",
+                                    step_id(id)
+                                )));
+                            }
+                        };
+                        out.push(flat.iter().map(|p| sketch.plane.to_world(*p)).collect());
+                    }
+                    out
+                }
+                _ => return Err(bad(format!("the path {} is not a sketch", step_id(id)))),
+            }
+        }
+        _ => {
+            return Err(CoreError::new(
+                ErrorKind::MissingBody,
+                format!("the path {} does not exist before this step", step_id(id)),
+            ));
+        }
+    };
+    chain(pieces).ok_or_else(|| {
+        bad(format!(
+            "the curves of the path {} must make one open chain",
+            step_id(id)
+        ))
+    })
+}
+
+/// Pieces joined end to end into one chain, each used once.
+fn chain(mut pieces: Vec<Vec<[f64; 3]>>) -> Option<Vec<[f64; 3]>> {
+    pieces.retain(|p| p.len() >= 2);
+    if pieces.is_empty() {
+        return None;
+    }
+    let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6);
+    let ends = |p: &Vec<[f64; 3]>| (p[0], p[p.len() - 1]);
+    // Start at an end no other piece touches.
+    let lonely = |q: [f64; 3], me: usize, all: &Vec<Vec<[f64; 3]>>| {
+        !all.iter().enumerate().any(|(k, p)| {
+            k != me && {
+                let (a, b) = ends(p);
+                near(a, q) || near(b, q)
+            }
+        })
+    };
+    let first = (0..pieces.len()).find_map(|k| {
+        let (a, b) = ends(&pieces[k]);
+        if lonely(a, k, &pieces) {
+            Some((k, false))
+        } else if lonely(b, k, &pieces) {
+            Some((k, true))
+        } else {
+            None
+        }
+    })?;
+    let mut piece = pieces.remove(first.0);
+    if first.1 {
+        piece.reverse();
+    }
+    let mut out = piece;
+    while !pieces.is_empty() {
+        let tail = out[out.len() - 1];
+        let next = pieces.iter().position(|p| {
+            let (a, b) = ends(p);
+            near(a, tail) || near(b, tail)
+        })?;
+        let mut p = pieces.remove(next);
+        if !near(p[0], tail) {
+            p.reverse();
+        }
+        out.extend(p.into_iter().skip(1));
+    }
+    Some(out)
+}
+
 /// The sketch step `id`, which must come before `step`.
 fn sketch_before(document: &Document, id: StepId, step: StepId) -> Result<&Sketch, CoreError> {
     let at = |s: StepId| document.steps.iter().position(|x| x.id == s);
@@ -994,7 +1196,9 @@ fn resolved(operation: &Operation) -> Combine {
             *combine,
             !matches!(extent, Extent::Distance { distance } if *distance < 0.0),
         ),
-        Operation::Revolve { combine, .. } => (*combine, true),
+        Operation::Revolve { combine, .. }
+        | Operation::Sweep { combine, .. }
+        | Operation::Loft { combine, .. } => (*combine, true),
         _ => (Combine::New, true),
     };
     match combine {
@@ -1028,10 +1232,51 @@ pub(crate) fn apply(
             target,
             combine,
             ..
+        }
+        | Operation::Sweep {
+            sketch,
+            regions,
+            target,
+            combine,
+            ..
+        }
+        | Operation::Loft {
+            sketch,
+            regions,
+            target,
+            combine,
+            ..
         } => (*sketch, regions.clone(), *target, *combine),
         _ => return Ok(()),
     };
     let sketch = sketch_before(document, sketch_id, step)?.clone();
+    // What a sweep follows and the further sections of a loft.
+    let path = match operation {
+        Operation::Sweep { path, .. } => path_before(document, *path, step)?,
+        _ => Vec::new(),
+    };
+    let sections = match operation {
+        Operation::Loft { sections, .. } => {
+            let mut out = Vec::new();
+            for id in sections {
+                let section = sketch_before(document, *id, step)?;
+                match profiles(section, &[])?.as_slice() {
+                    [one] => out.push(one.clone()),
+                    _ => {
+                        return Err(CoreError::new(
+                            ErrorKind::InvalidInput,
+                            format!(
+                                "the loft section {} must hold one closed region",
+                                step_id(*id)
+                            ),
+                        ));
+                    }
+                }
+            }
+            out
+        }
+        _ => Vec::new(),
+    };
     let mut operation_copy = operation.clone();
     // On a face of the target, a sweep that starts on the face shares it
     // with the target, which the kernel cannot join exactly. It starts a
@@ -1068,6 +1313,12 @@ pub(crate) fn apply(
                 Operation::Revolve { axis, degrees, .. } => {
                     let (point, direction) = axis_line(&sketch, axis)?;
                     profile.revolve(point, direction, *degrees)?
+                }
+                Operation::Sweep { .. } => profile.sweep(&path)?,
+                Operation::Loft { .. } => {
+                    let mut all = vec![profile];
+                    all.extend(sections.iter().cloned());
+                    Profile::loft(&all)?
                 }
                 _ => {
                     return Err(CoreError::new(ErrorKind::InvalidInput, "not a sweep"));
@@ -1111,6 +1362,12 @@ pub(crate) fn details(operation: &Operation) -> Value {
             combine, target, ..
         }
         | Operation::Revolve {
+            combine, target, ..
+        }
+        | Operation::Sweep {
+            combine, target, ..
+        }
+        | Operation::Loft {
             combine, target, ..
         } => {
             let target = changes_target(*combine, *target);

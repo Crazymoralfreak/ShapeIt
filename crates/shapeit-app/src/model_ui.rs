@@ -100,6 +100,8 @@ impl ShapeItApp {
             CommandId::Fillet | CommandId::Chamfer => self.start_fillet(id == CommandId::Chamfer),
             CommandId::Shell => self.start_shell(),
             CommandId::Hole => self.start_hole(),
+            CommandId::Sweep => self.start_along(false),
+            CommandId::Loft => self.start_along(true),
             CommandId::Mirror | CommandId::Pattern => self.start_copies(id == CommandId::Pattern),
             CommandId::Delete => self.delete_selected(),
             CommandId::Cancel => {
@@ -1161,6 +1163,72 @@ impl ShapeItApp {
             Some(step) => self.open_feature(kind_of(revolve), step, Vec::new(), None),
             None => self.notices.push(self.tr.tr("feature-needs-sketch")),
         }
+    }
+
+    /// A sweep along, or a loft through, other sketches: the profile is
+    /// the sketch being edited or the last one.
+    pub(crate) fn start_along(&mut self, loft: bool) {
+        use crate::feature_card::Kind;
+        if self.refuse_read_only() || self.feature.is_some() {
+            return;
+        }
+        let (profile, regions) = match self.sketch.take() {
+            Some(mode) => (Some(mode.step), mode.regions.clone()),
+            None => (
+                self.workspace
+                    .document()
+                    .steps
+                    .iter()
+                    .rev()
+                    .find(|s| match &s.operation {
+                        Operation::Sketch { sketch } => {
+                            !s.suppressed && !shapeit_sketch::regions::regions(sketch).is_empty()
+                        }
+                        _ => false,
+                    })
+                    .map(|s| s.id),
+                Vec::new(),
+            ),
+        };
+        let Some(profile) = profile else {
+            self.notices.push(self.tr.tr("feature-needs-sketch"));
+            return;
+        };
+        // A path may be any sketch; a section must be on a plane.
+        let choices: Vec<shapeit_document::StepId> = self
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .filter(|s| s.id != profile && !s.suppressed)
+            .filter(|s| match s.operation {
+                Operation::Sketch { .. } => true,
+                Operation::SpaceSketch { .. } => !loft,
+                _ => false,
+            })
+            .map(|s| s.id)
+            .collect();
+        let Some(&last) = choices.last() else {
+            let notice = if loft {
+                self.tr.tr("feature-needs-sections")
+            } else {
+                self.tr.tr("feature-needs-path")
+            };
+            self.notices.push(notice);
+            return;
+        };
+        let kind = if loft {
+            Kind::Loft {
+                choices,
+                sections: vec![last],
+            }
+        } else {
+            Kind::Sweep {
+                choices,
+                path: last,
+            }
+        };
+        self.open_feature(kind, profile, regions, None);
     }
 
     fn open_feature(

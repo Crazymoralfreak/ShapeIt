@@ -1165,3 +1165,87 @@ mod holes {
         assert!(cylinder.hole([5.0, 0.0, 5.0], &hole(2.0), 0.5).is_err());
     }
 }
+
+mod lofts {
+    use super::*;
+    use crate::profile::Segment;
+    use std::f64::consts::{PI, TAU};
+
+    fn square(origin: [f64; 3], x: [f64; 3], y: [f64; 3], half: f64) -> Profile {
+        let c = [[-half, -half], [half, -half], [half, half], [-half, half]];
+        Profile {
+            origin,
+            x_axis: x,
+            y_axis: y,
+            outer: (0..4)
+                .map(|i| Segment::Line {
+                    a: c[i],
+                    b: c[(i + 1) % 4],
+                })
+                .collect(),
+            holes: vec![],
+        }
+    }
+
+    fn circle(origin: [f64; 3], radius: f64) -> Profile {
+        Profile {
+            origin,
+            x_axis: [1.0, 0.0, 0.0],
+            y_axis: [0.0, 1.0, 0.0],
+            outer: vec![Segment::Arc {
+                center: [0.0, 0.0],
+                radius,
+                start: 0.0,
+                sweep: TAU,
+            }],
+            holes: vec![],
+        }
+    }
+
+    const X: [f64; 3] = [1.0, 0.0, 0.0];
+    const Y: [f64; 3] = [0.0, 1.0, 0.0];
+
+    fn volume(body: &Body) -> f64 {
+        body.mass_properties(0.05).volume
+    }
+
+    #[test]
+    fn a_loft_joins_profiles_in_order() {
+        let a = square([0.0; 3], X, Y, 10.0);
+        let b = square([0.0, 0.0, 30.0], X, Y, 10.0);
+        let prism = Profile::loft(&[a.clone(), b]).unwrap();
+        assert!(
+            (volume(&prism) - 12_000.0).abs() < 1.0,
+            "{}",
+            volume(&prism)
+        );
+        // Square to circle: between the two by Simpson's rule, about.
+        let round = Profile::loft(&[a, circle([0.0, 0.0, 30.0], 10.0)]).unwrap();
+        let (s, c) = (400.0, PI * 100.0);
+        let estimate = 30.0 / 6.0 * (s + c + 4.0 * (s + c) / 2.0);
+        assert!(
+            (volume(&round) - estimate).abs() < 0.05 * estimate,
+            "{}",
+            volume(&round)
+        );
+        assert!(Profile::loft(&[circle([0.0; 3], 5.0)]).is_err());
+    }
+
+    #[test]
+    fn a_sweep_follows_a_path_with_mitred_corners() {
+        let section = square([0.0; 3], X, Y, 5.0);
+        let straight = section.sweep(&[[0.0; 3], [0.0, 0.0, 50.0]]).unwrap();
+        assert!(
+            (volume(&straight) - 5_000.0).abs() < 1.0,
+            "{}",
+            volume(&straight)
+        );
+        // An L: 40 up, then 40 along X; a mitred square keeps area × length.
+        let bent = section
+            .sweep(&[[0.0; 3], [0.0, 0.0, 40.0], [40.0, 0.0, 40.0]])
+            .unwrap();
+        assert!((volume(&bent) - 8_000.0).abs() < 2.0, "{}", volume(&bent));
+        // Along its own plane: refused.
+        assert!(section.sweep(&[[0.0; 3], [30.0, 0.0, 0.0]]).is_err());
+    }
+}

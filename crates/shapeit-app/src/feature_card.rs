@@ -49,6 +49,18 @@ pub enum Kind {
         body: StepId,
         at: [f64; 3],
     },
+    /// Regions of the card's sketch carried along the sketch `path`;
+    /// `choices` are the sketches that can be the path.
+    Sweep {
+        choices: Vec<StepId>,
+        path: StepId,
+    },
+    /// Regions of the card's sketch joined through `sections` in step
+    /// order; `choices` are the sketches that can be sections.
+    Loft {
+        choices: Vec<StepId>,
+        sections: Vec<StepId>,
+    },
     /// A hole into a flat face, at a point on it.
     Hole {
         body: StepId,
@@ -74,6 +86,8 @@ impl Kind {
             Kind::PushPull { .. } => "cmd-push-pull",
             Kind::Move { .. } => "cmd-move-along",
             Kind::Hole { .. } => "cmd-hole",
+            Kind::Sweep { .. } => "cmd-sweep",
+            Kind::Loft { .. } => "cmd-loft",
         }
     }
 }
@@ -259,12 +273,25 @@ impl FeatureCard {
                     json!({ "bodies": [format!("b{}", body.0)], "offset": offset }),
                 );
             }
-            Kind::Extrude | Kind::Revolve => {}
+            Kind::Extrude | Kind::Revolve | Kind::Sweep { .. } | Kind::Loft { .. } => {}
         }
         let sketch = format!("s{}", self.sketch.0);
         let mut args = json!({ "sketch": sketch, "combine": combine });
         if !self.regions.is_empty() {
             args["regions"] = json!(self.regions);
+        }
+        if let Kind::Sweep { path, .. } = &self.kind {
+            args["path"] = json!(format!("s{}", path.0));
+            return ("model.sweep", args);
+        }
+        if let Kind::Loft { sections, .. } = &self.kind {
+            args["sections"] = json!(
+                sections
+                    .iter()
+                    .map(|s| format!("s{}", s.0))
+                    .collect::<Vec<_>>()
+            );
+            return ("model.loft", args);
         }
         if self.kind == Kind::Revolve {
             args["axis"] = json!(self.axis);
@@ -302,6 +329,8 @@ impl FeatureCard {
                         let changed = match self.kind {
                             Kind::Revolve => self.revolve_fields(ui, tr, lines),
                             Kind::Extrude => self.extrude_fields(ui, tr),
+                            Kind::Sweep { .. } => self.path_fields(ui, tr),
+                            Kind::Loft { .. } => self.section_fields(ui, tr),
                             Kind::Fillet { .. } => Self::length_field(
                                 ui,
                                 &tr.tr("feature-radius"),
@@ -333,7 +362,10 @@ impl FeatureCard {
                         if changed {
                             action = Some(CardAction::Changed);
                         }
-                        let sweeps = matches!(self.kind, Kind::Extrude | Kind::Revolve);
+                        let sweeps = matches!(
+                            self.kind,
+                            Kind::Extrude | Kind::Revolve | Kind::Sweep { .. } | Kind::Loft { .. }
+                        );
                         if sweeps {
                             let label = ui.label(tr.tr("feature-combine"));
                             let before = self.combine;
@@ -536,6 +568,48 @@ impl FeatureCard {
             .changed()
         {
             changed = true;
+        }
+        changed
+    }
+
+    fn path_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
+        let Kind::Sweep { choices, path } = &mut self.kind else {
+            return false;
+        };
+        let before = *path;
+        let label = ui.label(tr.tr("feature-path"));
+        let name = |id: StepId| tr.tr_args("feature-sketch-name", &[("id", &format!("s{}", id.0))]);
+        egui::ComboBox::from_id_salt("feature-path")
+            .selected_text(name(*path))
+            .show_ui(ui, |ui| {
+                for &id in choices.iter() {
+                    ui.selectable_value(path, id, name(id));
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        *path != before
+    }
+
+    fn section_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
+        let Kind::Loft { choices, sections } = &mut self.kind else {
+            return false;
+        };
+        ui.label(tr.tr("feature-sections"));
+        let mut changed = false;
+        for &id in choices.iter() {
+            let mut on = sections.contains(&id);
+            let name = tr.tr_args("feature-sketch-name", &[("id", &format!("s{}", id.0))]);
+            if ui.checkbox(&mut on, name).changed() {
+                if on {
+                    sections.push(id);
+                    // In the order of the history.
+                    sections.sort_by_key(|s| choices.iter().position(|c| c == s));
+                } else {
+                    sections.retain(|s| *s != id);
+                }
+                changed = !sections.is_empty();
+            }
         }
         changed
     }

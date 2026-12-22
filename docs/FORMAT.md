@@ -96,6 +96,8 @@ at that point fails; the file is still valid and the step is shown as failed.
 | `shell` | `body`; `thickness`; `open`: points on the faces to remove (absent: a closed hollow) | Hollows the body inward; the result is a mesh. Changes the body |
 | `push_pull` | `body`; `at`: a point on a flat face; `distance`: positive pulls out, negative pushes in | Sweeps the face along its normal and joins the slab to the body or cuts it out. Changes the body |
 | `hole` | `body`; `at`: a point on a flat face; `hole`: `diameter`, `depth` (absent: through), `flat` (a blind hole without the 118° drill point), `head`: `{ "kind": "counterbore", "diameter", "depth" }` or `{ "kind": "countersink", "diameter", "angle" }` | Drills square into the face with its axis through `at`. Changes the body |
+| `sweep` | `sketch`, `regions`, `path` (a sketch on a plane or in space whose lines, arcs and curves make one open chain), `combine`, `target` | Carries each region along the path, mitred at corners. A new body, or joined to / cut from `target` |
+| `loft` | `sketch`, `regions`, `sections` (sketches on planes, one closed loop each), `combine`, `target` | Joins the region through the sections in order with ruled faces |
 | `mirror` | `body`; `origin`, `normal` of the plane; `separate`: `true` for a new body | Joins the reflection to the body, or makes it a body of its own |
 | `pattern` | `body`; `pattern`: `{kind: linear, direction, count, spacing}` or `{kind: circular, origin, axis, count, degrees}` | Joins `count` copies (the body included) into the body; round a full turn they are spaced 360 / count |
 
