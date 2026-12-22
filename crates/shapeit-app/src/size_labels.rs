@@ -173,10 +173,21 @@ pub fn draw(
         if let Some(anchor) = screen_of(top, &screen) {
             labels.push(Label {
                 anchor,
-                lines: vec![
-                    approx(sizes.sides(&[hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]])),
-                    approx(format!("V {}", sizes.volume(mass.volume))),
-                ],
+                lines: {
+                    let mut lines = vec![
+                        approx(sizes.sides(&[hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]])),
+                        approx(format!("V {}", sizes.volume(mass.volume))),
+                    ];
+                    if document
+                        .looks
+                        .get(body)
+                        .is_some_and(|l| !l.material.is_empty())
+                    {
+                        let grams = document.material_of(*body).mass(mass.volume);
+                        lines.push(approx(format!("m {}", sizes.mass(grams))));
+                    }
+                    lines
+                },
                 kind: Kind::Selected,
                 editable: None,
             });

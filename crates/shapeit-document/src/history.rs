@@ -87,6 +87,14 @@ impl Editor {
         self.document.look_mut(body)
     }
 
+    /// The lighting of the realistic view, changed outside the history:
+    /// a slider moved is not a step to undo. It still needs saving.
+    pub fn scene_mut(&mut self) -> &mut crate::model::Scene {
+        self.dirty = true;
+        self.revision += 1;
+        &mut self.document.scene
+    }
+
     /// The pinned sizes: changing them is not a step of the history.
     pub fn pins_mut(&mut self) -> &mut Vec<crate::model::Pin> {
         self.dirty = true;

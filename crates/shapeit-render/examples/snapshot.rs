@@ -19,6 +19,11 @@ fn main() {
         axis_y: Color32::from_rgb(0x6F, 0xCF, 0x62),
         axis_z: Color32::from_rgb(0x6A, 0xA6, 0xFF),
         high_contrast: false,
+        realistic: false,
+        exposure: 0.0,
+        rotation: 0.0,
+        environment: 0,
+        transparent: false,
     };
     let scene = Scene {
         camera: Camera::default(),

@@ -101,6 +101,13 @@ impl ShapeItApp {
             | CommandId::FlatPattern
             | CommandId::Nesting => self.start_sheet(id),
             CommandId::CompareFiles => self.ask_compare(),
+            CommandId::Material
+            | CommandId::ViewRealistic
+            | CommandId::Environment
+            | CommandId::SaveImage
+            | CommandId::Record
+            | CommandId::ExportViewer
+            | CommandId::ExportAr => self.show_command(id),
             CommandId::Undo => {
                 self.workspace.undo();
             }
@@ -396,6 +403,8 @@ impl ShapeItApp {
                 crate::path_dialog::Purpose::Export(_) => {
                     if let Some(card) = self.pending_export.take() {
                         self.export_to(&path, &card);
+                    } else if let Some(saving) = self.show.pending.take() {
+                        self.save_shown(&path, saving);
                     }
                 }
             }
@@ -845,12 +854,36 @@ impl ShapeItApp {
                         ("area", &sizes.area(area)),
                     ],
                 ));
+                if let Some(grams) = self.selected_mass() {
+                    ui.label(
+                        self.tr
+                            .tr_args("status-mass", &[("mass", &sizes.mass(grams))]),
+                    );
+                }
             }
         });
     }
 }
 
 impl ShapeItApp {
+    /// The mass of the selected bodies in grams, when every one of them
+    /// has a material: a body without one has no density to go by.
+    pub(crate) fn selected_mass(&self) -> Option<f64> {
+        let document = self.workspace.document();
+        let mut total = 0.0;
+        let mut any = false;
+        for id in &self.workspace.selection {
+            let volume = self.workspace.built.mass.get(id)?.volume;
+            let look = document.looks.get(id)?;
+            if look.material.is_empty() {
+                return None;
+            }
+            total += document.material_of(*id).mass(volume);
+            any = true;
+        }
+        any.then_some(total)
+    }
+
     /// The proposal waiting for an answer: what it changes, in words and
     /// numbers, the colours of the view, and the buttons.
     pub(crate) fn proposal_bar(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {

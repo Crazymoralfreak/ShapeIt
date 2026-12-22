@@ -45,6 +45,11 @@ pub const GROUPS: &[&[CommandId]] = &[
         CommandId::Fold,
         CommandId::FlatPattern,
     ],
+    &[
+        CommandId::Material,
+        CommandId::ViewRealistic,
+        CommandId::Environment,
+    ],
     &[CommandId::Undo, CommandId::Redo],
     &[CommandId::ViewFrame, CommandId::ViewIsometric],
 ];
@@ -83,6 +88,9 @@ pub fn short_key(id: CommandId) -> &'static str {
         CommandId::Undo => "tb-undo",
         CommandId::Redo => "tb-redo",
         CommandId::ViewFrame => "tb-frame",
+        CommandId::Material => "tb-material",
+        CommandId::ViewRealistic => "tb-realistic",
+        CommandId::Environment => "tb-scene",
         _ => "tb-isometric",
     }
 }
@@ -606,6 +614,40 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
                     fill,
                     s,
                     egui::StrokeKind::Middle,
+                );
+            }
+        }
+        CommandId::Material => {
+            // A ball and its shine.
+            circle(0.5, 0.5, 0.4, fill, s);
+            p.add(Shape::line(
+                ellipse(r, 0.5, 0.5, 0.26, 0.26, PI * 1.05, PI * 1.45),
+                Stroke::new(2.0, ground),
+            ));
+            circle(0.37, 0.36, 0.06, ground, Stroke::NONE);
+        }
+        CommandId::ViewRealistic => {
+            // A shiny ball on a floor with its shadow.
+            p.add(Shape::convex_polygon(
+                ellipse(r, 0.5, 0.84, 0.36, 0.08, 0.0, TAU),
+                ink.gamma_multiply(0.25),
+                Stroke::NONE,
+            ));
+            circle(0.5, 0.46, 0.32, fill, s);
+            circle(0.4, 0.36, 0.07, ground, Stroke::NONE);
+        }
+        CommandId::Environment => {
+            // The sun: a disc and its rays.
+            circle(0.5, 0.5, 0.2, fill, s);
+            for k in 0..8 {
+                let a = k as f32 * TAU / 8.0;
+                let (c, sn) = (a.cos(), a.sin());
+                p.line_segment(
+                    [
+                        at(r, 0.5 + 0.3 * c, 0.5 + 0.3 * sn),
+                        at(r, 0.5 + 0.44 * c, 0.5 + 0.44 * sn),
+                    ],
+                    s,
                 );
             }
         }

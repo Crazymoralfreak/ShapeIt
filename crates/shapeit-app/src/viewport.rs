@@ -3,6 +3,7 @@
 //! picture comes from software rendering.
 
 use eframe::egui;
+use eframe::egui::Color32;
 use eframe::egui_wgpu;
 use shapeit_commands::CommandId;
 use shapeit_commands::Navigation;
@@ -12,7 +13,7 @@ use shapeit_i18n::Localizer;
 use shapeit_render::camera::{Camera, StandardView};
 use shapeit_render::glam::{DVec2, DVec3};
 use shapeit_render::viewport::{
-    MeshData, Pattern, Scene, Style, Vertex, Viewport, linear_colour, patterned,
+    MeshData, PLAIN_LOOK, Pattern, Scene, Style, Vertex, Viewport, linear_colour, patterned,
 };
 use shapeit_ui_kit::Palette;
 
@@ -24,6 +25,8 @@ struct Gpu {
     viewport: Viewport,
     /// The `content` of the meshes uploaded.
     uploaded: u64,
+    /// The key of the environment uploaded.
+    environment: u64,
     texture: Option<(egui::TextureId, u64)>,
     software: bool,
 }
@@ -64,6 +67,11 @@ pub struct ViewportPanel {
     /// The view's area and its response in the last frame, for sketch
     /// mode, which draws over it.
     pub last: Option<(egui::Rect, egui::Response)>,
+    /// Materials lit by the environment (plan phase 9).
+    pub realistic: bool,
+    /// The lighting environment of the realistic view and a key that
+    /// changes with it; set by the window.
+    pub environment: Option<std::sync::Arc<(u64, shapeit_render::env::EnvImage)>>,
 }
 
 /// What the panel asks the window to do.
@@ -151,7 +159,11 @@ impl ViewportPanel {
 
     /// The meshes of `workspace` as the viewport draws them, and a key that
     /// changes whenever they would look different.
-    fn meshes(workspace: &Workspace, palette: &Palette) -> (Vec<MeshData>, u64) {
+    pub(crate) fn meshes(
+        workspace: &Workspace,
+        palette: &Palette,
+        realistic: bool,
+    ) -> (Vec<MeshData>, u64) {
         use std::hash::{Hash, Hasher};
         let document = workspace.document();
         let mut key = std::collections::hash_map::DefaultHasher::new();
@@ -168,9 +180,33 @@ impl ViewportPanel {
             colour.hash(&mut key);
         }
         let hidden = |id: &StepId| document.looks.get(id).is_some_and(|l| l.hidden);
+        realistic.hash(&mut key);
         for id in workspace.built.meshes.keys() {
             hidden(id).hash(&mut key);
+            if let Some(look) = document.looks.get(id) {
+                look.material.hash(&mut key);
+                look.colour.hash(&mut key);
+            }
         }
+        for m in &document.materials {
+            format!("{m:?}").hash(&mut key);
+        }
+        // A body's colour: in the realistic view its material's, in
+        // modelling the theme's unless it was given a material or colour.
+        let appearance = |id: &StepId| -> (Color32, [f32; 4], f32) {
+            let look = document.appearance(*id);
+            let own = document
+                .looks
+                .get(id)
+                .is_some_and(|l| !l.material.is_empty() || l.colour.is_some());
+            let colour = if realistic || own {
+                shapeit_ui_kit::material_colour(look.colour)
+            } else {
+                v.faces
+            };
+            let opacity = if realistic { look.opacity } else { 1.0 };
+            (colour, look.shader(), opacity)
+        };
         let mut out = Vec::new();
 
         // A proposal shows what it makes over the bodies as they are now:
@@ -193,6 +229,7 @@ impl ViewportPanel {
                         _ => linear_colour(v.faces),
                     },
                     |_| linear_colour(v.edges),
+                    PLAIN_LOOK,
                     false,
                 ));
             }
@@ -217,6 +254,7 @@ impl ViewportPanel {
                         }
                     },
                     |_| linear_colour(v.edges),
+                    PLAIN_LOOK,
                     true,
                 ));
             }
@@ -228,34 +266,45 @@ impl ViewportPanel {
                 continue;
             }
             let selected = workspace.selection.contains(id);
+            let (colour, look, opacity) = appearance(id);
             let base = if selected {
-                v.faces.lerp_to_gamma(v.selection, 0.45)
+                // The realistic view keeps the material readable: the
+                // selection shows mostly by its edges.
+                colour.lerp_to_gamma(v.selection, if realistic { 0.18 } else { 0.45 })
             } else {
-                v.faces
+                colour
             };
+            // In the realistic view only what is picked keeps its edges.
+            let edges_shown = !realistic || selected;
             let picked = |part: Part| workspace.parts.contains(&(*id, part));
             let body_edge = if selected && !workspace.parts.iter().any(|(b, _)| b == id) {
                 v.selection
             } else {
                 v.edges
             };
+            let glass = opacity < 0.999;
             out.push(body_mesh(
                 mesh,
                 |face| {
-                    linear_colour(if picked(Part::Face(face)) {
+                    let mut c = linear_colour(if picked(Part::Face(face)) {
                         v.selection
                     } else {
                         base
-                    })
+                    });
+                    c[3] = opacity;
+                    c
                 },
                 |edge| {
-                    linear_colour(if picked(Part::Edge(edge)) {
-                        v.selection
+                    if picked(Part::Edge(edge)) {
+                        linear_colour(v.selection)
+                    } else if edges_shown {
+                        linear_colour(body_edge)
                     } else {
-                        body_edge
-                    })
+                        [0.0; 4]
+                    }
                 },
-                false,
+                look,
+                glass,
             ));
         }
         (out, key.finish())
@@ -265,8 +314,9 @@ impl ViewportPanel {
         self.camera.toggle_projection();
     }
 
-    fn style(palette: &Palette) -> Style {
+    fn style(&self, palette: &Palette, scene: &shapeit_document::Scene) -> Style {
         let v = palette.viewport;
+        let realistic = self.realistic && self.environment.is_some();
         Style {
             background_top: v.background_top,
             background_bottom: v.background_bottom,
@@ -276,6 +326,11 @@ impl ViewportPanel {
             axis_y: v.axis_y,
             axis_z: v.axis_z,
             high_contrast: palette.high_contrast,
+            realistic,
+            exposure: scene.exposure,
+            rotation: scene.rotation,
+            environment: self.environment.as_ref().map_or(0, |e| e.0),
+            transparent: false,
         }
     }
 
@@ -469,11 +524,12 @@ impl ViewportPanel {
             });
         }
 
-        let (meshes, content) = Self::meshes(workspace, palette);
+        let style = self.style(palette, &workspace.document().scene);
+        let (meshes, content) = Self::meshes(workspace, palette, style.realistic);
         let ppp = ui.ctx().pixels_per_point();
         let scene = Scene {
             camera: self.camera,
-            style: Self::style(palette),
+            style,
             width: (rect.width() * ppp).round().max(1.0) as u32,
             height: (rect.height() * ppp).round().max(1.0) as u32,
             pixels_per_point: ppp,
@@ -1008,6 +1064,7 @@ impl ViewportPanel {
             ui.separator();
         }
         command(ui, CommandId::Delete, bodies >= 1);
+        command(ui, CommandId::Material, bodies >= 1);
         if ui
             .add_enabled(
                 !workspace.parts.is_empty(),
@@ -1094,12 +1151,20 @@ impl ViewportPanel {
         let gpu = self.gpu.get_or_insert_with(|| Gpu {
             viewport: Viewport::new(&render.device),
             uploaded: 0,
+            environment: 0,
             texture: None,
             software: render.adapter.get_info().device_type == egui_wgpu::wgpu::DeviceType::Cpu,
         });
         if gpu.uploaded != scene.content {
             gpu.viewport.set_meshes(&render.device, meshes);
             gpu.uploaded = scene.content;
+        }
+        if let Some(env) = &self.environment
+            && gpu.environment != env.0
+        {
+            gpu.viewport
+                .set_environment(&render.device, &render.queue, &env.1);
+            gpu.environment = env.0;
         }
         gpu.viewport.render(&render.device, &render.queue, scene);
         let generation = gpu.viewport.generation();
@@ -1329,6 +1394,7 @@ fn body_mesh(
     mesh: &shapeit_core::Mesh,
     face_colour: impl Fn(usize) -> [f32; 4],
     edge_colour: impl Fn(usize) -> [f32; 4],
+    look: [f32; 4],
     ghost: bool,
 ) -> MeshData {
     let mut data = MeshData {
@@ -1345,18 +1411,24 @@ fn body_mesh(
                     position: mesh.positions[i],
                     normal: mesh.normals[i],
                     colour,
+                    look,
                 });
             }
         }
     }
     for (k, line) in mesh.edges.iter().enumerate() {
         let colour = edge_colour(k);
+        // A clear colour: the edge is not drawn.
+        if colour[3] <= 0.0 {
+            continue;
+        }
         for pair in line.windows(2) {
             for &position in pair {
                 data.edges.push(Vertex {
                     position,
                     normal: [0.0; 3],
                     colour,
+                    look: PLAIN_LOOK,
                 });
             }
         }

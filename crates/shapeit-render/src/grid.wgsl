@@ -27,9 +27,23 @@ struct Uniforms {
     axis_x: vec4<f32>,
     axis_y: vec4<f32>,
     axis_z: vec4<f32>,
+    // x: 1 for the realistic view; y: exposure factor; z: turn of the
+    // environment, radians; w: coarsest mip level.
+    look: vec4<f32>,
+    // x: 1 for a transparent background.
+    misc: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var env_map: texture_2d<f32>;
+@group(0) @binding(2) var env_sampler: sampler;
+
+const PI: f32 = 3.14159265;
+
+fn tonemap(c: vec3<f32>) -> vec3<f32> {
+    let x = c * u.look.y;
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -48,6 +62,9 @@ fn vs(@builtin(vertex_index) i: u32) -> VsOut {
 
 @fragment
 fn fs_background(in: VsOut) -> @location(0) vec4<f32> {
+    if u.misc.x > 0.5 {
+        return vec4<f32>(0.0);
+    }
     let t = clamp(in.ndc.y * 0.5 + 0.5, 0.0, 1.0);
     return vec4<f32>(mix(u.bg_bottom.rgb, u.bg_top.rgb, t), 1.0);
 }

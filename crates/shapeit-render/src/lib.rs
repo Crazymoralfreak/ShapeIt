@@ -2,6 +2,7 @@
 //! a texture the window shows, or into an image without a window.
 
 pub mod camera;
+pub mod env;
 pub mod viewport;
 
 pub use egui_wgpu::wgpu;

@@ -203,6 +203,25 @@ steps: hiding a body is not part of its history.
 | `name` | string | `""`: "Body N" |
 | `hidden` | boolean | false |
 | `folder` | string | `""`: none |
+| `material` | string | `""`: the default material. Built-in ids are fixed ("aluminium"); a person's own start with "user:" |
+| `colour` | `[r, g, b]`, sRGB bytes | absent: the material's own |
+
+### `materials`
+
+Copies of the person's own materials the bodies use, so the file shows the
+same on another computer: `id`, `name`, `group`, `look`, `density` (g/cm³),
+`price` (per kg, absent: unknown), `engineering` (the material of the
+calculations it stands for). Built-in materials are not copied.
+
+### `scene`
+
+How the realistic view lights the model; not a step of the history.
+
+| Field | Type | Default |
+|---|---|---|
+| `environment` | string | `"studio"`; also "outdoor", "workshop", "showroom" or "user:name" (an HDR file of the person) |
+| `exposure` | number, stops | 0 |
+| `rotation` | number, degrees about the vertical | 0 |
 
 ### Selection sets
 

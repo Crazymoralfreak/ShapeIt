@@ -6,6 +6,7 @@ use egui_wgpu::wgpu;
 use glam::{DVec3, Mat4};
 
 use crate::camera::{Camera, Projection};
+use crate::env::EnvImage;
 
 /// The texture the viewport is drawn into: sRGB, so the shader blends in
 /// linear colour.
@@ -27,6 +28,17 @@ pub struct Style {
     pub axis_z: Color32,
     /// Thicker lines.
     pub high_contrast: bool,
+    /// Materials lit by the environment, without the grid (plan phase 9);
+    /// otherwise the even light of modelling.
+    pub realistic: bool,
+    /// Exposure of the realistic view, stops.
+    pub exposure: f32,
+    /// Turn of the environment about Z, degrees.
+    pub rotation: f32,
+    /// Changes whenever the environment given to `set_environment` does.
+    pub environment: u64,
+    /// A transparent background and no grid: for pictures.
+    pub transparent: bool,
 }
 
 /// What a frame shows; a frame is drawn again only when this changes.
@@ -50,7 +62,13 @@ pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub colour: [f32; 4],
+    /// The material besides its colour: metallic, roughness, texture and
+    /// the texture's scale in millimetres (see `shapeit_materials::Look`).
+    pub look: [f32; 4],
 }
+
+/// The look of a vertex without a material: a matte plastic.
+pub const PLAIN_LOOK: [f32; 4] = [0.0, 0.5, 0.0, 1.0];
 
 /// The mesh of one body as the viewport draws it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -119,6 +137,11 @@ struct Uniforms {
     axis_x: [f32; 4],
     axis_y: [f32; 4],
     axis_z: [f32; 4],
+    /// x: 1 for the realistic view; y: the exposure as a factor; z: the
+    /// environment's turn, radians; w: the coarsest mip level.
+    look: [f32; 4],
+    /// x: 1 for a transparent background.
+    misc: [f32; 4],
 }
 
 fn linear(c: Color32) -> [f32; 4] {
@@ -146,7 +169,7 @@ pub fn grid_spacing(camera: &Camera, height_points: f64) -> (f64, f64) {
     (10f64.powf(floor + 1.0), level - floor)
 }
 
-fn uniforms(scene: &Scene) -> Uniforms {
+fn uniforms(scene: &Scene, max_mip: f32) -> Uniforms {
     let camera = &scene.camera;
     let width = f64::from(scene.width.max(1));
     let height = f64::from(scene.height.max(1));
@@ -196,6 +219,13 @@ fn uniforms(scene: &Scene) -> Uniforms {
         axis_x: linear(s.axis_x),
         axis_y: linear(s.axis_y),
         axis_z: linear(s.axis_z),
+        look: [
+            if s.realistic { 1.0 } else { 0.0 },
+            2f32.powf(s.exposure.clamp(-10.0, 10.0)),
+            s.rotation.to_radians(),
+            max_mip,
+        ],
+        misc: [if s.transparent { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
     }
 }
 
@@ -217,7 +247,11 @@ pub struct Viewport {
     edges: wgpu::RenderPipeline,
     meshes: Option<GpuMeshes>,
     uniforms: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
     bind_group: wgpu::BindGroup,
+    /// The coarsest mip level of the environment.
+    max_mip: f32,
     target: Option<Target>,
     drawn: Option<Scene>,
     /// Changes whenever the texture is made anew, so the window knows to
@@ -233,16 +267,43 @@ impl Viewport {
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shapeit-grid"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shapeit-environment"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
         });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("shapeit-grid"),
@@ -250,14 +311,14 @@ impl Viewport {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shapeit-grid"),
-            layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniforms.as_entire_binding(),
-            }],
-        });
+        // Until an environment is given: an even grey light.
+        let plain = EnvImage {
+            width: 4,
+            height: 2,
+            texels: vec![[0.5, 0.5, 0.5]; 8],
+        };
+        let (environment, max_mip) = environment_texture(device, &plain, None);
+        let bind_group = bind_group(device, &layout, &uniforms, &environment, &sampler);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shapeit-grid"),
             bind_group_layouts: &[Some(&layout)],
@@ -322,7 +383,12 @@ impl Viewport {
         let vertex_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4],
+            attributes: &wgpu::vertex_attr_array![
+                0 => Float32x3,
+                1 => Float32x3,
+                2 => Float32x4,
+                3 => Float32x4
+            ],
         };
         let body_pipeline = |entry: &str,
                              topology: wgpu::PrimitiveTopology,
@@ -395,7 +461,10 @@ impl Viewport {
             edges,
             meshes: None,
             uniforms,
+            layout,
+            sampler,
             bind_group,
+            max_mip,
             target: None,
             drawn: None,
             generation: 0,
@@ -404,6 +473,21 @@ impl Viewport {
 
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Replaces the lighting environment of the realistic view. Change
+    /// `Style::environment` with it so the next frame is drawn again.
+    pub fn set_environment(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, env: &EnvImage) {
+        let (texture, max_mip) = environment_texture(device, env, Some(queue));
+        self.bind_group = bind_group(
+            device,
+            &self.layout,
+            &self.uniforms,
+            &texture,
+            &self.sampler,
+        );
+        self.max_mip = max_mip;
+        self.drawn = None;
     }
 
     /// The texture of the last frame, as egui should be given it.
@@ -536,7 +620,11 @@ impl Viewport {
         let Some(target) = &self.target else {
             return false;
         };
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms(scene)));
+        queue.write_buffer(
+            &self.uniforms,
+            0,
+            bytemuck::bytes_of(&uniforms(scene, self.max_mip)),
+        );
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("shapeit-viewport"),
         });
@@ -580,8 +668,10 @@ impl Viewport {
                     pass.draw(0..meshes.edge_count, 0..1);
                 }
             }
-            pass.set_pipeline(&self.grid);
-            pass.draw(0..3, 0..1);
+            if !scene.style.realistic && !scene.style.transparent {
+                pass.set_pipeline(&self.grid);
+                pass.draw(0..3, 0..1);
+            }
             if let Some(meshes) = &self.meshes
                 && meshes.index_count > meshes.solid_count
             {
@@ -595,6 +685,87 @@ impl Viewport {
         self.drawn = Some(*scene);
         true
     }
+}
+
+/// A texture holding `env` and its mips, and the coarsest mip level.
+/// Without a queue the texels are not written: wgpu clears a new texture,
+/// so the placeholder of a new viewport is black until an environment is
+/// given.
+fn environment_texture(
+    device: &wgpu::Device,
+    env: &EnvImage,
+    queue: Option<&wgpu::Queue>,
+) -> (wgpu::Texture, f32) {
+    let chain = crate::env::mips(env);
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("shapeit-environment"),
+        size: wgpu::Extent3d {
+            width: env.width,
+            height: env.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: chain.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgb9e5Ufloat,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let write = |queue: &wgpu::Queue| {
+        for (level, (w, h, texels)) in chain.iter().enumerate() {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(texels),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: Some(*h),
+                },
+                wgpu::Extent3d {
+                    width: *w,
+                    height: *h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    };
+    if let Some(queue) = queue {
+        write(queue);
+    }
+    (texture, (chain.len() as f32 - 1.0).max(0.0))
+}
+
+fn bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniforms: &wgpu::Buffer,
+    environment: &wgpu::Texture,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    let view = environment.create_view(&wgpu::TextureViewDescriptor::default());
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("shapeit-viewport"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
 }
 
 /// Why an image could not be drawn without a window.
@@ -663,6 +834,12 @@ impl Headless {
     /// Replaces the meshes drawn, like [`Viewport::set_meshes`].
     pub fn set_meshes(&mut self, meshes: &[MeshData]) {
         self.viewport.set_meshes(&self.device, meshes);
+    }
+
+    /// Replaces the environment, like [`Viewport::set_environment`].
+    pub fn set_environment(&mut self, env: &EnvImage) {
+        self.viewport
+            .set_environment(&self.device, &self.queue, env);
     }
 
     /// Draws `scene` and returns its pixels as sRGB RGBA rows, top first.
@@ -744,6 +921,11 @@ mod tests {
             axis_y: Color32::from_rgb(30, 160, 30),
             axis_z: Color32::from_rgb(30, 60, 220),
             high_contrast: false,
+            realistic: false,
+            exposure: 0.0,
+            rotation: 0.0,
+            environment: 0,
+            transparent: false,
         }
     }
 
@@ -777,6 +959,7 @@ mod tests {
             position: [x, y, 1.0],
             normal: [0.0, 0.0, 1.0],
             colour: green,
+            look: PLAIN_LOOK,
         };
         // A square around the origin, above the grid.
         let square = MeshData {
@@ -825,6 +1008,7 @@ mod tests {
                 position: [x, y, z],
                 normal: [0.0, 0.0, 1.0],
                 colour,
+                look: PLAIN_LOOK,
             };
             MeshData {
                 vertices: vec![
@@ -872,6 +1056,7 @@ mod tests {
             position: [x, y, 1.0],
             normal: [0.0, 0.0, 1.0],
             colour,
+            look: PLAIN_LOOK,
         };
         gpu.set_meshes(&[MeshData {
             vertices: vec![

@@ -310,6 +310,41 @@ pub struct BodyLook {
     /// Folder in the list of bodies; empty: none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,
+    /// The material's id (plan phase 9); empty: the default one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub material: String,
+    /// An sRGB colour painted over the material's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<[u8; 3]>,
+}
+
+/// How the realistic view lights the model (plan phase 9).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Scene {
+    /// A built-in environment ("studio") or a person's own ("user:name").
+    pub environment: String,
+    /// Exposure in stops: 0 as it is, +1 twice as bright.
+    #[serde(default)]
+    pub exposure: f32,
+    /// Turns the environment about the vertical, degrees.
+    #[serde(default)]
+    pub rotation: f32,
+}
+
+impl Default for Scene {
+    fn default() -> Self {
+        Scene {
+            environment: "studio".into(),
+            exposure: 0.0,
+            rotation: 0.0,
+        }
+    }
+}
+
+impl Scene {
+    pub fn is_default(&self) -> bool {
+        *self == Scene::default()
+    }
 }
 
 /// Something a person can select and name in a selection set.
@@ -360,6 +395,13 @@ pub struct Document {
     /// Set when this document is a blank of the user (plan Д-4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blank: Option<crate::blanks::BlankInfo>,
+    /// Copies of the person's own materials the bodies use, so the file
+    /// looks the same on another computer (plan phase 9).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub materials: Vec<shapeit_materials::Material>,
+    /// The lighting of the realistic view.
+    #[serde(default, skip_serializing_if = "Scene::is_default")]
+    pub scene: Scene,
     next_id: u64,
 }
 
@@ -444,6 +486,8 @@ impl Default for Document {
             variant: 0,
             table: None,
             blank: None,
+            materials: Vec::new(),
+            scene: Scene::default(),
             next_id: 1,
         }
     }
@@ -589,6 +633,60 @@ impl Document {
 
     pub fn look_mut(&mut self, body: StepId) -> &mut BodyLook {
         self.looks.entry(body).or_default()
+    }
+
+    /// The material of `body`: its own, or the default one.
+    pub fn material_of(&self, body: StepId) -> &shapeit_materials::Material {
+        let id = self
+            .looks
+            .get(&body)
+            .map(|l| l.material.as_str())
+            .filter(|m| !m.is_empty())
+            .unwrap_or(shapeit_materials::DEFAULT);
+        shapeit_materials::resolve(id, &self.materials)
+    }
+
+    /// How `body` looks: its material's look, with the colour painted
+    /// over it if there is one.
+    pub fn appearance(&self, body: StepId) -> shapeit_materials::Look {
+        let mut look = self.material_of(body).look;
+        if let Some(colour) = self.looks.get(&body).and_then(|l| l.colour) {
+            look.colour = colour;
+        }
+        look
+    }
+
+    /// Gives `body` the material `id`, keeping a copy of a person's own
+    /// material in the document. A material that does not exist is an
+    /// error.
+    pub fn set_material(
+        &mut self,
+        body: StepId,
+        id: &str,
+        own: &[shapeit_materials::Material],
+    ) -> Result<(), String> {
+        let id = id.trim();
+        if id.is_empty() || id == shapeit_materials::DEFAULT {
+            self.look_mut(body).material.clear();
+            self.forget_unused_materials();
+            return Ok(());
+        }
+        if shapeit_materials::find(id, &self.materials).is_none() {
+            let Some(material) = own.iter().find(|m| m.id == id) else {
+                return Err(format!("there is no material \"{id}\""));
+            };
+            self.materials.push(material.clone());
+        }
+        self.look_mut(body).material = id.to_string();
+        self.forget_unused_materials();
+        Ok(())
+    }
+
+    /// Drops copies of materials no body uses any more.
+    fn forget_unused_materials(&mut self) {
+        let used: std::collections::BTreeSet<String> =
+            self.looks.values().map(|l| l.material.clone()).collect();
+        self.materials.retain(|m| used.contains(&m.id));
     }
 
     /// Makes `next_id` larger than every step id: a hand-edited or migrated

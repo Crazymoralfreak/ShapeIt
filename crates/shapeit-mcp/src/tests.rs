@@ -312,6 +312,97 @@ fn the_view_image_is_a_png() {
     assert_eq!(r["content"][1]["mimeType"], "image/png");
 }
 
+/// Phase 9 scenario: a material gives a body its mass; the scene is
+/// set; the viewer, AR files and a recording are written.
+#[test]
+fn materials_scene_and_showing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.shapeit");
+    let mut s = Server::with_file(&file).unwrap();
+    tool(
+        &mut s,
+        "run",
+        json!({"command":"model.box","arguments":{"size":[40,30,20]}}),
+    );
+    let list = tool(&mut s, "materials", json!({"group": "metal"}));
+    let ids: Vec<&str> = list["structuredContent"]["materials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"aluminium"));
+    assert!(!ids.contains(&"pla"));
+    let r = tool(
+        &mut s,
+        "set_material",
+        json!({"bodies": ["b1"], "material": "aluminium"}),
+    );
+    assert_eq!(
+        r["structuredContent"]["bodies"][0]["material"]
+            .as_str()
+            .unwrap()
+            .to_lowercase(),
+        "aluminium"
+    );
+    let mass = r["structuredContent"]["bodies"][0]["mass_g"]
+        .as_f64()
+        .unwrap();
+    assert!((mass - 64.8).abs() < 0.5, "{mass}");
+    let r = tool(
+        &mut s,
+        "set_material",
+        json!({"bodies": ["b1"], "material": "unobtainium"}),
+    );
+    assert_eq!(r["structuredContent"]["error"], "unknown_material");
+    let r = tool(
+        &mut s,
+        "set_material",
+        json!({"bodies": ["b1"], "colour": "red"}),
+    );
+    assert_eq!(r["structuredContent"]["error"], "bad_argument");
+    let r = tool(
+        &mut s,
+        "scene",
+        json!({"environment": "outdoor", "exposure": 1.5, "rotation": 400}),
+    );
+    assert_eq!(r["structuredContent"]["environment"], "outdoor");
+    assert_eq!(r["structuredContent"]["rotation"], 40.0);
+    // Saved with the file.
+    let saved = shapeit_document::file::load(&file).unwrap();
+    assert_eq!(saved.scene.environment, "outdoor");
+    assert_eq!(saved.looks.values().next().unwrap().material, "aluminium");
+    // The undo takes the scene back.
+    tool(&mut s, "undo", json!({}));
+    let r = tool(&mut s, "scene", json!({}));
+    assert_eq!(r["structuredContent"]["environment"], "studio");
+
+    let html = dir.path().join("part.html");
+    let r = tool(
+        &mut s,
+        "export_viewer",
+        json!({"path": html.to_str().unwrap(), "ar": true}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    let text = std::fs::read_to_string(&html).unwrap();
+    assert!(text.contains("\"usdz\":\"part.usdz\""));
+    shapeit_showcase::usdz::check(&std::fs::read(dir.path().join("part.usdz")).unwrap()).unwrap();
+    shapeit_showcase::glb::check(&std::fs::read(dir.path().join("part.glb")).unwrap()).unwrap();
+
+    let gif = dir.path().join("turn.gif");
+    let r = tool(
+        &mut s,
+        "record",
+        json!({"path": gif.to_str().unwrap(), "width": 48, "height": 32, "fps": 4, "seconds": 0.5}),
+    );
+    if r["structuredContent"]["error"] != "record_failed" {
+        assert_eq!(r["isError"], false, "{r}");
+        assert_eq!(&std::fs::read(&gif).unwrap()[..3], b"GIF");
+    }
+    let r = tool(&mut s, "record", json!({"path": "x.mp4"}));
+    assert_eq!(r["structuredContent"]["error"], "unknown_format");
+}
+
 /// Phase 1 scenario: a box's edges and vertices, measured.
 #[test]
 fn edges_and_vertices_are_named_and_measured() {

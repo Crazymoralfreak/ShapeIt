@@ -543,6 +543,31 @@ impl Session {
         Ok(ids)
     }
 
+    /// Changes how bodies look or the scene, as one change that undo
+    /// takes back; not a step of the history. Not with a window: there
+    /// the person chooses.
+    pub fn change_looks<T>(
+        &mut self,
+        label: &str,
+        edit: impl FnOnce(&mut Document) -> Result<T, (String, String)>,
+    ) -> Result<T, (String, String)> {
+        if self.window.is_some() {
+            return Err((
+                "window_looks".into(),
+                "with a window open, the person chooses materials and the scene in the window"
+                    .into(),
+            ));
+        }
+        if self.read_only {
+            return Err(read_only());
+        }
+        let mut changed = self.editor.document().clone();
+        let value = edit(&mut changed)?;
+        self.editor.change(label, |d| *d = changed);
+        self.save()?;
+        Ok(value)
+    }
+
     /// The shown bodies with their names.
     pub fn shown_bodies(&self) -> Vec<(String, Body)> {
         let document = self.editor.document();

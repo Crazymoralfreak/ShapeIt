@@ -2,9 +2,6 @@
 //! model's context): ids, names, millimetres with three decimals, at most
 //! 16 points unless asked for up to 64. Never meshes.
 
-use std::io::Cursor;
-
-use base64::Engine;
 use serde_json::{Value, json};
 use shapeit_document::StepId;
 use shapeit_document::commands::{self, Part, body_id, parse_id, parse_ref, step_id};
@@ -21,9 +18,9 @@ const MAX_POINTS: usize = 64;
 const PAGE: usize = 50;
 const MAX_PAGE: usize = 200;
 /// Side of `viewport_image` by default, and its bounds.
-const IMAGE: u32 = 256;
-const MIN_IMAGE: u32 = 64;
-const MAX_IMAGE: u32 = 1280;
+pub(crate) const IMAGE: u32 = 256;
+pub(crate) const MIN_IMAGE: u32 = 64;
+pub(crate) const MAX_IMAGE: u32 = 1280;
 /// Vertices of each body compared to estimate the gap between two bodies.
 const GAP_SAMPLES: usize = 4000;
 
@@ -166,15 +163,6 @@ pub fn run_schema() -> Value {
             "arguments": { "type": "object", "description": "Its arguments by name." },
         }),
         &["command"],
-    )
-}
-
-pub fn image_schema() -> Value {
-    schema(
-        json!({
-            "size": { "type": "integer", "minimum": MIN_IMAGE, "maximum": MAX_IMAGE, "description": "Side in pixels; default 256." },
-        }),
-        &[],
     )
 }
 
@@ -1125,27 +1113,6 @@ impl Server {
             Err((code, message)) => ToolResult::error(&code, &message),
         }
     }
-
-    pub(crate) fn tool_viewport_image(&mut self, arguments: &Value) -> ToolResult {
-        let Some(session) = &mut self.session else {
-            return no_document();
-        };
-        let size = arguments
-            .get("size")
-            .and_then(Value::as_u64)
-            .map_or(IMAGE, |n| (n as u32).clamp(MIN_IMAGE, MAX_IMAGE));
-        match image(session, size) {
-            Ok(png) => {
-                let mut result = ToolResult::ok(
-                    format!("{size}×{size} view of all bodies, from the front right above"),
-                    json!({ "size": size }),
-                );
-                result.image = Some(base64::engine::general_purpose::STANDARD.encode(png));
-                result
-            }
-            Err(e) => ToolResult::error("no_image", &e),
-        }
-    }
 }
 
 /// An index past the end: the range there is, or no body at all.
@@ -1192,102 +1159,6 @@ fn made_by(session: &Session, id: StepId) -> String {
             created.contains(&id) || changed.contains(&id)
         })
         .map_or_else(|| step_id(id), |s| step_id(s.id))
-}
-
-/// A picture of the bodies as PNG.
-fn image(session: &mut Session, size: u32) -> Result<Vec<u8>, String> {
-    use shapeit_render::camera::{Camera, StandardView};
-    use shapeit_render::glam::DVec3;
-    use shapeit_render::viewport::{Headless, MeshData, Scene, Style, Vertex, linear_colour};
-
-    let palette = shapeit_ui_kit::builtin_themes()
-        .iter()
-        .find(|t| t.id == "light")
-        .and_then(|t| shapeit_ui_kit::Palette::resolve(t, "blue"))
-        .ok_or_else(|| "the built-in light theme is missing".to_owned())?;
-    let v = palette.viewport;
-    let ids: Vec<StepId> = session.bodies().keys().copied().collect();
-    let hidden = |id: &StepId| session.document().looks.get(id).is_some_and(|l| l.hidden);
-    let ids: Vec<StepId> = ids.into_iter().filter(|id| !hidden(id)).collect();
-    let mut meshes = Vec::new();
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
-    for id in ids {
-        let Some((mesh, mass)) = session.mesh(id) else {
-            continue;
-        };
-        for i in 0..3 {
-            lo[i] = lo[i].min(mass.min[i]);
-            hi[i] = hi[i].max(mass.max[i]);
-        }
-        let face = linear_colour(v.faces);
-        let edge = linear_colour(v.edges);
-        let mut data = MeshData::default();
-        for &i in &mesh.indices {
-            data.indices.push(data.vertices.len() as u32);
-            data.vertices.push(Vertex {
-                position: mesh.positions[i as usize],
-                normal: mesh.normals[i as usize],
-                colour: face,
-            });
-        }
-        for line in &mesh.edges {
-            for pair in line.windows(2) {
-                for &position in pair {
-                    data.edges.push(Vertex {
-                        position,
-                        normal: [0.0; 3],
-                        colour: edge,
-                    });
-                }
-            }
-        }
-        meshes.push(data);
-    }
-    let mut camera = Camera::default();
-    camera.set_view(StandardView::Isometric);
-    if lo[0].is_finite() {
-        let centre = DVec3::from(
-            (0..3)
-                .map(|i| (lo[i] + hi[i]) / 2.0)
-                .collect::<Vec<_>>()
-                .try_into()
-                .unwrap_or([0.0; 3]),
-        );
-        let radius = (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f64>().sqrt() / 2.0;
-        camera.frame(centre, radius.max(1.0));
-    }
-    let mut gpu = Headless::new().map_err(|e| format!("no graphics adapter: {e}"))?;
-    gpu.set_meshes(&meshes);
-    let scene = Scene {
-        camera,
-        style: Style {
-            background_top: v.background_top,
-            background_bottom: v.background_bottom,
-            grid_minor: v.grid_minor,
-            grid_major: v.grid_major,
-            axis_x: v.axis_x,
-            axis_y: v.axis_y,
-            axis_z: v.axis_z,
-            high_contrast: palette.high_contrast,
-        },
-        width: size,
-        height: size,
-        pixels_per_point: 1.0,
-        content: 1,
-    };
-    let pixels = gpu.image(&scene).map_err(|e| e.to_string())?;
-    let mut png = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(Cursor::new(&mut png), size, size);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-        writer
-            .write_image_data(&pixels)
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(png)
 }
 
 pub fn import_schema() -> Value {

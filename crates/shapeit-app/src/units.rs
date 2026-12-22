@@ -82,6 +82,15 @@ impl Sizes<'_> {
         format!("{} {}³", self.number(mm3 / (f * f * f)), self.unit())
     }
 
+    /// A mass given in grams: grams below a kilogram, kilograms above.
+    pub fn mass(&self, grams: f64) -> String {
+        if grams.abs() >= 1000.0 {
+            format!("{} {}", self.number(grams / 1000.0), self.tr.tr("unit-kg"))
+        } else {
+            format!("{} {}", self.number(grams), self.tr.tr("unit-g"))
+        }
+    }
+
     pub fn angle(&self, degrees: f64) -> String {
         format!("{}°", fixed(degrees, self.decimals.min(2), self.comma()))
     }

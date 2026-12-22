@@ -8,6 +8,7 @@
 //! high contrast themes) and the comparison colours for colour blindness.
 
 pub mod color;
+mod material;
 pub mod user;
 
 use std::sync::OnceLock;
@@ -16,6 +17,7 @@ use egui::{Color32, Stroke, Theme, ThemePreference, Visuals};
 use serde::{Deserialize, Serialize};
 
 pub use color::{contrast_ratio, parse_hex, to_hex};
+pub use material::{Sample, material_ball, material_colour};
 
 const BUILTIN_SOURCES: [&str; 8] = [
     include_str!("../themes/light.toml"),

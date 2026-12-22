@@ -78,6 +78,16 @@ impl Paths {
         self.config.join("scripts")
     }
 
+    /// The user's own lighting environments, `.hdr` files (plan фаза 9).
+    pub fn environments_dir(&self) -> PathBuf {
+        self.config.join("environments")
+    }
+
+    /// The user's own materials, `.shapeit-material` files (plan фаза 9).
+    pub fn materials_dir(&self) -> PathBuf {
+        self.config.join("materials")
+    }
+
     pub fn settings_file(&self) -> PathBuf {
         self.config.join(SETTINGS_FILE)
     }

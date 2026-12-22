@@ -3461,3 +3461,113 @@ fn a_sheet_is_made_from_a_sketch_and_its_flat_pattern_is_shown() {
     settle(&mut h);
     assert!(h.state().sheet.nest.is_some());
 }
+
+/// A window with one box in it.
+fn with_a_box(dir: &std::path::Path) -> Harness<'static, ShapeItApp> {
+    let mut h = harness(app_in(dir));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::AddBox);
+    h.state_mut().place(None);
+    settle(&mut h);
+    h
+}
+
+#[test]
+fn a_material_is_given_from_its_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    let body = *h.state().workspace.built.meshes.keys().next().unwrap();
+    h.state_mut().workspace.select(Some(body), false);
+    h.state_mut().run_command(&ctx, CommandId::Material);
+    h.run();
+    h.get_by_label("Aluminium").click();
+    h.run();
+    assert_eq!(
+        h.state().workspace.document().material_of(body).id,
+        "aluminium"
+    );
+    h.get_by_label("Done").click();
+    h.run();
+    assert!(!h.state().show.materials);
+    // The material is a change of the document like any other.
+    h.state_mut().run_command(&ctx, CommandId::Undo);
+    settle(&mut h);
+    assert_eq!(
+        h.state().workspace.document().material_of(body).id,
+        "default"
+    );
+}
+
+#[test]
+fn the_lighting_card_sets_the_scene() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Environment);
+    h.run();
+    h.get_by_label("Outdoor").click();
+    h.run();
+    assert_eq!(h.state().workspace.document().scene.environment, "outdoor");
+    let realistic = h.state().viewport.realistic;
+    h.state_mut().run_command(&ctx, CommandId::ViewRealistic);
+    h.run();
+    assert_ne!(h.state().viewport.realistic, realistic);
+}
+
+/// Runs frames until the picture or recording being made is done.
+fn finish_job(h: &mut Harness<'static, ShapeItApp>) {
+    let started = std::time::Instant::now();
+    while h.state().show.job.is_some() {
+        assert!(started.elapsed().as_secs() < 300, "the job does not finish");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        h.step();
+    }
+}
+
+#[test]
+fn the_cards_of_showing_open_and_write_their_files() {
+    use crate::show_ui::{ImageCard, RecordCard, Saving, ViewerCard};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    for (command, title) in [
+        (CommandId::SaveImage, "Picture"),
+        (CommandId::Record, "Animation"),
+        (CommandId::ExportViewer, "HTML viewer"),
+    ] {
+        h.state_mut().run_command(&ctx, command);
+        h.run();
+        h.get_by_label(title);
+        h.get_by_label("Cancel").click();
+        h.run();
+    }
+
+    let out = |name: &str| dir.path().join(name);
+    let viewer = Saving::Viewer(ViewerCard { ar: true });
+    h.state_mut().save_shown(&out("m.html"), viewer);
+    h.step();
+    for name in ["m.html", "m.usdz", "m.glb"] {
+        assert!(out(name).is_file(), "{name}");
+    }
+    let image = Saving::Image(ImageCard {
+        width: 160,
+        height: 120,
+        ..ImageCard::default()
+    });
+    h.state_mut().save_shown(&out("m.png"), image);
+    finish_job(&mut h);
+    let png = std::fs::read(out("m.png")).unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+    let record = Saving::Record(RecordCard {
+        width: 64,
+        height: 48,
+        fps: 4,
+        seconds: 1.0,
+        ..RecordCard::default()
+    });
+    h.state_mut().save_shown(&out("m.gif"), record);
+    finish_job(&mut h);
+    assert!(std::fs::read(out("m.gif")).unwrap().starts_with(b"GIF8"));
+}

@@ -16,6 +16,7 @@ pub mod diff;
 pub mod files;
 pub mod live;
 mod session;
+mod show;
 mod tools;
 
 pub use session::{Outcome, WindowState};
@@ -257,8 +258,65 @@ const TOOLS: &[Tool] = &[
         title: "View image",
         description: "A picture of the bodies, 256 px unless `size` asks for more \
                       (up to 1280). Only when needed: it is large.",
-        input_schema: tools::image_schema,
+        input_schema: show::image_schema,
         call: Server::tool_viewport_image,
+    },
+    Tool {
+        name: "materials",
+        title: "Materials",
+        description: "Lists the materials a body can have: the library, the person's own \
+                      and the document's, with colour, density and price. Nothing changes.",
+        input_schema: show::materials_schema,
+        call: Server::tool_materials,
+    },
+    Tool {
+        name: "set_material",
+        title: "Set the material",
+        description: "Gives bodies a material from `materials` and, if asked, a colour over \
+                      it; mass and cost follow from the material's density and price. Not a \
+                      step of the history; undo takes it back.",
+        input_schema: show::set_material_schema,
+        call: Server::tool_set_material,
+    },
+    Tool {
+        name: "scene",
+        title: "Scene",
+        description: "Reads or sets the lighting of the realistic view: environment, \
+                      exposure and its turn round Z.",
+        input_schema: show::scene_schema,
+        call: Server::tool_scene,
+    },
+    Tool {
+        name: "save_image",
+        title: "Save a picture",
+        description: "Writes a PNG of the shown bodies, realistic unless asked otherwise, \
+                      up to 8192 px a side, with a see-through background if asked.",
+        input_schema: show::save_image_schema,
+        call: Server::tool_save_image,
+    },
+    Tool {
+        name: "record",
+        title: "Record",
+        description: "Writes a GIF or WebM video of the camera going round the model, or of \
+                      the model built step by step.",
+        input_schema: show::record_schema,
+        call: Server::tool_record,
+    },
+    Tool {
+        name: "export_viewer",
+        title: "Export a viewer",
+        description: "Writes one HTML file that shows the model in any browser offline: \
+                      turn, measure, cut, explode; with `ar`, AR files beside it.",
+        input_schema: show::viewer_schema,
+        call: Server::tool_export_viewer,
+    },
+    Tool {
+        name: "export_ar",
+        title: "Export for AR",
+        description: "Writes a USDZ for iPhone and iPad and a GLB for Android, the part at \
+                      its real size.",
+        input_schema: show::ar_schema,
+        call: Server::tool_export_ar,
     },
 ];
 
@@ -329,6 +387,10 @@ impl Server {
                         | "import_file"
                         | "export"
                         | "compare_files"
+                        | "save_image"
+                        | "record"
+                        | "export_viewer"
+                        | "export_ar"
                 )
             })
             .map(|t| (t.name, t.description, (t.input_schema)()))

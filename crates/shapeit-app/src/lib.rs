@@ -31,6 +31,7 @@ mod requirements_ui;
 mod scripts_ui;
 pub mod serve;
 mod sheet_ui;
+mod show_ui;
 mod sidebar;
 mod size_edit;
 mod size_labels;
@@ -263,6 +264,7 @@ struct ShapeItApp {
     enclosure: Option<trace_ui::EnclosureDialog>,
     /// The flat pattern and nesting windows (phase 8).
     sheet: sheet_ui::SheetUi,
+    show: show_ui::ShowUi,
     /// A file to open, once unsaved changes are answered.
     pending_open: Option<std::path::PathBuf>,
     /// The export waiting for the path dialog of `serve`.
@@ -365,6 +367,7 @@ impl ShapeItApp {
             trace: None,
             enclosure: None,
             sheet: sheet_ui::SheetUi::default(),
+            show: show_ui::ShowUi::default(),
             pending_open: None,
             pending_export: None,
             repaint: std::sync::Arc::default(),
@@ -883,7 +886,8 @@ impl ShapeItApp {
                         &tip,
                         enabled,
                         labels,
-                        lit.as_deref() == Some(id.name()),
+                        lit.as_deref() == Some(id.name())
+                            || (id == CommandId::ViewRealistic && self.viewport.realistic),
                     );
                     if response.clicked() {
                         chosen = Some(id);
@@ -1430,6 +1434,7 @@ impl ShapeItApp {
         self.compare_window(&ctx);
         self.flat_window(&ctx);
         self.nest_window(&ctx);
+        self.show_frame(&ctx, viewport_rect);
         self.trace_window(&ctx);
         self.enclosure_window(&ctx);
         self.part_card(&ctx, viewport_rect);

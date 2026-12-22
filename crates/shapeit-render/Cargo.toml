@@ -17,3 +17,5 @@ egui = { version = "0.38.1", default-features = false }
 egui-wgpu = "0.38.1"
 glam = "0.34.3"
 pollster = "1.0.3"
+image = { version = "0.25.10", default-features = false, features = ["hdr"] }
+shapeit-materials.workspace = true
