@@ -19,7 +19,7 @@ fn shapeit(args: &[&std::ffi::OsStr]) -> Output {
     let paths = shapeit_settings::Paths::portable_in(dir.path());
     std::fs::create_dir_all(&paths.config).unwrap();
     std::fs::write(paths.settings_file(), "language = \"en\"\n").unwrap();
-    Command::new(exe).args(args).output().unwrap()
+    shapeit_testkit::retry_busy(|| Command::new(&exe).args(args).output()).unwrap()
 }
 
 #[test]

@@ -36,6 +36,23 @@ impl PortableDir {
     }
 }
 
+/// Runs `start` again while Linux says the program is busy. Tests run in
+/// parallel threads: a thread that forks while another still writes its
+/// copy of the program hands the open file to its child until that child
+/// runs, and starting the copy then fails with "Text file busy" (ETXTBSY).
+pub fn retry_busy<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut tries = 0;
+    loop {
+        match start() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 50 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20 * tries));
+            }
+            other => return other,
+        }
+    }
+}
+
 /// What went wrong talking to `shapeit mcp`.
 #[derive(Debug)]
 pub enum McpError {
@@ -85,13 +102,15 @@ pub struct McpClient {
 impl McpClient {
     /// Starts `exe mcp` with `dir` as its working folder.
     pub fn spawn(exe: &Path, dir: &Path) -> Result<Self, McpError> {
-        let mut child = Command::new(exe)
-            .arg("mcp")
-            .current_dir(dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()?;
+        let mut child = retry_busy(|| {
+            Command::new(exe)
+                .arg("mcp")
+                .current_dir(dir)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+        })?;
         let input = child.stdin.take().ok_or(McpError::Closed)?;
         let output = BufReader::new(child.stdout.take().ok_or(McpError::Closed)?);
         Ok(Self {
