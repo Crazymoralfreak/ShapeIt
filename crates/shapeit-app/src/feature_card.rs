@@ -49,6 +49,11 @@ pub enum Kind {
         body: StepId,
         at: [f64; 3],
     },
+    /// A hole into a flat face, at a point on it.
+    Hole {
+        body: StepId,
+        at: [f64; 3],
+    },
     /// A body moved along a world axis (0 = X).
     Move {
         body: StepId,
@@ -68,6 +73,7 @@ impl Kind {
             Kind::Pattern { .. } => "cmd-pattern",
             Kind::PushPull { .. } => "cmd-push-pull",
             Kind::Move { .. } => "cmd-move-along",
+            Kind::Hole { .. } => "cmd-hole",
         }
     }
 }
@@ -96,6 +102,13 @@ pub struct FeatureCard {
     pub error: Option<String>,
     /// The units lengths are typed in.
     pub units: shapeit_document::Units,
+    /// A hole's depth (empty: through), its head (0 none, 1 counterbore,
+    /// 2 countersink), the head's diameter, and the counterbore's depth or
+    /// the countersink's angle.
+    pub depth: String,
+    pub head: usize,
+    pub head_size: String,
+    pub head_depth: String,
 }
 
 const COMBINES: [Combine; 5] = [
@@ -123,6 +136,7 @@ impl FeatureCard {
                 Kind::Fillet { .. } | Kind::Chamfer { .. } => "1",
                 Kind::Shell { .. } => "2",
                 Kind::Pattern { .. } => "20",
+                Kind::Hole { .. } => "6",
                 _ => "10",
             }
             .into(),
@@ -130,6 +144,10 @@ impl FeatureCard {
             separate: false,
             circular: false,
             count: "3".into(),
+            depth: String::new(),
+            head: 0,
+            head_size: "11".into(),
+            head_depth: "6".into(),
             kind,
             sketch,
             step: None,
@@ -206,6 +224,32 @@ impl FeatureCard {
                     "model.push_pull",
                     json!({ "body": format!("b{}", body.0), "at": at, "distance": length }),
                 );
+            }
+            Kind::Hole { body, at } => {
+                let mut args = json!({
+                    "body": format!("b{}", body.0),
+                    "at": at,
+                    "diameter": length,
+                });
+                if !self.depth.trim().is_empty() {
+                    args["depth"] = crate::units::typed_length(&self.depth, self.units);
+                }
+                let size = crate::units::typed_length(&self.head_size, self.units);
+                match self.head {
+                    1 => {
+                        args["counterbore_diameter"] = size;
+                        args["counterbore_depth"] =
+                            crate::units::typed_length(&self.head_depth, self.units);
+                    }
+                    2 => {
+                        args["countersink_diameter"] = size;
+                        args["countersink_angle"] = json!(
+                            shapeit_numbers::evaluate_plain(&self.head_depth).unwrap_or(90.0)
+                        );
+                    }
+                    _ => {}
+                }
+                return ("model.hole", args);
             }
             Kind::Move { body, axis } => {
                 let mut offset = json!([0.0, 0.0, 0.0]);
@@ -284,6 +328,7 @@ impl FeatureCard {
                                 &crate::units::unit_name(tr, self.units),
                             ),
                             Kind::Pattern { .. } => self.pattern_fields(ui, tr),
+                            Kind::Hole { .. } => self.hole_fields(ui, tr),
                         };
                         if changed {
                             action = Some(CardAction::Changed);
@@ -372,6 +417,63 @@ impl FeatureCard {
             .response
             .labelled_by(label.id);
         self.world_axis != before
+    }
+
+    fn hole_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
+        let unit = crate::units::unit_name(tr, self.units);
+        let mut changed = Self::length_field(
+            ui,
+            &tr.tr("feature-hole-diameter"),
+            &mut self.distance,
+            &unit,
+        );
+        let label = ui.label(tr.tr("feature-hole-depth"));
+        let before = self.depth.clone();
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.depth)
+                    .desired_width(120.0)
+                    .hint_text(tr.tr("feature-hole-through")),
+            )
+            .labelled_by(label.id);
+            ui.label(&unit);
+        });
+        let depth = self.depth.trim();
+        changed |= self.depth != before
+            && (depth.is_empty() || shapeit_numbers::evaluate_plain(depth).is_ok());
+        ui.horizontal(|ui| {
+            for (value, key) in [
+                (0, tr.tr("feature-hole-plain")),
+                (1, tr.tr("feature-hole-counterbore")),
+                (2, tr.tr("feature-hole-countersink")),
+            ] {
+                changed |= ui.selectable_value(&mut self.head, value, key).changed();
+            }
+        });
+        if self.head == 1 || self.head == 2 {
+            changed |= Self::length_field(
+                ui,
+                &tr.tr("feature-hole-head-diameter"),
+                &mut self.head_size,
+                &unit,
+            );
+        }
+        if self.head == 1 {
+            changed |= Self::length_field(
+                ui,
+                &tr.tr("feature-hole-head-depth"),
+                &mut self.head_depth,
+                &unit,
+            );
+        } else if self.head == 2 {
+            let before = self.head_depth.clone();
+            if self.head_depth == "6" {
+                self.head_depth = "90".into();
+            }
+            changed |= Self::number_field(ui, &tr.tr("feature-hole-angle"), &mut self.head_depth)
+                || self.head_depth != before;
+        }
+        changed
     }
 
     fn mirror_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {

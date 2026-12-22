@@ -1028,3 +1028,140 @@ mod push_pull {
         assert!(round.push_pull([5.0, 0.0, 5.0], 1.0, 0.5).is_err());
     }
 }
+
+mod holes {
+    use super::*;
+    use crate::{Head, Hole};
+    use std::f64::consts::PI;
+
+    fn plate() -> Body {
+        Primitive::Box {
+            size: [40.0, 30.0, 10.0],
+        }
+        .build([0.0; 3])
+        .unwrap()
+    }
+
+    fn volume(body: &Body) -> f64 {
+        body.mass_properties(0.01).volume
+    }
+
+    fn hole(diameter: f64) -> Hole {
+        Hole {
+            diameter,
+            depth: None,
+            flat: false,
+            head: None,
+        }
+    }
+
+    #[test]
+    fn through_blind_and_headed_holes_take_their_volume() {
+        let solid = 40.0 * 30.0 * 10.0;
+        let top = [20.0, 15.0, 10.0];
+        let r: f64 = 3.0;
+        let cylinder = |h: f64| PI * r * r * h;
+        // A polygonal mesh of a round hole is a little off: 1 %.
+        let near = |a: f64, b: f64| (a - b).abs() < 0.01 * (solid - b).abs().max(1.0) + 0.5;
+
+        let through = plate().hole(top, &hole(6.0), 0.5).unwrap();
+        assert!(through.is_exact());
+        assert!(
+            near(volume(&through), solid - cylinder(10.0)),
+            "{}",
+            volume(&through)
+        );
+
+        let blind = Hole {
+            depth: Some(5.0),
+            ..hole(6.0)
+        };
+        let tip = r / (crate::hole::DRILL_POINT.to_radians() / 2.0).tan();
+        let drilled = plate().hole(top, &blind, 0.5).unwrap();
+        let expected = solid - cylinder(5.0) - PI * r * r * tip / 3.0;
+        assert!(near(volume(&drilled), expected), "{}", volume(&drilled));
+
+        let flat = plate()
+            .hole(
+                top,
+                &Hole {
+                    flat: true,
+                    ..blind
+                },
+                0.5,
+            )
+            .unwrap();
+        assert!(
+            near(volume(&flat), solid - cylinder(5.0)),
+            "{}",
+            volume(&flat)
+        );
+
+        let counterbored = plate()
+            .hole(
+                top,
+                &Hole {
+                    head: Some(Head::Counterbore {
+                        diameter: 11.0,
+                        depth: 4.0,
+                    }),
+                    ..hole(6.0)
+                },
+                0.5,
+            )
+            .unwrap();
+        let expected = solid - PI * 5.5 * 5.5 * 4.0 - cylinder(6.0);
+        assert!(
+            near(volume(&counterbored), expected),
+            "{}",
+            volume(&counterbored)
+        );
+
+        // 90° countersink from 12 to 6 mm: a frustum 3 mm deep.
+        let sunk = plate()
+            .hole(
+                top,
+                &Hole {
+                    head: Some(Head::Countersink {
+                        diameter: 12.0,
+                        angle: 90.0,
+                    }),
+                    ..hole(6.0)
+                },
+                0.5,
+            )
+            .unwrap();
+        let frustum = PI * 3.0 / 3.0 * (36.0 + 6.0 * 3.0 + 9.0);
+        let expected = solid - frustum - cylinder(7.0);
+        assert!(near(volume(&sunk), expected), "{}", volume(&sunk));
+    }
+
+    #[test]
+    fn a_hole_in_a_side_face_goes_square_to_it() {
+        let side = [40.0, 15.0, 5.0];
+        let body = plate().hole(side, &hole(4.0), 0.5).unwrap();
+        let expected = 40.0 * 30.0 * 10.0 - PI * 4.0 * 40.0;
+        assert!((volume(&body) - expected).abs() < 6.0, "{}", volume(&body));
+    }
+
+    #[test]
+    fn wrong_holes_are_refused() {
+        let top = [20.0, 15.0, 10.0];
+        assert!(plate().hole(top, &hole(0.0), 0.5).is_err());
+        let narrow_head = Hole {
+            head: Some(Head::Counterbore {
+                diameter: 5.0,
+                depth: 2.0,
+            }),
+            ..hole(6.0)
+        };
+        assert!(plate().hole(top, &narrow_head, 0.5).is_err());
+        let cylinder = Primitive::Cylinder {
+            radius: 5.0,
+            height: 10.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        assert!(cylinder.hole([5.0, 0.0, 5.0], &hole(2.0), 0.5).is_err());
+    }
+}

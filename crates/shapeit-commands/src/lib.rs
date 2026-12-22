@@ -207,6 +207,7 @@ pub enum CommandId {
     Fillet,
     Chamfer,
     Shell,
+    Hole,
     Mirror,
     Pattern,
     OpenSettings,
@@ -255,6 +256,7 @@ impl CommandId {
             CommandId::Fillet => "model.fillet",
             CommandId::Chamfer => "model.chamfer",
             CommandId::Shell => "model.shell",
+            CommandId::Hole => "model.hole",
             CommandId::Mirror => "model.mirror",
             CommandId::Pattern => "model.pattern",
             CommandId::OpenSettings => "app.settings",
@@ -435,6 +437,12 @@ pub const COMMANDS: &[Command] = &[
         id: CommandId::Shell,
         menu: Menu::Model,
         label_key: "cmd-shell",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::Hole,
+        menu: Menu::Model,
+        label_key: "cmd-hole",
         shortcut: None,
     },
     Command {

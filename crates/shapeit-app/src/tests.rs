@@ -1708,3 +1708,46 @@ fn a_failed_drag_keeps_its_card_open() {
     settle(&mut h);
     assert_eq!(h.state().workspace.document().steps.len(), steps);
 }
+
+#[test]
+fn a_hole_is_drilled_into_the_selected_face() {
+    use shapeit_commands::CommandId;
+    use shapeit_core::measure::{FaceShape, Measure};
+    use shapeit_document::commands::Part;
+
+    let (mut h, _dir, _camera) = picking_scene();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Hole);
+    assert!(h.state().feature.is_none(), "no face: no card");
+    let (body, top) = {
+        let workspace = &h.state().workspace;
+        let (&body, mesh) = workspace.built.meshes.iter().next().unwrap();
+        let top = (0..mesh.faces.len())
+            .find(|&k| {
+                matches!(
+                    workspace.measure(body, Part::Face(k)).map(|m| m.measure),
+                    Some(Measure::Face { shape: FaceShape::Plane { normal, .. }, .. })
+                        if normal[2] > 0.99
+                )
+            })
+            .unwrap();
+        (body, top)
+    };
+    h.state_mut()
+        .workspace
+        .pick_part(Some((body, Part::Face(top))), false);
+    h.state_mut().run_command(&ctx, CommandId::Hole);
+    settle(&mut h);
+    let volume = h.state().workspace.built.mass[&body].volume;
+    let expected = 40.0 * 30.0 * 10.0 - std::f64::consts::PI * 9.0 * 10.0;
+    assert!((volume - expected).abs() < 5.0, "{volume}");
+    assert!(matches!(
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .last()
+            .map(|s| &s.operation),
+        Some(shapeit_document::Operation::Hole { .. })
+    ));
+}

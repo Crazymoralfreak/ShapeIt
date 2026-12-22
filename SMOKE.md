@@ -38,6 +38,7 @@ The manual checks before every release, on top of the automated install, launch,
 - [ ] Sizes in the view: a 20 mm box's edge shows "20.00 mm"; its top face shows "20.00 × 20.00 mm", the area and the perimeter; the face under the pointer gets a fainter label. View ▸ Units ▸ Centimetres turns them into "2.00 cm"; Undo brings millimetres back. Two faces selected show the gap and the angle between them.
 - [ ] A double click on an edge's size label of a box opens a field; 35 and Enter make that side 35 mm in one undo step. Right click ▸ Pin sizes keeps the label with nothing selected; it follows the next change. A click on a label puts its value on the clipboard. With centimetres, the side panel, the fillet card and sketch dimensions show and take centimetres.
 - [ ] Handles: a box's top face shows an arrow; dragging it up pulls the face, the value shows by the pointer and in the card, letting go is one undo step. A selected body shows X/Y/Z arrows that move it; a selected edge shows a grip that rounds it. Esc during a drag leaves nothing.
+- [ ] Model ▸ Hole on a selected top face drills a 6 mm hole through; Counterbore shows an 11 mm recess 6 mm deep live; Done keeps it as one step.
 - [ ] Light and dark themes switch without a restart.
 - [ ] The interface switches between Russian and English.
 

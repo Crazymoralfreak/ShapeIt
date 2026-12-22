@@ -102,6 +102,12 @@ pub enum Operation {
         at: [f64; 3],
         distance: f64,
     },
+    /// A hole drilled square into the flat face of `body` at `at`.
+    Hole {
+        body: StepId,
+        at: [f64; 3],
+        hole: shapeit_core::Hole,
+    },
     /// A body reflected in a plane: joined to the body, or a new body.
     Mirror {
         body: StepId,

@@ -71,6 +71,8 @@ When the kernel cannot round the edges exactly — two edges meeting at a corner
 
 ## Shell, mirror and pattern
 
+**Hole**: select a flat face with the **Faces** filter, then **Model ▸ Hole**. The hole goes square into the face from its middle. An empty depth goes through; a blind hole ends in a 118° drill point. A counterbore (diameter and depth for a bolt head) or a countersink (diameter and angle for a flat-head screw) can be added.
+
 **Shell** hollows a body. Select the body or, with the **Faces** filter, the faces to leave open (Shift for another), then **Model ▸ Shell** and set the wall thickness. The wall is measured inward. A shelled body is a mesh.
 
 **Mirror** reflects the selected body in the plane across the chosen axis through the origin. The reflection joins the body; with **As a new body** it becomes a body of its own.

@@ -37,6 +37,34 @@ impl Body {
             .min_by(|x, y| x.1.total_cmp(&y.1))
     }
 
+    /// The index and outward normal of the flat face at `at`.
+    fn flat_face(&self, at: [f64; 3], reach: f64) -> Result<(usize, [f64; 3])> {
+        let (k, gap) = self
+            .face_near(at)
+            .ok_or_else(|| CoreError::new(ErrorKind::InvalidInput, "the body has no faces"))?;
+        if gap > reach {
+            return Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                "no face of the body is at the point given",
+            ));
+        }
+        match self.measure(Element::Face(k))?.measure {
+            Measure::Face {
+                shape: FaceShape::Plane { normal, .. },
+                ..
+            } => Ok((k, normal)),
+            _ => Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                "the face at the point given is not flat",
+            )),
+        }
+    }
+
+    /// The outward normal of the flat face at `at`.
+    pub fn flat_face_normal(&self, at: [f64; 3], reach: f64) -> Result<[f64; 3]> {
+        self.flat_face(at, reach).map(|(_, n)| n)
+    }
+
     /// Moves the flat face nearest `at` along its outward normal by
     /// `distance` (negative: into the body).
     pub fn push_pull(&self, at: [f64; 3], distance: f64, reach: f64) -> Result<Body> {
@@ -52,25 +80,7 @@ impl Body {
                 "the distance must be a number other than zero",
             ));
         }
-        let (k, gap) = self
-            .face_near(at)
-            .ok_or_else(|| CoreError::new(ErrorKind::InvalidInput, "the body has no faces"))?;
-        if gap > reach {
-            return Err(CoreError::new(
-                ErrorKind::InvalidInput,
-                "no face of the body is at the point given",
-            ));
-        }
-        let Measure::Face {
-            shape: FaceShape::Plane { normal, .. },
-            ..
-        } = self.measure(Element::Face(k))?.measure
-        else {
-            return Err(CoreError::new(
-                ErrorKind::InvalidInput,
-                "only a flat face can be pushed or pulled",
-            ));
-        };
+        let (k, normal) = self.flat_face(at, reach)?;
         let face = solid
             .face_iter()
             .nth(k)

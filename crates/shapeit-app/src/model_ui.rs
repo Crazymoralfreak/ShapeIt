@@ -99,6 +99,7 @@ impl ShapeItApp {
             CommandId::Extrude | CommandId::Revolve => self.start_sweep(id == CommandId::Revolve),
             CommandId::Fillet | CommandId::Chamfer => self.start_fillet(id == CommandId::Chamfer),
             CommandId::Shell => self.start_shell(),
+            CommandId::Hole => self.start_hole(),
             CommandId::Mirror | CommandId::Pattern => self.start_copies(id == CommandId::Pattern),
             CommandId::Delete => self.delete_selected(),
             CommandId::Cancel => {
@@ -1384,6 +1385,32 @@ impl ShapeItApp {
             })
             .unwrap_or_default();
         self.open_body_card(crate::feature_card::Kind::Shell { body, faces });
+    }
+
+    /// A hole at the middle of the selected flat face.
+    pub(crate) fn start_hole(&mut self) {
+        use shapeit_core::measure::{FaceShape, Measure};
+        if self.refuse_read_only() || self.feature.is_some() {
+            return;
+        }
+        let face = self.workspace.parts.iter().find_map(|&(body, part)| {
+            let shapeit_document::commands::Part::Face(_) = part else {
+                return None;
+            };
+            match self.workspace.measure(body, part)?.measure {
+                Measure::Face {
+                    shape: FaceShape::Plane { .. },
+                    at,
+                    ..
+                } => Some((body, at)),
+                _ => None,
+            }
+        });
+        let Some((body, at)) = face else {
+            self.notices.push(self.tr.tr("feature-needs-flat-face"));
+            return;
+        };
+        self.open_body_card(crate::feature_card::Kind::Hole { body, at });
     }
 
     pub(crate) fn start_copies(&mut self, pattern: bool) {

@@ -156,6 +156,21 @@ pub(crate) const SPECS: &[Spec] = &[
         ],
     },
     Spec {
+        name: "model.hole",
+        summary: "Drills square into the flat face at `at`: through unless `depth`; a blind hole ends in a 118° drill point unless `flat`; optional counterbore or countersink.",
+        args: &[
+            arg("body", "body", ""),
+            arg("at", "vector", "mm"),
+            arg("diameter", "number", "mm"),
+            optional("depth", "number", "mm", "through"),
+            optional("flat", "bool", "", "false"),
+            optional("counterbore_diameter", "number", "mm", "none"),
+            optional("counterbore_depth", "number", "mm", "none"),
+            optional("countersink_diameter", "number", "mm", "none"),
+            optional("countersink_angle", "number", "deg", "90"),
+        ],
+    },
+    Spec {
         name: "model.mirror",
         summary: "Reflects a body in a plane; joined, or new with `separate`.",
         args: &[
@@ -364,6 +379,7 @@ pub(crate) fn operation(
         spec.name,
         "model.shell"
             | "model.push_pull"
+            | "model.hole"
             | "model.mirror"
             | "model.pattern_linear"
             | "model.pattern_circular"
@@ -576,6 +592,46 @@ fn body_operation(
                 distance,
             })
         }
+        "model.hole" => {
+            let given = |name: &str| args.get(name).is_some_and(|v| !v.is_null());
+            let head = if given("counterbore_diameter") || given("counterbore_depth") {
+                if given("countersink_diameter") {
+                    return Err(bad("a hole has a counterbore or a countersink, not both"));
+                }
+                Some(shapeit_core::Head::Counterbore {
+                    diameter: number(spec, args, "counterbore_diameter", None)?,
+                    depth: number(spec, args, "counterbore_depth", None)?,
+                })
+            } else if given("countersink_diameter") {
+                Some(shapeit_core::Head::Countersink {
+                    diameter: number(spec, args, "countersink_diameter", None)?,
+                    angle: number(spec, args, "countersink_angle", Some(90.0))?,
+                })
+            } else {
+                None
+            };
+            let depth = if given("depth") {
+                Some(number(spec, args, "depth", None)?)
+            } else {
+                None
+            };
+            let flat = match args.get("flat").filter(|v| !v.is_null()) {
+                None => false,
+                Some(v) => v
+                    .as_bool()
+                    .ok_or_else(|| bad("`flat` must be true or false"))?,
+            };
+            Ok(Operation::Hole {
+                body,
+                at: crate::commands::vector(spec, args, "at", [0.0; 3])?,
+                hole: shapeit_core::Hole {
+                    diameter: number(spec, args, "diameter", None)?,
+                    depth,
+                    flat,
+                    head,
+                },
+            })
+        }
         "model.mirror" => Ok(Operation::Mirror {
             body,
             origin: crate::commands::vector(spec, args, "origin", [0.0; 3])?,
@@ -670,6 +726,7 @@ pub(crate) fn apply_body(
     let id = match operation {
         Operation::Shell { body, .. }
         | Operation::PushPull { body, .. }
+        | Operation::Hole { body, .. }
         | Operation::Mirror { body, .. }
         | Operation::Pattern { body, .. } => *body,
         _ => return Ok(()),
@@ -691,6 +748,7 @@ pub(crate) fn apply_body(
                 open, thickness, ..
             } => solid.shell(open, *thickness, reach),
             Operation::PushPull { at, distance, .. } => solid.push_pull(*at, *distance, reach),
+            Operation::Hole { at, hole, .. } => solid.hole(*at, hole, reach),
             Operation::Mirror {
                 origin,
                 normal,

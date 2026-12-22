@@ -187,6 +187,7 @@ fn apply(
         Operation::Sketch { .. } | Operation::SpaceSketch { .. } => {}
         Operation::Shell { .. }
         | Operation::PushPull { .. }
+        | Operation::Hole { .. }
         | Operation::Mirror { .. }
         | Operation::Pattern { .. } => {
             crate::features::apply_body(
