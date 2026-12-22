@@ -43,6 +43,12 @@ A box picks through the model, hidden sides included. A picked face, edge or ver
 
 Right-click for a menu: fit to view, combine bodies, delete, hide the selected bodies, show hidden bodies, clear the selection.
 
+## Sizes
+
+A selected edge, face or vertex gets a label beside it: an edge's length; the radius and diameter of an arc or a circle (with a cross at its centre); a flat face's area, perimeter and, for a rectangle, its sides; a cylinder's diameter and height; a vertex's coordinates. The label of what is under the pointer is fainter. A whole selected body shows its overall size and volume. With two parts selected, a dashed line shows the gap between them and, for faces and straight edges, the angle.
+
+A "≈" means the number comes from the mesh rather than the exact shape (after a shell, for example). **View ▸ Units** changes the document's units; it is a step of the history and can be undone, and the model itself does not change. The number of decimal places is in the settings, and **View ▸ Sizes** hides the labels.
+
 ## Fillet and chamfer
 
 Turn on the **Edges** filter, click an edge (Shift for another), then **Model ▸ Fillet** or **Chamfer**. The card at the top left shows the result at once; change the radius (for a chamfer, the setback along the faces) there. **Done** keeps it as one step of the history, **Cancel** takes it away.

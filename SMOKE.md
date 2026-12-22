@@ -35,6 +35,7 @@ The manual checks before every release, on top of the automated install, launch,
 - [ ] A box, the Edges filter, a click on a top edge, Model ▸ Fillet: the edge rounds at once; radius 4 makes it bigger; Done, then Ctrl+Z takes it back. With nothing picked, Fillet says to pick edges first. Chamfer bevels the edge the same way.
 - [ ] A box, the Faces filter, a click on its top face, Model ▸ Shell: the box becomes a 2 mm walled tray open at the top. Model ▸ Pattern on it: three trays in a row along X; spacing changes them at once.
 - [ ] Model ▸ Mirror on a box off the origin: its reflection across the YZ plane joins it; "As a new body" makes a second body.
+- [ ] Sizes in the view: a 20 mm box's edge shows "20.00 mm"; its top face shows "20.00 × 20.00 mm", the area and the perimeter; the face under the pointer gets a fainter label. View ▸ Units ▸ Centimetres turns them into "2.00 cm"; Undo brings millimetres back. Two faces selected show the gap and the angle between them.
 - [ ] Light and dark themes switch without a restart.
 - [ ] The interface switches between Russian and English.
 

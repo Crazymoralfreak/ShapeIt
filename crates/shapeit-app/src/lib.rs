@@ -22,9 +22,11 @@ mod path_dialog;
 mod picking;
 mod report;
 pub mod serve;
+mod size_labels;
 mod sketch_mode;
 mod theme_editor;
 mod transfer;
+mod units;
 mod updates;
 mod viewport;
 
@@ -649,6 +651,10 @@ impl ShapeItApp {
                             chosen = Some(command.id);
                         }
                     }
+                    if menu == Menu::View {
+                        ui.separator();
+                        self.units_menu(ui);
+                    }
                 });
             }
         });
@@ -802,6 +808,13 @@ impl ShapeItApp {
                                     .changed();
                             }
                         });
+                        ui.end_row();
+
+                        let label = ui.label(self.tr.tr("settings-decimals"));
+                        changed_updates |= ui
+                            .add(egui::Slider::new(&mut self.settings.decimals, 0..=6))
+                            .labelled_by(label.id)
+                            .changed();
                         ui.end_row();
 
                         ui.label(self.tr.tr("settings-graphics"));
@@ -1083,6 +1096,11 @@ impl ShapeItApp {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 viewport_rect = ui.max_rect();
+                let sizes = units::Sizes {
+                    units: self.workspace.document().units,
+                    decimals: usize::from(self.settings.decimals.min(6)),
+                    tr: &self.tr,
+                };
                 actions = self.viewport.show(
                     ui,
                     self.render.as_ref(),
@@ -1090,6 +1108,7 @@ impl ShapeItApp {
                     &self.tr,
                     &self.workspace,
                     self.sketch.is_some(),
+                    self.settings.show_sizes.then_some(&sizes),
                 );
                 self.sketch_frame(ui, &palette);
                 self.feature_frame(ui, &palette);
@@ -1117,6 +1136,41 @@ impl ShapeItApp {
             self.settings.updates.skipped_version = Some(version);
             self.save_settings();
         }
+    }
+}
+
+/// The document's units and whether sizes are shown.
+impl ShapeItApp {
+    fn units_menu(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .checkbox(&mut self.settings.show_sizes, self.tr.tr("menu-show-sizes"))
+            .changed()
+        {
+            self.save_settings();
+        }
+        ui.menu_button(self.tr.tr("menu-units"), |ui| {
+            let current = self.workspace.document().units;
+            for units in shapeit_document::Units::ALL {
+                let name = match units {
+                    shapeit_document::Units::Mm => self.tr.tr("units-mm"),
+                    shapeit_document::Units::Cm => self.tr.tr("units-cm"),
+                    shapeit_document::Units::M => self.tr.tr("units-m"),
+                    shapeit_document::Units::In => self.tr.tr("units-in"),
+                };
+                if ui.radio(current == units, name).clicked() && current != units {
+                    self.set_units(units);
+                    ui.close();
+                }
+            }
+        });
+    }
+
+    pub(crate) fn set_units(&mut self, units: shapeit_document::Units) {
+        if self.refuse_read_only() {
+            return;
+        }
+        let label = self.tr.tr("menu-units");
+        self.workspace.change(&label, |d| d.units = units);
     }
 }
 

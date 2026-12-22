@@ -35,6 +35,9 @@ pub struct ViewportPanel {
     software_note_closed: bool,
     /// Where a box selection started, while the left button drags.
     box_from: Option<egui::Pos2>,
+    /// Shift or Ctrl was held when the left button went down: a click
+    /// adds to the selection even if the key is let go before the button.
+    add_on_press: bool,
     /// The view's area and its response in the last frame, for sketch
     /// mode, which draws over it.
     pub last: Option<(egui::Rect, egui::Response)>,
@@ -214,6 +217,8 @@ impl ViewportPanel {
         }
     }
 
+    // The window's parts a frame of the view draws from.
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -222,6 +227,7 @@ impl ViewportPanel {
         tr: &Localizer,
         workspace: &Workspace,
         sketching: bool,
+        sizes: Option<&crate::units::Sizes<'_>>,
     ) -> Vec<ViewportAction> {
         let rect = ui.available_rect_before_wrap();
         let response = ui
@@ -242,7 +248,11 @@ impl ViewportPanel {
             DVec2::new(f64::from(d.x), f64::from(d.y))
         };
         self.last = Some((rect, response.clone()));
-        let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+        let held = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+        if ui.input(|i| i.pointer.primary_pressed()) {
+            self.add_on_press = held;
+        }
+        let add = held || self.add_on_press;
         if !sketching
             && response.clicked_by(egui::PointerButton::Primary)
             && let Some(at) = response.interact_pointer_pos()
@@ -310,12 +320,17 @@ impl ViewportPanel {
                 .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
         };
         Self::draw_vertices(&painter, workspace, palette, screen);
+        let mut hovered = None;
         if !sketching
             && self.box_from.is_none()
             && !response.dragged()
             && let Some(at) = response.hover_pos()
         {
             Self::draw_hover(&painter, workspace, view, local(at), palette, screen);
+            hovered = picking::at(workspace, view, local(at), workspace.filter);
+        }
+        if let Some(sizes) = sizes.filter(|_| !sketching) {
+            crate::size_labels::draw(&painter, rect, workspace, hovered, palette, sizes, screen);
         }
         if let (Some(from), Some(to)) = (self.box_from, box_to)
             && response.dragged_by(egui::PointerButton::Primary)

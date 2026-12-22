@@ -1429,3 +1429,52 @@ fn a_body_is_shelled_and_patterned_from_the_card() {
     settle(&mut h);
     assert_eq!(h.state().workspace.document().steps.len(), 3);
 }
+
+#[test]
+fn sizes_follow_the_units_and_show_the_gap_between_faces() {
+    use shapeit_document::commands::Part;
+
+    let (mut h, _dir, _camera) = picking_scene();
+    let workspace = &h.state().workspace;
+    let (&body, mesh) = workspace.built.meshes.iter().next().unwrap();
+    let long = (0..mesh.edges.len())
+        .find(|&k| (crate::picking::edge_length(mesh, k).unwrap() - 40.0).abs() < 1e-3)
+        .unwrap();
+    let face_at = |z: f64| {
+        (0..mesh.faces.len())
+            .find(|&k| (crate::picking::face_point(mesh, k).unwrap()[2] - z).abs() < 1e-6)
+            .unwrap()
+    };
+    let (top, bottom) = (face_at(10.0), face_at(0.0));
+    h.state_mut()
+        .workspace
+        .pick_part(Some((body, Part::Edge(long))), false);
+    h.state_mut().set_units(shapeit_document::Units::Cm);
+    settle(&mut h);
+    h.get_by_label(&format!("Body 1, edge e{long}: 4.00 cm"));
+    // Units are part of the document: undo brings millimetres back.
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Undo);
+    settle(&mut h);
+    assert_eq!(
+        h.state().workspace.document().units,
+        shapeit_document::Units::Mm
+    );
+    let workspace = &mut h.state_mut().workspace;
+    workspace.pick_part(Some((body, Part::Face(top))), false);
+    workspace.pick_part(Some((body, Part::Face(bottom))), true);
+    h.run();
+    h.get_by_label("Between them: 10.00 mm · 180.00°");
+    let state = h.state();
+    let m = state.workspace.measure(body, Part::Face(top)).unwrap();
+    let tr = shapeit_i18n::Localizer::new(shapeit_i18n::Language::English);
+    let sizes = crate::units::Sizes {
+        units: shapeit_document::Units::Mm,
+        decimals: 2,
+        tr: &tr,
+    };
+    assert_eq!(
+        sizes.of(&m),
+        ["40.00 × 30.00 mm", "S 1200.00 mm²", "P 140.00 mm"]
+    );
+}

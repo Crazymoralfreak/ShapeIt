@@ -113,6 +113,10 @@ pub struct Settings {
     /// Off: the person accepts in the window.
     pub accept_external: bool,
     pub chat: ChatSettings,
+    /// Digits after the separator in the sizes the view shows.
+    pub decimals: u8,
+    /// Sizes of what is selected and under the pointer, in the view.
+    pub show_sizes: bool,
 }
 
 /// The chat model. Its key is in the keyring, never here.
@@ -152,6 +156,8 @@ impl Default for Settings {
             recent: Vec::new(),
             accept_external: false,
             chat: ChatSettings::default(),
+            decimals: 2,
+            show_sizes: true,
         }
     }
 }

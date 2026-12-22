@@ -9,6 +9,7 @@ pub mod error;
 mod facets;
 pub mod fillet;
 pub mod isolate;
+pub mod measure;
 pub mod mesh;
 pub mod profile;
 pub mod shell;

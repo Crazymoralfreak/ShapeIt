@@ -18,6 +18,8 @@ use shapeit_render::glam::DVec3;
 /// the mass properties shown for a selected body.
 #[derive(Clone, Debug, Default)]
 pub struct Built {
+    /// The bodies themselves, for exact sizes of their parts.
+    pub bodies: BTreeMap<StepId, shapeit_core::Body>,
     pub meshes: BTreeMap<StepId, Mesh>,
     pub mass: BTreeMap<StepId, MassProperties>,
     pub errors: Vec<(StepId, CoreError)>,
@@ -110,6 +112,7 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
             Ok((mesh, mass)) => {
                 built.meshes.insert(id, mesh);
                 built.mass.insert(id, mass);
+                built.bodies.insert(id, body);
             }
             Err(e) => built.errors.push((id, e)),
         }
@@ -156,7 +159,20 @@ pub struct Workspace {
     /// Per body, what the proposal adds and takes away: added faces are of
     /// the body in `proposal_built`, removed ones of the body in `built`.
     pub diff: BTreeMap<StepId, Comparison>,
+    /// Sizes of parts already measured, for the `content` they are of.
+    sizes: std::cell::RefCell<SizeCache>,
 }
+
+use shapeit_core::measure::{Element, Measured};
+
+/// Measured parts, and the `content` they were measured for.
+type SizeCache = (
+    u64,
+    std::collections::HashMap<(StepId, Part), Option<Measured>>,
+);
+
+/// How long measuring one part may take before it is given up.
+const MEASURE_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The proposal in numbers: how the volume and the overall size change.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -188,6 +204,7 @@ impl Workspace {
             shown: 0,
             content: 0,
             proposal: None,
+            sizes: std::cell::RefCell::default(),
             proposal_built: None,
             proposal_asked: 0,
             proposal_shown: 0,
@@ -678,6 +695,32 @@ fn hit(origin: DVec3, direction: DVec3, [a, b, c]: [DVec3; 3]) -> Option<f64> {
     }
     let distance = ac.dot(q) * inverse;
     (distance > 0.0).then_some(distance)
+}
+
+impl Workspace {
+    /// The sizes of a part of a body (`None` for a whole body, a part that
+    /// is gone, or one that could not be measured); measured once per
+    /// rebuild.
+    pub fn measure(&self, body: StepId, part: Part) -> Option<Measured> {
+        let element = match part {
+            Part::Face(k) => Element::Face(k),
+            Part::Edge(k) => Element::Edge(k),
+            Part::Vertex(k) => Element::Vertex(k),
+            Part::Body => return None,
+        };
+        let mut sizes = self.sizes.borrow_mut();
+        if sizes.0 != self.content {
+            *sizes = (self.content, std::collections::HashMap::new());
+        }
+        if let Some(found) = sizes.1.get(&(body, part)) {
+            return found.clone();
+        }
+        let found = self.built.bodies.get(&body).cloned().and_then(|b| {
+            isolate::run(MEASURE_LIMIT, &Cancel::new(), move || b.measure(element)).ok()
+        });
+        sizes.1.insert((body, part), found.clone());
+        found
+    }
 }
 
 #[cfg(test)]

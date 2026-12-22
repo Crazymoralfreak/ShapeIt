@@ -133,6 +133,11 @@ steps: hiding a body is not part of its history.
 Face numbers follow the faces of the rebuilt body and can change when its
 steps change.
 
+### `units`
+
+The units sizes are shown in: `"mm"` (the default, left out), `"cm"`, `"m"`
+or `"in"`. Every length in the file is in millimetres whatever this says.
+
 ### `next_id`
 
 The id the next step will get. A reader sets it past the largest step id if

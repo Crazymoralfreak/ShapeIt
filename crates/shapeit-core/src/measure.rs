@@ -1,0 +1,731 @@
+//! Sizes of the faces, edges and vertices of a body, for the view: the
+//! length of an edge, the radius of a round one, the area of a face, the
+//! axis and radius of a cylinder, and between two of them a distance and
+//! an angle.
+//!
+//! On an exact body the numbers come from its curves and surfaces: a
+//! length is an integral along the curve, the area of a flat face one round
+//! its boundary, a radius is fitted to points that lie on the surface. On a
+//! mesh body they come from the mesh and are marked approximate.
+
+use monstertruck_meshing::prelude::*;
+use monstertruck_modeling::*;
+use serde::Serialize;
+
+use crate::body::{Body, Shape};
+use crate::error::{CoreError, ErrorKind, Result};
+use crate::mesh::Mesh;
+
+/// Points of a fitted circle, sphere or cylinder this far from it, relative
+/// to its size, still lie on it.
+const FIT: f64 = 1e-6;
+
+/// Gauss–Legendre nodes and weights on [-1, 1], 8 points.
+const GAUSS: [(f64, f64); 8] = [
+    (-0.960_289_856_497_536_3, 0.101_228_536_290_376_3),
+    (-0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
+    (-0.525_532_409_916_329, 0.313_706_645_877_887_3),
+    (-0.183_434_642_495_649_8, 0.362_683_783_378_362),
+    (0.183_434_642_495_649_8, 0.362_683_783_378_362),
+    (0.525_532_409_916_329, 0.313_706_645_877_887_3),
+    (0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
+    (0.960_289_856_497_536_3, 0.101_228_536_290_376_3),
+];
+
+/// Pieces a curve is cut into for the integrals.
+const PIECES: usize = 64;
+
+/// What an edge is.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EdgeShape {
+    Line {
+        start: [f64; 3],
+        end: [f64; 3],
+    },
+    /// A circle or an arc of one; `degrees` is 360 for a full circle.
+    Circle {
+        centre: [f64; 3],
+        axis: [f64; 3],
+        radius: f64,
+        degrees: f64,
+    },
+    Curve,
+}
+
+/// What a face is.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FaceShape {
+    Plane {
+        normal: [f64; 3],
+        point: [f64; 3],
+        /// The two sides of a rectangle.
+        sides: Option<[f64; 2]>,
+    },
+    Cylinder {
+        /// A point on the axis, at the bottom of the face.
+        base: [f64; 3],
+        axis: [f64; 3],
+        radius: f64,
+        height: f64,
+    },
+    Sphere {
+        centre: [f64; 3],
+        radius: f64,
+    },
+    Other,
+}
+
+/// The sizes of one face, edge or vertex.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "part", rename_all = "snake_case")]
+pub enum Measure {
+    Edge {
+        length: f64,
+        shape: EdgeShape,
+        /// Where a label goes: the middle of the edge.
+        at: [f64; 3],
+    },
+    Face {
+        area: f64,
+        perimeter: f64,
+        shape: FaceShape,
+        at: [f64; 3],
+    },
+    Vertex {
+        at: [f64; 3],
+    },
+}
+
+/// A measure and whether it is exact (from the surfaces) or from a mesh.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Measured {
+    pub measure: Measure,
+    pub exact: bool,
+}
+
+/// A part of a body, numbered as in its display [`Mesh`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Element {
+    Face(usize),
+    Edge(usize),
+    Vertex(usize),
+}
+
+/// Between two measured parts.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Between {
+    /// The shortest distance between them; for parallel planes and lines
+    /// the distance across.
+    pub distance: f64,
+    /// The angle between planes, lines or axes, in degrees (0–90 for
+    /// lines, 0–180 for planes by their normals).
+    pub angle: Option<f64>,
+    /// The two points the distance is between.
+    pub from: [f64; 3],
+    pub to: [f64; 3],
+    pub exact: bool,
+}
+
+fn arr(p: Point3) -> [f64; 3] {
+    [p.x, p.y, p.z]
+}
+
+fn vec3(v: Vector3) -> [f64; 3] {
+    [v.x, v.y, v.z]
+}
+
+fn pt(a: [f64; 3]) -> Point3 {
+    Point3::new(a[0], a[1], a[2])
+}
+
+fn v(a: [f64; 3]) -> Vector3 {
+    Vector3::new(a[0], a[1], a[2])
+}
+
+/// ∫ f(t) dt over the curve's range by Gauss–Legendre on [`PIECES`] pieces.
+fn integrate(t0: f64, t1: f64, mut f: impl FnMut(f64) -> f64) -> f64 {
+    let h = (t1 - t0) / PIECES as f64;
+    let mut sum = 0.0;
+    for i in 0..PIECES {
+        let mid = t0 + h * (i as f64 + 0.5);
+        for (x, w) in GAUSS {
+            sum += w * f(mid + 0.5 * h * x);
+        }
+    }
+    sum * 0.5 * h
+}
+
+fn curve_length(curve: &Curve) -> f64 {
+    let (t0, t1) = curve.range_tuple();
+    integrate(t0, t1, |t| curve.der(t).magnitude())
+}
+
+/// The circle through the curve, if every sample lies on it.
+fn circle(curve: &Curve) -> Option<(Point3, Vector3, f64)> {
+    let (t0, t1) = curve.range_tuple();
+    let at = |f: f64| curve.subs(t0 + (t1 - t0) * f);
+    let (a, b, c) = (at(0.0), at(0.37), at(0.71));
+    let (ab, ac) = (b - a, c - a);
+    let normal = ab.cross(ac);
+    let n2 = normal.magnitude2();
+    if n2 < 1e-18 {
+        return None;
+    }
+    let centre =
+        a + (normal.cross(ab) * ac.magnitude2() + ac.cross(normal) * ab.magnitude2()) / (2.0 * n2);
+    let radius = centre.distance(a);
+    let axis = normal.normalize();
+    let on = (0..=32).all(|i| {
+        let p = at(f64::from(i) / 32.0);
+        (centre.distance(p) - radius).abs() <= radius * FIT * 100.0
+            && (p - centre).dot(axis).abs() <= radius * FIT * 100.0
+    });
+    on.then_some((centre, axis, radius))
+}
+
+fn is_straight(curve: &Curve) -> bool {
+    let (t0, t1) = curve.range_tuple();
+    let (a, b) = (curve.subs(t0), curve.subs(t1));
+    let d = b - a;
+    let l = d.magnitude();
+    l > 0.0
+        && (1..32).all(|i| {
+            let p = curve.subs(t0 + (t1 - t0) * f64::from(i) / 32.0);
+            (p - a).cross(d).magnitude() / l <= l * 1e-9
+        })
+}
+
+fn edge_measure(edge: &Edge) -> Measure {
+    let curve = edge.curve();
+    let (t0, t1) = curve.range_tuple();
+    let length = curve_length(&curve);
+    let at = arr(curve.subs(0.5 * (t0 + t1)));
+    let shape = if is_straight(&curve) {
+        EdgeShape::Line {
+            start: arr(curve.subs(t0)),
+            end: arr(curve.subs(t1)),
+        }
+    } else if let Some((centre, axis, radius)) = circle(&curve) {
+        let degrees = (length / radius).to_degrees();
+        EdgeShape::Circle {
+            centre: arr(centre),
+            axis: vec3(axis),
+            radius,
+            // A closed circle loses a hair to the integral.
+            degrees: if (degrees - 360.0).abs() < 1e-6 {
+                360.0
+            } else {
+                degrees
+            },
+        }
+    } else {
+        EdgeShape::Curve
+    };
+    Measure::Edge { length, shape, at }
+}
+
+/// Signed ½ ∮ (p × dp) · n round a wire.
+fn wire_area(wire: &Wire, n: Vector3) -> f64 {
+    wire.edge_iter()
+        .map(|e| {
+            let curve = e.curve();
+            let (t0, t1) = curve.range_tuple();
+            let a = integrate(t0, t1, |t| {
+                curve.subs(t).to_vec().cross(curve.der(t)).dot(n) * 0.5
+            });
+            if e.orientation() { a } else { -a }
+        })
+        .sum()
+}
+
+/// The least-squares solution of `m x = r` for a symmetric 3 × 3 `m`.
+fn solve3(m: [[f64; 3]; 3], r: [f64; 3]) -> Option<[f64; 3]> {
+    let det = |m: [[f64; 3]; 3]| {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    };
+    let d = det(m);
+    if d.abs() < 1e-300 {
+        return None;
+    }
+    let mut out = [0.0; 3];
+    for (i, o) in out.iter_mut().enumerate() {
+        let mut k = m;
+        for row in 0..3 {
+            k[row][i] = r[row];
+        }
+        *o = det(k) / d;
+    }
+    Some(out)
+}
+
+/// The direction least along any of `normals`: the axis of a cylinder.
+fn least_direction(normals: &[Vector3]) -> Vector3 {
+    // Power iteration on (tr·I − Σ n nᵀ), whose largest eigenvector is the
+    // smallest of Σ n nᵀ.
+    let mut m = [[0.0; 3]; 3];
+    for n in normals {
+        let n = [n.x, n.y, n.z];
+        for i in 0..3 {
+            for j in 0..3 {
+                m[i][j] += n[i] * n[j];
+            }
+        }
+    }
+    let trace = m[0][0] + m[1][1] + m[2][2];
+    let mut x = Vector3::new(0.577, 0.578, 0.579);
+    for _ in 0..200 {
+        let a = [x.x, x.y, x.z];
+        let y: [f64; 3] =
+            [0, 1, 2].map(|i| trace * a[i] - (0..3).map(|j| m[i][j] * a[j]).sum::<f64>());
+        let next = v(y);
+        let l = next.magnitude();
+        if l <= 0.0 {
+            break;
+        }
+        x = next / l;
+    }
+    x
+}
+
+/// Points on a face with the outward normals there.
+fn samples(face: &Face, polygon: &PolygonMesh) -> Vec<(Point3, Vector3)> {
+    let surface = face.oriented_surface();
+    let step = (polygon.positions().len() / 400).max(1);
+    polygon
+        .positions()
+        .iter()
+        .step_by(step)
+        .filter_map(|p| {
+            let (u, v) = surface.search_parameter(*p, None, 100)?;
+            let n = surface.normal(u, v);
+            let l = n.magnitude();
+            (l > 1e-12).then(|| (surface.subs(u, v), n / l))
+        })
+        .collect()
+}
+
+fn face_shape(face: &Face, polygon: &PolygonMesh, size: f64) -> (FaceShape, f64) {
+    let points = samples(face, polygon);
+    let tolerance = size * FIT;
+    let mesh_area = || {
+        polygon
+            .faces()
+            .triangle_iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|v| polygon.positions()[v.pos]);
+                (b - a).cross(c - a).magnitude() / 2.0
+            })
+            .sum::<f64>()
+    };
+    let Some(&(p0, n0)) = points.first() else {
+        return (FaceShape::Other, mesh_area());
+    };
+    // A plane: one normal, every point on it.
+    if points
+        .iter()
+        .all(|(p, n)| n.dot(n0) > 1.0 - 1e-9 && (p - p0).dot(n0).abs() <= tolerance)
+    {
+        let wires = face.boundaries();
+        let areas: Vec<f64> = wires.iter().map(|w| wire_area(w, n0).abs()).collect();
+        let outer = areas.iter().copied().fold(0.0, f64::max);
+        let area = 2.0 * outer - areas.iter().sum::<f64>();
+        let sides = rectangle(&wires);
+        return (
+            FaceShape::Plane {
+                normal: vec3(n0),
+                point: arr(p0),
+                sides,
+            },
+            area,
+        );
+    }
+    // A sphere: the normals' lines meet at one centre.
+    let mut m = [[0.0; 3]; 3];
+    let mut r = [0.0; 3];
+    for (p, n) in &points {
+        let n = [n.x, n.y, n.z];
+        let p = [p.x, p.y, p.z];
+        for i in 0..3 {
+            for j in 0..3 {
+                let a = if i == j { 1.0 } else { 0.0 } - n[i] * n[j];
+                m[i][j] += a;
+                r[i] += a * p[j];
+            }
+        }
+    }
+    if let Some(c) = solve3(m, r).map(pt) {
+        let radius = c.distance(p0);
+        if radius > tolerance
+            && radius < size * 1e6
+            && points
+                .iter()
+                .all(|(p, _)| (c.distance(*p) - radius).abs() <= tolerance.max(radius * FIT))
+        {
+            return (
+                FaceShape::Sphere {
+                    centre: arr(c),
+                    radius,
+                },
+                mesh_area(),
+            );
+        }
+    }
+    // A cylinder: every normal across one axis, every point one distance
+    // from it.
+    let normals: Vec<Vector3> = points.iter().map(|(_, n)| *n).collect();
+    let axis = least_direction(&normals);
+    if normals.iter().all(|n| n.dot(axis).abs() < 1e-7) {
+        // The axis line: p − r n is on it for every point; r from two.
+        let (p1, n1) = points
+            .iter()
+            .copied()
+            .max_by(|a, b| (1.0 - a.1.dot(n0)).total_cmp(&(1.0 - b.1.dot(n0))))
+            .unwrap_or((p0, n0));
+        // Solve p0 − r n0 ≡ p1 − r n1 across the axis.
+        let d = p1 - p0;
+        let dn = n1 - n0;
+        let flat = |x: Vector3| x - axis * x.dot(axis);
+        let (d, dn) = (flat(d), flat(dn));
+        if dn.magnitude2() > 1e-18 {
+            let radius = d.dot(dn) / dn.magnitude2();
+            let centre = p0 - n0 * radius;
+            let radius = radius.abs();
+            let on = points.iter().all(|(p, _)| {
+                (flat(p - centre).magnitude() - radius).abs() <= tolerance.max(radius * FIT)
+            });
+            if on && radius > tolerance {
+                let along: Vec<f64> = points.iter().map(|(p, _)| (p - centre).dot(axis)).collect();
+                let lo = along.iter().copied().fold(f64::INFINITY, f64::min);
+                let hi = along.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                return (
+                    FaceShape::Cylinder {
+                        base: arr(centre + axis * lo),
+                        axis: vec3(axis),
+                        radius,
+                        height: hi - lo,
+                    },
+                    mesh_area(),
+                );
+            }
+        }
+    }
+    (FaceShape::Other, mesh_area())
+}
+
+/// The sides of a face bounded by four straight edges at right angles.
+fn rectangle(wires: &[Wire]) -> Option<[f64; 2]> {
+    let [wire] = wires else {
+        return None;
+    };
+    let edges: Vec<Edge> = wire.edge_iter().cloned().collect();
+    if edges.len() != 4 || !edges.iter().all(|e| is_straight(&e.curve())) {
+        return None;
+    }
+    let dir = |e: &Edge| {
+        let c = e.curve();
+        let (t0, t1) = c.range_tuple();
+        c.subs(t1) - c.subs(t0)
+    };
+    let d: Vec<Vector3> = edges.iter().map(dir).collect();
+    let square = (0..4).all(|i| {
+        let (a, b) = (d[i], d[(i + 1) % 4]);
+        a.dot(b).abs() <= 1e-9 * a.magnitude() * b.magnitude()
+    });
+    square.then(|| [d[0].magnitude(), d[1].magnitude()])
+}
+
+impl Body {
+    /// The sizes of `element`, numbered as in [`Body::mesh`].
+    pub fn measure(&self, element: Element) -> Result<Measured> {
+        let missing = || CoreError::new(ErrorKind::InvalidInput, "the body has no such part");
+        let solid = match &self.shape {
+            Shape::Exact(solid) => solid,
+            Shape::Faceted(_) => {
+                let mesh = self.mesh(crate::mesh::DISPLAY_TOLERANCE);
+                return Ok(Measured {
+                    measure: measure_mesh(&mesh, element).ok_or_else(missing)?,
+                    exact: false,
+                });
+            }
+        };
+        let measure = match element {
+            Element::Edge(k) => {
+                let mut seen = std::collections::HashSet::new();
+                let edge = solid
+                    .edge_iter()
+                    .filter(|e| seen.insert(e.id()))
+                    .nth(k)
+                    .ok_or_else(missing)?;
+                edge_measure(&edge)
+            }
+            Element::Face(k) => {
+                let size = self.size();
+                let face = solid.face_iter().nth(k).ok_or_else(missing)?;
+                let meshed = solid.robust_triangulation((size * 2e-3).max(1e-3));
+                let polygon = meshed
+                    .face_iter()
+                    .nth(k)
+                    .and_then(|f| f.surface())
+                    .ok_or_else(missing)?;
+                let (shape, area) = face_shape(face, &polygon, size);
+                let perimeter = face
+                    .boundaries()
+                    .iter()
+                    .flat_map(|w| w.edge_iter())
+                    .map(|e| curve_length(&e.curve()))
+                    .sum();
+                let at = polygon_centre(&polygon);
+                Measure::Face {
+                    area,
+                    perimeter,
+                    shape,
+                    at,
+                }
+            }
+            Element::Vertex(k) => {
+                let mesh = self.mesh(crate::mesh::DISPLAY_TOLERANCE);
+                let p = mesh.corners().get(k).ok_or_else(missing)?;
+                // The exact vertex nearest the displayed corner.
+                let p = pt(p.map(f64::from));
+                let exact = solid
+                    .vertex_iter()
+                    .map(|v| v.point())
+                    .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+                    .unwrap_or(p);
+                Measure::Vertex { at: arr(exact) }
+            }
+        };
+        Ok(Measured {
+            measure,
+            exact: true,
+        })
+    }
+}
+
+/// The area-weighted centre of a face's triangles, moved onto the nearest
+/// triangle corner if it falls off the face.
+fn polygon_centre(polygon: &PolygonMesh) -> [f64; 3] {
+    let mut total = 0.0;
+    let mut c = Vector3::new(0.0, 0.0, 0.0);
+    let mut best: Option<(f64, Point3)> = None;
+    for t in polygon.faces().triangle_iter() {
+        let [a, b, cc] = t.map(|v| polygon.positions()[v.pos]);
+        let area = (b - a).cross(cc - a).magnitude() / 2.0;
+        total += area;
+        c += (a.to_vec() + b.to_vec() + cc.to_vec()) / 3.0 * area;
+        let mid = Point3::from_vec((a.to_vec() + b.to_vec() + cc.to_vec()) / 3.0);
+        if best.is_none_or(|(s, _)| area > s) {
+            best = Some((area, mid));
+        }
+    }
+    if total <= 0.0 {
+        return best.map_or([0.0; 3], |(_, p)| arr(p));
+    }
+    let centre = Point3::from_vec(c / total);
+    // On a curved or concave face the mean can sit off the face: use the
+    // middle of the largest triangle then.
+    let near = polygon
+        .positions()
+        .iter()
+        .map(|p| p.distance(centre))
+        .fold(f64::INFINITY, f64::min);
+    let spread = best.map_or(0.0, |(s, _)| s.sqrt());
+    if near > spread * 2.0 {
+        best.map_or(arr(centre), |(_, p)| arr(p))
+    } else {
+        arr(centre)
+    }
+}
+
+/// Sizes from a display mesh: lengths and areas by its pieces, circles by
+/// fitting. Approximate.
+pub fn measure_mesh(mesh: &Mesh, element: Element) -> Option<Measure> {
+    match element {
+        Element::Edge(k) => {
+            let line: Vec<Point3> = mesh
+                .edges
+                .get(k)?
+                .iter()
+                .map(|p| pt(p.map(f64::from)))
+                .collect();
+            let length: f64 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
+            let (first, last) = (*line.first()?, *line.last()?);
+            let mut walked = 0.0;
+            let mut at = first;
+            for w in line.windows(2) {
+                let s = w[0].distance(w[1]);
+                if walked + s >= length / 2.0 && s > 0.0 {
+                    at = w[0] + (w[1] - w[0]) * ((length / 2.0 - walked) / s);
+                    break;
+                }
+                walked += s;
+            }
+            let chord = last - first;
+            let straight = line.iter().all(|p| {
+                chord.magnitude() > 0.0
+                    && (p - first).cross(chord).magnitude() / chord.magnitude() <= length * 1e-4
+            });
+            let shape = if straight {
+                EdgeShape::Line {
+                    start: arr(first),
+                    end: arr(last),
+                }
+            } else {
+                EdgeShape::Curve
+            };
+            Some(Measure::Edge {
+                length,
+                shape,
+                at: arr(at),
+            })
+        }
+        Element::Face(k) => {
+            if k >= mesh.faces.len() {
+                return None;
+            }
+            let info = mesh.face_info(k);
+            Some(Measure::Face {
+                area: info.area,
+                perimeter: 0.0,
+                shape: if info.flat {
+                    FaceShape::Plane {
+                        normal: info.normal,
+                        point: info.centre,
+                        sides: None,
+                    }
+                } else {
+                    FaceShape::Other
+                },
+                at: info.centre,
+            })
+        }
+        Element::Vertex(k) => Some(Measure::Vertex {
+            at: mesh.corners().get(k)?.map(f64::from),
+        }),
+    }
+}
+
+/// A line: a point and a unit direction.
+fn line_of(m: &Measure) -> Option<(Point3, Vector3)> {
+    match m {
+        Measure::Edge {
+            shape: EdgeShape::Line { start, end },
+            ..
+        } => {
+            let d = v(*end) - v(*start);
+            (d.magnitude() > 0.0).then(|| (pt(*start), d.normalize()))
+        }
+        Measure::Edge {
+            shape: EdgeShape::Circle { centre, axis, .. },
+            ..
+        } => Some((pt(*centre), v(*axis))),
+        Measure::Face {
+            shape: FaceShape::Cylinder { base, axis, .. },
+            ..
+        } => Some((pt(*base), v(*axis))),
+        _ => None,
+    }
+}
+
+fn plane_of(m: &Measure) -> Option<(Point3, Vector3)> {
+    match m {
+        Measure::Face {
+            shape: FaceShape::Plane { normal, point, .. },
+            ..
+        } => Some((pt(*point), v(*normal))),
+        _ => None,
+    }
+}
+
+fn point_of(m: &Measure) -> Option<Point3> {
+    match m {
+        Measure::Vertex { at } => Some(pt(*at)),
+        Measure::Face {
+            shape: FaceShape::Sphere { centre, .. },
+            ..
+        } => Some(pt(*centre)),
+        Measure::Edge {
+            shape: EdgeShape::Circle {
+                centre, degrees, ..
+            },
+            ..
+        } if *degrees >= 360.0 => Some(pt(*centre)),
+        _ => None,
+    }
+}
+
+/// The distance and angle between two measured parts: exact for points,
+/// planes, lines and axes; otherwise between their label points.
+pub fn between(a: &Measured, b: &Measured) -> Between {
+    let exact = a.exact && b.exact;
+    let (ma, mb) = (&a.measure, &b.measure);
+    let label = |m: &Measure| match m {
+        Measure::Edge { at, .. } | Measure::Face { at, .. } | Measure::Vertex { at } => pt(*at),
+    };
+    let angle_lines = |x: Vector3, y: Vector3| x.dot(y).abs().min(1.0).acos().to_degrees();
+    let make = |from: Point3, to: Point3, angle: Option<f64>, exact: bool| Between {
+        distance: from.distance(to),
+        angle,
+        from: arr(from),
+        to: arr(to),
+        exact,
+    };
+    // Plane and plane.
+    if let (Some((pa, na)), Some((pb, nb))) = (plane_of(ma), plane_of(mb)) {
+        let angle = na.dot(nb).clamp(-1.0, 1.0).acos().to_degrees();
+        let parallel = na.cross(nb).magnitude() < 1e-9;
+        let from = label(ma);
+        if parallel {
+            let to = from - nb * (from - pb).dot(nb);
+            return make(from, to, Some(angle), exact);
+        }
+        let _ = pa;
+        // Planes that cross: the angle, and the distance between labels.
+        return make(label(ma), label(mb), Some(angle), false);
+    }
+    // Point and plane, either way round.
+    for (x, y, flip) in [(ma, mb, false), (mb, ma, true)] {
+        if let (Some(p), Some((q, n))) = (point_of(x), plane_of(y)) {
+            let foot = p - n * (p - q).dot(n);
+            let (from, to) = if flip { (foot, p) } else { (p, foot) };
+            return make(from, to, None, exact);
+        }
+    }
+    // Point and point.
+    if let (Some(p), Some(q)) = (point_of(ma), point_of(mb)) {
+        return make(p, q, None, exact);
+    }
+    // Line (or axis) and line.
+    if let (Some((p, d)), Some((q, e))) = (line_of(ma), line_of(mb)) {
+        let angle = angle_lines(d, e);
+        let w = p - q;
+        let cross = d.cross(e);
+        let (from, to) = if cross.magnitude() < 1e-9 {
+            // Parallel: across from p.
+            (p, q + e * w.dot(e))
+        } else {
+            let (a, b, c) = (d.dot(d), d.dot(e), e.dot(e));
+            let (dd, ee) = (d.dot(w), e.dot(w));
+            let den = a * c - b * b;
+            let s = (b * ee - c * dd) / den;
+            let t = (a * ee - b * dd) / den;
+            (p + d * s, q + e * t)
+        };
+        return make(from, to, Some(angle), exact);
+    }
+    // Line and plane.
+    for (x, y, flip) in [(ma, mb, false), (mb, ma, true)] {
+        if let (Some((p, d)), Some((q, n))) = (line_of(x), plane_of(y)) {
+            let angle = 90.0 - angle_lines(d, n);
+            let foot = p - n * (p - q).dot(n);
+            let parallel = d.dot(n).abs() < 1e-9;
+            let (from, to) = if flip { (foot, p) } else { (p, foot) };
+            return make(from, to, Some(angle), exact && parallel);
+        }
+    }
+    make(label(ma), label(mb), None, false)
+}

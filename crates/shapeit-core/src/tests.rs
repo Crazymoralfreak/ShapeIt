@@ -765,3 +765,203 @@ mod shells {
         assert!(mesh.mass_properties(0.01).volume > 0.0);
     }
 }
+
+mod measures {
+    use super::*;
+    use crate::measure::{EdgeShape, Element, FaceShape, Measure, between};
+
+    fn find(body: &Body, pick: impl Fn(&Measure) -> bool, faces: bool) -> crate::measure::Measured {
+        let mesh = body.mesh(0.05);
+        let count = if faces {
+            mesh.faces.len()
+        } else {
+            mesh.edges.len()
+        };
+        (0..count)
+            .map(|k| {
+                body.measure(if faces {
+                    Element::Face(k)
+                } else {
+                    Element::Edge(k)
+                })
+                .unwrap()
+            })
+            .find(|m| pick(&m.measure))
+            .unwrap()
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() <= 1e-6 * b.abs().max(1.0)
+    }
+
+    #[test]
+    fn a_box_has_exact_edges_faces_and_gaps() {
+        let body = Primitive::Box {
+            size: [40.0, 30.0, 10.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let long = find(
+            &body,
+            |m| matches!(m, Measure::Edge { length, .. } if close(*length, 40.0)),
+            false,
+        );
+        assert!(long.exact);
+        assert!(matches!(
+            long.measure,
+            Measure::Edge {
+                shape: EdgeShape::Line { .. },
+                ..
+            }
+        ));
+        let top = find(
+            &body,
+            |m| matches!(m, Measure::Face { shape: FaceShape::Plane { normal, .. }, .. } if normal[2] > 0.99),
+            true,
+        );
+        let Measure::Face {
+            area,
+            perimeter,
+            shape: FaceShape::Plane { sides, .. },
+            ..
+        } = &top.measure
+        else {
+            panic!()
+        };
+        assert!(close(*area, 1200.0), "{area}");
+        assert!(close(*perimeter, 140.0), "{perimeter}");
+        let mut sides = sides.unwrap();
+        sides.sort_by(f64::total_cmp);
+        assert!(close(sides[0], 30.0) && close(sides[1], 40.0));
+        let bottom = find(
+            &body,
+            |m| matches!(m, Measure::Face { shape: FaceShape::Plane { normal, .. }, .. } if normal[2] < -0.99),
+            true,
+        );
+        let gap = between(&top, &bottom);
+        assert!(close(gap.distance, 10.0) && gap.exact, "{gap:?}");
+        assert!(close(gap.angle.unwrap(), 180.0));
+        let side = find(
+            &body,
+            |m| matches!(m, Measure::Face { shape: FaceShape::Plane { normal, .. }, .. } if normal[0] > 0.99),
+            true,
+        );
+        assert!(close(between(&top, &side).angle.unwrap(), 90.0));
+    }
+
+    #[test]
+    fn a_cylinder_has_its_radius_axis_and_round_edges() {
+        let body = Primitive::Cylinder {
+            radius: 5.0,
+            height: 12.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let side = find(
+            &body,
+            |m| {
+                matches!(
+                    m,
+                    Measure::Face {
+                        shape: FaceShape::Cylinder { .. },
+                        ..
+                    }
+                )
+            },
+            true,
+        );
+        let Measure::Face {
+            shape:
+                FaceShape::Cylinder {
+                    radius,
+                    height,
+                    axis,
+                    ..
+                },
+            area,
+            ..
+        } = &side.measure
+        else {
+            panic!()
+        };
+        assert!(close(*radius, 5.0), "{radius}");
+        assert!(close(*height, 12.0), "{height}");
+        assert!(axis[2].abs() > 1.0 - 1e-9);
+        // The side may be split into several faces: a whole number of them.
+        let parts = 2.0 * std::f64::consts::PI * 5.0 * 12.0 / area;
+        assert!((parts - parts.round()).abs() < 2e-3, "{area}");
+        let rim = find(
+            &body,
+            |m| {
+                matches!(
+                    m,
+                    Measure::Edge {
+                        shape: EdgeShape::Circle { .. },
+                        ..
+                    }
+                )
+            },
+            false,
+        );
+        let Measure::Edge {
+            length,
+            shape: EdgeShape::Circle {
+                radius, degrees, ..
+            },
+            ..
+        } = &rim.measure
+        else {
+            panic!()
+        };
+        assert!(close(*radius, 5.0));
+        // The rim may be split into arcs: each is R × its angle.
+        assert!(
+            close(*length, 5.0 * degrees.to_radians()),
+            "{length} {degrees}"
+        );
+        assert!(
+            [90.0, 180.0, 360.0]
+                .iter()
+                .any(|d| (degrees - d).abs() < 1e-6),
+            "{degrees}"
+        );
+        let top = find(
+            &body,
+            |m| matches!(m, Measure::Face { shape: FaceShape::Plane { normal, .. }, .. } if normal[2] > 0.99),
+            true,
+        );
+        let Measure::Face { area, .. } = &top.measure else {
+            panic!()
+        };
+        assert!(close(*area, 25.0 * std::f64::consts::PI), "{area}");
+    }
+
+    #[test]
+    fn a_sphere_and_a_vertex() {
+        let ball = Primitive::Sphere { radius: 7.0 }
+            .build([1.0, 2.0, 3.0])
+            .unwrap();
+        let face = ball.measure(Element::Face(0)).unwrap();
+        let Measure::Face {
+            shape: FaceShape::Sphere { radius, centre },
+            ..
+        } = &face.measure
+        else {
+            panic!("{face:?}")
+        };
+        assert!(
+            close(*radius, 7.0) && close(centre[2], 3.0),
+            "{radius} {centre:?}"
+        );
+        let block = Primitive::Box {
+            size: [1.0, 2.0, 3.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let Measure::Vertex { at } = block.measure(Element::Vertex(0)).unwrap().measure else {
+            panic!()
+        };
+        assert!([0.0, 1.0].contains(&at[0]) && [0.0, 2.0].contains(&at[1]));
+        assert!(block.measure(Element::Edge(99)).is_err());
+    }
+}

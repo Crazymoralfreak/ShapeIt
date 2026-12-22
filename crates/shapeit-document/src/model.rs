@@ -149,7 +149,53 @@ pub struct Document {
     /// Named selection sets.
     #[serde(default)]
     pub selections: BTreeMap<String, Vec<Reference>>,
+    /// The units sizes are shown and typed in; the model is always in
+    /// millimetres.
+    #[serde(default, skip_serializing_if = "Units::is_default")]
+    pub units: Units,
     next_id: u64,
+}
+
+/// Units of length a document is shown in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Units {
+    #[default]
+    Mm,
+    Cm,
+    M,
+    In,
+}
+
+impl Units {
+    pub const ALL: [Units; 4] = [Units::Mm, Units::Cm, Units::M, Units::In];
+
+    fn is_default(&self) -> bool {
+        *self == Units::Mm
+    }
+
+    /// Millimetres in one unit.
+    pub fn millimetres(self) -> f64 {
+        match self {
+            Units::Mm => 1.0,
+            Units::Cm => 10.0,
+            Units::M => 1000.0,
+            Units::In => 25.4,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Units::Mm => "mm",
+            Units::Cm => "cm",
+            Units::M => "m",
+            Units::In => "in",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Units> {
+        Units::ALL.into_iter().find(|u| u.name() == text.trim())
+    }
 }
 
 impl Default for Document {
@@ -158,6 +204,7 @@ impl Default for Document {
             steps: Vec::new(),
             looks: BTreeMap::new(),
             selections: BTreeMap::new(),
+            units: Units::Mm,
             next_id: 1,
         }
     }
