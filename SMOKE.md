@@ -42,6 +42,7 @@ The manual checks before every release, on top of the automated install, launch,
 - [ ] A 10 mm square in one sketch and an L of lines in another: Model ▸ Sweep with that path makes a mitred bar live; a circle and a square in two sketches: Model ▸ Loft makes a smooth body; Ctrl+Z takes either back in one step.
 - [ ] A box with a hole: pick the hole's wall, drag its arrow in 1 mm (hole narrows); Model ▸ Delete hole fills it; pick a side, Model ▸ Draft 5° leans it in; ] and [ walk the faces of the selected body.
 - [ ] Drag a body's arrow towards another body: it stops level with the other's side within 2 mm, not with Ctrl; the corner grip scales it with "×factor" shown.
+- [ ] Toolbar: every icon is clear in the light, dark and high-contrast themes; Union is dimmed with one body; Box starts placing a box; View ▸ Toolbar hides it and it stays hidden after a restart. Right click over empty space, a face, an edge and a body: each menu offers what fits.
 - [ ] Model ▸ Construction plane: a square shows 20 mm above the grid; 30° in the card tilts it; Done lists it; Sketch opens a sketch on it facing the view; Delete removes it.
 - [ ] Model ▸ Cylinder: its outline follows the pointer on the grid with the coordinates by it; a click puts it there, Enter puts it beside the others, Esc leaves nothing.
 - [ ] Select a box: three rings show round its arrows; dragging the blue ring turns it about Z in 5° steps with the angle by the pointer, Esc puts it back, letting go makes one step.

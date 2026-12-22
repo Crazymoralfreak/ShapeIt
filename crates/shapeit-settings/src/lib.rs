@@ -117,6 +117,9 @@ pub struct Settings {
     pub decimals: u8,
     /// Sizes of what is selected and under the pointer, in the view.
     pub show_sizes: bool,
+    /// The toolbar under the menu (plan Д-41), and names under its icons.
+    pub toolbar: bool,
+    pub toolbar_labels: bool,
     /// How far each lesson went, by its id.
     pub lessons: std::collections::BTreeMap<String, LessonProgress>,
     /// Keys and mouse like another CAD (`shapeit`, `fusion`, `solidworks`,
@@ -172,6 +175,8 @@ impl Default for Settings {
             chat: ChatSettings::default(),
             decimals: 2,
             show_sizes: true,
+            toolbar: true,
+            toolbar_labels: true,
             lessons: std::collections::BTreeMap::new(),
             preset: "shapeit".to_owned(),
         }

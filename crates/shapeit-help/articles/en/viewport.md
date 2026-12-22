@@ -2,6 +2,12 @@
 
 The view shows the model on a grid lying in the XY plane, with Z pointing up. The X axis is red, Y green and Z blue; the darker half of each axis is its negative side.
 
+## Toolbar and right-click menu
+
+Under the menu bar is a toolbar of frequent actions: new bodies and a sketch, changes to faces and edges, operations on bodies, undo and the view. Hover over a button for its full name and key. What cannot run now is dimmed: **Union**, for one, waits for two selected bodies. **View ▸ Toolbar** hides it, and **Names under toolbar icons** leaves only the icons.
+
+A right click in the view opens a menu for what it points at, picking it first if it was not picked. Over empty space: new bodies, a sketch, a plane and the standard views; over a face: push/pull, offset, draft, a sketch on the face (and delete for a hole); over an edge: fillet and chamfer; over a body: move, rotate, scale, copy, mirror, pattern, shell, split; with two bodies, the booleans. At the bottom are always delete, hide and show, pin sizes, the pick filter and this help.
+
 ## A new body
 
 Choose a body in the **Model** menu (box, cylinder, sphere, cone, torus): its outline follows the pointer on the grid in 1 mm steps. A click puts it there, its base on the grid and its middle at the click. **Enter**, or choosing the same item again, puts it beside the other bodies; **Esc** cancels.

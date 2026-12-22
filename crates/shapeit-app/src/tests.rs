@@ -7,8 +7,11 @@ use egui_kittest::kittest::Queryable;
 use super::*;
 
 fn app_in(dir: &std::path::Path) -> ShapeItApp {
+    // The toolbar repeats menu names; tests that click menu items by
+    // name run without it, and its own test turns it on.
     let settings = Settings {
         language: "en".into(),
+        toolbar: false,
         ..Settings::default()
     };
     let mut app = ShapeItApp::new(
@@ -2579,4 +2582,73 @@ fn a_moved_body_lines_up_with_the_sides_of_another() {
         )
         .is_empty()
     );
+}
+
+fn right_click(h: &mut Harness<'static, ShapeItApp>, at: egui::Pos2) {
+    h.event(egui::Event::PointerMoved(at));
+    h.step();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.step();
+    h.run();
+}
+
+#[test]
+fn the_toolbar_places_a_box_and_dims_what_cannot_run() {
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    app.settings.toolbar = true;
+    let mut h = harness(app);
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    // One "Box" is the toolbar's; booleans wait for two bodies.
+    let union = h.get_by_label("Union");
+    assert!(egui_kittest::kittest::NodeT::accesskit_node(&union).is_disabled());
+    h.get_by_label("Box").click();
+    h.run();
+    assert!(h.state().viewport.placing.is_some());
+    h.state_mut().viewport.placing = None;
+
+    // The right-click menu over empty space offers new bodies; with an
+    // edge picked, it offers rounding.
+    let rect = h.state().viewport.last.as_ref().unwrap().0;
+    h.get_by_role(egui::Role::Canvas).click_secondary();
+    h.run();
+    assert!(h.get_all_by_label("Box").count() >= 2);
+    assert_eq!(h.get_all_by_label("Fillet").count(), 1);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [20, 20, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    h.state_mut()
+        .workspace
+        .pick_part(Some((block, Part::Edge(0))), false);
+    h.run();
+    right_click(&mut h, rect.left_top() + egui::vec2(30.0, 30.0));
+    assert_eq!(h.get_all_by_label("Fillet").count(), 2);
+    assert_eq!(h.get_all_by_label("Chamfer").count(), 2);
+    h.key_press(egui::Key::Escape);
+    h.run();
+
+    // Hidden, the toolbar is not drawn, and the setting is kept.
+    h.state_mut().settings.toolbar = false;
+    h.run();
+    assert!(h.query_by_label("Union").is_none());
 }

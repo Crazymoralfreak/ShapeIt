@@ -28,6 +28,7 @@ mod size_edit;
 mod size_labels;
 mod sketch_mode;
 mod theme_editor;
+mod toolbar;
 mod transfer;
 mod units;
 mod updates;
@@ -749,6 +750,64 @@ impl ShapeItApp {
         }
     }
 
+    /// Plan Д-41: the toolbar; it wraps onto a second row in a narrow
+    /// window rather than hide buttons.
+    fn toolbar(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {
+        let mac = cfg!(target_os = "macos");
+        let lit = self.lesson_highlight();
+        let labels = self.settings.toolbar_labels;
+        let bodies = self.workspace.selection.len();
+        let can_undo = self.workspace.editor.undo_label().is_some();
+        let can_redo = self.workspace.editor.redo_label().is_some();
+        let mut chosen = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (n, group) in toolbar::GROUPS.iter().enumerate() {
+                if n > 0 {
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                }
+                for &id in *group {
+                    let Some(command) = shapeit_commands::find(id) else {
+                        continue;
+                    };
+                    let name = self.tr.tr(command.label_key);
+                    let tip = match self.preset().shortcut(id) {
+                        Some(s) => format!("{name}  ({})", s.label_in(mac, &self.layout)),
+                        None => name.clone(),
+                    };
+                    let enabled = match id {
+                        CommandId::Union | CommandId::Subtract | CommandId::Intersect => {
+                            bodies >= 2
+                        }
+                        CommandId::Undo => can_undo,
+                        CommandId::Redo => can_redo,
+                        _ => true,
+                    };
+                    let short = self.tr.tr(toolbar::short_key(id));
+                    let response = toolbar::button(
+                        ui,
+                        palette,
+                        id,
+                        &name,
+                        &short,
+                        &tip,
+                        enabled,
+                        labels,
+                        lit.as_deref() == Some(id.name()),
+                    );
+                    if response.clicked() {
+                        chosen = Some(id);
+                    }
+                }
+            }
+        });
+        if let Some(id) = chosen {
+            self.run_command(ui.ctx(), id);
+        }
+    }
+
     /// Plan §2.7: a file of a newer ShapeIt is shown read-only, with why and
     /// a way to update.
     fn newer_file_bar(&mut self, ui: &mut egui::Ui) {
@@ -1212,6 +1271,10 @@ impl ShapeItApp {
         let palette = self.palette(&ctx);
         egui::Panel::top("menu").show(ui, |ui| {
             self.menu_bar(ui);
+            if self.settings.toolbar {
+                ui.separator();
+                self.toolbar(ui, &palette);
+            }
             self.newer_file_bar(ui);
             self.notices(ui);
             self.proposal_bar(ui, &palette);
@@ -1283,6 +1346,21 @@ impl ShapeItApp {
 /// The document's units and whether sizes are shown.
 impl ShapeItApp {
     fn units_menu(&mut self, ui: &mut egui::Ui) {
+        let mut changed = ui
+            .checkbox(&mut self.settings.toolbar, self.tr.tr("menu-toolbar"))
+            .changed();
+        changed |= ui
+            .add_enabled(
+                self.settings.toolbar,
+                egui::Checkbox::new(
+                    &mut self.settings.toolbar_labels,
+                    self.tr.tr("menu-toolbar-labels"),
+                ),
+            )
+            .changed();
+        if changed {
+            self.save_settings();
+        }
         if ui
             .checkbox(&mut self.settings.show_sizes, self.tr.tr("menu-show-sizes"))
             .changed()

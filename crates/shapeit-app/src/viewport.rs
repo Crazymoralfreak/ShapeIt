@@ -845,12 +845,89 @@ impl ViewportPanel {
                 ui.close();
             }
         };
-        command(ui, CommandId::ViewFrame, true);
-        ui.separator();
-        command(ui, CommandId::Union, bodies >= 2);
-        command(ui, CommandId::Subtract, bodies >= 2);
-        command(ui, CommandId::Intersect, bodies >= 2);
-        ui.separator();
+        // Plan Д-41: what is offered follows what is picked.
+        let picked_body = bodies == 1 && workspace.parts.is_empty();
+        let faces: Vec<_> = workspace
+            .parts
+            .iter()
+            .filter_map(|&(body, part)| match part {
+                Part::Face(_) => workspace.measure(body, part),
+                _ => None,
+            })
+            .collect();
+        let edges = workspace
+            .parts
+            .iter()
+            .any(|(_, part)| matches!(part, Part::Edge(_)));
+        let round = faces.iter().any(|m| {
+            matches!(
+                m.measure,
+                shapeit_core::measure::Measure::Face {
+                    shape: shapeit_core::measure::FaceShape::Cylinder { .. },
+                    ..
+                }
+            )
+        });
+        if !faces.is_empty() {
+            command(ui, CommandId::PushPull, true);
+            command(ui, CommandId::OffsetFaces, true);
+            command(ui, CommandId::Draft, true);
+            if round {
+                command(ui, CommandId::DeleteFaces, true);
+            }
+            command(ui, CommandId::NewSketch, true);
+            ui.separator();
+        }
+        if edges {
+            command(ui, CommandId::Fillet, true);
+            command(ui, CommandId::Chamfer, true);
+            ui.separator();
+        }
+        if picked_body {
+            for id in [
+                CommandId::MoveBody,
+                CommandId::RotateBody,
+                CommandId::Scale,
+                CommandId::Copy,
+                CommandId::Mirror,
+                CommandId::Pattern,
+                CommandId::Shell,
+                CommandId::Split,
+            ] {
+                command(ui, id, true);
+            }
+            ui.separator();
+        }
+        if bodies >= 2 {
+            command(ui, CommandId::Union, true);
+            command(ui, CommandId::Subtract, true);
+            command(ui, CommandId::Intersect, true);
+            ui.separator();
+        }
+        if bodies == 0 && workspace.parts.is_empty() {
+            for id in [
+                CommandId::AddBox,
+                CommandId::AddCylinder,
+                CommandId::AddSphere,
+                CommandId::NewSketch,
+                CommandId::ConstructionPlane,
+            ] {
+                command(ui, id, true);
+            }
+            ui.separator();
+            command(ui, CommandId::ViewFrame, true);
+            ui.menu_button(tr.tr("menu-views"), |ui| {
+                for id in [
+                    CommandId::ViewIsometric,
+                    CommandId::ViewFront,
+                    CommandId::ViewTop,
+                    CommandId::ViewRight,
+                ] {
+                    command(ui, id, true);
+                }
+            });
+            ui.separator();
+        }
         command(ui, CommandId::Delete, bodies >= 1);
         if ui
             .add_enabled(
@@ -908,6 +985,10 @@ impl ViewportPanel {
                 }
             }
         });
+        if ui.button(tr.tr("menu-viewport-help")).clicked() {
+            actions.push(ViewportAction::Help);
+            ui.close();
+        }
     }
 
     fn texture(

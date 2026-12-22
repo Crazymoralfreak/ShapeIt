@@ -1,0 +1,441 @@
+//! Plan Д-41: the toolbar under the menu. Its icons are drawn here from the
+//! palette's tokens, so they stay sharp at any scale and keep their
+//! contrast in every theme; there are no image files.
+
+use eframe::egui;
+use egui::{Color32, Painter, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2};
+use shapeit_commands::CommandId;
+use shapeit_ui_kit::Palette;
+
+/// The buttons, in groups divided by a line.
+pub const GROUPS: &[&[CommandId]] = &[
+    &[
+        CommandId::AddBox,
+        CommandId::AddCylinder,
+        CommandId::AddSphere,
+        CommandId::AddCone,
+        CommandId::AddTorus,
+        CommandId::NewSketch,
+        CommandId::ConstructionPlane,
+    ],
+    &[
+        CommandId::PushPull,
+        CommandId::Fillet,
+        CommandId::Chamfer,
+        CommandId::Shell,
+        CommandId::Hole,
+        CommandId::Draft,
+    ],
+    &[
+        CommandId::Union,
+        CommandId::Subtract,
+        CommandId::Intersect,
+        CommandId::MoveBody,
+        CommandId::RotateBody,
+        CommandId::Scale,
+        CommandId::Mirror,
+        CommandId::Pattern,
+    ],
+    &[CommandId::Undo, CommandId::Redo],
+    &[CommandId::ViewFrame, CommandId::ViewIsometric],
+];
+
+/// The short name under a button.
+pub fn short_key(id: CommandId) -> &'static str {
+    match id {
+        CommandId::AddBox => "tb-box",
+        CommandId::AddCylinder => "tb-cylinder",
+        CommandId::AddSphere => "tb-sphere",
+        CommandId::AddCone => "tb-cone",
+        CommandId::AddTorus => "tb-torus",
+        CommandId::NewSketch => "tb-sketch",
+        CommandId::ConstructionPlane => "tb-plane",
+        CommandId::PushPull => "tb-push-pull",
+        CommandId::Fillet => "tb-fillet",
+        CommandId::Chamfer => "tb-chamfer",
+        CommandId::Shell => "tb-shell",
+        CommandId::Hole => "tb-hole",
+        CommandId::Draft => "tb-draft",
+        CommandId::Union => "tb-union",
+        CommandId::Subtract => "tb-subtract",
+        CommandId::Intersect => "tb-intersect",
+        CommandId::MoveBody => "tb-move",
+        CommandId::RotateBody => "tb-rotate",
+        CommandId::Scale => "tb-scale",
+        CommandId::Mirror => "tb-mirror",
+        CommandId::Pattern => "tb-pattern",
+        CommandId::Undo => "tb-undo",
+        CommandId::Redo => "tb-redo",
+        CommandId::ViewFrame => "tb-frame",
+        _ => "tb-isometric",
+    }
+}
+
+/// One button: an icon and, with `labels`, its short name under it.
+/// `name` is what a screen reader hears and the tooltip's first line.
+#[allow(clippy::too_many_arguments)]
+pub fn button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: CommandId,
+    name: &str,
+    short: &str,
+    tip: &str,
+    enabled: bool,
+    labels: bool,
+    lit: bool,
+) -> egui::Response {
+    let size = if labels {
+        Vec2::new(58.0, 46.0)
+    } else {
+        Vec2::splat(32.0)
+    };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    let painter = ui.painter_at(rect.expand(2.0));
+    if enabled && (response.hovered() || response.has_focus()) {
+        let fill = if response.is_pointer_button_down_on() {
+            palette.accent.gamma_multiply(0.25)
+        } else {
+            palette.surface_raised
+        };
+        painter.rect_filled(rect, 5.0, fill);
+    }
+    if response.has_focus() || lit {
+        painter.rect_stroke(
+            rect,
+            5.0,
+            Stroke::new(2.0, palette.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let ink = if enabled {
+        palette.text
+    } else {
+        palette.text_muted.gamma_multiply(0.6)
+    };
+    let fill = if enabled {
+        palette.accent.gamma_multiply(0.45)
+    } else {
+        palette.text_muted.gamma_multiply(0.15)
+    };
+    let icon = Rect::from_center_size(
+        pos2(rect.center().x, rect.top() + 4.0 + 10.0),
+        Vec2::splat(20.0),
+    );
+    let icon = if labels {
+        icon
+    } else {
+        Rect::from_center_size(rect.center(), Vec2::splat(20.0))
+    };
+    paint(&painter, id, icon, ink, fill, palette.surface);
+    if labels {
+        let font = egui::FontId::proportional(11.0);
+        let galley = painter.layout(short.to_owned(), font, ink, rect.width() - 2.0);
+        let at = pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.bottom() - 4.0 - galley.size().y,
+        );
+        painter.galley(at, galley, ink);
+    }
+    response.on_hover_text(tip)
+}
+
+/// A point of the unit square `[0, 1]²` in `r`.
+fn at(r: Rect, x: f32, y: f32) -> Pos2 {
+    pos2(r.left() + x * r.width(), r.top() + y * r.height())
+}
+
+fn ellipse(r: Rect, cx: f32, cy: f32, rx: f32, ry: f32, from: f32, to: f32) -> Vec<Pos2> {
+    let n = 24;
+    (0..=n)
+        .map(|i| {
+            let a = from + (to - from) * i as f32 / n as f32;
+            at(r, cx + rx * a.cos(), cy + ry * a.sin())
+        })
+        .collect()
+}
+
+fn line(p: &Painter, points: Vec<Pos2>, s: Stroke) {
+    p.add(Shape::line(points, s));
+}
+
+fn arrow(p: &Painter, r: Rect, from: (f32, f32), to: (f32, f32), s: Stroke) {
+    let (a, b) = (at(r, from.0, from.1), at(r, to.0, to.1));
+    p.line_segment([a, b], s);
+    let d = (b - a).normalized() * 5.0;
+    let n = Vec2::new(-d.y, d.x) * 0.7;
+    line(p, vec![b - d + n, b, b - d - n], s);
+}
+
+/// The icon of command `id` in `r`, lines in `ink`, faces in `fill`,
+/// cut-outs in `ground`.
+#[allow(clippy::too_many_lines)]
+pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, ground: Color32) {
+    use std::f32::consts::{PI, TAU};
+    let s = Stroke::new(1.5, ink);
+    let thin = Stroke::new(1.0, ink);
+    // No fill: the ink with nothing of it left.
+    let clear = ink.gamma_multiply(0.0);
+    let poly = |points: &[(f32, f32)], fill: Color32| {
+        let points: Vec<Pos2> = points.iter().map(|&(x, y)| at(r, x, y)).collect();
+        p.add(Shape::convex_polygon(points, fill, s));
+    };
+    let cube = |fill: Color32| {
+        poly(&[(0.5, 0.08), (0.92, 0.3), (0.5, 0.52), (0.08, 0.3)], fill);
+        poly(
+            &[(0.08, 0.3), (0.5, 0.52), (0.5, 0.94), (0.08, 0.72)],
+            clear,
+        );
+        poly(
+            &[(0.5, 0.52), (0.92, 0.3), (0.92, 0.72), (0.5, 0.94)],
+            clear,
+        );
+    };
+    let circle = |cx: f32, cy: f32, radius: f32, fill: Color32, stroke: Stroke| {
+        p.circle(at(r, cx, cy), radius * r.width(), fill, stroke);
+    };
+    match id {
+        CommandId::AddBox => cube(fill),
+        CommandId::ViewIsometric => {
+            cube(clear);
+            circle(0.5, 0.52, 0.06, ink, Stroke::NONE);
+        }
+        CommandId::AddCylinder => {
+            p.add(Shape::convex_polygon(
+                ellipse(r, 0.5, 0.25, 0.36, 0.13, 0.0, TAU),
+                fill,
+                s,
+            ));
+            line(p, vec![at(r, 0.14, 0.25), at(r, 0.14, 0.75)], s);
+            line(p, vec![at(r, 0.86, 0.25), at(r, 0.86, 0.75)], s);
+            line(p, ellipse(r, 0.5, 0.75, 0.36, 0.13, 0.0, PI), s);
+        }
+        CommandId::AddSphere => {
+            circle(0.5, 0.5, 0.42, fill, s);
+            line(p, ellipse(r, 0.5, 0.5, 0.42, 0.14, 0.0, PI), thin);
+        }
+        CommandId::AddCone => {
+            poly(&[(0.5, 0.08), (0.86, 0.76), (0.14, 0.76)], fill);
+            line(p, ellipse(r, 0.5, 0.76, 0.36, 0.12, 0.0, PI), s);
+        }
+        CommandId::AddTorus => {
+            p.add(Shape::convex_polygon(
+                ellipse(r, 0.5, 0.5, 0.44, 0.28, 0.0, TAU),
+                fill,
+                s,
+            ));
+            p.add(Shape::convex_polygon(
+                ellipse(r, 0.5, 0.48, 0.17, 0.08, 0.0, TAU),
+                ground,
+                s,
+            ));
+        }
+        CommandId::NewSketch => {
+            p.rect_stroke(
+                Rect::from_min_max(at(r, 0.08, 0.35), at(r, 0.62, 0.92)),
+                1.0,
+                thin,
+                egui::StrokeKind::Middle,
+            );
+            p.line_segment([at(r, 0.3, 0.72), at(r, 0.88, 0.14)], Stroke::new(3.0, ink));
+            poly(&[(0.3, 0.72), (0.24, 0.8), (0.33, 0.77)], ink);
+        }
+        CommandId::ConstructionPlane => {
+            poly(&[(0.08, 0.7), (0.36, 0.3), (0.92, 0.3), (0.64, 0.7)], fill);
+        }
+        CommandId::PushPull => {
+            poly(&[(0.08, 0.8), (0.3, 0.6), (0.92, 0.6), (0.7, 0.8)], fill);
+            arrow(p, r, (0.5, 0.7), (0.5, 0.08), s);
+        }
+        CommandId::Fillet => {
+            let mut path = vec![at(r, 0.15, 0.92), at(r, 0.15, 0.55)];
+            path.extend(ellipse(r, 0.55, 0.55, 0.4, 0.4, PI, 1.5 * PI));
+            path.push(at(r, 0.92, 0.15));
+            line(p, path, Stroke::new(2.0, ink));
+        }
+        CommandId::Chamfer => {
+            line(
+                p,
+                vec![
+                    at(r, 0.15, 0.92),
+                    at(r, 0.15, 0.5),
+                    at(r, 0.5, 0.15),
+                    at(r, 0.92, 0.15),
+                ],
+                Stroke::new(2.0, ink),
+            );
+        }
+        CommandId::Shell => {
+            p.rect(
+                Rect::from_min_max(at(r, 0.1, 0.1), at(r, 0.9, 0.9)),
+                3.0,
+                fill,
+                s,
+                egui::StrokeKind::Middle,
+            );
+            p.rect(
+                Rect::from_min_max(at(r, 0.27, 0.27), at(r, 0.73, 0.73)),
+                1.0,
+                ground,
+                s,
+                egui::StrokeKind::Middle,
+            );
+        }
+        CommandId::Hole => {
+            p.rect(
+                Rect::from_min_max(at(r, 0.08, 0.08), at(r, 0.92, 0.92)),
+                2.0,
+                fill,
+                s,
+                egui::StrokeKind::Middle,
+            );
+            circle(0.5, 0.5, 0.22, ground, s);
+            p.line_segment([at(r, 0.5, 0.18), at(r, 0.5, 0.82)], thin);
+            p.line_segment([at(r, 0.18, 0.5), at(r, 0.82, 0.5)], thin);
+        }
+        CommandId::Draft => {
+            poly(
+                &[(0.28, 0.12), (0.72, 0.12), (0.88, 0.9), (0.12, 0.9)],
+                fill,
+            );
+            p.add(Shape::dashed_line(
+                &[at(r, 0.12, 0.08), at(r, 0.12, 0.92)],
+                thin,
+                2.0,
+                2.0,
+            ));
+        }
+        CommandId::Union => {
+            circle(0.38, 0.5, 0.3, fill, s);
+            circle(0.62, 0.5, 0.3, fill, s);
+        }
+        CommandId::Subtract => {
+            circle(0.38, 0.5, 0.3, fill, s);
+            circle(0.62, 0.5, 0.3, ground, s);
+        }
+        CommandId::Intersect => {
+            circle(0.38, 0.5, 0.3, clear, thin);
+            circle(0.62, 0.5, 0.3, clear, thin);
+            // The lens where both circles overlap.
+            let a = (0.12f32 / 0.3).acos();
+            let mut lens = ellipse(r, 0.38, 0.5, 0.3, 0.3, -a, a);
+            lens.extend(ellipse(r, 0.62, 0.5, 0.3, 0.3, PI - a, PI + a));
+            p.add(Shape::convex_polygon(lens, fill, s));
+        }
+        CommandId::MoveBody => {
+            arrow(p, r, (0.5, 0.5), (0.5, 0.06), s);
+            arrow(p, r, (0.5, 0.5), (0.5, 0.94), s);
+            arrow(p, r, (0.5, 0.5), (0.06, 0.5), s);
+            arrow(p, r, (0.5, 0.5), (0.94, 0.5), s);
+        }
+        CommandId::RotateBody => {
+            let path = ellipse(r, 0.5, 0.5, 0.38, 0.38, -0.3 * PI, 1.35 * PI);
+            let end = path[path.len() - 1];
+            line(p, path, s);
+            let tip = at(
+                r,
+                0.5 + 0.38 * (1.35 * PI).cos(),
+                0.5 + 0.38 * (1.35 * PI).sin(),
+            );
+            line(
+                p,
+                vec![tip + Vec2::new(-5.0, 1.0), end, tip + Vec2::new(1.0, 5.0)],
+                s,
+            );
+        }
+        CommandId::Scale => {
+            p.rect_stroke(
+                Rect::from_min_max(at(r, 0.08, 0.08), at(r, 0.92, 0.92)),
+                1.0,
+                thin,
+                egui::StrokeKind::Middle,
+            );
+            p.rect(
+                Rect::from_min_max(at(r, 0.08, 0.55), at(r, 0.45, 0.92)),
+                1.0,
+                fill,
+                s,
+                egui::StrokeKind::Middle,
+            );
+            arrow(p, r, (0.42, 0.58), (0.86, 0.14), s);
+        }
+        CommandId::Mirror => {
+            poly(&[(0.42, 0.15), (0.42, 0.85), (0.08, 0.85)], fill);
+            poly(&[(0.58, 0.15), (0.58, 0.85), (0.92, 0.85)], clear);
+            p.add(Shape::dashed_line(
+                &[at(r, 0.5, 0.04), at(r, 0.5, 0.96)],
+                thin,
+                2.0,
+                2.0,
+            ));
+        }
+        CommandId::Pattern => {
+            for (x, y) in [(0.08, 0.08), (0.56, 0.08), (0.08, 0.56), (0.56, 0.56)] {
+                p.rect(
+                    Rect::from_min_max(at(r, x, y), at(r, x + 0.36, y + 0.36)),
+                    1.0,
+                    fill,
+                    s,
+                    egui::StrokeKind::Middle,
+                );
+            }
+        }
+        CommandId::Undo | CommandId::Redo => {
+            let flip = |x: f32| if id == CommandId::Undo { x } else { 1.0 - x };
+            let mut path: Vec<Pos2> = ellipse(r, 0.5, 0.55, 0.34, 0.3, PI, 2.0 * PI)
+                .into_iter()
+                .map(|q| {
+                    pos2(
+                        r.left() + flip((q.x - r.left()) / r.width()) * r.width(),
+                        q.y,
+                    )
+                })
+                .collect();
+            path.push(at(r, flip(0.84), 0.8));
+            let start = path[0];
+            line(p, path, s);
+            let d = if id == CommandId::Undo { 1.0 } else { -1.0 };
+            line(
+                p,
+                vec![
+                    start + Vec2::new(-4.0 * d, -4.0),
+                    start,
+                    start + Vec2::new(4.0 * d, -4.0),
+                ],
+                s,
+            );
+        }
+        CommandId::ViewFrame => {
+            for (x, y, dx, dy) in [
+                (0.06, 0.06, 1.0, 1.0),
+                (0.94, 0.06, -1.0, 1.0),
+                (0.06, 0.94, 1.0, -1.0),
+                (0.94, 0.94, -1.0, -1.0),
+            ] {
+                line(
+                    p,
+                    vec![
+                        at(r, x + 0.25 * dx, y),
+                        at(r, x, y),
+                        at(r, x, y + 0.25 * dy),
+                    ],
+                    s,
+                );
+            }
+            p.rect(
+                Rect::from_min_max(at(r, 0.32, 0.32), at(r, 0.68, 0.68)),
+                1.0,
+                fill,
+                s,
+                egui::StrokeKind::Middle,
+            );
+        }
+        _ => circle(0.5, 0.5, 0.3, fill, s),
+    }
+}
