@@ -25,18 +25,38 @@ pub fn fixed(value: f64, decimals: usize, comma: bool) -> String {
     text
 }
 
+/// The short name of `units` in the interface language: "мм", "in".
+pub fn unit_name(tr: &Localizer, units: Units) -> String {
+    match units {
+        Units::Mm => tr.tr("unit-mm"),
+        Units::Cm => tr.tr("unit-cm"),
+        Units::M => tr.tr("unit-m"),
+        Units::In => tr.tr("unit-in"),
+    }
+}
+
+/// A length typed in `units`, for a document command: a number in
+/// millimetres when it is one, otherwise the text as typed (an expression
+/// with variables, which the document works out in millimetres).
+pub fn typed_length(text: &str, units: Units) -> serde_json::Value {
+    match shapeit_numbers::evaluate_plain(text) {
+        Ok(value) => serde_json::json!(value * units.millimetres()),
+        Err(_) => serde_json::json!(text.trim()),
+    }
+}
+
+/// A length in millimetres as text in `units`, for a field.
+pub fn length_text(mm: f64, units: Units) -> String {
+    shapeit_numbers::format(mm / units.millimetres(), 6, false)
+}
+
 impl Sizes<'_> {
     fn comma(&self) -> bool {
         self.tr.language() == Language::Russian
     }
 
     fn unit(&self) -> String {
-        match self.units {
-            Units::Mm => self.tr.tr("unit-mm"),
-            Units::Cm => self.tr.tr("unit-cm"),
-            Units::M => self.tr.tr("unit-m"),
-            Units::In => self.tr.tr("unit-in"),
-        }
+        unit_name(self.tr, self.units)
     }
 
     fn number(&self, value: f64) -> String {

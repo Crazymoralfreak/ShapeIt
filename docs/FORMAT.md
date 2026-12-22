@@ -138,6 +138,15 @@ steps change.
 The units sizes are shown in: `"mm"` (the default, left out), `"cm"`, `"m"`
 or `"in"`. Every length in the file is in millimetres whatever this says.
 
+### `pins`
+
+Sizes pinned to the model (left out when there are none). Each is
+`{ "parts": [ ... ] }` with one part (its size) or two (the gap between
+them). A part is `{ "body": 1, "kind": "edge", "at": [x, y, z] }`, `kind`
+being `face`, `edge` or `vertex`: after a rebuild the part of that kind of
+the body nearest to `at` is the one measured. Pins are not steps of the
+history.
+
 ### `next_id`
 
 The id the next step will get. A reader sets it past the largest step id if

@@ -483,16 +483,31 @@ impl ShapeItApp {
         };
         let (mut primitive, mut at) = (primitive, at);
         let mut commit = false;
+        let units = self.workspace.document().units;
+        let per = units.millimetres();
+        let suffix = format!(" {}", crate::units::unit_name(&self.tr, units));
+        let comma = self.tr.language() == shapeit_i18n::Language::Russian;
         let mut field = |ui: &mut egui::Ui, label: String, value: &mut f64, min: f64| {
             let label = ui.label(label);
+            // Shown and dragged in the document's units, kept in millimetres.
+            let mut shown = *value / per;
             let response = ui
                 .add(
-                    egui::DragValue::new(value)
-                        .speed(0.5)
-                        .range(min..=1.0e6)
-                        .suffix(" mm"),
+                    egui::DragValue::new(&mut shown)
+                        .speed(0.5 / per)
+                        .range(min / per..=1.0e6 / per)
+                        .suffix(suffix.as_str())
+                        // The interface's decimal separator, both ways.
+                        .custom_formatter(|v, range| {
+                            let decimals = (*range.end()).clamp(2, 6);
+                            crate::units::fixed(v, decimals, comma)
+                        })
+                        .custom_parser(|text| shapeit_numbers::evaluate_plain(text).ok()),
                 )
                 .labelled_by(label.id);
+            if response.changed() {
+                *value = shown * per;
+            }
             // One step of the history per edit, not per frame of a drag.
             commit |= response.drag_stopped() || (response.changed() && !response.dragged());
         };
@@ -1052,6 +1067,7 @@ impl ShapeItApp {
                 return;
             }
         };
+        mode.units = self.workspace.document().units;
         let Some((rect, response)) = self.viewport.last.clone() else {
             return;
         };
@@ -1155,9 +1171,10 @@ impl ShapeItApp {
     ) {
         // An axis must be a line; other selected curves are not.
         let axis = axis.filter(|id| self.sketch_lines(sketch).contains(id));
-        self.feature = Some(crate::feature_card::FeatureCard::new(
-            kind, sketch, regions, axis,
-        ));
+        self.feature = Some(
+            crate::feature_card::FeatureCard::new(kind, sketch, regions, axis)
+                .with_units(self.workspace.document().units),
+        );
         self.feature_action(crate::feature_card::CardAction::Changed);
     }
 
@@ -1292,12 +1309,15 @@ impl ShapeItApp {
         } else {
             crate::feature_card::Kind::Fillet { body, edges }
         };
-        self.feature = Some(crate::feature_card::FeatureCard::new(
-            kind,
-            shapeit_document::StepId(0),
-            Vec::new(),
-            None,
-        ));
+        self.feature = Some(
+            crate::feature_card::FeatureCard::new(
+                kind,
+                shapeit_document::StepId(0),
+                Vec::new(),
+                None,
+            )
+            .with_units(self.workspace.document().units),
+        );
         self.feature_action(crate::feature_card::CardAction::Changed);
     }
 }
@@ -1305,12 +1325,15 @@ impl ShapeItApp {
 /// Shells, mirrors and patterns of the selected body.
 impl ShapeItApp {
     fn open_body_card(&mut self, kind: crate::feature_card::Kind) {
-        self.feature = Some(crate::feature_card::FeatureCard::new(
-            kind,
-            shapeit_document::StepId(0),
-            Vec::new(),
-            None,
-        ));
+        self.feature = Some(
+            crate::feature_card::FeatureCard::new(
+                kind,
+                shapeit_document::StepId(0),
+                Vec::new(),
+                None,
+            )
+            .with_units(self.workspace.document().units),
+        );
         self.feature_action(crate::feature_card::CardAction::Changed);
     }
 

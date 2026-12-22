@@ -1478,3 +1478,65 @@ fn sizes_follow_the_units_and_show_the_gap_between_faces() {
         ["40.00 × 30.00 mm", "S 1200.00 mm²", "P 140.00 mm"]
     );
 }
+
+#[test]
+fn a_size_is_changed_and_pinned_where_it_is_shown() {
+    use crate::size_edit::{Target, editable};
+    use crate::viewport::ViewportAction;
+    use shapeit_document::commands::Part;
+
+    let (mut h, _dir, _camera) = picking_scene();
+    let (body, long) = {
+        let workspace = &h.state().workspace;
+        let (&body, mesh) = workspace.built.meshes.iter().next().unwrap();
+        let long = (0..mesh.edges.len())
+            .find(|&k| (crate::picking::edge_length(mesh, k).unwrap() - 40.0).abs() < 1e-3)
+            .unwrap();
+        (body, long)
+    };
+    let state = h.state();
+    let m = state.workspace.measure(body, Part::Edge(long)).unwrap();
+    let found = editable(state.workspace.document(), body, &m).unwrap();
+    assert_eq!(
+        found.target,
+        Target::BoxSize {
+            step: body,
+            axis: 0
+        }
+    );
+    assert!((found.value - 40.0).abs() < 1e-9);
+    // The same change a double click and a typed value make.
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .viewport_action(&ctx, ViewportAction::SetSize(found.target, 55.0));
+    settle(&mut h);
+    let made = h.state().workspace.document().steps[0].operation.clone();
+    assert!(matches!(
+        made,
+        shapeit_document::Operation::Primitive {
+            primitive: shapeit_core::Primitive::Box { size },
+            ..
+        } if (size[0] - 55.0).abs() < 1e-9
+    ));
+    // Pinned: the size stays on the model with nothing selected, follows
+    // the change, and is not a step of the history.
+    let steps = h.state().workspace.document().steps.len();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((body, Part::Edge(long))), false);
+    h.state_mut()
+        .viewport_action(&ctx, ViewportAction::PinSizes);
+    h.state_mut().workspace.pick_part(None, false);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().pins.len(), 1);
+    assert_eq!(h.state().workspace.document().steps.len(), steps);
+    h.get_by_label("55.00 mm");
+    h.state_mut()
+        .viewport_action(&ctx, ViewportAction::SetSize(found.target, 60.0));
+    settle(&mut h);
+    h.get_by_label("60.00 mm");
+    h.state_mut()
+        .viewport_action(&ctx, ViewportAction::UnpinAll);
+    settle(&mut h);
+    assert!(h.state().workspace.document().pins.is_empty());
+}

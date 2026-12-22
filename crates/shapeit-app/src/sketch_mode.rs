@@ -138,6 +138,27 @@ pub struct SketchMode {
     pub refusal: Option<String>,
     /// Chosen regions, by a point inside each.
     pub regions: Vec<[f64; 2]>,
+    /// The document's units: lengths are shown and typed in them.
+    pub units: shapeit_document::Units,
+}
+
+/// Millimetres per unit shown for `measure`: angles are in degrees
+/// whatever the units.
+fn per(measure: &Measure, units: shapeit_document::Units) -> f64 {
+    if matches!(measure, Measure::Angle { .. }) {
+        1.0
+    } else {
+        units.millimetres()
+    }
+}
+
+/// A dimension's new value as typed, for `sketch.set`: a plain number is
+/// turned into millimetres; an expression is left to the document.
+fn typed_value(text: &str, per: f64) -> String {
+    match shapeit_numbers::evaluate_plain(text) {
+        Ok(v) => shapeit_numbers::format(v * per, 9, false),
+        Err(_) => text.trim().to_owned(),
+    }
 }
 
 const SNAP_POINTS: f64 = 10.0;
@@ -365,6 +386,7 @@ impl SketchMode {
             solved: None,
             refusal: None,
             regions: Vec::new(),
+            units: shapeit_document::Units::Mm,
         }
     }
 
@@ -471,7 +493,8 @@ impl SketchMode {
                     && let Some(dimension) = sketch.dimensions.iter().find(|x| x.id == d)
                 {
                     let comma = language == Language::Russian;
-                    self.editing = Some((d, shapeit_numbers::format(dimension.value, 3, comma)));
+                    let shown = dimension.value / per(&dimension.measure, self.units);
+                    self.editing = Some((d, shapeit_numbers::format(shown, 3, comma)));
                 }
             }
             _ => self.spots.clear(),
@@ -523,7 +546,11 @@ impl SketchMode {
     /// direction as typed (a length, a radius, `width;height`), or at the
     /// coordinates typed (`x;y`).
     fn apply_typed(&mut self, sketch: &Sketch, pointer: Option<[f64; 2]>) -> Option<SketchAction> {
-        let numbers = read_typed(&self.typed)?;
+        let scale = self.units.millimetres();
+        let numbers: Vec<f64> = read_typed(&self.typed)?
+            .into_iter()
+            .map(|n| n * scale)
+            .collect();
         self.typed.clear();
         let last = self.spots.last().map(|s| s.at(sketch));
         let spot = match (numbers.as_slice(), last) {
@@ -947,7 +974,7 @@ impl SketchMode {
                     });
                 match done {
                     Some(true) => {
-                        let value = text.clone();
+                        let value = typed_value(text, per(&dimension.measure, self.units));
                         self.editing = None;
                         actions.push(self.run(
                             "sketch.set",
@@ -959,14 +986,15 @@ impl SketchMode {
                 }
                 continue;
             }
+            let shown = dimension.value / per(&dimension.measure, self.units);
             let text = match &dimension.expression {
                 Some(expression) => format!(
                     "{prefix}{}{suffix} = {expression}",
-                    shapeit_numbers::format(dimension.value, 2, comma)
+                    shapeit_numbers::format(shown, 2, comma)
                 ),
                 None => format!(
                     "{prefix}{}{suffix}",
-                    shapeit_numbers::format(dimension.value, 2, comma)
+                    shapeit_numbers::format(shown, 2, comma)
                 ),
             };
             let galley = ui.painter().layout_no_wrap(
@@ -1003,10 +1031,10 @@ impl SketchMode {
             );
             painter.galley(rect.min + egui::vec2(3.0, 3.0), galley, palette.text);
             if response.double_clicked() || response.clicked() && self.tool == Tool::Dimension {
-                let value = dimension
-                    .expression
-                    .clone()
-                    .unwrap_or_else(|| shapeit_numbers::format(dimension.value, 3, comma));
+                let value = dimension.expression.clone().unwrap_or_else(|| {
+                    let shown = dimension.value / per(&dimension.measure, self.units);
+                    shapeit_numbers::format(shown, 3, comma)
+                });
                 self.editing = Some((dimension.id, value));
             }
         }
@@ -1153,6 +1181,23 @@ impl SketchMode {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dimensions_are_typed_in_the_document_units() {
+        let line = Measure::Length {
+            line: shapeit_sketch::CurveId(1),
+        };
+        let cm = shapeit_document::Units::Cm;
+        assert_eq!(per(&line, cm), 10.0);
+        assert_eq!(typed_value("2,5", per(&line, cm)), "25");
+        // Angles stay in degrees; expressions go to the document as typed.
+        let angle = Measure::Angle {
+            a: shapeit_sketch::CurveId(1),
+            b: shapeit_sketch::CurveId(2),
+        };
+        assert_eq!(typed_value("30", per(&angle, cm)), "30");
+        assert_eq!(typed_value("w / 2", per(&line, cm)), "w / 2");
+    }
 
     #[test]
     fn typed_numbers_take_a_comma_and_expressions() {

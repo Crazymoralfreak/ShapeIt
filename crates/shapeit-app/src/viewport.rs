@@ -38,13 +38,16 @@ pub struct ViewportPanel {
     /// Shift or Ctrl was held when the left button went down: a click
     /// adds to the selection even if the key is let go before the button.
     add_on_press: bool,
+    /// A size being changed in a field by its label, the text typed, and
+    /// where the field is.
+    size_edit: Option<(crate::size_edit::Editable, String, egui::Pos2)>,
     /// The view's area and its response in the last frame, for sketch
     /// mode, which draws over it.
     pub last: Option<(egui::Rect, egui::Response)>,
 }
 
 /// What the panel asks the window to do.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum ViewportAction {
     /// Open help about the viewport.
     Help,
@@ -67,6 +70,15 @@ pub enum ViewportAction {
     ShowAll,
     /// Pick with this filter from now on.
     Filter(Filter),
+    /// Change a size where it is shown; the value in millimetres, as
+    /// shown (a diameter for a radius).
+    SetSize(crate::size_edit::Target, f64),
+    /// Pin the sizes of what is selected to the model.
+    PinSizes,
+    /// Remove pinned size `n`.
+    Unpin(usize),
+    /// Remove every pinned size.
+    UnpinAll,
 }
 
 /// The size of the scene shown when there is nothing to frame.
@@ -330,7 +342,30 @@ impl ViewportPanel {
             hovered = picking::at(workspace, view, local(at), workspace.filter);
         }
         if let Some(sizes) = sizes.filter(|_| !sketching) {
-            crate::size_labels::draw(&painter, rect, workspace, hovered, palette, sizes, screen);
+            let scene = crate::size_labels::Scene {
+                rect,
+                workspace,
+                hovered,
+                palette,
+                sizes,
+                tr,
+            };
+            match crate::size_labels::draw(ui, &scene, screen) {
+                Some(crate::size_labels::LabelEvent::Edit(editable, at)) => {
+                    let shown = editable.value / sizes.units.millimetres();
+                    let text = shapeit_numbers::format(
+                        shown,
+                        sizes.decimals.max(3),
+                        tr.language() == shapeit_i18n::Language::Russian,
+                    );
+                    self.size_edit = Some((editable, text, at));
+                }
+                Some(crate::size_labels::LabelEvent::Unpin(n)) => {
+                    actions.push(ViewportAction::Unpin(n));
+                }
+                None => {}
+            }
+            self.size_field(ui, tr, sizes, &mut actions);
         }
         if let (Some(from), Some(to)) = (self.box_from, box_to)
             && response.dragged_by(egui::PointerButton::Primary)
@@ -472,6 +507,53 @@ impl ViewportPanel {
             });
     }
 
+    /// The field a size is changed in, by its label.
+    fn size_field(
+        &mut self,
+        ui: &egui::Ui,
+        tr: &Localizer,
+        sizes: &crate::units::Sizes<'_>,
+        actions: &mut Vec<ViewportAction>,
+    ) {
+        let Some((editable, text, at)) = &mut self.size_edit else {
+            return;
+        };
+        let mut done = None;
+        egui::Area::new(egui::Id::unique("size-edit"))
+            .fixed_pos(*at)
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let label = ui.label(tr.tr("size-new-value"));
+                        let field = ui
+                            .add(egui::TextEdit::singleline(text).desired_width(90.0))
+                            .labelled_by(label.id);
+                        field.request_focus();
+                        ui.label(crate::units::unit_name(tr, sizes.units));
+                    });
+                    if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        done = Some(true);
+                    } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        done = Some(false);
+                    }
+                });
+            });
+        match done {
+            Some(true) => {
+                if let Ok(value) = shapeit_numbers::evaluate_plain(text) {
+                    actions.push(ViewportAction::SetSize(
+                        editable.target,
+                        value * sizes.units.millimetres(),
+                    ));
+                }
+                self.size_edit = None;
+            }
+            Some(false) => self.size_edit = None,
+            None => {}
+        }
+    }
+
     fn context_menu(
         ui: &mut egui::Ui,
         tr: &Localizer,
@@ -498,6 +580,26 @@ impl ViewportPanel {
         command(ui, CommandId::Intersect, bodies >= 2);
         ui.separator();
         command(ui, CommandId::Delete, bodies >= 1);
+        if ui
+            .add_enabled(
+                !workspace.parts.is_empty(),
+                egui::Button::new(tr.tr("menu-pin-sizes")),
+            )
+            .clicked()
+        {
+            actions.push(ViewportAction::PinSizes);
+            ui.close();
+        }
+        if ui
+            .add_enabled(
+                !workspace.document().pins.is_empty(),
+                egui::Button::new(tr.tr("menu-unpin-sizes")),
+            )
+            .clicked()
+        {
+            actions.push(ViewportAction::UnpinAll);
+            ui.close();
+        }
         if ui
             .add_enabled(bodies >= 1, egui::Button::new(tr.tr("menu-hide-selected")))
             .clicked()

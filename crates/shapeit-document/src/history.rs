@@ -80,6 +80,12 @@ impl Editor {
         self.document.look_mut(body)
     }
 
+    /// The pinned sizes: changing them is not a step of the history.
+    pub fn pins_mut(&mut self) -> &mut Vec<crate::model::Pin> {
+        self.dirty = true;
+        &mut self.document.pins
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.dirty
     }

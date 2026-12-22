@@ -12,7 +12,9 @@ pub mod sketching;
 
 pub use file::{FileError, Lock};
 pub use history::Editor;
-pub use model::{BodyLook, Document, Operation, Reference, SCHEMA, Step, StepId, Units};
+pub use model::{
+    BodyLook, Document, Operation, PartKind, Pin, PinPart, Reference, SCHEMA, Step, StepId, Units,
+};
 pub use regen::{Bodies, Model, StepState};
 
 #[cfg(test)]

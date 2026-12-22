@@ -1,85 +1,162 @@
 //! Sizes in the view (plan Д-40): a label next to each selected part and
-//! the one under the pointer, the gap between two selected parts, and the
-//! size and volume of a selected body. Labels are pushed apart so they do
-//! not cover each other, and kept inside the view.
+//! the one under the pointer, the gap between two selected parts, the size
+//! and volume of a selected body, and the sizes pinned to the model.
+//! Labels are pushed apart so they do not cover each other, and kept
+//! inside the view. A click on a label copies its value; a double click on
+//! a size that can be changed opens a field for it; a right click on a
+//! pinned one unpins it.
 
 use eframe::egui;
 use shapeit_core::measure::{EdgeShape, FaceShape, Measure, Measured, between};
-use shapeit_document::StepId;
 use shapeit_document::commands::Part;
+use shapeit_document::{PartKind, PinPart, StepId};
+use shapeit_i18n::Localizer;
 use shapeit_render::glam::DVec3;
 use shapeit_ui_kit::Palette;
 
 use crate::document::Workspace;
+use crate::size_edit::{self, Editable};
 use crate::units::Sizes;
 
 /// Space between a part and its label, and round the text.
 const OFFSET: egui::Vec2 = egui::vec2(14.0, -14.0);
 const PADDING: egui::Vec2 = egui::vec2(6.0, 3.0);
 /// The most labels drawn; more would only cover the model.
-const MOST: usize = 12;
+const MOST: usize = 16;
+/// Ticks at the ends of a straight edge's dimension line.
+const TICK: f32 = 6.0;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Selected,
+    /// Under the pointer, not selected: drawn fainter.
+    Hover,
+    /// Pinned to the model, with its index among the pins.
+    Pinned(usize),
+}
 
 struct Label {
     anchor: egui::Pos2,
     lines: Vec<String>,
-    /// Under the pointer, not selected: drawn fainter.
-    hover: bool,
+    kind: Kind,
+    /// What a double click changes, if anything.
+    editable: Option<Editable>,
+}
+
+/// What a label asked for.
+pub enum LabelEvent {
+    /// A double click on a size that can be changed: edit it in a field
+    /// at this point.
+    Edit(Editable, egui::Pos2),
+    /// A right click on a pinned size.
+    Unpin(usize),
 }
 
 fn screen_of(p: [f64; 3], screen: &impl Fn(DVec3) -> Option<egui::Pos2>) -> Option<egui::Pos2> {
     screen(DVec3::from(p))
 }
 
-fn anchor_of(m: &Measure) -> [f64; 3] {
+pub fn anchor_of(m: &Measure) -> [f64; 3] {
     match m {
         Measure::Edge { at, .. } | Measure::Face { at, .. } | Measure::Vertex { at } => *at,
     }
 }
 
-fn measured(workspace: &Workspace) -> Vec<((StepId, Part), Measured)> {
-    workspace
-        .parts
+pub fn kind_of(part: Part) -> Option<PartKind> {
+    match part {
+        Part::Face(_) => Some(PartKind::Face),
+        Part::Edge(_) => Some(PartKind::Edge),
+        Part::Vertex(_) => Some(PartKind::Vertex),
+        Part::Body => None,
+    }
+}
+
+fn measured(workspace: &Workspace, parts: &[(StepId, Part)]) -> Vec<((StepId, Part), Measured)> {
+    parts
         .iter()
         .filter_map(|&(body, part)| Some(((body, part), workspace.measure(body, part)?)))
         .collect()
 }
 
-pub fn draw(
-    painter: &egui::Painter,
-    rect: egui::Rect,
+/// The selected parts as they would be pinned: one pin for each, and one
+/// for the gap when there are two.
+pub fn pins_of_selection(workspace: &Workspace) -> Vec<shapeit_document::Pin> {
+    let parts: Vec<PinPart> = measured(workspace, &workspace.parts)
+        .into_iter()
+        .filter_map(|((body, part), m)| {
+            Some(PinPart {
+                body,
+                kind: kind_of(part)?,
+                at: anchor_of(&m.measure),
+            })
+        })
+        .collect();
+    let mut pins: Vec<shapeit_document::Pin> = parts
+        .iter()
+        .map(|p| shapeit_document::Pin { parts: vec![*p] })
+        .collect();
+    if parts.len() == 2 {
+        pins.push(shapeit_document::Pin { parts });
+    }
+    pins
+}
+
+/// The parts a pin is of, in the model as it is now.
+pub fn pin_parts(
     workspace: &Workspace,
-    hovered: Option<(StepId, Part)>,
-    palette: &Palette,
-    sizes: &Sizes<'_>,
+    pin: &shapeit_document::Pin,
+) -> Option<Vec<(StepId, Part)>> {
+    pin.parts
+        .iter()
+        .map(|p| {
+            let mesh = workspace.built.meshes.get(&p.body)?;
+            Some((p.body, crate::picking::nearest(mesh, p.kind, p.at)?))
+        })
+        .collect()
+}
+
+/// What the labels of the view are drawn from.
+pub struct Scene<'a> {
+    pub rect: egui::Rect,
+    pub workspace: &'a Workspace,
+    pub hovered: Option<(StepId, Part)>,
+    pub palette: &'a Palette,
+    pub sizes: &'a Sizes<'a>,
+    pub tr: &'a Localizer,
+}
+
+pub fn draw(
+    ui: &egui::Ui,
+    scene: &Scene<'_>,
     screen: impl Fn(DVec3) -> Option<egui::Pos2>,
-) {
+) -> Option<LabelEvent> {
+    let Scene {
+        rect,
+        workspace,
+        hovered,
+        palette,
+        sizes,
+        ..
+    } = *scene;
+    let painter = ui.painter_at(rect);
+    let document = workspace.document();
     let mut labels = Vec::new();
-    let selected = measured(workspace);
-    for (_, m) in &selected {
-        marks(painter, &m.measure, palette, &screen);
+    let selected = measured(workspace, &workspace.parts);
+    for ((body, _), m) in &selected {
+        marks(&painter, m, palette, &screen);
         if let Some(anchor) = screen_of(anchor_of(&m.measure), &screen) {
             labels.push(Label {
                 anchor,
                 lines: sizes.of(m),
-                hover: false,
+                kind: Kind::Selected,
+                editable: size_edit::editable(document, *body, m),
             });
         }
     }
-    // Two parts: the gap between them, along a dashed line.
-    if let [(_, a), (_, b)] = selected.as_slice() {
-        let gap = between(a, b);
-        if let (Some(from), Some(to)) = (screen_of(gap.from, &screen), screen_of(gap.to, &screen)) {
-            let stroke = egui::Stroke::new(1.5, palette.accent);
-            painter.extend(egui::Shape::dashed_line(&[from, to], stroke, 6.0, 4.0));
-            for p in [from, to] {
-                painter.circle_filled(p, 3.0, palette.accent);
-            }
-            labels.push(Label {
-                anchor: from + (to - from) / 2.0,
-                lines: vec![sizes.between(&gap)],
-                hover: false,
-            });
-        }
+    if let [(_, a), (_, b)] = selected.as_slice()
+        && let Some(label) = gap(&painter, palette, sizes, a, b, Kind::Selected, &screen)
+    {
+        labels.push(label);
     }
     // Whole bodies selected without a part of them: size and volume.
     for body in &workspace.selection {
@@ -100,8 +177,32 @@ pub fn draw(
                     approx(sizes.sides(&[hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]])),
                     approx(format!("V {}", sizes.volume(mass.volume))),
                 ],
-                hover: false,
+                kind: Kind::Selected,
+                editable: None,
             });
+        }
+    }
+    for (index, pin) in document.pins.iter().enumerate() {
+        let Some(parts) = pin_parts(workspace, pin) else {
+            continue;
+        };
+        let found = measured(workspace, &parts);
+        let kind = Kind::Pinned(index);
+        match found.as_slice() {
+            [((body, _), m)] => {
+                if let Some(anchor) = screen_of(anchor_of(&m.measure), &screen) {
+                    labels.push(Label {
+                        anchor,
+                        lines: sizes.of(m),
+                        kind,
+                        editable: size_edit::editable(document, *body, m),
+                    });
+                }
+            }
+            [(_, a), (_, b)] => {
+                labels.extend(gap(&painter, palette, sizes, a, b, kind, &screen));
+            }
+            _ => {}
         }
     }
     if let Some((body, part)) = hovered
@@ -112,20 +213,48 @@ pub fn draw(
         labels.push(Label {
             anchor,
             lines: sizes.of(&m),
-            hover: true,
+            kind: Kind::Hover,
+            editable: None,
         });
     }
-    place(painter, rect, palette, labels);
+    place(ui, scene, labels)
 }
 
-/// Centres of round edges and faces, as a small cross.
+/// The gap between two measured parts, along a dashed line.
+fn gap(
+    painter: &egui::Painter,
+    palette: &Palette,
+    sizes: &Sizes<'_>,
+    a: &Measured,
+    b: &Measured,
+    kind: Kind,
+    screen: &impl Fn(DVec3) -> Option<egui::Pos2>,
+) -> Option<Label> {
+    let gap = between(a, b);
+    let (from, to) = (screen_of(gap.from, screen)?, screen_of(gap.to, screen)?);
+    let stroke = egui::Stroke::new(1.5, palette.accent);
+    painter.extend(egui::Shape::dashed_line(&[from, to], stroke, 6.0, 4.0));
+    for p in [from, to] {
+        painter.circle_filled(p, 3.0, palette.accent);
+    }
+    Some(Label {
+        anchor: from + (to - from) / 2.0,
+        lines: vec![sizes.between(&gap)],
+        kind,
+        editable: None,
+    })
+}
+
+/// What marks a measured part: a cross at the centre of something round,
+/// ticks at the ends of a straight edge.
 fn marks(
     painter: &egui::Painter,
-    m: &Measure,
+    m: &Measured,
     palette: &Palette,
     screen: &impl Fn(DVec3) -> Option<egui::Pos2>,
 ) {
-    let centre = match m {
+    let stroke = egui::Stroke::new(1.5, palette.accent);
+    match &m.measure {
         Measure::Edge {
             shape: EdgeShape::Circle { centre, .. },
             ..
@@ -133,32 +262,46 @@ fn marks(
         | Measure::Face {
             shape: FaceShape::Sphere { centre, .. },
             ..
-        } => Some(*centre),
-        _ => None,
-    };
-    if let Some(c) = centre.and_then(|c| screen_of(c, screen)) {
-        let stroke = egui::Stroke::new(1.5, palette.accent);
-        painter.line_segment([c - egui::vec2(5.0, 0.0), c + egui::vec2(5.0, 0.0)], stroke);
-        painter.line_segment([c - egui::vec2(0.0, 5.0), c + egui::vec2(0.0, 5.0)], stroke);
+        } => {
+            if let Some(c) = screen_of(*centre, screen) {
+                painter.line_segment([c - egui::vec2(5.0, 0.0), c + egui::vec2(5.0, 0.0)], stroke);
+                painter.line_segment([c - egui::vec2(0.0, 5.0), c + egui::vec2(0.0, 5.0)], stroke);
+            }
+        }
+        Measure::Edge {
+            shape: EdgeShape::Line { start, end },
+            ..
+        } => {
+            if let (Some(a), Some(b)) = (screen_of(*start, screen), screen_of(*end, screen)) {
+                let along = (b - a).normalized();
+                let across = egui::vec2(-along.y, along.x) * TICK;
+                for p in [a, b] {
+                    painter.line_segment([p - across, p + across], stroke);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
 /// Draws the labels, each moved down past those already placed and kept
-/// inside `rect`, with a leader back to its part.
-fn place(painter: &egui::Painter, rect: egui::Rect, palette: &Palette, labels: Vec<Label>) {
+/// inside the view, with a leader back to its part, and answers clicks on
+/// them.
+fn place(ui: &egui::Ui, scene: &Scene<'_>, labels: Vec<Label>) -> Option<LabelEvent> {
+    let (rect, palette, tr) = (scene.rect, scene.palette, scene.tr);
+    let painter = ui.painter_at(rect);
     let mut taken: Vec<egui::Rect> = Vec::new();
     let font = egui::FontId::proportional(13.0);
-    for label in labels.into_iter().take(MOST) {
+    let mut event = None;
+    for (n, label) in labels.into_iter().take(MOST).enumerate() {
         if !rect.contains(label.anchor) {
             continue;
         }
-        let text = palette
-            .text
-            .gamma_multiply(if label.hover { 0.8 } else { 1.0 });
+        let hover = label.kind == Kind::Hover;
+        let text = palette.text.gamma_multiply(if hover { 0.8 } else { 1.0 });
         let galley = painter.layout_no_wrap(label.lines.join("\n"), font.clone(), text);
         let size = galley.size() + PADDING * 2.0;
         let mut at = label.anchor + OFFSET - egui::vec2(0.0, size.y);
-        // Keep inside the view.
         at.x = at.x.min(rect.right() - size.x - 4.0).max(rect.left() + 4.0);
         at.y = at.y.max(rect.top() + 4.0);
         let mut boxed = egui::Rect::from_min_size(at, size);
@@ -176,18 +319,54 @@ fn place(painter: &egui::Painter, rect: egui::Rect, palette: &Palette, labels: V
         let corner = egui::pos2(boxed.left(), boxed.bottom());
         painter.line_segment([label.anchor, corner], egui::Stroke::new(1.0, line));
         painter.circle_filled(label.anchor, 2.5, line);
-        let fill = if label.hover {
+        let fill = if hover {
             palette.surface_raised.gamma_multiply(0.85)
         } else {
             palette.surface_raised
         };
-        painter.rect(
-            boxed,
-            4.0,
-            fill,
-            egui::Stroke::new(1.0, palette.border),
-            egui::StrokeKind::Inside,
-        );
+        let border = match label.kind {
+            Kind::Pinned(_) => egui::Stroke::new(1.5, palette.accent),
+            _ => egui::Stroke::new(1.0, palette.border),
+        };
+        painter.rect(boxed, 4.0, fill, border, egui::StrokeKind::Inside);
         painter.galley(boxed.min + PADDING, galley, text);
+        // The label of what is under the pointer is not clickable: it
+        // would cover what it describes.
+        if hover {
+            continue;
+        }
+        let whole = label.lines.join(", ");
+        let response = ui
+            .interact(
+                boxed,
+                ui.scope_id().with(("size-label", n)),
+                egui::Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &whole));
+        let mut hint = tr.tr("size-copy-hint");
+        if label.editable.is_some() {
+            hint = format!("{hint}\n{}", tr.tr("size-edit-hint"));
+        }
+        if matches!(label.kind, Kind::Pinned(_)) {
+            hint = format!("{hint}\n{}", tr.tr("size-unpin-hint"));
+        }
+        let response = response.on_hover_text(hint);
+        if response.double_clicked()
+            && let Some(editable) = label.editable
+        {
+            event = Some(LabelEvent::Edit(editable, boxed.left_bottom()));
+        } else if response.clicked() {
+            // The first line is the size itself: "R 4,00 мм".
+            let value = label.lines.first().cloned().unwrap_or_default();
+            ui.ctx()
+                .copy_text(value.trim_start_matches("≈ ").to_owned());
+        }
+        if response.secondary_clicked()
+            && let Kind::Pinned(index) = label.kind
+        {
+            event = Some(LabelEvent::Unpin(index));
+        }
     }
+    event
 }

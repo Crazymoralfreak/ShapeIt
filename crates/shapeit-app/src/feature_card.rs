@@ -82,6 +82,8 @@ pub struct FeatureCard {
     pub count: String,
     /// Why the values give no body.
     pub error: Option<String>,
+    /// The units lengths are typed in.
+    pub units: shapeit_document::Units,
 }
 
 const COMBINES: [Combine; 5] = [
@@ -125,7 +127,18 @@ impl FeatureCard {
             axis: axis.unwrap_or_else(|| "y".into()),
             degrees: "360".into(),
             error: None,
+            units: shapeit_document::Units::Mm,
         }
+    }
+
+    /// The card with lengths typed in `units`; the starting length keeps
+    /// its size in millimetres.
+    pub fn with_units(mut self, units: shapeit_document::Units) -> Self {
+        if let Ok(mm) = shapeit_numbers::evaluate_plain(&self.distance) {
+            self.distance = crate::units::length_text(mm, units);
+        }
+        self.units = units;
+        self
     }
 
     /// The document command the card's values make.
@@ -137,9 +150,10 @@ impl FeatureCard {
             Combine::Cut => "cut",
             Combine::Intersect => "intersect",
         };
+        let length = crate::units::typed_length(&self.distance, self.units);
         let edges = |name: &'static str, body: &StepId, edges: &[[f64; 3]], key: &str| {
             let mut args = json!({ "body": format!("b{}", body.0), "edges": edges });
-            args[key] = json!(self.distance.trim());
+            args[key] = length.clone();
             (name, args)
         };
         let mut unit = [0.0; 3];
@@ -148,8 +162,7 @@ impl FeatureCard {
             Kind::Fillet { body, edges: e } => return edges("model.fillet", body, e, "radius"),
             Kind::Chamfer { body, edges: e } => return edges("model.chamfer", body, e, "distance"),
             Kind::Shell { body, faces } => {
-                let mut args =
-                    json!({ "body": format!("b{}", body.0), "thickness": self.distance.trim() });
+                let mut args = json!({ "body": format!("b{}", body.0), "thickness": length });
                 if !faces.is_empty() {
                     args["open"] = json!(faces);
                 }
@@ -172,7 +185,7 @@ impl FeatureCard {
                 } else {
                     (
                         "model.pattern_linear",
-                        json!({ "body": body, "direction": unit, "count": self.count.trim(), "spacing": self.distance.trim() }),
+                        json!({ "body": body, "direction": unit, "count": self.count.trim(), "spacing": length }),
                     )
                 };
             }
@@ -188,7 +201,7 @@ impl FeatureCard {
             args["degrees"] = json!(self.degrees.trim());
             ("model.revolve", args)
         } else {
-            args["distance"] = json!(self.distance.trim());
+            args["distance"] = length;
             if self.symmetric {
                 args["direction"] = json!("symmetric");
             }
@@ -219,18 +232,23 @@ impl FeatureCard {
                         let changed = match self.kind {
                             Kind::Revolve => self.revolve_fields(ui, tr, lines),
                             Kind::Extrude => self.extrude_fields(ui, tr),
-                            Kind::Fillet { .. } => {
-                                Self::number_field(ui, &tr.tr("feature-radius"), &mut self.distance)
-                            }
-                            Kind::Chamfer { .. } => Self::number_field(
+                            Kind::Fillet { .. } => Self::length_field(
+                                ui,
+                                &tr.tr("feature-radius"),
+                                &mut self.distance,
+                                &crate::units::unit_name(tr, self.units),
+                            ),
+                            Kind::Chamfer { .. } => Self::length_field(
                                 ui,
                                 &tr.tr("feature-setback"),
                                 &mut self.distance,
+                                &crate::units::unit_name(tr, self.units),
                             ),
-                            Kind::Shell { .. } => Self::number_field(
+                            Kind::Shell { .. } => Self::length_field(
                                 ui,
                                 &tr.tr("feature-thickness"),
                                 &mut self.distance,
+                                &crate::units::unit_name(tr, self.units),
                             ),
                             Kind::Mirror { .. } => self.mirror_fields(ui, tr),
                             Kind::Pattern { .. } => self.pattern_fields(ui, tr),
@@ -281,6 +299,18 @@ impl FeatureCard {
             action = Some(CardAction::Apply);
         }
         action
+    }
+
+    /// A length field, with the units after it.
+    fn length_field(ui: &mut egui::Ui, label: &str, text: &mut String, unit: &str) -> bool {
+        let label = ui.label(label);
+        let before = text.clone();
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(text).desired_width(120.0))
+                .labelled_by(label.id);
+            ui.label(unit);
+        });
+        *text != before && shapeit_numbers::evaluate_plain(text).is_ok()
     }
 
     fn number_field(ui: &mut egui::Ui, label: &str, text: &mut String) -> bool {
@@ -350,13 +380,23 @@ impl FeatureCard {
         changed |= if self.circular {
             Self::number_field(ui, &tr.tr("feature-degrees"), &mut self.degrees)
         } else {
-            Self::number_field(ui, &tr.tr("feature-spacing"), &mut self.distance)
+            Self::length_field(
+                ui,
+                &tr.tr("feature-spacing"),
+                &mut self.distance,
+                &crate::units::unit_name(tr, self.units),
+            )
         };
         changed
     }
 
     fn extrude_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
-        let mut changed = Self::number_field(ui, &tr.tr("feature-distance"), &mut self.distance);
+        let mut changed = Self::length_field(
+            ui,
+            &tr.tr("feature-distance"),
+            &mut self.distance,
+            &crate::units::unit_name(tr, self.units),
+        );
         if ui
             .checkbox(&mut self.symmetric, tr.tr("feature-symmetric"))
             .changed()
@@ -398,6 +438,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lengths_are_typed_in_the_document_units() {
+        let card = FeatureCard::new(
+            Kind::Fillet {
+                body: StepId(1),
+                edges: vec![],
+            },
+            StepId(0),
+            vec![],
+            None,
+        )
+        .with_units(shapeit_document::Units::Cm);
+        // The starting radius keeps its size: 1 mm is 0.1 cm.
+        assert_eq!(card.distance, "0.1");
+        let mut card = card;
+        card.distance = "0,4".into();
+        let (_, args) = card.command();
+        assert!((args["radius"].as_f64().unwrap_or(0.0) - 4.0).abs() < 1e-9);
+        // An expression with variables is left to the document.
+        card.distance = "r + 1".into();
+        assert_eq!(card.command().1["radius"], json!("r + 1"));
+    }
+
+    #[test]
     fn values_become_the_command() {
         let mut card = FeatureCard::new(Kind::Extrude, StepId(2), vec![[1.0, 2.0]], None);
         card.distance = "12,5".into();
@@ -408,7 +471,7 @@ mod tests {
         assert_eq!(
             args,
             json!({"sketch": "s2", "combine": "cut", "regions": [[1.0, 2.0]],
-                   "distance": "12,5", "direction": "symmetric"})
+                   "distance": 12.5, "direction": "symmetric"})
         );
         let card = FeatureCard::new(Kind::Revolve, StepId(1), vec![], Some("c4".into()));
         let (name, args) = card.command();
@@ -429,7 +492,7 @@ mod tests {
         assert_eq!(name, "model.chamfer");
         assert_eq!(
             args,
-            json!({"body": "b3", "edges": [[1.0, 0.0, 2.0]], "distance": "1"})
+            json!({"body": "b3", "edges": [[1.0, 0.0, 2.0]], "distance": 1.0})
         );
         let mut card = FeatureCard::new(Kind::Pattern { body: StepId(1) }, StepId(0), vec![], None);
         card.circular = true;

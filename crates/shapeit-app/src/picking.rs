@@ -258,6 +258,51 @@ pub fn in_box(
     out
 }
 
+/// The part of `kind` of `mesh` nearest to `at`: how a pinned size finds
+/// its part again after a rebuild.
+pub fn nearest(mesh: &Mesh, kind: shapeit_document::PartKind, at: [f64; 3]) -> Option<Part> {
+    use shapeit_document::PartKind;
+    let at = DVec3::from(at);
+    let best = |d: Box<dyn Iterator<Item = (usize, f64)> + '_>| {
+        d.min_by(|x, y| x.1.total_cmp(&y.1)).map(|(k, _)| k)
+    };
+    match kind {
+        PartKind::Vertex => best(Box::new(
+            mesh.corners()
+                .into_iter()
+                .enumerate()
+                .map(|(k, p)| (k, point(p).distance(at))),
+        ))
+        .map(Part::Vertex),
+        PartKind::Edge => best(Box::new(mesh.edges.iter().enumerate().map(|(k, line)| {
+            let d = line
+                .windows(2)
+                .map(|w| {
+                    let (a, b) = (point(w[0]), point(w[1]));
+                    let t =
+                        ((at - a).dot(b - a) / (b - a).length_squared().max(1e-18)).clamp(0.0, 1.0);
+                    (a + (b - a) * t).distance(at)
+                })
+                .fold(f64::INFINITY, f64::min);
+            (k, d)
+        })))
+        .map(Part::Edge),
+        PartKind::Face => best(Box::new(mesh.faces.iter().enumerate().map(
+            |(k, &(start, end))| {
+                let d = (start..end)
+                    .filter_map(|t| {
+                        let c = mesh.indices.get(3 * t as usize..3 * t as usize + 3)?;
+                        let [a, b, c] = [0, 1, 2].map(|i| point(mesh.positions[c[i] as usize]));
+                        Some(((a + b + c) / 3.0).distance(at).min(a.distance(at)))
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                (k, d)
+            },
+        )))
+        .map(Part::Face),
+    }
+}
+
 /// The length of edge `index` of `mesh`, in millimetres.
 /// A point on face `index`: the middle of its largest triangle.
 pub fn face_point(mesh: &Mesh, index: usize) -> Option<[f64; 3]> {

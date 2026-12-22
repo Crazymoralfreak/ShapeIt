@@ -795,6 +795,38 @@ mod measures {
     }
 
     #[test]
+    fn two_holes_are_measured_between_their_axes() {
+        let cylinder = |x: f64| {
+            Primitive::Cylinder {
+                radius: 3.0,
+                height: 10.0,
+            }
+            .build([x, 0.0, 0.0])
+            .unwrap()
+        };
+        let side = |body: &Body| {
+            find(
+                body,
+                |m| {
+                    matches!(
+                        m,
+                        Measure::Face {
+                            shape: FaceShape::Cylinder { .. },
+                            ..
+                        }
+                    )
+                },
+                true,
+            )
+        };
+        let (a, b) = (side(&cylinder(0.0)), side(&cylinder(25.0)));
+        let gap = between(&a, &b);
+        assert!(close(gap.distance, 25.0), "{}", gap.distance);
+        assert_eq!(gap.angle, Some(0.0));
+        assert!(gap.exact);
+    }
+
+    #[test]
     fn a_box_has_exact_edges_faces_and_gaps() {
         let body = Primitive::Box {
             size: [40.0, 30.0, 10.0],

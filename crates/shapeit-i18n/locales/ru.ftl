@@ -304,6 +304,14 @@ units-m = Метры
 units-in = Дюймы
 menu-units = Единицы
 menu-show-sizes = Размеры
+size-copy-hint = Щелчок — скопировать значение
+size-edit-hint = Двойной щелчок — изменить
+size-unpin-hint = Правая кнопка — открепить
+size-new-value = Новое значение
+size-change = Изменение размера
+size-refused = Такой размер задать нельзя: он должен быть больше нуля
+menu-pin-sizes = Закрепить размеры
+menu-unpin-sizes = Открепить все размеры
 settings-decimals = Знаков после запятой
 status-parts = Выбрано: { $count }
 

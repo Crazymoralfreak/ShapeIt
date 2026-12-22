@@ -36,6 +36,7 @@ The manual checks before every release, on top of the automated install, launch,
 - [ ] A box, the Faces filter, a click on its top face, Model ▸ Shell: the box becomes a 2 mm walled tray open at the top. Model ▸ Pattern on it: three trays in a row along X; spacing changes them at once.
 - [ ] Model ▸ Mirror on a box off the origin: its reflection across the YZ plane joins it; "As a new body" makes a second body.
 - [ ] Sizes in the view: a 20 mm box's edge shows "20.00 mm"; its top face shows "20.00 × 20.00 mm", the area and the perimeter; the face under the pointer gets a fainter label. View ▸ Units ▸ Centimetres turns them into "2.00 cm"; Undo brings millimetres back. Two faces selected show the gap and the angle between them.
+- [ ] A double click on an edge's size label of a box opens a field; 35 and Enter make that side 35 mm in one undo step. Right click ▸ Pin sizes keeps the label with nothing selected; it follows the next change. A click on a label puts its value on the clipboard. With centimetres, the side panel, the fillet card and sketch dimensions show and take centimetres.
 - [ ] Light and dark themes switch without a restart.
 - [ ] The interface switches between Russian and English.
 

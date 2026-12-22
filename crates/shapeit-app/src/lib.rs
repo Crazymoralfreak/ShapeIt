@@ -22,6 +22,7 @@ mod path_dialog;
 mod picking;
 mod report;
 pub mod serve;
+mod size_edit;
 mod size_labels;
 mod sketch_mode;
 mod theme_editor;
@@ -575,13 +576,26 @@ impl ShapeItApp {
         }
     }
 
-    fn viewport_action(&mut self, ctx: &egui::Context, action: ViewportAction) {
+    pub(crate) fn viewport_action(&mut self, ctx: &egui::Context, action: ViewportAction) {
         match action {
             ViewportAction::Help => self.open_help("viewport"),
             ViewportAction::Pick { hit, add } => self.workspace.pick_part(hit, add),
             ViewportAction::PickMany { hits, add } => self.workspace.pick_many(&hits, add),
             ViewportAction::Command(id) => self.run_command(ctx, id),
             ViewportAction::Filter(filter) => self.workspace.filter = filter,
+            ViewportAction::SetSize(target, value) => self.set_size(target, value),
+            // Pinned sizes are kept in the document, not in its history.
+            ViewportAction::PinSizes => {
+                let pins = crate::size_labels::pins_of_selection(&self.workspace);
+                self.workspace.editor.pins_mut().extend(pins);
+            }
+            ViewportAction::Unpin(n) => {
+                let pins = self.workspace.editor.pins_mut();
+                if n < pins.len() {
+                    pins.remove(n);
+                }
+            }
+            ViewportAction::UnpinAll => self.workspace.editor.pins_mut().clear(),
             // Showing and hiding is not a step of the history.
             ViewportAction::HideSelected => {
                 for id in std::mem::take(&mut self.workspace.selection) {
@@ -1163,6 +1177,20 @@ impl ShapeItApp {
                 }
             }
         });
+    }
+
+    /// Changes a size where it is shown: one step of the history.
+    pub(crate) fn set_size(&mut self, target: crate::size_edit::Target, value: f64) {
+        if self.refuse_read_only() {
+            return;
+        }
+        let label = self.tr.tr("size-change");
+        let mut copy = self.workspace.document().clone();
+        if crate::size_edit::apply(&mut copy, target, value) {
+            self.workspace.change(&label, |d| *d = copy);
+        } else {
+            self.notices.push(self.tr.tr("size-refused"));
+        }
     }
 
     pub(crate) fn set_units(&mut self, units: shapeit_document::Units) {

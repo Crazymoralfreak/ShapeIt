@@ -63,7 +63,7 @@ pub struct ToolResult {
 }
 
 impl ToolResult {
-    fn ok(text: String, data: Value) -> Self {
+    pub(crate) fn ok(text: String, data: Value) -> Self {
         Self {
             text,
             data: Some(data),
@@ -148,7 +148,9 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "measure",
         title: "Measure",
-        description: "Distance, and angle between flat faces, between two ids or points.",
+        description: "Distance, and angle between flat faces, between two ids or points; \
+                      with `a` alone, a face's, edge's or vertex's exact sizes (length, radius, \
+                      area, perimeter, kind of surface).",
         input_schema: tools::measure_schema,
         call: Server::tool_measure,
     },

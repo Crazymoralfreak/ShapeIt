@@ -304,6 +304,14 @@ units-m = Metres
 units-in = Inches
 menu-units = Units
 menu-show-sizes = Sizes
+size-copy-hint = Click to copy the value
+size-edit-hint = Double-click to change it
+size-unpin-hint = Right-click to unpin
+size-new-value = New value
+size-change = Change a size
+size-refused = That size cannot be set: it must be above zero
+menu-pin-sizes = Pin sizes
+menu-unpin-sizes = Unpin all sizes
 settings-decimals = Decimal places
 status-parts = Selected: { $count }
 

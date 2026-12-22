@@ -153,7 +153,33 @@ pub struct Document {
     /// millimetres.
     #[serde(default, skip_serializing_if = "Units::is_default")]
     pub units: Units,
+    /// Sizes pinned to the model; like looks, not steps of the history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<Pin>,
     next_id: u64,
+}
+
+/// A size left on the model: of one part, or the gap between two.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pin {
+    pub parts: Vec<PinPart>,
+}
+
+/// A part a pinned size is of: found again after a rebuild as the part of
+/// this kind of the body nearest to `at`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PinPart {
+    pub body: StepId,
+    pub kind: PartKind,
+    pub at: [f64; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartKind {
+    Face,
+    Edge,
+    Vertex,
 }
 
 /// Units of length a document is shown in.
@@ -205,6 +231,7 @@ impl Default for Document {
             looks: BTreeMap::new(),
             selections: BTreeMap::new(),
             units: Units::Mm,
+            pins: Vec::new(),
             next_id: 1,
         }
     }

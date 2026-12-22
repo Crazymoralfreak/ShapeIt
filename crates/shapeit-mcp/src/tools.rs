@@ -156,7 +156,7 @@ pub fn measure_schema() -> Value {
             { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
         ],
     });
-    schema(json!({ "a": end, "b": end }), &["a", "b"])
+    schema(json!({ "a": end, "b": end }), &["a"])
 }
 
 pub fn run_schema() -> Value {
@@ -731,6 +731,37 @@ impl Server {
                 }
             }
         };
+        // One part alone: its exact sizes, as the window labels it.
+        if arguments.get("b").is_none() {
+            let text = arguments
+                .get("a")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let element = match parse_ref(text) {
+                Some((id, Part::Face(k))) => Some((id, shapeit_core::measure::Element::Face(k))),
+                Some((id, Part::Edge(k))) => Some((id, shapeit_core::measure::Element::Edge(k))),
+                Some((id, Part::Vertex(k))) => {
+                    Some((id, shapeit_core::measure::Element::Vertex(k)))
+                }
+                _ => None,
+            };
+            let Some((id, element)) = element else {
+                return ToolResult::error(
+                    "missing_argument",
+                    "measure needs `b`, unless `a` is a face, an edge or a vertex",
+                );
+            };
+            let Some(body) = session.bodies().remove(&id) else {
+                return unknown_body(id);
+            };
+            return match body.measure(element) {
+                Ok(measured) => {
+                    let data = serde_json::to_value(&measured).unwrap_or_default();
+                    ToolResult::ok(format!("{text}: {data}"), data)
+                }
+                Err(e) => ToolResult::error("measure_failed", &e.to_string()),
+            };
+        }
         let a = match anchor("a") {
             Ok(a) => a,
             Err(e) => return e,

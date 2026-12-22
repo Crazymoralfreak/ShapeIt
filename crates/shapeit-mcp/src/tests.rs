@@ -353,6 +353,13 @@ fn edges_and_vertices_are_named_and_measured() {
     assert_eq!(m["structuredContent"]["angle"], 0.0, "{m}");
     let m = tool(&mut s, "measure", json!({"a": long[0], "b": short[0]}));
     assert_eq!(m["structuredContent"]["angle"], 90.0, "{m}");
+    // One part alone: its exact sizes, as the window labels it.
+    let one = tool(&mut s, "measure", json!({"a": long[0]}));
+    let length = one["structuredContent"]["measure"]["length"]
+        .as_f64()
+        .unwrap();
+    assert!((length - 40.0).abs() < 1e-9, "{one}");
+    assert_eq!(one["structuredContent"]["exact"], true);
 
     // The vertices are the box's corners; two opposite ones are its diagonal apart.
     let v = tool(&mut s, "topology", json!({"body":"b1","part":"vertices"}));
