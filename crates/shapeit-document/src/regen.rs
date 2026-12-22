@@ -157,6 +157,15 @@ fn apply(
             let body = isolate::run(limit, cancel, move || generator.build(&params, at))?;
             after.insert(step.id, body);
         }
+        Operation::Blank {
+            source, params, at, ..
+        } => {
+            let (source, params, at) = (source.clone(), params.clone(), *at);
+            let body = isolate::run(limit, cancel, move || {
+                crate::blanks::build(&source, &params, at)
+            })?;
+            after.insert(step.id, body);
+        }
         Operation::Frame {
             sketch,
             section,

@@ -709,3 +709,55 @@ fn standard_parts_are_listed_with_their_sizes_and_made_through_run() {
     assert_eq!(cuts.len(), 2, "{seen}");
     assert_eq!(cuts[0]["end_cuts_deg"], json!([0.0, 45.0]));
 }
+
+#[test]
+fn the_users_blanks_are_listed_and_put_in_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("blanks");
+    shapeit_document::blanks::set_folder(Some(folder.clone()));
+    let mut source = shapeit_document::Document::new();
+    source.set_variable("side", "20", None).unwrap();
+    let c = shapeit_document::commands::command(
+        &source,
+        "model.box",
+        &json!({"size": ["side", "side", "side"]}),
+    )
+    .unwrap();
+    shapeit_document::commands::apply(&mut source, c);
+    let info = shapeit_document::blanks::BlankInfo {
+        name: "Cube".into(),
+        description: "A cube".into(),
+        params: vec![shapeit_document::blanks::BlankParam {
+            variable: "side".into(),
+            kind: shapeit_document::blanks::ParamKind::Length,
+            min: Some(5.0),
+            max: None,
+        }],
+    };
+    shapeit_document::blanks::save_in(&folder, &source, info).unwrap();
+
+    let mut s = Server::with_file(&dir.path().join("uses.shapeit")).unwrap();
+    let listed = tool(&mut s, "commands", json!({"group": "part"}));
+    let text = listed["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Cube(side=20)"), "{text}");
+    assert_eq!(
+        listed["structuredContent"]["blanks"][0]["params"][0]["min"],
+        5.0
+    );
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command": "model.blank", "arguments": {"name": "cube", "params": {"side": 30}}}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    let summary = tool(&mut s, "document_summary", json!({}));
+    assert_eq!(summary["structuredContent"]["bodies"], 1, "{summary}");
+    // Below its least it is refused with the reason.
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command": "model.blank", "arguments": {"name": "Cube", "params": {"side": 1}}}),
+    );
+    assert_eq!(r["isError"], true, "{r}");
+    assert!(r.to_string().contains("at least 5"), "{r}");
+}

@@ -68,6 +68,11 @@ impl Paths {
         self.config.join("themes")
     }
 
+    /// The user's own blanks (plan Д-4).
+    pub fn blanks_dir(&self) -> PathBuf {
+        self.config.join("blanks")
+    }
+
     pub fn settings_file(&self) -> PathBuf {
         self.config.join(SETTINGS_FILE)
     }

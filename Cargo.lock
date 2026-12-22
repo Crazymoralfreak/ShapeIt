@@ -4770,6 +4770,7 @@ dependencies = [
  "clap",
  "serde_json",
  "shapeit-app",
+ "shapeit-document",
  "shapeit-i18n",
  "shapeit-mcp",
  "shapeit-settings",

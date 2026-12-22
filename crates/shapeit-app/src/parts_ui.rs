@@ -433,18 +433,37 @@ impl ShapeItApp {
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                    let all = self.parts.group.is_none();
+                    let all = self.parts.group.is_none() && !self.blanks.mine;
                     if chip(ui, &palette, &self.tr.tr("parts-all"), all).clicked() {
                         self.parts.group = None;
+                        self.blanks.mine = false;
                     }
                     for c in Category::ALL {
-                        let on = self.parts.group == Some(c);
+                        let on = self.parts.group == Some(c) && !self.blanks.mine;
                         if chip(ui, &palette, &self.tr.tr(c.label_key()), on).clicked() {
                             self.parts.group = if on { None } else { Some(c) };
+                            self.blanks.mine = false;
                         }
+                    }
+                    let mine = self.blanks.mine;
+                    if chip(
+                        ui,
+                        &palette,
+                        &format!("★ {}", self.tr.tr("parts-mine")),
+                        mine,
+                    )
+                    .clicked()
+                    {
+                        self.blanks.mine = !mine;
                     }
                 });
                 ui.add_space(8.0);
+                if self.blanks.mine {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| self.blank_tiles(ui, &palette, &query));
+                    return;
+                }
                 let shown: Vec<&'static Generator> = GENERATORS
                     .iter()
                     .filter(|g| self.parts.group.is_none_or(|c| g.category == c))

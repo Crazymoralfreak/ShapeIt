@@ -155,6 +155,13 @@ pub fn resolve(
                     }
                 }
             }
+            "values" => {
+                if let Some(items) = value.as_object_mut() {
+                    for item in items.values_mut() {
+                        work(arg.name, item)?;
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -171,6 +178,18 @@ pub fn refresh(document: &mut Document) {
             step.binding_error = None;
             continue;
         };
+        // A blank is made again from the copy the step keeps, not from the
+        // user's folder: the file may be gone, or be this very document.
+        if source.command == crate::blanks::BLANK {
+            match crate::blanks::refreshed(&snapshot, &step.operation, &source.args) {
+                Ok(operation) => {
+                    step.operation = operation;
+                    step.binding_error = None;
+                }
+                Err(e) => step.binding_error = Some(e.message),
+            }
+            continue;
+        }
         match crate::commands::command(&snapshot, &source.command, &source.args) {
             Ok(c) => {
                 step.operation = c.operation;

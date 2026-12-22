@@ -2,6 +2,7 @@
 //! undo and redo, and `.shapeit` files.
 
 pub mod autosave;
+pub mod blanks;
 pub mod commands;
 pub mod datums;
 pub mod design_table;

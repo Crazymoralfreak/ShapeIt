@@ -10,6 +10,7 @@ use shapeit_render::camera::StandardView;
 use shapeit_settings::{LoadNotice, Paths, Settings};
 use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
 
+mod blanks_ui;
 mod bridge;
 mod chat;
 mod document;
@@ -241,6 +242,7 @@ struct ShapeItApp {
     recovery: recovery::Recovery,
     versions_ui: versions_ui::VersionsUi,
     parts: parts_ui::PartsUi,
+    blanks: blanks_ui::BlanksUi,
     variants_ui: variants_ui::VariantsUi,
     /// What the handle being dragged does, and whether its last value
     /// waits for the rebuild before it.
@@ -253,6 +255,15 @@ struct ShapeItApp {
 impl ShapeItApp {
     fn new(tr: Localizer, startup: Startup) -> Self {
         let mut notices = Vec::new();
+        // The first window of the process says where blanks are kept.
+        if shapeit_document::blanks::folder().is_none() {
+            shapeit_document::blanks::set_folder(
+                startup
+                    .paths
+                    .as_ref()
+                    .map(shapeit_settings::Paths::blanks_dir),
+            );
+        }
         let user_themes = match &startup.paths {
             Some(paths) => {
                 let (themes, problems) = shapeit_ui_kit::user::load_dir(&paths.themes_dir());
@@ -321,6 +332,7 @@ impl ShapeItApp {
             recovery: recovery::Recovery::default(),
             versions_ui: versions_ui::VersionsUi::default(),
             parts: parts_ui::PartsUi::default(),
+            blanks: blanks_ui::BlanksUi::default(),
             variants_ui: variants_ui::VariantsUi::default(),
             grip: None,
             grip_pending: false,
@@ -1364,6 +1376,9 @@ impl ShapeItApp {
         self.parts_window(&ctx, viewport_rect);
         self.part_card(&ctx, viewport_rect);
         self.frame_card(&ctx, viewport_rect);
+        self.blank_card(&ctx, viewport_rect);
+        self.save_blank_dialog(&ctx);
+        self.blank_delete_dialog(&ctx);
         self.start_card(&ctx, viewport_rect);
         self.lesson_card(&ctx, viewport_rect);
         self.lessons_window(&ctx);

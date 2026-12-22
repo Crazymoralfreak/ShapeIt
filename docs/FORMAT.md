@@ -156,6 +156,9 @@ at that point fails; the file is still valid and the step is shown as failed.
 | `axis` | `origin`, `direction` (unit) | A construction axis; no body. A `delete` naming a plane or axis hides it |
 | `mirror` | `body`; `origin`, `normal` of the plane; `separate`: `true` for a new body | Joins the reflection to the body, or makes it a body of its own |
 | `pattern` | `body`; `pattern`: `{kind: linear, direction, count, spacing}` or `{kind: circular, origin, axis, count, degrees}` | Joins `count` copies (the body included) into the body; round a full turn they are spaced 360 / count |
+| `part` | `part`: a standard part's id (`bolt_hex`, `spur_gear`, …); `params`: its sizes and loads by name; `at` | A new body from the part library of this version; an unknown id or size makes the step fail |
+| `frame` | `sketch`: a `space_sketch` step; `section`: a profile such as `al_2020`, `tube_sq_40x2`; `rotation`: degrees, absent for 0 | A new body: a bar along each line of the sketch, mitred where two meet, cut square where three or more meet |
+| `blank` | `name`; `source`: a whole `document.json` with `blank` set; `params`: `{variable: value}`; `at` | A new body: `source` with its variables set to `params`, every shown body joined, moved by `at`. The copy makes the file open without the user's blank |
 
 `extent`, by `kind`: `distance` with `distance` (negative: against the
 normal); `symmetric` with `distance` (half each way); `two_sides` with
@@ -174,6 +177,13 @@ Primitives, by `kind`:
 Sizes are at least 0.001 mm and at most 1 000 000 mm (1 km). Positions and
 bodies after a move or a turn stay within 1 km of the origin on every axis.
 Outside these limits the step fails; the file stays valid.
+
+### `blank`
+
+Set in a blank of the user (plan Д-4): `name`, `description` and `params`,
+a list of `{variable, kind: length | angle | number, min, max}` naming
+the variables that can be set where the blank is put. Absent in other
+documents.
 
 ### Looks
 

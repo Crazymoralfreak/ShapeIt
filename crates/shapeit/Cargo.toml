@@ -18,6 +18,7 @@ shapeit-app.workspace = true
 shapeit-i18n.workspace = true
 shapeit-mcp.workspace = true
 shapeit-settings.workspace = true
+shapeit-document.workspace = true
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_System_Console"] }

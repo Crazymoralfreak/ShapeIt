@@ -195,6 +195,15 @@ pub enum Operation {
         params: BTreeMap<String, serde_json::Value>,
         at: [f64; 3],
     },
+    /// A new body: a blank of the user (plan Д-4) with its parameters set.
+    /// `source` is the blank's document as it was when put in.
+    Blank {
+        name: String,
+        #[serde(deserialize_with = "crate::blanks::embedded")]
+        source: Box<Document>,
+        params: BTreeMap<String, f64>,
+        at: [f64; 3],
+    },
     /// A new body: bars of profile `section` along the lines of the sketch
     /// in space `sketch`, mitred where two meet (plan Д-21).
     Frame {
@@ -288,6 +297,9 @@ pub struct Document {
     /// Named values steps can use (plan phase 5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<crate::variables::Variable>,
+    /// Set when this document is a blank of the user (plan Д-4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blank: Option<crate::blanks::BlankInfo>,
     next_id: u64,
 }
 
@@ -371,6 +383,7 @@ impl Default for Document {
             variants: Vec::new(),
             variant: 0,
             table: None,
+            blank: None,
             next_id: 1,
         }
     }

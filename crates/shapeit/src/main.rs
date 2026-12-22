@@ -149,6 +149,11 @@ fn main() -> ExitCode {
             }
         }
         Some(Command::Mcp { file }) => {
+            shapeit_document::blanks::set_folder(
+                shapeit_settings::Paths::detect()
+                    .ok()
+                    .map(|p| p.blanks_dir()),
+            );
             // Without a file, work on the open window if there is one.
             if file.is_none()
                 && let Ok(paths) = shapeit_settings::Paths::detect()

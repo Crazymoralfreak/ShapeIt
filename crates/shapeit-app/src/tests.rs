@@ -3159,3 +3159,78 @@ fn a_frame_is_put_on_the_last_sketch_in_space_with_its_cut_list() {
         shapeit_document::Operation::Frame { section, .. } if section == "tube_sq_40x2"
     ));
 }
+
+#[test]
+fn a_document_saved_as_a_blank_goes_in_from_my_blanks_and_its_card_sets_a_parameter() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    // Its own folder: the one the first window set may be another test's.
+    shapeit_document::blanks::set_folder(Some(dir.path().join("blanks")));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    let ctx = h.ctx.clone();
+    // Nothing to save yet.
+    let before = h.state().notices.len();
+    h.state_mut().run_command(&ctx, CommandId::SaveBlank);
+    assert!(h.state().blanks.save.is_none());
+    assert_eq!(h.state().notices.len(), before + 1);
+    h.state_mut().workspace.change("var", |d| {
+        d.set_variable("w", "30", None).unwrap();
+        d.set_variable("half", "w / 2", None).unwrap();
+    });
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": ["w", 20, 5]}),
+    );
+    h.state_mut().run_command(&ctx, CommandId::SaveBlank);
+    settle(&mut h);
+    {
+        let dialog = h.state().blanks.save.as_ref().unwrap();
+        // A plain number is ticked, an expression is not.
+        assert!(dialog.rows.iter().any(|r| r.variable == "w" && r.on));
+        assert!(dialog.rows.iter().any(|r| r.variable == "half" && !r.on));
+    }
+    let name = format!("Plate {}", std::process::id());
+    {
+        let dialog = h.state_mut().blanks.save.as_mut().unwrap();
+        dialog.name = name.clone();
+        dialog.rows[0].min = "10".into();
+        dialog.rows[0].max = "100".into();
+    }
+    h.get_by_label("Save").click_accesskit();
+    settle(&mut h);
+    assert!(h.state().blanks.save.is_none(), "{:?}", h.state().notices);
+    let folder = shapeit_document::blanks::folder().unwrap();
+    let file = folder.join(shapeit_document::blanks::file_name(&name));
+    assert!(file.is_file());
+
+    // The blank goes in from My blanks.
+    h.state_mut().run_command(&ctx, CommandId::Parts);
+    settle(&mut h);
+    h.get_by_label("★ My blanks").click_accesskit();
+    settle(&mut h);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, &name)
+        .click_accesskit();
+    settle(&mut h);
+    let steps = h.state().workspace.document().steps.clone();
+    assert_eq!(steps.len(), 2);
+    let blank = steps[1].id;
+    assert!(matches!(
+        &steps[1].operation,
+        shapeit_document::Operation::Blank { .. }
+    ));
+    assert!(h.state().workspace.built.meshes.contains_key(&blank));
+    assert_eq!(h.state().workspace.document().looks[&blank].name, name);
+    // The card sets w; out of its range it says so and keeps the step.
+    h.state_mut().blanks.card.as_mut().unwrap().fields[0].1 = "45".into();
+    h.state_mut().blank_changed();
+    settle(&mut h);
+    let params =
+        shapeit_document::blanks::params_of(&h.state().workspace.document().steps[1].operation);
+    assert_eq!(params[0].1, 45.0);
+    h.state_mut().blanks.card.as_mut().unwrap().fields[0].1 = "500".into();
+    h.state_mut().blank_changed();
+    assert!(h.state().blanks.card.as_ref().unwrap().error.is_some());
+}

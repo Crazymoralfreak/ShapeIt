@@ -87,7 +87,7 @@ fn commands_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables", "part"], "description": "Default model: primitives and booleans, with the others by name. part: standard parts (screws, nuts, bearings, gears, pulleys, springs, profiles, plastic features) with their sizes and the choices each size takes, and model.frame (profile bars along a sketch in space). feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass)." }
+            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables", "part"], "description": "Default model: primitives and booleans, with the others by name. part: standard parts (screws, nuts, bearings, gears, pulleys, springs, profiles, plastic features) with their sizes and the choices each size takes, model.frame (profile bars along a sketch in space) and model.blank with the blanks the user saved. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass)." }
         },
         "additionalProperties": false
     })
@@ -524,9 +524,7 @@ impl Server {
                 || s.name.starts_with("variant.")
             {
                 "variables"
-            } else if shapeit_document::parts::is_part_command(s.name)
-                || s.name == shapeit_document::parts::FRAME
-            {
+            } else if is_library(s.name) {
                 "part"
             } else if s.name == "model.plane" || s.name == "model.axis" {
                 "construction"
@@ -566,15 +564,13 @@ impl Server {
             .collect();
         // Parts are many; outside their group they are named once.
         let mut others: Vec<&str> = shapeit_document::commands::specs()
-            .filter(|s| {
-                !in_group(s)
-                    && !shapeit_document::parts::is_part_command(s.name)
-                    && s.name != shapeit_document::parts::FRAME
-            })
+            .filter(|s| !in_group(s) && !is_library(s.name))
             .map(|s| s.name)
             .collect();
         if group != "part" {
-            others.push("part.* and model.frame (standard parts and frames: group part)");
+            others.push(
+                "part.*, model.frame and model.blank (standard parts, frames, the user's blanks: group part)",
+            );
         }
         let run_text = shapeit_document::commands::specs()
             .filter(in_group)
@@ -593,14 +589,65 @@ impl Server {
             .collect::<Vec<_>>()
             .join(", ");
         let window: Vec<&str> = COMMANDS.iter().map(|c| c.id.name()).collect();
+        // The user's blanks, with their parameters, for model.blank.
+        let blanks: Vec<Value> = if group == "part" {
+            shapeit_document::blanks::list()
+                .into_iter()
+                .map(|f| {
+                    let (known, _) = shapeit_document::variables::values(&f.document);
+                    let params: Vec<Value> = f
+                        .info
+                        .params
+                        .iter()
+                        .map(|p| {
+                            json!({
+                                "name": p.variable,
+                                "kind": p.kind,
+                                "value": known.get(&p.variable),
+                                "min": p.min,
+                                "max": p.max,
+                            })
+                        })
+                        .collect();
+                    json!({ "name": f.info.name, "description": f.info.description, "params": params })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let blanks_text = if group != "part" {
+            String::new()
+        } else if blanks.is_empty() {
+            " The user has saved no blanks.".to_owned()
+        } else {
+            let names: Vec<String> = blanks
+                .iter()
+                .map(|b| {
+                    let params: Vec<String> = b["params"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|p| {
+                            let value = p["value"]
+                                .as_f64()
+                                .map(|v| ((v * 1e6).round() / 1e6).to_string())
+                                .unwrap_or_default();
+                            format!("{}={value}", p["name"].as_str().unwrap_or(""))
+                        })
+                        .collect();
+                    format!("{}({})", b["name"].as_str().unwrap_or(""), params.join(" "))
+                })
+                .collect();
+            format!(" Blanks of the user for model.blank: {}.", names.join(", "))
+        };
         ToolResult::ok(
             format!(
-                "run takes: {run_text}. Arguments with ? may be left out; structuredContent.run has types and units. Also: {}{}. The window has {} more commands (structuredContent.window), not for run.",
+                "run takes: {run_text}. Arguments with ? may be left out; structuredContent.run has types and units.{blanks_text} Also: {}{}. The window has {} more commands (structuredContent.window), not for run.",
                 others.join(" "),
                 " (`commands` with a group describes them)",
                 window.len()
             ),
-            json!({ "run": run, "window": window }),
+            json!({ "run": run, "window": window, "blanks": blanks }),
         )
     }
 }
@@ -635,3 +682,10 @@ pub fn serve(server: Server, input: impl BufRead, mut output: impl Write) -> std
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests;
+
+/// Commands of the library: standard parts, frames and the user's blanks.
+fn is_library(name: &str) -> bool {
+    shapeit_document::parts::is_part_command(name)
+        || name == shapeit_document::parts::FRAME
+        || name == shapeit_document::blanks::BLANK
+}

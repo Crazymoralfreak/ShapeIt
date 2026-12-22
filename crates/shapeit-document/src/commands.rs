@@ -169,6 +169,7 @@ pub fn specs() -> impl Iterator<Item = &'static Spec> {
         .chain(crate::requirements::SPECS)
         .chain(crate::variants::SPECS)
         .chain(crate::parts::specs())
+        .chain(crate::blanks::SPECS.iter())
 }
 
 /// What a command does to a document.
@@ -220,6 +221,14 @@ pub fn command(document: &Document, name: &str, args: &Value) -> Result<Command,
             replaces: None,
             details: serde_json::json!({ "datum": "the new step's id with d, e.g. d4" }),
             operation,
+            source,
+        });
+    }
+    if name == crate::blanks::BLANK {
+        return Ok(Command {
+            replaces: None,
+            operation: crate::blanks::command(args)?,
+            details: Value::Null,
             source,
         });
     }
@@ -447,6 +456,9 @@ pub fn operation(document: &Document, name: &str, args: &Value) -> Result<Operat
     if name == crate::parts::FRAME {
         return crate::parts::frame(document, args);
     }
+    if name == crate::blanks::BLANK {
+        return crate::blanks::command(args);
+    }
     if let Some(spec) = crate::features::SPECS.iter().find(|s| s.name == name) {
         check_names(spec, args)?;
         return crate::features::operation(document, spec, args);
@@ -595,7 +607,8 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         } => (vec![], vec![*body], vec![]),
         Operation::Mirror { separate: true, .. }
         | Operation::Part { .. }
-        | Operation::Frame { .. } => (vec![step], vec![], vec![]),
+        | Operation::Frame { .. }
+        | Operation::Blank { .. } => (vec![step], vec![], vec![]),
     }
 }
 
@@ -641,5 +654,9 @@ pub fn label(operation: &Operation) -> String {
         Operation::Pattern { .. } => "pattern".to_owned(),
         Operation::Part { part, params, .. } => crate::parts::label(part, params),
         Operation::Frame { section, .. } => format!("frame {section}"),
+        Operation::Blank { name, params, .. } => {
+            let values: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            format!("blank {name} {}", values.join(" "))
+        }
     }
 }
