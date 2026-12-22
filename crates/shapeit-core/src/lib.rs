@@ -15,6 +15,7 @@ pub mod isolate;
 pub mod loft;
 pub mod measure;
 pub mod mesh;
+pub mod mold;
 pub mod profile;
 pub mod push_pull;
 pub mod shell;
@@ -26,6 +27,7 @@ pub use fillet::EdgeProfile;
 pub use hole::{Head, Hole};
 pub use isolate::Cancel;
 pub use mesh::{FaceInfo, MassProperties, Mesh};
+pub use mold::{Mold, MoldOptions};
 pub use profile::{Extent, Profile};
 
 #[cfg(test)]
