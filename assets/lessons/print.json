@@ -1,0 +1,76 @@
+{
+  "id": "print",
+  "title": {
+    "en": "Ready for printing",
+    "ru": "Подготовка к печати"
+  },
+  "about": {
+    "en": "A thin-walled box that saves plastic and prints without trouble.",
+    "ru": "Тонкостенная коробка, которая экономит пластик и печатается без проблем."
+  },
+  "steps": [
+    {
+      "text": {
+        "en": "Place a box (B) and make it 40 × 40 × 20 mm.",
+        "ru": "Поставьте куб (B) размером 40 × 40 × 20 мм."
+      },
+      "highlight": "model.box",
+      "done": {
+        "kind": "all",
+        "of": [
+          {
+            "kind": "step",
+            "op": "primitive"
+          },
+          {
+            "kind": "volume",
+            "min": 30000,
+            "max": 34000
+          }
+        ]
+      },
+      "solution": [
+        {
+          "command": "model.box",
+          "args": {
+            "size": [
+              40,
+              40,
+              20
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": {
+        "en": "Pick the top face and Model ▸ Shell with walls of 2 mm: less plastic and time. Then open Printing to check overhangs and walls.",
+        "ru": "Выберите верхнюю грань и Модель ▸ Оболочка со стенкой 2 мм: меньше пластика и времени. Затем откройте «Печать» и проверьте нависания и стенки."
+      },
+      "highlight": "model.shell",
+      "done": {
+        "kind": "value",
+        "op": "shell",
+        "pointer": "/thickness",
+        "min": 1,
+        "max": 3
+      },
+      "solution": [
+        {
+          "command": "model.shell",
+          "args": {
+            "body": "b1",
+            "thickness": 2,
+            "open": [
+              [
+                20,
+                20,
+                20
+              ]
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

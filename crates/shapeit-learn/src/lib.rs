@@ -70,6 +70,8 @@ pub enum Done {
     Follows { op: String },
     /// The document has at least `min` design variants.
     Variants { min: usize },
+    /// The drawing's title block names the part.
+    Drawing {},
     /// All of these.
     All { of: Vec<Done> },
 }
@@ -163,6 +165,11 @@ impl Done {
                 .filter(|s| op_of(s).is_some_and(|v| v["op"] == op.as_str()))
                 .any(|s| s.source.is_some()),
             Done::Variants { min } => facts.document.variants.len() >= *min,
+            Done::Drawing {} => facts
+                .document
+                .drawing
+                .as_ref()
+                .is_some_and(|d| !d.title.name.trim().is_empty()),
             Done::All { of } => of.iter().all(|d| d.met(facts)),
         }
     }
@@ -220,6 +227,11 @@ pub fn run(
         shapeit_document::variables::change(document, command, args)?;
     } else if shapeit_document::variants::is_variant_command(command) {
         shapeit_document::variants::change(document, command, args)?;
+    } else if command == "drawing.title" {
+        // Typed into the sheet's card; not a step of the history.
+        let mut spec = document.drawing.clone().unwrap_or_default();
+        spec.title.name = args["name"].as_str().unwrap_or_default().to_owned();
+        document.drawing = Some(spec);
     } else {
         let c = shapeit_document::commands::command(document, command, args)?;
         shapeit_document::commands::apply(document, c);

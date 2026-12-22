@@ -9,10 +9,10 @@
     },
     {
       "name": "lessons",
-      "size": 11505,
+      "size": 22514,
       "license": "Apache-2.0",
       "source": "ShapeIt",
-      "sha256": "560389c236a1acad06c4cacc48dfb1b4fd651cf2572dc31ee40118e50b4758e8"
+      "sha256": "d9fe4e1af1aec7a5da01281faf39b2f6b9ccf254017061424ab3e421ce5b916d"
     }
   ]
 }
