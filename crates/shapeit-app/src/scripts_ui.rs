@@ -936,6 +936,17 @@ impl ShapeItApp {
         }
     }
 
+    /// The user's saved scripts by name, read again after a save.
+    pub(crate) fn saved_scripts(&mut self) -> Vec<(String, PathBuf)> {
+        let folder = &self.scripts.folder;
+        self.scripts
+            .saved
+            .get_or_insert_with(|| list_saved(folder))
+            .iter()
+            .map(|s| (s.name.clone(), s.path.clone()))
+            .collect()
+    }
+
     /// Opens the command finder.
     pub(crate) fn open_finder(&mut self) {
         self.scripts.saved = None;

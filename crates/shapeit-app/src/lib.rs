@@ -654,6 +654,9 @@ impl ShapeItApp {
             ViewportAction::Pick { hit, add } => self.workspace.pick_part(hit, add),
             ViewportAction::PickMany { hits, add } => self.workspace.pick_many(&hits, add),
             ViewportAction::Command(id) => self.run_command(ctx, id),
+            ViewportAction::Script(path) => {
+                self.run_found(ctx, scripts_ui::Found::Script(path));
+            }
             ViewportAction::Filter(filter) => self.workspace.filter = filter,
             ViewportAction::SetSize(target, value) => self.set_size(target, value),
             ViewportAction::Handle(event) => self.handle_event(event),
@@ -1357,6 +1360,7 @@ impl ShapeItApp {
         }
         let mut viewport_rect = egui::Rect::NOTHING;
         let mut actions = Vec::new();
+        self.viewport.scripts = self.saved_scripts();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {

@@ -31,6 +31,8 @@ struct Gpu {
 #[derive(Default)]
 pub struct ViewportPanel {
     pub camera: Camera,
+    /// The user's saved scripts, offered in the context menu (plan Д-15).
+    pub scripts: Vec<(String, std::path::PathBuf)>,
     /// A standard view was chosen since the app last looked.
     pub view_chosen: bool,
     /// Which drags turn and move the view.
@@ -77,6 +79,8 @@ pub enum ViewportAction {
     },
     /// Run a command, from the context menu.
     Command(CommandId),
+    /// Run a saved script on the document, from the context menu.
+    Script(std::path::PathBuf),
     /// Hide the selected bodies.
     HideSelected,
     /// Show every body.
@@ -582,7 +586,10 @@ impl ViewportPanel {
 
         if !sketching {
             self.filter_bar(ui, rect, palette, tr, workspace.filter, &mut actions);
-            response.context_menu(|ui| Self::context_menu(ui, tr, workspace, &mut actions));
+            let scripts = &self.scripts;
+            response.context_menu(|ui| {
+                Self::context_menu(ui, tr, workspace, scripts, &mut actions);
+            });
         }
         self.orientation_cube(ui, rect, palette, tr);
         if self.gpu.as_ref().is_some_and(|g| g.software)
@@ -830,6 +837,7 @@ impl ViewportPanel {
         ui: &mut egui::Ui,
         tr: &Localizer,
         workspace: &Workspace,
+        scripts: &[(String, std::path::PathBuf)],
         actions: &mut Vec<ViewportAction>,
     ) {
         let bodies = workspace.selection.len();
@@ -974,6 +982,21 @@ impl ViewportPanel {
             ui.close();
         }
         ui.separator();
+        // The user's own commands next to the program's.
+        if !scripts.is_empty() {
+            ui.menu_button(tr.tr("menu-scripts"), |ui| {
+                for (name, path) in scripts {
+                    if ui.button(name).clicked() {
+                        actions.push(ViewportAction::Script(path.clone()));
+                        ui.close();
+                    }
+                }
+            });
+        }
+        if ui.button(tr.tr("cmd-find-command")).clicked() {
+            actions.push(ViewportAction::Command(CommandId::FindCommand));
+            ui.close();
+        }
         ui.menu_button(tr.tr("pick-filter"), |ui| {
             for filter in Filter::ALL {
                 if ui

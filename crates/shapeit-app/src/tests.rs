@@ -3394,6 +3394,9 @@ fn a_saved_script_is_found_by_name_and_runs_on_the_document() {
         .click_accesskit();
     settle(&mut h);
     h.state_mut().scripts.editor = None;
+    h.run();
+    // The context menu of the view offers it too.
+    assert_eq!(h.state().viewport.scripts[0].0, "Three boxes");
     // Ctrl+K finds commands of the program and the saved script.
     h.state_mut().run_command(&ctx, CommandId::FindCommand);
     settle(&mut h);

@@ -432,6 +432,7 @@ cmd-shell = Оболочка
 cmd-script = Скрипт…
 cmd-find-command = Найти команду…
 tb-script = Скрипт
+menu-scripts = Ваши скрипты
 script-title = Скрипт
 script-edit-title = Скрипт шага
 script-name = Имя

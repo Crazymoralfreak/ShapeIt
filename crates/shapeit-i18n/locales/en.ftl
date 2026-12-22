@@ -432,6 +432,7 @@ cmd-shell = Shell
 cmd-script = Script…
 cmd-find-command = Find command…
 tb-script = Script
+menu-scripts = Your scripts
 script-title = Script
 script-edit-title = Script of the step
 script-name = Name
