@@ -15,6 +15,7 @@ pub mod e57;
 pub mod gltf;
 pub mod obj;
 pub mod ply;
+pub mod slicer;
 pub mod stl;
 pub mod svg;
 pub mod threemf;
