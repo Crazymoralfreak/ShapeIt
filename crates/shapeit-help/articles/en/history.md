@@ -31,3 +31,14 @@ All of this undoes with Ctrl+Z. Hide the timeline with **View → History timeli
 ## Why is it slow
 
 **View → Why is it slow…** shows how long each step took in the last rebuild, the costliest first, with its share of the whole. Under a step are hints: many edges in one fillet, a pattern of many copies, work on a mesh body, following variables. A click on a row selects the step's body. The times stay on this computer.
+
+## Requirements
+
+A requirement is a check the model must pass: **fits the printer bed**, **volume at most / at least**, **size along an axis at most**, **number of bodies at most**, **no bodies overlap**. Open the **Requirements** tab of the left panel → **+ Add**.
+
+- Limits may be expressions of variables: `bed`, `2*wall`.
+- Volume and size are for all bodies or the one chosen.
+- Every requirement is checked after every change. Its badge says it in a word and a mark: ✓ met, ✕ not met, ? not checked — and shows the value now.
+- The status line has a summary; click it to open the tab.
+
+The chat and MCP add requirements with `req.add` and remove them with `req.delete`.

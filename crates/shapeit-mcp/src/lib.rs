@@ -87,7 +87,7 @@ fn commands_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables"], "description": "Default model: primitives and booleans, with the others by name. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.set and the like; numbers elsewhere may then be expressions." }
+            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables"], "description": "Default model: primitives and booleans, with the others by name. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass)." }
         },
         "additionalProperties": false
     })
@@ -519,7 +519,7 @@ impl Server {
         let in_group = |s: &&shapeit_document::commands::Spec| {
             let of = if s.name.starts_with("sketch.") {
                 "sketch"
-            } else if s.name.starts_with("var.") {
+            } else if s.name.starts_with("var.") || s.name.starts_with("req.") {
                 "variables"
             } else if s.name == "model.plane" || s.name == "model.axis" {
                 "construction"

@@ -23,6 +23,7 @@ mod model_ui;
 mod path_dialog;
 mod picking;
 mod report;
+mod requirements_ui;
 pub mod serve;
 mod sidebar;
 mod size_edit;
@@ -223,6 +224,7 @@ struct ShapeItApp {
     /// The "why is it slow" window (plan Д-35).
     slow_open: bool,
     variables_ui: sidebar::VariablesUi,
+    requirements_ui: requirements_ui::RequirementsUi,
     /// What the handle being dragged does, and whether its last value
     /// waits for the rebuild before it.
     grip: Option<handles::Grip>,
@@ -298,6 +300,7 @@ impl ShapeItApp {
             side_tab: sidebar::SideTab::default(),
             slow_open: false,
             variables_ui: sidebar::VariablesUi::default(),
+            requirements_ui: requirements_ui::RequirementsUi::default(),
             grip: None,
             grip_pending: false,
             grip_closing: false,

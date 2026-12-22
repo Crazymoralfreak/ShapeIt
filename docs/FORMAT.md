@@ -78,6 +78,15 @@ them so they read back to the same `f64`.
 that step. Later steps are kept but not built; a new step is inserted after
 the marker and becomes the marker. Absent: every step is built.
 
+### Requirements
+
+`"requirements": [ { "id": 1, "kind": "fits_bed", "x": "220", "y": "220", "z": "250", "note": "printer" }, … ]`,
+optional. `kind` is `volume_max` / `volume_min` (`limit` cm³, optional
+`body`), `size_max` (`axis` x|y|z, `limit` mm, optional `body`), `fits_bed`
+(`x`, `y`, `z` mm; X and Y may swap), `bodies_max` (`limit`) or
+`no_collision`. Limits are text: numbers or expressions of variables. They
+are checked after each rebuild and never change the model.
+
 ### Variables
 
 `"variables": [ { "name": "wall", "expression": "2", "comment": "…" }, … ]`,

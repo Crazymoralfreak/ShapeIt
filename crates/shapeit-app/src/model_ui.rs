@@ -701,6 +701,27 @@ impl ShapeItApp {
     /// volume of the selection.
     pub(crate) fn status_line(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
+            if !self.workspace.document().requirements.is_empty() {
+                let results = self.requirement_results();
+                let failed = results.iter().filter(|(_, s)| !s.passed()).count();
+                let palette = self.palette(ui.ctx());
+                let (text, tint) = if failed == 0 {
+                    (self.tr.tr("status-requirements-met"), palette.accent)
+                } else {
+                    (
+                        self.tr
+                            .tr_count("status-requirements-failed", "count", failed as f64),
+                        palette.warning,
+                    )
+                };
+                if ui
+                    .add(egui::Button::new(egui::RichText::new(text).color(tint)).frame(false))
+                    .clicked()
+                {
+                    self.side_tab = crate::sidebar::SideTab::Requirements;
+                }
+                ui.separator();
+            }
             if self.viewport.placing.is_some() {
                 ui.label(self.tr.tr("status-placing"));
             }

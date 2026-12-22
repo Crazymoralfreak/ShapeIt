@@ -248,6 +248,9 @@ pub struct Document {
     /// it are kept but not built, and new steps go in after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback: Option<StepId>,
+    /// Checks the model must pass (plan phase 5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requirements: Vec<crate::requirements::Requirement>,
     /// Named values steps can use (plan phase 5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<crate::variables::Variable>,
@@ -329,6 +332,7 @@ impl Default for Document {
             pins: Vec::new(),
             variables: Vec::new(),
             rollback: None,
+            requirements: Vec::new(),
             next_id: 1,
         }
     }

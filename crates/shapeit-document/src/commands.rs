@@ -166,6 +166,7 @@ pub fn specs() -> impl Iterator<Item = &'static Spec> {
         .chain(crate::datums::SPECS)
         .chain(crate::sketching::SPECS)
         .chain(crate::variables::SPECS)
+        .chain(crate::requirements::SPECS)
 }
 
 /// What a command does to a document.
@@ -192,10 +193,12 @@ pub fn command(document: &Document, name: &str, args: &Value) -> Result<Command,
         )
     })?;
     check_names(spec, args)?;
-    if crate::variables::is_variable_command(name) {
+    if crate::variables::is_variable_command(name)
+        || crate::requirements::is_requirement_command(name)
+    {
         return Err(CommandError::new(
             "not_a_step",
-            format!("{name} changes the variables; run it with variables::change"),
+            format!("{name} changes the document's variables or requirements, not its steps"),
         ));
     }
     if crate::sketching::is_sketch_command(name) {

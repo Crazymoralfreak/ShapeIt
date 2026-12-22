@@ -429,6 +429,36 @@ feature-radius = Radius, mm
 feature-setback = Setback from the edge, mm
 feature-needs-edges = Select edges of a body first (the Edges filter; Shift for several).
 cmd-shell = Shell
+status-requirements-met = ✓ Requirements met
+status-requirements-failed = { $count ->
+    [one] ✕ 1 requirement not met
+   *[other] ✕ { $count } requirements not met
+}
+req-kind-fits-bed = Fits the printer bed
+req-kind-volume-max = Volume at most
+req-kind-volume-min = Volume at least
+req-kind-size-max = Size along an axis at most
+req-kind-bodies-max = Number of bodies at most
+req-kind-no-collision = No bodies overlap
+req-summary = { $passed } of { $total } met
+req-delete = Delete the requirement
+req-all-bodies = All bodies
+req-axis = Axis
+req-limit = Limit
+req-unit-mm = mm
+req-unit-cm3 = cm³
+req-unit-count = pcs
+req-unit-percent = % of the room
+req-passed = met
+req-failed = not met
+req-unchecked = not checked
+req-now = Now { $value }.
+req-now-over = Now { $value }; the limit is { $limit }.
+req-collides = Overlapping: { $pairs }.
+req-apart = No bodies overlap.
+req-unknown = Cannot check: { $why }
+req-bad-limit = { $limit } has no value: type a positive number or an expression of variables.
+req-gone = That requirement is no longer there.
 time-under-ms = <1 ms
 time-ms = { $n } ms
 time-s = { $n } s

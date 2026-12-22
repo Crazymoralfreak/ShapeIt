@@ -75,6 +75,16 @@ impl Proposal {
 
     /// Runs command `name` on the proposal's document.
     pub fn run(&mut self, name: &str, arguments: &Value) -> Result<StepId, CommandError> {
+        if crate::requirements::is_requirement_command(name) {
+            crate::requirements::change(&mut self.document, name, arguments)?;
+            self.changes.push(Change {
+                command: name.to_owned(),
+                arguments: arguments.clone(),
+                step: StepId(0),
+                details: Value::Null,
+            });
+            return Ok(StepId(0));
+        }
         if crate::variables::is_variable_command(name) {
             let changed = crate::variables::change(&mut self.document, name, arguments)?;
             let step = changed.first().copied().unwrap_or(StepId(0));

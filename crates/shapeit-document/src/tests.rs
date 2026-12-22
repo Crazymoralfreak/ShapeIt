@@ -1669,3 +1669,99 @@ mod perf {
         assert_eq!(rows[1].number, 1);
     }
 }
+
+mod requirements {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+    use serde_json::json;
+
+    use crate::commands::{apply, command};
+    use crate::requirements::{Rule, Status, change, check};
+    use crate::{Document, Model};
+
+    fn build(d: &Document) -> crate::Bodies {
+        let mut m = Model::new();
+        m.rebuild_all(d);
+        m.bodies()
+    }
+
+    #[test]
+    fn requirements_pass_and_fail_and_follow_variables() {
+        let mut d = Document::new();
+        d.set_variable("bed", "50", None).unwrap();
+        let c = command(&d, "model.box", &json!({"size": [40, 20, 10]})).unwrap();
+        apply(&mut d, c);
+        let fits = d
+            .add_requirement(
+                Rule::FitsBed {
+                    x: "bed".into(),
+                    y: "30".into(),
+                    z: "bed".into(),
+                },
+                "printer",
+            )
+            .unwrap();
+        let volume = change(
+            &mut d,
+            "req.add",
+            &json!({"rule": {"kind": "volume_max", "limit": 5}}),
+        )
+        .unwrap();
+        let tall = d
+            .add_requirement(
+                Rule::SizeMax {
+                    body: None,
+                    axis: crate::requirements::Axis::Z,
+                    limit: "12".into(),
+                },
+                "",
+            )
+            .unwrap();
+        let outcome = check(&d, &build(&d));
+        let get = |id| outcome.iter().find(|(i, _)| *i == id).unwrap().1.clone();
+        assert!(get(fits).passed());
+        // 8 cm³ is more than 5.
+        assert!(matches!(get(volume), Status::Fail { actual, .. } if (actual - 8.0).abs() < 1e-6));
+        assert!(get(tall).passed());
+        // A smaller bed: the box no longer fits either way round.
+        d.set_variable("bed", "35", None).unwrap();
+        let outcome = check(&d, &build(&d));
+        assert!(!outcome.iter().find(|(i, _)| *i == fits).unwrap().1.passed());
+        // Saved and read back.
+        let text = serde_json::to_string(&d).unwrap();
+        let back: Document = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.requirements, d.requirements);
+        // A limit without a value is refused; deleting works by id.
+        assert!(
+            change(
+                &mut d,
+                "req.add",
+                &json!({"rule": {"kind": "bodies_max", "limit": "nope"}})
+            )
+            .is_err()
+        );
+        change(&mut d, "req.delete", &json!({"id": volume})).unwrap();
+        assert_eq!(d.requirements.len(), 2);
+    }
+
+    #[test]
+    fn overlapping_bodies_collide_and_apart_ones_do_not() {
+        let mut d = Document::new();
+        for at in [[0, 0, 0], [5, 0, 0]] {
+            let c = command(&d, "model.box", &json!({"size": [10, 10, 10], "at": at})).unwrap();
+            apply(&mut d, c);
+        }
+        let c = command(
+            &d,
+            "model.box",
+            &json!({"size": [4, 4, 4], "at": [100, 0, 0]}),
+        )
+        .unwrap();
+        apply(&mut d, c);
+        let id = d.add_requirement(Rule::NoCollision, "").unwrap();
+        let outcome = check(&d, &build(&d));
+        match &outcome[0].1 {
+            Status::Collides(pairs) => assert_eq!(pairs.len(), 1),
+            other => panic!("{other:?} for {id}"),
+        }
+    }
+}

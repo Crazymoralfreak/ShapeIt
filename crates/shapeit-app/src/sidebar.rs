@@ -140,21 +140,6 @@ impl ShapeItApp {
             });
     }
 
-    fn requirements_tab(&mut self, ui: &mut egui::Ui, palette: &Palette) {
-        ui.label(
-            RichText::new(self.tr.tr("requirements-heading"))
-                .strong()
-                .size(15.0),
-        );
-        ui.add_space(4.0);
-        card(palette).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(self.tr.tr("requirements-empty-title")).strong());
-            ui.add_space(2.0);
-            ui.label(RichText::new(self.tr.tr("requirements-empty")).color(palette.text_muted));
-        });
-    }
-
     fn variables_tab(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         let variables = self.workspace.document().variables.clone();
         if self.variables_ui.from != variables {

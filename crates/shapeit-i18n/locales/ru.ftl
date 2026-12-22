@@ -429,6 +429,37 @@ feature-radius = Радиус, мм
 feature-setback = Отступ от ребра, мм
 feature-needs-edges = Сначала выберите рёбра тела (фильтр «Рёбра», Shift — несколько).
 cmd-shell = Оболочка
+status-requirements-met = ✓ Требования выполнены
+status-requirements-failed = { $count ->
+    [one] ✕ Не выполнено { $count } требование
+    [few] ✕ Не выполнено { $count } требования
+   *[other] ✕ Не выполнено { $count } требований
+}
+req-kind-fits-bed = Входит в стол принтера
+req-kind-volume-max = Объём не больше
+req-kind-volume-min = Объём не меньше
+req-kind-size-max = Размер по оси не больше
+req-kind-bodies-max = Тел не больше
+req-kind-no-collision = Тела не пересекаются
+req-summary = Выполнено { $passed } из { $total }
+req-delete = Удалить требование
+req-all-bodies = Все тела
+req-axis = Ось
+req-limit = Предел
+req-unit-mm = мм
+req-unit-cm3 = см³
+req-unit-count = шт.
+req-unit-percent = % от места
+req-passed = выполнено
+req-failed = не выполнено
+req-unchecked = не проверено
+req-now = Сейчас { $value }.
+req-now-over = Сейчас { $value }; предел { $limit }.
+req-collides = Пересекаются: { $pairs }.
+req-apart = Тела не пересекаются.
+req-unknown = Нельзя проверить: { $why }
+req-bad-limit = У { $limit } нет значения: введите положительное число или выражение переменных.
+req-gone = Этого требования больше нет.
 time-under-ms = <1 мс
 time-ms = { $n } мс
 time-s = { $n } с

@@ -10,6 +10,7 @@ pub mod model;
 pub mod perf;
 pub mod proposal;
 pub mod regen;
+pub mod requirements;
 pub mod sketching;
 pub mod variables;
 

@@ -2769,3 +2769,49 @@ fn the_slow_window_lists_steps_by_cost() {
     // The timeline chip and the window's row.
     assert_eq!(h.query_all_by_label("1. Box").count(), 2);
 }
+
+#[test]
+fn a_requirement_is_added_from_the_tab_and_says_whether_it_is_met() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [300, 20, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    h.get_by_label("Requirements").click();
+    h.run();
+    assert!(h.query_by_label("No requirements yet").is_some());
+    h.get_by_label("+ Add").click();
+    h.run();
+    h.get_by_label("Fits the printer bed").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().requirements.len(), 1);
+    // 300 mm does not fit a 220 × 220 bed.
+    assert!(h.query_by_label("✕ not met").is_some());
+    assert!(h.query_by_label("0 of 1 met").is_some());
+    // A bigger bed through a variable.
+    h.state_mut().workspace.change("bed", |d| {
+        d.set_variable("bed", "320", None).unwrap();
+        let id = d.requirements[0].id;
+        d.set_requirement(
+            id,
+            shapeit_document::requirements::Rule::FitsBed {
+                x: "bed".into(),
+                y: "220".into(),
+                z: "250".into(),
+            },
+        )
+        .unwrap();
+    });
+    settle(&mut h);
+    assert!(h.query_by_label("✓ met").is_some());
+}
