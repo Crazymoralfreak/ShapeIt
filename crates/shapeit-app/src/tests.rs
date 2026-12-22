@@ -1243,3 +1243,97 @@ fn a_sketch_is_drawn_sized_and_left() {
     };
     assert_eq!(value, 40.0);
 }
+
+#[test]
+fn a_sketch_is_extruded_from_the_window_as_one_step() {
+    use crate::sketch_mode::SketchAction;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.state_mut().sketch_action(SketchAction::Run(
+        "sketch.rectangle",
+        serde_json::json!({"sketch": "s1", "corner": [0, 0], "opposite": [40, 20]}),
+    ));
+    settle(&mut h);
+    h.get_by_label("Extrude").click();
+    settle(&mut h);
+    assert!(
+        h.state().sketch.is_none(),
+        "the sketch is left for the card"
+    );
+    let card = h.state().feature.as_ref().unwrap();
+    let step = card.step.unwrap();
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    let volume = |h: &Harness<'static, ShapeItApp>| {
+        h.state()
+            .workspace
+            .built
+            .mass
+            .values()
+            .next()
+            .unwrap()
+            .volume
+    };
+    assert!((volume(&h) - 8000.0).abs() < 1.0, "{}", volume(&h));
+    // A new distance replaces the same step.
+    h.state_mut().feature.as_mut().unwrap().distance = "5".into();
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+    assert_eq!(h.state().workspace.document().steps[1].id, step);
+    assert!((volume(&h) - 4000.0).abs() < 1.0, "{}", volume(&h));
+    // A distance that cannot be swept is shown, and Done waits.
+    h.state_mut().feature.as_mut().unwrap().distance = "0".into();
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    assert!(
+        h.state()
+            .workspace
+            .built
+            .errors
+            .iter()
+            .any(|(id, _)| *id == step),
+        "{:?}",
+        h.state().workspace.built.errors
+    );
+    h.state_mut().feature.as_mut().unwrap().distance = "5".into();
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    h.get_by_label("Done").click();
+    settle(&mut h);
+    assert!(h.state().feature.is_none());
+    // One undo takes the whole extrusion back.
+    h.state_mut().run_command(&ctx, CommandId::Undo);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+    assert!(h.state().workspace.built.meshes.is_empty());
+    // Cancel leaves nothing behind.
+    h.state_mut().run_command(&ctx, CommandId::Revolve);
+    settle(&mut h);
+    assert!(h.state().feature.as_ref().unwrap().step.is_some());
+    h.state_mut().run_command(&ctx, CommandId::Cancel);
+    settle(&mut h);
+    assert!(h.state().feature.is_none());
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+}
+
+#[test]
+fn the_select_tool_takes_over_from_a_drawing_tool() {
+    use crate::sketch_mode::Tool;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.get_by_label("Rectangle").click();
+    h.run();
+    assert_eq!(h.state().sketch.as_ref().unwrap().tool, Tool::Rectangle);
+    h.get_by_label("Select").click();
+    h.run();
+    assert_eq!(h.state().sketch.as_ref().unwrap().tool, Tool::Select);
+}

@@ -110,6 +110,13 @@ pub enum SketchAction {
     Run(&'static str, Value),
     /// Leave sketch mode.
     Exit,
+    /// Leave sketch mode and sweep the chosen regions (all when none):
+    /// extrude, or revolve about the chosen line if one is.
+    Sweep {
+        revolve: bool,
+        regions: Vec<[f64; 2]>,
+        axis: Option<String>,
+    },
 }
 
 /// Sketch mode while it is on.
@@ -129,6 +136,8 @@ pub struct SketchMode {
     solved: Option<(Sketch, Solved)>,
     /// The last refusal of a command, shown until the next change.
     pub refusal: Option<String>,
+    /// Chosen regions, by a point inside each.
+    pub regions: Vec<[f64; 2]>,
 }
 
 const SNAP_POINTS: f64 = 10.0;
@@ -217,6 +226,77 @@ fn curve_points(sketch: &Sketch, curve: &shapeit_sketch::Curve) -> Vec<[f64; 2]>
     points
 }
 
+/// Whether `id` names a line of `sketch`.
+fn sketch_line(sketch: Option<&Sketch>, id: &str) -> bool {
+    sketch.is_some_and(|s| {
+        s.curves
+            .iter()
+            .any(|c| c.id.to_string() == id && matches!(c.geometry, Geometry::Line { .. }))
+    })
+}
+
+/// Fills a region, holes left open, by horizontal strips: right for any
+/// outline, concave or not.
+fn fill_region(
+    painter: &egui::Painter,
+    frame: Frame<'_>,
+    region: &regions::Region,
+    colour: egui::Color32,
+) {
+    let loops: Vec<Vec<egui::Pos2>> = std::iter::once(&region.outer)
+        .chain(&region.holes)
+        .map(|l| {
+            l.polygon()
+                .iter()
+                .filter_map(|p| frame.to_screen(*p))
+                .collect()
+        })
+        .filter(|l: &Vec<egui::Pos2>| l.len() >= 3)
+        .collect();
+    let Some(first) = loops.first() else {
+        return;
+    };
+    let clip = painter.clip_rect();
+    let top = first
+        .iter()
+        .map(|p| p.y)
+        .fold(f32::INFINITY, f32::min)
+        .max(clip.top());
+    let bottom = first
+        .iter()
+        .map(|p| p.y)
+        .fold(f32::NEG_INFINITY, f32::max)
+        .min(clip.bottom());
+    const STRIP: f32 = 2.0;
+    let mut y = top;
+    let mut xs = Vec::new();
+    let mut mesh = egui::Mesh::default();
+    while y < bottom {
+        let mid = y + STRIP / 2.0;
+        xs.clear();
+        for l in &loops {
+            for i in 0..l.len() {
+                let (a, b) = (l[i], l[(i + 1) % l.len()]);
+                if (a.y <= mid) != (b.y <= mid) {
+                    xs.push(a.x + (mid - a.y) / (b.y - a.y) * (b.x - a.x));
+                }
+            }
+        }
+        xs.sort_by(f32::total_cmp);
+        for pair in xs.as_chunks::<2>().0 {
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(pair[0].max(clip.left()), y),
+                egui::pos2(pair[1].min(clip.right()), (y + STRIP).min(bottom)),
+            );
+            if rect.width() > 0.0 {
+                mesh.add_colored_rect(rect, colour);
+            }
+        }
+        y += STRIP;
+    }
+    painter.add(mesh);
+}
+
 /// The curve nearest `p` within `radius`.
 pub fn nearest_curve(sketch: &Sketch, p: [f64; 2], radius: f64) -> Option<CurveId> {
     let mut best: Option<(f64, CurveId)> = None;
@@ -284,6 +364,7 @@ impl SketchMode {
             editing: None,
             solved: None,
             refusal: None,
+            regions: Vec::new(),
         }
     }
 
@@ -304,8 +385,9 @@ impl SketchMode {
             self.typed.clear();
             return true;
         }
-        if !self.selected.is_empty() {
+        if !self.selected.is_empty() || !self.regions.is_empty() {
             self.selected.clear();
+            self.regions.clear();
             return true;
         }
         if self.tool != Tool::Select {
@@ -567,6 +649,24 @@ impl SketchMode {
                         } else {
                             self.selected.push(hit);
                         }
+                    } else {
+                        // Inside a region: it is chosen for a sweep.
+                        let found = regions::regions(sketch);
+                        let index = regions::region_at(&found, p);
+                        let already = self
+                            .regions
+                            .iter()
+                            .position(|q| regions::region_at(&found, *q) == index);
+                        if !add {
+                            self.regions.retain(|_| false);
+                        }
+                        match (index, already) {
+                            (Some(_), Some(i)) if add => {
+                                self.regions.remove(i);
+                            }
+                            (Some(_), _) => self.regions.push(p),
+                            (None, _) => {}
+                        }
                     }
                 }
                 Tool::Dimension => {
@@ -701,27 +801,22 @@ impl SketchMode {
 
     fn draw(&self, painter: &egui::Painter, frame: Frame<'_>, solved: &Solved, palette: &Palette) {
         let sketch = frame.sketch;
-        // The regions, faintly, so a closed profile shows as one.
-        for region in regions::regions(sketch) {
-            let outline: Vec<egui::Pos2> = region
-                .outer
-                .polygon()
-                .iter()
-                .filter_map(|p| frame.to_screen(*p))
-                .collect();
-            if outline.len() >= 3 {
-                let mut mesh = egui::Mesh::default();
-                let colour = palette.accent.gamma_multiply(0.08);
-                // A fan is right for the convex profiles most sketches
-                // have; others are only tinted unevenly.
-                for p in &outline {
-                    mesh.colored_vertex(*p, colour);
-                }
-                for i in 1..outline.len() as u32 - 1 {
-                    mesh.add_triangle(0, i, i + 1);
-                }
-                painter.add(mesh);
-            }
+        // The regions, faintly, so a closed profile shows as one; chosen
+        // ones stronger.
+        let found = regions::regions(sketch);
+        let chosen: Vec<usize> = self
+            .regions
+            .iter()
+            .filter_map(|p| regions::region_at(&found, *p))
+            .collect();
+        for (i, region) in found.iter().enumerate() {
+            let strength = if chosen.contains(&i) { 0.35 } else { 0.08 };
+            fill_region(
+                painter,
+                frame,
+                region,
+                palette.accent.gamma_multiply(strength),
+            );
         }
         let conflict = solved.status == Status::Conflict;
         for curve in &sketch.curves {
@@ -941,6 +1036,33 @@ impl SketchMode {
                                 {
                                     self.set_tool(tool);
                                 }
+                            }
+                            ui.separator();
+                            let line = self.selected.iter().find(|id| {
+                                id.starts_with('c')
+                                    && sketch_line(self.solved.as_ref().map(|s| &s.0), id)
+                            });
+                            if ui
+                                .button(tr.tr("cmd-extrude"))
+                                .on_hover_text(tr.tr("sketch-sweep-hint"))
+                                .clicked()
+                            {
+                                actions.push(SketchAction::Sweep {
+                                    revolve: false,
+                                    regions: self.regions.clone(),
+                                    axis: None,
+                                });
+                            }
+                            if ui
+                                .button(tr.tr("cmd-revolve"))
+                                .on_hover_text(tr.tr("sketch-revolve-hint"))
+                                .clicked()
+                            {
+                                actions.push(SketchAction::Sweep {
+                                    revolve: true,
+                                    regions: self.regions.clone(),
+                                    axis: line.cloned(),
+                                });
                             }
                             ui.separator();
                             if ui.button(tr.tr("sketch-done")).clicked() {

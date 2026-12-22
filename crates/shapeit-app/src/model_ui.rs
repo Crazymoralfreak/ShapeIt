@@ -91,8 +91,12 @@ impl ShapeItApp {
                 self.workspace.redo();
             }
             CommandId::Delete if self.sketch.is_some() => self.sketch_delete(),
+            CommandId::Cancel if self.feature.is_some() => {
+                self.feature_action(crate::feature_card::CardAction::Cancel);
+            }
             CommandId::Cancel if self.sketch.is_some() => self.sketch_cancel(),
             CommandId::NewSketch => self.start_sketch(),
+            CommandId::Extrude | CommandId::Revolve => self.start_sweep(id == CommandId::Revolve),
             CommandId::Delete => self.delete_selected(),
             CommandId::Cancel => {
                 if self.workspace.busy() {
@@ -1062,6 +1066,16 @@ impl ShapeItApp {
         use crate::sketch_mode::SketchAction;
         match action {
             SketchAction::Exit => self.sketch = None,
+            SketchAction::Sweep {
+                revolve,
+                regions,
+                axis,
+            } => {
+                let Some(mode) = self.sketch.take() else {
+                    return;
+                };
+                self.open_feature(revolve, mode.step, regions, axis);
+            }
             SketchAction::Run(name, args) => {
                 if self.refuse_read_only() {
                     return;
@@ -1096,6 +1110,144 @@ impl ShapeItApp {
                     Err(m) => mode.after(name, Err(m), &sketch, language),
                 }
             }
+        }
+    }
+}
+
+/// Extrusion and revolution from the window.
+impl ShapeItApp {
+    /// Sweeps from the sketch being drawn (its chosen regions), or else the
+    /// last sketch of the document, all its regions.
+    pub(crate) fn start_sweep(&mut self, revolve: bool) {
+        if self.refuse_read_only() || self.feature.is_some() {
+            return;
+        }
+        if let Some(mode) = self.sketch.take() {
+            let axis = mode.selected.iter().find(|id| id.starts_with('c')).cloned();
+            self.open_feature(revolve, mode.step, mode.regions.clone(), axis);
+            return;
+        }
+        let last = self
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .rev()
+            .find(|s| matches!(s.operation, Operation::Sketch { .. }) && !s.suppressed)
+            .map(|s| s.id);
+        match last {
+            Some(step) => self.open_feature(revolve, step, Vec::new(), None),
+            None => self.notices.push(self.tr.tr("feature-needs-sketch")),
+        }
+    }
+
+    fn open_feature(
+        &mut self,
+        revolve: bool,
+        sketch: shapeit_document::StepId,
+        regions: Vec<[f64; 2]>,
+        axis: Option<String>,
+    ) {
+        // An axis must be a line; other selected curves are not.
+        let axis = axis.filter(|id| self.sketch_lines(sketch).contains(id));
+        self.feature = Some(crate::feature_card::FeatureCard::new(
+            revolve, sketch, regions, axis,
+        ));
+        self.feature_action(crate::feature_card::CardAction::Changed);
+    }
+
+    /// The lines of sketch `step`, by id.
+    fn sketch_lines(&self, step: shapeit_document::StepId) -> Vec<String> {
+        match self.workspace.document().step(step).map(|s| &s.operation) {
+            Some(Operation::Sketch { sketch }) => sketch
+                .curves
+                .iter()
+                .filter(|c| matches!(c.geometry, shapeit_sketch::Geometry::Line { .. }))
+                .map(|c| c.id.to_string())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn feature_action(&mut self, action: crate::feature_card::CardAction) {
+        use crate::feature_card::CardAction;
+        let Some(card) = &mut self.feature else {
+            return;
+        };
+        match action {
+            CardAction::Apply => self.feature = None,
+            CardAction::Cancel => {
+                if card.step.is_some() {
+                    self.workspace.undo();
+                }
+                self.feature = None;
+            }
+            CardAction::Changed => {
+                let (name, args) = card.command();
+                let label = self.tr.tr(if card.revolve {
+                    "cmd-revolve"
+                } else {
+                    "cmd-extrude"
+                });
+                match shapeit_document::commands::command(self.workspace.document(), name, &args) {
+                    Err(e) => card.error = Some(e.message),
+                    Ok(command) => {
+                        card.error = None;
+                        match card.step {
+                            None => {
+                                let step = self.workspace.change(&label, |d| {
+                                    shapeit_document::commands::apply(d, command)
+                                });
+                                card.step = Some(step);
+                            }
+                            Some(step) => {
+                                self.workspace.amend(|d| d.replace(step, command.operation));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn feature_frame(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {
+        let Some(card) = &self.feature else {
+            return;
+        };
+        let Some((rect, _)) = self.viewport.last.clone() else {
+            return;
+        };
+        let lines = self.sketch_lines(card.sketch);
+        // What the rebuild says about the step, unless the values are wrong.
+        let built_error = card.step.and_then(|step| {
+            self.workspace
+                .built
+                .errors
+                .iter()
+                .find(|(id, _)| *id == step)
+                .map(|(_, e)| {
+                    format!(
+                        "{} {}",
+                        self.tr.tr(e.kind.message_key()),
+                        self.tr.tr(e.kind.hint_key())
+                    )
+                })
+        });
+        let tr = &self.tr;
+        let Some(card) = &mut self.feature else {
+            return;
+        };
+        let refused = card.error.clone();
+        card.error = refused.clone().or(built_error);
+        let action = card.show(ui.ctx(), rect, palette, tr, &lines);
+        if refused.is_none()
+            && let Some(card) = &mut self.feature
+        {
+            // A build error is shown, not kept: the next rebuild may clear it.
+            card.error = None;
+        }
+        if let Some(action) = action {
+            self.feature_action(action);
         }
     }
 }

@@ -14,6 +14,7 @@ mod bridge;
 mod chat;
 mod document;
 mod examples;
+mod feature_card;
 mod help_window;
 pub mod measure;
 mod model_ui;
@@ -203,6 +204,8 @@ struct ShapeItApp {
     local_model: Option<Option<std::sync::Arc<shapeit_chat::local::LocalModel>>>,
     /// Sketch mode, while a sketch is being drawn.
     sketch: Option<sketch_mode::SketchMode>,
+    /// An extrusion or revolution being set.
+    feature: Option<feature_card::FeatureCard>,
 }
 
 impl ShapeItApp {
@@ -265,6 +268,7 @@ impl ShapeItApp {
             chat_key_saved: None,
             local_model: None,
             sketch: None,
+            feature: None,
             measuring: startup.measure.clone().map(measure::Measuring::new),
         }
     }
@@ -1088,6 +1092,7 @@ impl ShapeItApp {
                     self.sketch.is_some(),
                 );
                 self.sketch_frame(ui, &palette);
+                self.feature_frame(ui, &palette);
             });
         for action in actions {
             self.viewport_action(&ctx, action);

@@ -38,6 +38,15 @@ impl Editor {
         result
     }
 
+    /// Changes the document as part of the last change: a value still being
+    /// set in an open card. No new undo step; what was undone is gone.
+    pub fn amend<T>(&mut self, edit: impl FnOnce(&mut Document) -> T) -> T {
+        let result = edit(&mut self.document);
+        self.redo.clear();
+        self.dirty = true;
+        result
+    }
+
     /// Undoes the last change; returns its label.
     pub fn undo(&mut self) -> Option<String> {
         let (label, before) = self.undo.pop()?;

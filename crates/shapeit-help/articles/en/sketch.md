@@ -38,3 +38,9 @@ At the bottom left you see whether the sketch is defined:
 - **Construction**: makes a curve construction geometry (dashed): it helps building but bounds no region.
 
 Every change of the sketch is undone with one **Ctrl+Z**. In the history the whole sketch is one step. **Done** leaves sketch mode; reopen a sketch from the Sketches list on the left.
+
+## Extrude and revolve
+
+A click of **Select** inside a closed outline chooses that region (it is tinted stronger); Shift adds another. **Extrude** (E) pulls the chosen regions, or all of them when none is chosen. **Revolve** (R) turns them about the chosen line or a sketch axis.
+
+The card at the top left changes the body at once: distance (negative for the other way), symmetric, axis and angle, and the result — a new body, join, cut or intersect. On a face of a body, Automatic joins when you pull out and cuts when you push in. **Done** (Enter) keeps it as one step of the history, **Cancel** (Esc) takes it away.

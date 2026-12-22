@@ -413,6 +413,13 @@ impl Workspace {
         result
     }
 
+    /// Changes the document as part of the last change, and rebuilds.
+    pub fn amend<T>(&mut self, edit: impl FnOnce(&mut Document) -> T) -> T {
+        let result = self.editor.amend(edit);
+        self.rebuild();
+        result
+    }
+
     pub fn undo(&mut self) -> bool {
         let done = self.editor.undo().is_some();
         if done {

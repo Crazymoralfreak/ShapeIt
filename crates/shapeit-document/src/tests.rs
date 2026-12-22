@@ -90,6 +90,38 @@ fn only_changed_steps_are_rebuilt() {
 }
 
 #[test]
+fn an_amended_change_is_still_one_undo_step() {
+    let mut editor = Editor::new(Document::new());
+    let id = editor.change("box", |d| {
+        d.push(Operation::Primitive {
+            primitive: Primitive::Box { size: [1.0; 3] },
+            at: [0.0; 3],
+        })
+    });
+    editor.amend(|d| {
+        d.replace(
+            id,
+            Operation::Primitive {
+                primitive: Primitive::Box { size: [2.0; 3] },
+                at: [0.0; 3],
+            },
+        )
+    });
+    assert_eq!(editor.document().steps.len(), 1);
+    assert_eq!(editor.undo().as_deref(), Some("box"));
+    assert!(editor.document().steps.is_empty());
+    let redone = editor.redo();
+    assert_eq!(redone.as_deref(), Some("box"));
+    assert_eq!(
+        editor.document().steps[0].operation,
+        Operation::Primitive {
+            primitive: Primitive::Box { size: [2.0; 3] },
+            at: [0.0; 3]
+        }
+    );
+}
+
+#[test]
 fn undo_and_redo_have_no_limit() {
     let mut editor = Editor::new(Document::new());
     for i in 0..500 {

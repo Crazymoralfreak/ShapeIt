@@ -30,6 +30,8 @@ The manual checks before every release, on top of the automated install, launch,
 - [ ] With `local-ai` next to the program and no chat address, the chat answers "add a sphere of radius 5" with a proposal; after 10 idle minutes `llama-server` is gone from the process list.
 - [ ] **S** opens a sketch facing the view; Line: three clicks draw two joined lines held level and upright; typing `40` and Enter while drawing gives a 40 mm line along the pointer. Rectangle, then Dimension on its bottom edge: the value opens, `100/2` and Enter make it 50; the status says "Not fully defined" with an open circle and the degrees of freedom left. A vertical constraint on a level line is refused and named under the status. Ctrl+Z takes back one change; Done leaves the sketch; the Sketches list reopens it.
 - [ ] A sketch on a selected flat face of a box lies on that face.
+- [ ] In a sketch with a rectangle, Select and a click inside it tint the region; Extrude makes a 10 mm body at once and opens the card; typing 30 makes it taller; Done, then Ctrl+Z takes the whole extrusion back. Revolve (R) about a chosen line makes a ring; Esc on the card leaves nothing behind.
+- [ ] A circle sketched on the top face of a box and extruded with −5 cuts a pocket; with 5 it grows a boss on the same body.
 - [ ] Light and dark themes switch without a restart.
 - [ ] The interface switches between Russian and English.
 
