@@ -2815,3 +2815,101 @@ fn a_requirement_is_added_from_the_tab_and_says_whether_it_is_met() {
     settle(&mut h);
     assert!(h.query_by_label("✓ met").is_some());
 }
+
+#[test]
+fn unsaved_work_is_autosaved_and_offered_after_a_crash() {
+    let dir = tempfile::tempdir().unwrap();
+    let autosaves = Paths::portable_in(dir.path()).data.join("autosave");
+    // A run that crashed with a box not saved.
+    {
+        let mut d = shapeit_document::Document::new();
+        let c = shapeit_document::commands::command(
+            &d,
+            "model.box",
+            &serde_json::json!({"size": [10, 10, 10]}),
+        )
+        .unwrap();
+        shapeit_document::commands::apply(&mut d, c);
+        let saver = shapeit_document::autosave::Autosave::start(&autosaves).unwrap();
+        saver.write(&d, None, "bracket").unwrap();
+        saver.abandon();
+    }
+    let mut app = app_in(dir.path());
+    app.recovery.delay = Some(std::time::Duration::ZERO);
+    app.find_orphans();
+    let mut h = harness(app);
+    h.run();
+    assert!(h.query_by_label("Recover unsaved work").is_some());
+    h.get_by_label("Open").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+    assert!(h.state().workspace.editor.is_dirty());
+    assert!(h.query_by_label("Recover unsaved work").is_none());
+    // This run's own copy replaced the old one.
+    let copies = |dir: &std::path::Path| {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().is_some_and(|x| x == "shapeit"))
+            .count()
+    };
+    assert_eq!(copies(&autosaves), 1);
+    // Saving removes the copy.
+    let file = dir.path().join("saved.shapeit");
+    h.state_mut().workspace.save_to(&file).unwrap();
+    settle(&mut h);
+    assert_eq!(copies(&autosaves), 0);
+    // A new change is copied again once due.
+    h.state_mut().workspace.change("look", |d| {
+        d.units = shapeit_document::Units::Cm;
+    });
+    settle(&mut h);
+    assert_eq!(copies(&autosaves), 1);
+}
+
+#[test]
+fn a_version_is_saved_and_gone_back_to_from_the_file_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    let add = |h: &mut egui_kittest::Harness<'_, ShapeItApp>, size: f64| {
+        let c = shapeit_document::commands::command(
+            h.state().workspace.document(),
+            "model.box",
+            &serde_json::json!({"size": [size, size, size]}),
+        )
+        .unwrap();
+        h.state_mut()
+            .workspace
+            .change("box", |d| shapeit_document::commands::apply(d, c));
+    };
+    add(&mut h, 10.0);
+    settle(&mut h);
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label("Versions…").click();
+    h.run();
+    assert!(h.query_by_label_contains("No versions yet").is_some());
+    h.state_mut().versions_ui.name = "one box".into();
+    h.get_by_label("Save version").click();
+    settle(&mut h);
+    add(&mut h, 4.0);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+    h.get_by_label("Go back").click();
+    settle(&mut h);
+    let doc = h.state().workspace.document();
+    assert_eq!(doc.steps.len(), 1);
+    assert_eq!(doc.versions.len(), 2);
+    assert_eq!(doc.versions[1].name, "Before going back");
+    // Deleting asks a second time.
+    let delete = h.query_all_by_label("Delete").next().unwrap();
+    delete.click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().versions.len(), 2);
+    h.get_by_label("Delete for good?").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().versions.len(), 1);
+}

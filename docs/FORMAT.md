@@ -78,6 +78,12 @@ them so they read back to the same `f64`.
 that step. Later steps are kept but not built; a new step is inserted after
 the marker and becomes the marker. Absent: every step is built.
 
+### Versions
+
+`"versions": [ { "id": 1, "name": "one box", "created": 1797938750, "snapshot": { …the document without its versions… } }, … ]`,
+optional. Named snapshots. Going back to one keeps the current state as a
+new version first; step ids stay unique across all versions.
+
 ### Requirements
 
 `"requirements": [ { "id": 1, "kind": "fits_bed", "x": "220", "y": "220", "z": "250", "note": "printer" }, … ]`,

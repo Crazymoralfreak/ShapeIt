@@ -22,6 +22,7 @@ pub mod measure;
 mod model_ui;
 mod path_dialog;
 mod picking;
+mod recovery;
 mod report;
 mod requirements_ui;
 pub mod serve;
@@ -35,6 +36,7 @@ mod toolbar;
 mod transfer;
 mod units;
 mod updates;
+mod versions_ui;
 mod viewport;
 
 use help_window::HelpWindow;
@@ -146,6 +148,7 @@ fn run_window(startup: Startup, software: bool, fell_back: bool) -> eframe::Resu
                 app.notices.push(app.tr.tr("render-fell-back"));
             }
             app.tell_about_crash();
+            app.find_orphans();
             app.read_system_look();
             app.apply_theme(&cc.egui_ctx);
             // A measurement must not depend on the network.
@@ -225,6 +228,8 @@ struct ShapeItApp {
     slow_open: bool,
     variables_ui: sidebar::VariablesUi,
     requirements_ui: requirements_ui::RequirementsUi,
+    recovery: recovery::Recovery,
+    versions_ui: versions_ui::VersionsUi,
     /// What the handle being dragged does, and whether its last value
     /// waits for the rebuild before it.
     grip: Option<handles::Grip>,
@@ -301,6 +306,8 @@ impl ShapeItApp {
             slow_open: false,
             variables_ui: sidebar::VariablesUi::default(),
             requirements_ui: requirements_ui::RequirementsUi::default(),
+            recovery: recovery::Recovery::default(),
+            versions_ui: versions_ui::VersionsUi::default(),
             grip: None,
             grip_pending: false,
             grip_closing: false,
@@ -1344,6 +1351,9 @@ impl ShapeItApp {
         self.lesson_card(&ctx, viewport_rect);
         self.lessons_window(&ctx);
         self.slow_window(&ctx);
+        self.recovery_card(&ctx, &palette);
+        self.versions_window(&ctx);
+        self.autosave(&ctx);
         self.unsaved_dialog(&ctx);
         self.settings_window(&ctx);
         self.path_dialog_window(&ctx);

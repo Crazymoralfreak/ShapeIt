@@ -42,3 +42,9 @@ A requirement is a check the model must pass: **fits the printer bed**, **volume
 - The status line has a summary; click it to open the tab.
 
 The chat and MCP add requirements with `req.add` and remove them with `req.delete`.
+
+## Versions and autosave
+
+**File → Versions…** keeps the document as it is now under a name, inside the same file. **Go back** returns the model to a version; the current state is kept first as a version named "Before going back", so nothing is lost. **Delete** asks a second time.
+
+While there are unsaved changes, ShapeIt writes a copy to its data folder 15 seconds after the last change. If it closes unexpectedly, the next start shows **Recover unsaved work**: open the document or delete the copy. Saving or a normal exit removes the copy.

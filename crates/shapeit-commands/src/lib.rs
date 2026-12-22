@@ -189,6 +189,7 @@ pub enum CommandId {
     Open,
     Save,
     SaveAs,
+    Versions,
     Undo,
     Redo,
     Delete,
@@ -254,6 +255,7 @@ impl CommandId {
             CommandId::Open => "file.open",
             CommandId::Save => "file.save",
             CommandId::SaveAs => "file.save-as",
+            CommandId::Versions => "file.versions",
             CommandId::Undo => "edit.undo",
             CommandId::Redo => "edit.redo",
             CommandId::Delete => "edit.delete",
@@ -338,6 +340,12 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::File,
         label_key: "cmd-save-as",
         shortcut: Some(Shortcut::command_shift(Key::S)),
+    },
+    Command {
+        id: CommandId::Versions,
+        menu: Menu::File,
+        label_key: "cmd-versions",
+        shortcut: None,
     },
     Command {
         id: CommandId::OpenSettings,

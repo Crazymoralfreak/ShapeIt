@@ -1,6 +1,7 @@
 //! The ShapeIt document: a history of steps, the model rebuilt from it,
 //! undo and redo, and `.shapeit` files.
 
+pub mod autosave;
 pub mod commands;
 pub mod datums;
 pub mod features;
@@ -13,6 +14,7 @@ pub mod regen;
 pub mod requirements;
 pub mod sketching;
 pub mod variables;
+pub mod versions;
 
 pub use file::{FileError, Lock};
 pub use history::Editor;

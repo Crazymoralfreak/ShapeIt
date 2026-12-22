@@ -84,6 +84,9 @@ impl ShapeItApp {
             CommandId::SaveAs => {
                 self.save(true);
             }
+            CommandId::Versions => {
+                self.versions_ui.open = true;
+            }
             CommandId::Undo => {
                 self.workspace.undo();
             }

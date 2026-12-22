@@ -1765,3 +1765,71 @@ mod requirements {
         }
     }
 }
+
+mod versions_and_autosave {
+    #![allow(clippy::unwrap_used)]
+    use serde_json::json;
+
+    use crate::autosave::{Autosave, orphans};
+    use crate::commands::{apply, command};
+    use crate::{Document, file};
+
+    fn add_box(d: &mut Document, size: f64) {
+        let c = command(d, "model.box", &json!({"size": [size, size, size]})).unwrap();
+        apply(d, c);
+    }
+
+    #[test]
+    fn going_back_to_a_version_keeps_the_current_state_as_a_version() {
+        let mut d = Document::new();
+        add_box(&mut d, 10.0);
+        let first = d.save_version("one box");
+        add_box(&mut d, 5.0);
+        d.restore_version(first, "before going back").unwrap();
+        assert_eq!(d.steps.len(), 1);
+        assert_eq!(d.versions.len(), 2);
+        let kept = d.versions[1].id;
+        assert_eq!(d.version_document(kept).unwrap().steps.len(), 2);
+        // A new step gets an id not used in any version.
+        add_box(&mut d, 3.0);
+        assert_eq!(d.steps[1].id.0, 3);
+        // Through a file and back.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.shapeit");
+        file::save(&d, &path).unwrap();
+        let back = file::load(&path).unwrap();
+        assert_eq!(back.versions, d.versions);
+        d.delete_version(first).unwrap();
+        assert!(d.delete_version(first).is_err());
+    }
+
+    #[test]
+    fn a_copy_left_by_a_dead_run_is_found_and_a_live_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = Document::new();
+        add_box(&mut d, 10.0);
+        let live = Autosave::start(dir.path()).unwrap();
+        live.write(&d, None, "Untitled").unwrap();
+        assert!(orphans(dir.path()).is_empty(), "held by this run");
+        // A crashed run: its copy stays and nobody holds it.
+        let crashed = Autosave::start(dir.path()).unwrap();
+        crashed
+            .write(
+                &d,
+                Some(std::path::Path::new("C:/parts/bracket.shapeit")),
+                "bracket",
+            )
+            .unwrap();
+        crashed.abandon();
+        let found = orphans(dir.path());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].meta.title, "bracket");
+        assert_eq!(found[0].load().unwrap().steps.len(), 1);
+        found[0].discard();
+        assert!(orphans(dir.path()).is_empty());
+        // A clean end removes the copy.
+        let p = live.path().to_owned();
+        drop(live);
+        assert!(!p.exists());
+    }
+}

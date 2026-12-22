@@ -11,6 +11,8 @@ pub struct Editor {
     redo: Vec<(String, Document)>,
     /// Changes since the last save.
     dirty: bool,
+    /// Counts every change, so an autosave can tell it is behind.
+    revision: u64,
 }
 
 impl Editor {
@@ -34,6 +36,7 @@ impl Editor {
             self.undo.push((label.to_owned(), before));
             self.redo.clear();
             self.dirty = true;
+            self.revision += 1;
         }
         result
     }
@@ -44,6 +47,7 @@ impl Editor {
         let result = edit(&mut self.document);
         self.redo.clear();
         self.dirty = true;
+        self.revision += 1;
         result
     }
 
@@ -53,6 +57,7 @@ impl Editor {
         let now = std::mem::replace(&mut self.document, before);
         self.redo.push((label.clone(), now));
         self.dirty = true;
+        self.revision += 1;
         Some(label)
     }
 
@@ -62,6 +67,7 @@ impl Editor {
         let now = std::mem::replace(&mut self.document, after);
         self.undo.push((label.clone(), now));
         self.dirty = true;
+        self.revision += 1;
         Some(label)
     }
 
@@ -77,12 +83,14 @@ impl Editor {
     /// showing a body is not something to undo. It still needs saving.
     pub fn look_mut(&mut self, body: crate::StepId) -> &mut crate::BodyLook {
         self.dirty = true;
+        self.revision += 1;
         self.document.look_mut(body)
     }
 
     /// The pinned sizes: changing them is not a step of the history.
     pub fn pins_mut(&mut self) -> &mut Vec<crate::model::Pin> {
         self.dirty = true;
+        self.revision += 1;
         &mut self.document.pins
     }
 
@@ -92,5 +100,16 @@ impl Editor {
 
     pub fn mark_saved(&mut self) {
         self.dirty = false;
+    }
+
+    /// Has changes to save, though none were made here: a recovered copy.
+    pub fn mark_unsaved(&mut self) {
+        self.dirty = true;
+        self.revision += 1;
+    }
+
+    /// Grows with every change.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 }

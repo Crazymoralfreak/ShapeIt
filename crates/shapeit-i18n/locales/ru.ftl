@@ -429,6 +429,47 @@ feature-radius = Радиус, мм
 feature-setback = Отступ от ребра, мм
 feature-needs-edges = Сначала выберите рёбра тела (фильтр «Рёбра», Shift — несколько).
 cmd-shell = Оболочка
+ago-now = только что
+cmd-versions = Версии…
+versions-title = Версии
+versions-about = Версия сохраняет документ таким, как сейчас, внутри файла. При возврате к версии текущее состояние сначала тоже сохраняется версией.
+versions-name-hint = Название версии
+versions-save = Сохранить версию
+versions-empty = Версий пока нет. Назовите состояние, к которому захотите вернуться, и нажмите «Сохранить версию».
+versions-restore = Вернуть
+versions-delete = Удалить
+versions-delete-sure = Удалить насовсем?
+versions-before-restore = Перед возвратом
+versions-steps = { $n ->
+    [one] { $n } шаг
+    [few] { $n } шага
+   *[other] { $n } шагов
+}
+untitled = Без названия
+ago-minutes = { $n ->
+    [one] { $n } минуту назад
+    [few] { $n } минуты назад
+   *[other] { $n } минут назад
+}
+ago-hours = { $n ->
+    [one] { $n } час назад
+    [few] { $n } часа назад
+   *[other] { $n } часов назад
+}
+ago-days = { $n ->
+    [one] { $n } день назад
+    [few] { $n } дня назад
+   *[other] { $n } дней назад
+}
+recover-title = Восстановить несохранённую работу
+recover-about = В прошлый раз ShapeIt закрылся неожиданно. В этих документах были несохранённые изменения:
+recover-when = Последняя копия: { $ago }
+recover-open = Открыть
+recover-discard = Удалить
+recover-discard-sure = Удалить насовсем?
+recover-later = Позже
+recover-name = { $name } (восстановлено)
+recover-damaged = Восстановленную копию не удалось прочитать:
 status-requirements-met = ✓ Требования выполнены
 status-requirements-failed = { $count ->
     [one] ✕ Не выполнено { $count } требование

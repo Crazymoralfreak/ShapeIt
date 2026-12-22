@@ -429,6 +429,43 @@ feature-radius = Radius, mm
 feature-setback = Setback from the edge, mm
 feature-needs-edges = Select edges of a body first (the Edges filter; Shift for several).
 cmd-shell = Shell
+ago-now = just now
+cmd-versions = Versions…
+versions-title = Versions
+versions-about = A version keeps the document as it is now, inside the file. Going back to one keeps the current state as a version first.
+versions-name-hint = Name of the version
+versions-save = Save version
+versions-empty = No versions yet. Name the state you may want back and press Save version.
+versions-restore = Go back
+versions-delete = Delete
+versions-delete-sure = Delete for good?
+versions-before-restore = Before going back
+versions-steps = { $n ->
+    [one] 1 step
+   *[other] { $n } steps
+}
+untitled = Untitled
+ago-minutes = { $n ->
+    [one] a minute ago
+   *[other] { $n } minutes ago
+}
+ago-hours = { $n ->
+    [one] an hour ago
+   *[other] { $n } hours ago
+}
+ago-days = { $n ->
+    [one] a day ago
+   *[other] { $n } days ago
+}
+recover-title = Recover unsaved work
+recover-about = ShapeIt closed unexpectedly last time. These documents had changes that were not saved:
+recover-when = Last copy: { $ago }
+recover-open = Open
+recover-discard = Delete
+recover-discard-sure = Delete for good?
+recover-later = Later
+recover-name = { $name } (recovered)
+recover-damaged = The recovered copy could not be read:
 status-requirements-met = ✓ Requirements met
 status-requirements-failed = { $count ->
     [one] ✕ 1 requirement not met

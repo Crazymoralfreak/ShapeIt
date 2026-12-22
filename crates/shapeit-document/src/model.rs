@@ -248,6 +248,9 @@ pub struct Document {
     /// it are kept but not built, and new steps go in after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback: Option<StepId>,
+    /// Named snapshots of the document (plan phase 5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<crate::versions::Version>,
     /// Checks the model must pass (plan phase 5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requirements: Vec<crate::requirements::Requirement>,
@@ -333,6 +336,7 @@ impl Default for Document {
             variables: Vec::new(),
             rollback: None,
             requirements: Vec::new(),
+            versions: Vec::new(),
             next_id: 1,
         }
     }
@@ -374,6 +378,15 @@ impl Document {
             }
         }
         id
+    }
+
+    pub(crate) fn next_step_id(&self) -> u64 {
+        self.next_id
+    }
+
+    /// Makes the next step id at least `at_least`.
+    pub(crate) fn bump_next_id(&mut self, at_least: u64) {
+        self.next_id = self.next_id.max(at_least);
     }
 
     /// How many steps from the start are built: all, unless rolled back.
