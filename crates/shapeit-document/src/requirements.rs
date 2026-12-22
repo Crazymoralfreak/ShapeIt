@@ -64,6 +64,13 @@ pub enum Rule {
     BodiesMax { limit: String },
     /// No two bodies overlap.
     NoCollision,
+    /// A result of the calculation of part step `step` (its name, such as
+    /// `tension_safety`) is at least `limit`: a safety factor kept above 1.
+    Calculation {
+        step: StepId,
+        result: String,
+        limit: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -85,6 +92,8 @@ pub enum Unit {
     Count,
     /// Of the room there is.
     Percent,
+    /// A plain number: a safety factor, a result of a calculation.
+    Factor,
 }
 
 /// How a requirement stands.
@@ -220,10 +229,38 @@ pub fn check(document: &Document, bodies: &Bodies) -> Vec<(u32, Status)> {
                     measured(limit, count, Unit::Count, true)
                 }
                 Rule::NoCollision => collisions(bodies),
+                Rule::Calculation {
+                    step,
+                    result,
+                    limit,
+                } => match calculated(document, *step, result) {
+                    Ok(actual) => measured(limit, actual, Unit::Factor, false),
+                    Err(why) => Status::Unknown(why),
+                },
             };
             (r.id, status)
         })
         .collect()
+}
+
+/// Result `result` of the calculation of part step `step`.
+pub fn calculated(document: &Document, step: StepId, result: &str) -> Result<f64, String> {
+    let Some(crate::model::Operation::Part { part, params, .. }) =
+        document.step(step).map(|s| &s.operation)
+    else {
+        return Err(format!("step s{} is not a part", step.0));
+    };
+    let generator = shapeit_library::generator(part)
+        .ok_or_else(|| format!("there is no part {part} in this version"))?;
+    let outcomes = generator
+        .calculate(params)
+        .ok_or_else(|| format!("{part} has no calculation"))?
+        .map_err(|e| e.detail)?;
+    outcomes
+        .iter()
+        .find(|o| o.name == result)
+        .map(|o| o.value)
+        .ok_or_else(|| format!("the calculation of {part} has no result {result} with these loads"))
 }
 
 fn rule_body(rule: &Rule) -> Option<StepId> {
@@ -346,7 +383,8 @@ fn check_limits(document: &Document, rule: &Rule) -> Result<(), RequirementError
         Rule::VolumeMax { limit, .. }
         | Rule::VolumeMin { limit, .. }
         | Rule::SizeMax { limit, .. }
-        | Rule::BodiesMax { limit } => vec![limit],
+        | Rule::BodiesMax { limit }
+        | Rule::Calculation { limit, .. } => vec![limit],
         Rule::FitsBed { x, y, z } => vec![x, y, z],
         Rule::NoCollision => Vec::new(),
     };
@@ -370,7 +408,7 @@ fn check_limits(document: &Document, rule: &Rule) -> Result<(), RequirementError
 pub const SPECS: &[Spec] = &[
     Spec {
         name: "req.add",
-        summary: "Adds a requirement checked after every change. `rule`: {\"kind\": \"volume_max\"|\"volume_min\", \"limit\": cm³, \"body\"?}, {\"kind\": \"size_max\", \"axis\": \"x\"|\"y\"|\"z\", \"limit\": mm, \"body\"?}, {\"kind\": \"fits_bed\", \"x\", \"y\", \"z\"} mm, {\"kind\": \"bodies_max\", \"limit\"} or {\"kind\": \"no_collision\"}. Limits may be expressions of variables.",
+        summary: "Adds a requirement checked after every change. `rule`: {\"kind\": \"volume_max\"|\"volume_min\", \"limit\": cm³, \"body\"?}, {\"kind\": \"size_max\", \"axis\": \"x\"|\"y\"|\"z\", \"limit\": mm, \"body\"?}, {\"kind\": \"fits_bed\", \"x\", \"y\", \"z\"} mm, {\"kind\": \"bodies_max\", \"limit\"}, {\"kind\": \"no_collision\"} or {\"kind\": \"calculation\", \"step\": part step, \"result\": result name, \"limit\"} (the result at least the limit). Limits may be expressions of variables.",
         args: &[
             arg("rule", "object", ""),
             optional("note", "text", "", "\"\""),
@@ -405,11 +443,16 @@ pub fn change(document: &mut Document, name: &str, args: &Value) -> Result<u32, 
                         *v = Value::String(n.to_string());
                     }
                 }
-                if let Some(body) = object.get_mut("body")
-                    && let Some(text) = body.as_str()
-                    && let Some(n) = text.strip_prefix('b').and_then(|n| n.parse::<u64>().ok())
-                {
-                    *body = serde_json::json!(n);
+                for (key, prefix) in [("body", 'b'), ("step", 's')] {
+                    if let Some(id) = object.get_mut(key)
+                        && let Some(text) = id.as_str()
+                        && let Some(n) = text
+                            .strip_prefix(prefix)
+                            .or_else(|| text.strip_prefix('b'))
+                            .and_then(|n| n.parse::<u64>().ok())
+                    {
+                        *id = serde_json::json!(n);
+                    }
                 }
             }
             let rule: Rule = serde_json::from_value(rule)

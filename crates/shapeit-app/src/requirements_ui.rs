@@ -66,6 +66,7 @@ fn unit_key(unit: Unit) -> &'static str {
         Unit::Cm3 => "req-unit-cm3",
         Unit::Count => "req-unit-count",
         Unit::Percent => "req-unit-percent",
+        Unit::Factor => "req-unit-factor",
     }
 }
 
@@ -86,6 +87,7 @@ fn kind_key(rule: &Rule) -> &'static str {
         Rule::SizeMax { .. } => "req-kind-size-max",
         Rule::BodiesMax { .. } => "req-kind-bodies-max",
         Rule::NoCollision => "req-kind-no-collision",
+        Rule::Calculation { .. } => "req-kind-calculation",
     }
 }
 
@@ -97,6 +99,7 @@ fn limits(rule: &Rule) -> Vec<(String, Unit)> {
         }
         Rule::SizeMax { limit, .. } => vec![(limit.clone(), Unit::Mm)],
         Rule::BodiesMax { limit } => vec![(limit.clone(), Unit::Count)],
+        Rule::Calculation { limit, .. } => vec![(limit.clone(), Unit::Factor)],
         Rule::FitsBed { x, y, z } => vec![
             (x.clone(), Unit::Mm),
             (y.clone(), Unit::Mm),
@@ -112,7 +115,8 @@ fn with_limit(rule: &Rule, field: usize, text: String) -> Rule {
         Rule::VolumeMax { limit, .. }
         | Rule::VolumeMin { limit, .. }
         | Rule::SizeMax { limit, .. }
-        | Rule::BodiesMax { limit } => *limit = text,
+        | Rule::BodiesMax { limit }
+        | Rule::Calculation { limit, .. } => *limit = text,
         Rule::FitsBed { x, y, z } => match field {
             0 => *x = text,
             1 => *y = text,

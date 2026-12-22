@@ -3047,3 +3047,74 @@ fn a_configuration_is_imported_and_applied_from_the_variables_tab() {
     let back = shapeit_table::read_xlsx(&std::fs::read(&xlsx).unwrap()).unwrap();
     assert_eq!(back[2], ["large", "20"]);
 }
+
+#[test]
+fn a_part_comes_from_the_library_and_its_card_changes_it_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Parts);
+    h.run();
+    assert!(h.query_by_label("Parts library").is_some());
+    // The group filter leaves the fasteners.
+    h.get_by_label("Fasteners").click_accesskit();
+    h.run();
+    assert!(h.query_by_label("Ball bearing").is_none());
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Hex nut")
+        .click_accesskit();
+    settle(&mut h);
+    let steps = h.state().workspace.document().steps.clone();
+    assert_eq!(steps.len(), 1);
+    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(h.state().workspace.built.meshes.contains_key(&steps[0].id));
+    assert_eq!(h.get_all_by_label("Hex nut M8").count(), 2);
+    // A bigger size replaces the same step.
+    h.state_mut()
+        .parts
+        .card
+        .as_mut()
+        .unwrap()
+        .fields
+        .insert("size", "M12".into());
+    h.state_mut().part_changed();
+    settle(&mut h);
+    let steps = h.state().workspace.document().steps.clone();
+    assert_eq!(steps.len(), 1);
+    assert!(matches!(
+        &steps[0].operation,
+        shapeit_document::Operation::Part { params, .. } if params["size"] == "M12"
+    ));
+    assert_eq!(h.get_all_by_label("Hex nut M12").count(), 2);
+    h.get_by_label("Done").click_accesskit();
+    h.run();
+    assert!(h.state().parts.card.is_none());
+}
+
+#[test]
+fn a_safety_factor_of_a_part_becomes_a_requirement() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    h.state_mut().insert_part("bolt_hex");
+    settle(&mut h);
+    assert!(h.query_by_label("Calculation").is_some() || h.query_by_label("CALCULATION").is_some());
+    let buttons = h.get_all_by_label("Keep as a requirement").count();
+    assert!(buttons >= 1, "{buttons}");
+    h.get_all_by_label("Keep as a requirement")
+        .next()
+        .unwrap()
+        .click_accesskit();
+    settle(&mut h);
+    let requirements = h.state().workspace.document().requirements.clone();
+    assert_eq!(requirements.len(), 1);
+    assert!(matches!(
+        requirements[0].rule,
+        shapeit_document::requirements::Rule::Calculation { .. }
+    ));
+    assert!(h.query_by_label("✓ Requirements met").is_some());
+}

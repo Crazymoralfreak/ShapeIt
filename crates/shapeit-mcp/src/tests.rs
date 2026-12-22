@@ -638,3 +638,42 @@ fn the_feature_group_describes_the_features() {
     }
     assert!(!run.iter().any(|c| c["name"] == "model.box"));
 }
+
+#[test]
+fn standard_parts_are_listed_with_their_sizes_and_made_through_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("детали.shapeit")).unwrap();
+    let listed = tool(&mut s, "commands", json!({"group": "part"}));
+    assert_eq!(listed["isError"], false, "{listed}");
+    let run = listed["structuredContent"]["run"].as_array().unwrap();
+    let bolt = run
+        .iter()
+        .find(|c| c["name"] == "part.bolt_socket")
+        .unwrap();
+    let size = bolt["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a.as_str().unwrap().starts_with("size "))
+        .unwrap();
+    assert!(size.as_str().unwrap().contains("M8|M10"), "{size}");
+    assert!(
+        listed.to_string().len() / 4 < 8000,
+        "{}",
+        listed.to_string().len()
+    );
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"part.bolt_socket","arguments":{"size":"M8","length":25}}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"part.bolt_socket","arguments":{"size":"M7"}}),
+    );
+    assert_eq!(r["isError"], true, "{r}");
+    let summary = tool(&mut s, "document_summary", json!({}));
+    assert_eq!(summary["structuredContent"]["bodies"], 1, "{summary}");
+}

@@ -4800,6 +4800,7 @@ dependencies = [
  "shapeit-help",
  "shapeit-i18n",
  "shapeit-learn",
+ "shapeit-library",
  "shapeit-mcp",
  "shapeit-numbers",
  "shapeit-redact",
@@ -4864,6 +4865,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shapeit-core",
+ "shapeit-library",
  "shapeit-numbers",
  "shapeit-sketch",
  "tempfile",
@@ -4906,6 +4908,14 @@ dependencies = [
  "shapeit-commands",
  "shapeit-document",
  "shapeit-i18n",
+]
+
+[[package]]
+name = "shapeit-library"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+ "shapeit-core",
 ]
 
 [[package]]

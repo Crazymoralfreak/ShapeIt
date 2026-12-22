@@ -187,6 +187,14 @@ pub enum Operation {
         body: StepId,
         pattern: crate::features::Pattern,
     },
+    /// A new body: an engineering part of the library by its id, with its
+    /// parameters as given (the rest take their defaults), moved to `at`.
+    Part {
+        part: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        params: BTreeMap<String, serde_json::Value>,
+        at: [f64; 3],
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -456,6 +464,24 @@ impl Document {
         match self.steps.iter_mut().find(|s| s.id == id) {
             Some(step) => {
                 step.operation = operation;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Puts `operation` made from `source` in place of step `id`'s.
+    pub fn replace_from(
+        &mut self,
+        id: StepId,
+        operation: Operation,
+        source: Option<crate::variables::Source>,
+    ) -> bool {
+        match self.steps.iter_mut().find(|s| s.id == id) {
+            Some(step) => {
+                step.operation = operation;
+                step.source = source;
+                step.binding_error = None;
                 true
             }
             None => false,

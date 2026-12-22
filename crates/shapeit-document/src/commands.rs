@@ -168,6 +168,7 @@ pub fn specs() -> impl Iterator<Item = &'static Spec> {
         .chain(crate::variables::SPECS)
         .chain(crate::requirements::SPECS)
         .chain(crate::variants::SPECS)
+        .chain(crate::parts::specs())
 }
 
 /// What a command does to a document.
@@ -219,6 +220,14 @@ pub fn command(document: &Document, name: &str, args: &Value) -> Result<Command,
             replaces: None,
             details: serde_json::json!({ "datum": "the new step's id with d, e.g. d4" }),
             operation,
+            source,
+        });
+    }
+    if crate::parts::is_part_command(name) {
+        return Ok(Command {
+            replaces: None,
+            operation: crate::parts::operation(name, args)?,
+            details: Value::Null,
             source,
         });
     }
@@ -424,6 +433,9 @@ fn bodies(
 /// A command on bodies as the step it adds; sketch commands go through
 /// [`command`].
 pub fn operation(document: &Document, name: &str, args: &Value) -> Result<Operation, CommandError> {
+    if crate::parts::is_part_command(name) {
+        return crate::parts::operation(name, args);
+    }
     if let Some(spec) = crate::features::SPECS.iter().find(|s| s.name == name) {
         check_names(spec, args)?;
         return crate::features::operation(document, spec, args);
@@ -570,7 +582,9 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
             separate: false,
             ..
         } => (vec![], vec![*body], vec![]),
-        Operation::Mirror { separate: true, .. } => (vec![step], vec![], vec![]),
+        Operation::Mirror { separate: true, .. } | Operation::Part { .. } => {
+            (vec![step], vec![], vec![])
+        }
     }
 }
 
@@ -614,5 +628,6 @@ pub fn label(operation: &Operation) -> String {
         Operation::Hole { hole, .. } => format!("hole ⌀{}", hole.diameter),
         Operation::Mirror { .. } => "mirror".to_owned(),
         Operation::Pattern { .. } => "pattern".to_owned(),
+        Operation::Part { part, params, .. } => crate::parts::label(part, params),
     }
 }

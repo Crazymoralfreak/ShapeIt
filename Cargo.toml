@@ -21,6 +21,7 @@ members = [
   "crates/shapeit-settings",
   "crates/shapeit-sketch",
   "crates/shapeit-table",
+  "crates/shapeit-library",
   "crates/shapeit-solver",
   "crates/shapeit-system",
   "crates/shapeit-testkit",
@@ -52,6 +53,7 @@ shapeit-serve-protocol = { path = "crates/shapeit-serve-protocol" }
 shapeit-settings = { path = "crates/shapeit-settings" }
 shapeit-sketch = { path = "crates/shapeit-sketch" }
 shapeit-table = { path = "crates/shapeit-table" }
+shapeit-library = { path = "crates/shapeit-library" }
 shapeit-solver = { path = "crates/shapeit-solver" }
 shapeit-ui-kit = { path = "crates/shapeit-ui-kit" }
 shapeit-update = { path = "crates/shapeit-update" }

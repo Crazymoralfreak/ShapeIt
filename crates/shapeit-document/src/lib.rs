@@ -9,6 +9,7 @@ pub mod features;
 pub mod file;
 pub mod history;
 pub mod model;
+pub mod parts;
 pub mod perf;
 pub mod proposal;
 pub mod regen;

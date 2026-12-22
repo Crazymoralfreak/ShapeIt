@@ -156,6 +156,45 @@ impl Body {
         })
     }
 
+    /// A faceted body from a closed triangle mesh: `points`, and triangles
+    /// counter-clockwise seen from outside, each with the face it belongs
+    /// to. For shapes the kernel has no surfaces for (a spring, a crossed
+    /// knurl, a lattice); points closer than a ten-millionth of the size
+    /// are welded.
+    pub fn from_triangles(points: &[[f64; 3]], triangles: &[([usize; 3], u32)]) -> Result<Self> {
+        if let Some(bad) = triangles
+            .iter()
+            .flat_map(|t| t.0)
+            .find(|&i| i >= points.len())
+        {
+            return Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                format!("a triangle names point {bad}; there are {}", points.len()),
+            ));
+        }
+        if !points
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite() && v.abs() <= MAX_SIZE)
+        {
+            return Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                "a point of the mesh is out of range",
+            ));
+        }
+        let facets = Facets::from_triangles(points, triangles);
+        facets.check()?;
+        if facets.mass_properties().volume <= 0.0 {
+            return Err(CoreError::new(
+                ErrorKind::InvalidResult,
+                "the mesh is inside out",
+            ));
+        }
+        Ok(Self {
+            shape: Shape::Faceted(facets),
+        })
+    }
+
     /// Whether the body has exact surfaces. A body is faceted after a
     /// boolean the kernel could not do exactly; it is then a fine mesh, and
     /// exports as one.

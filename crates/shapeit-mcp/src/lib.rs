@@ -87,7 +87,7 @@ fn commands_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables"], "description": "Default model: primitives and booleans, with the others by name. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass)." }
+            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables", "part"], "description": "Default model: primitives and booleans, with the others by name. part: standard parts (screws, nuts, bearings, gears, pulleys, springs, profiles, plastic features) with their sizes and the choices each size takes. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass)." }
         },
         "additionalProperties": false
     })
@@ -506,12 +506,12 @@ impl Server {
     fn tool_commands(&mut self, arguments: &Value) -> ToolResult {
         let group = match arguments.get("group").and_then(Value::as_str) {
             None => "model",
-            Some(g @ ("model" | "sketch" | "feature" | "construction" | "variables")) => g,
+            Some(g @ ("model" | "sketch" | "feature" | "construction" | "variables" | "part")) => g,
             Some(other) => {
                 return ToolResult::error(
                     "bad_argument",
                     &format!(
-                        "group is model, feature, sketch, construction or variables, not {other}"
+                        "group is model, feature, sketch, construction, variables or part, not {other}"
                     ),
                 );
             }
@@ -524,6 +524,8 @@ impl Server {
                 || s.name.starts_with("variant.")
             {
                 "variables"
+            } else if shapeit_document::parts::is_part_command(s.name) {
+                "part"
             } else if s.name == "model.plane" || s.name == "model.axis" {
                 "construction"
             } else if shapeit_document::features::is_feature(s.name) {
@@ -550,16 +552,24 @@ impl Server {
                             text.push_str(" = ");
                             text.push_str(default);
                         }
+                        if let Some(options) = shapeit_document::parts::choices(s.name, a.name) {
+                            text.push_str(" one of ");
+                            text.push_str(&options.join("|"));
+                        }
                         text
                     })
                     .collect();
                 json!({ "name": s.name, "summary": s.summary, "arguments": args })
             })
             .collect();
-        let others: Vec<&str> = shapeit_document::commands::specs()
-            .filter(|s| !in_group(s))
+        // Parts are many; outside their group they are named once.
+        let mut others: Vec<&str> = shapeit_document::commands::specs()
+            .filter(|s| !in_group(s) && !shapeit_document::parts::is_part_command(s.name))
             .map(|s| s.name)
             .collect();
+        if group != "part" {
+            others.push("part.* (standard parts: group part)");
+        }
         let run_text = shapeit_document::commands::specs()
             .filter(in_group)
             .map(|s| {

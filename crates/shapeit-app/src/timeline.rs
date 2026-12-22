@@ -54,6 +54,7 @@ pub fn command_of(operation: &Operation) -> CommandId {
         Operation::Hole { .. } => CommandId::Hole,
         Operation::Mirror { .. } => CommandId::Mirror,
         Operation::Pattern { .. } => CommandId::Pattern,
+        Operation::Part { .. } => CommandId::Parts,
     }
 }
 
@@ -148,9 +149,14 @@ impl ShapeItApp {
                         ui.spacing_mut().item_spacing.x = 3.0;
                         for (i, step) in steps.iter().enumerate() {
                             let id = command_of(&step.operation);
-                            let name = shapeit_commands::find(id)
-                                .map(|c| self.tr.tr(c.label_key))
-                                .unwrap_or_default();
+                            let name = match &step.operation {
+                                Operation::Part { part, params, .. } => {
+                                    crate::parts_ui::part_title(&self.tr, part, params)
+                                }
+                                _ => shapeit_commands::find(id)
+                                    .map(|c| self.tr.tr(c.label_key))
+                                    .unwrap_or_default(),
+                            };
                             let after = i >= built_until;
                             let error = errors.get(&step.id);
                             let mut tip = format!("{} · #{}", name, i + 1);
@@ -188,8 +194,10 @@ impl ShapeItApp {
                                 action = Some(TimelineAction::Edit(step.id));
                             }
                             response.context_menu(|ui| {
-                                if matches!(step.operation, Operation::Sketch { .. })
-                                    && ui.button(self.tr.tr("timeline-edit")).clicked()
+                                if matches!(
+                                    step.operation,
+                                    Operation::Sketch { .. } | Operation::Part { .. }
+                                ) && ui.button(self.tr.tr("timeline-edit")).clicked()
                                 {
                                     action = Some(TimelineAction::Edit(step.id));
                                 }
@@ -266,11 +274,10 @@ impl ShapeItApp {
                 }
             }
             TimelineAction::Edit(id) => {
-                if matches!(
-                    self.workspace.document().step(id).map(|s| &s.operation),
-                    Some(Operation::Sketch { .. })
-                ) {
-                    self.edit_sketch(id);
+                match self.workspace.document().step(id).map(|s| &s.operation) {
+                    Some(Operation::Sketch { .. }) => self.edit_sketch(id),
+                    Some(Operation::Part { .. }) => self.edit_part(id),
+                    _ => {}
                 }
             }
             TimelineAction::Suppress(id, on) => {

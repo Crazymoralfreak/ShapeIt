@@ -215,6 +215,7 @@ pub enum CommandId {
     Hole,
     Mirror,
     Pattern,
+    Parts,
     Scale,
     Copy,
     Split,
@@ -281,6 +282,7 @@ impl CommandId {
             CommandId::Hole => "model.hole",
             CommandId::Mirror => "model.mirror",
             CommandId::Pattern => "model.pattern",
+            CommandId::Parts => "model.parts",
             CommandId::Scale => "model.scale",
             CommandId::Copy => "model.copy",
             CommandId::Split => "model.split",
@@ -519,6 +521,12 @@ pub const COMMANDS: &[Command] = &[
         id: CommandId::Pattern,
         menu: Menu::Model,
         label_key: "cmd-pattern",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::Parts,
+        menu: Menu::Model,
+        label_key: "cmd-parts",
         shortcut: None,
     },
     Command {

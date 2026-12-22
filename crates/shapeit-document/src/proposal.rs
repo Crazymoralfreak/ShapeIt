@@ -215,6 +215,7 @@ pub fn alive(document: &Document) -> BTreeSet<StepId> {
 fn uses(operation: &Operation) -> Vec<StepId> {
     match operation {
         Operation::Primitive { .. }
+        | Operation::Part { .. }
         | Operation::Sketch { .. }
         | Operation::SpaceSketch { .. }
         | Operation::Plane { .. }

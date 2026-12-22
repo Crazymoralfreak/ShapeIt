@@ -146,6 +146,17 @@ fn apply(
             let body = isolate::run(limit, cancel, move || primitive.build(at))?;
             after.insert(step.id, body);
         }
+        Operation::Part { part, params, at } => {
+            let generator = shapeit_library::generator(part).ok_or_else(|| {
+                CoreError::new(
+                    ErrorKind::InvalidInput,
+                    format!("there is no part {part} in this version"),
+                )
+            })?;
+            let (params, at) = (params.clone(), *at);
+            let body = isolate::run(limit, cancel, move || generator.build(&params, at))?;
+            after.insert(step.id, body);
+        }
         Operation::Boolean {
             operation,
             target,

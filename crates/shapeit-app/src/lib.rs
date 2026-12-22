@@ -20,6 +20,7 @@ mod help_window;
 mod lessons;
 pub mod measure;
 mod model_ui;
+mod parts_ui;
 mod path_dialog;
 mod picking;
 mod recovery;
@@ -232,6 +233,7 @@ struct ShapeItApp {
     requirements_ui: requirements_ui::RequirementsUi,
     recovery: recovery::Recovery,
     versions_ui: versions_ui::VersionsUi,
+    parts: parts_ui::PartsUi,
     variants_ui: variants_ui::VariantsUi,
     /// What the handle being dragged does, and whether its last value
     /// waits for the rebuild before it.
@@ -311,6 +313,7 @@ impl ShapeItApp {
             requirements_ui: requirements_ui::RequirementsUi::default(),
             recovery: recovery::Recovery::default(),
             versions_ui: versions_ui::VersionsUi::default(),
+            parts: parts_ui::PartsUi::default(),
             variants_ui: variants_ui::VariantsUi::default(),
             grip: None,
             grip_pending: false,
@@ -1351,6 +1354,8 @@ impl ShapeItApp {
         for action in actions {
             self.viewport_action(&ctx, action);
         }
+        self.parts_window(&ctx, viewport_rect);
+        self.part_card(&ctx, viewport_rect);
         self.start_card(&ctx, viewport_rect);
         self.lesson_card(&ctx, viewport_rect);
         self.lessons_window(&ctx);

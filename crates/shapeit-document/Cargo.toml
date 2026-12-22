@@ -16,6 +16,7 @@ workspace = true
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 shapeit-core.workspace = true
+shapeit-library.workspace = true
 shapeit-numbers.workspace = true
 shapeit-sketch.workspace = true
 zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

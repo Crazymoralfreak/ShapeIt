@@ -173,6 +173,15 @@ fn i18n_check(root: &Path) -> Vec<String> {
         for c in call.captures_iter(&text).chain(field.captures_iter(&text)) {
             used.insert(c[1].to_owned());
         }
+        // The parts library names its parameters and results by key in
+        // constructor calls: `length("d", "part-diameter", ...)`.
+        if krate == "shapeit-library" {
+            for c in literal.captures_iter(&text) {
+                if c[1].starts_with("part-") || c[1].starts_with("calc-") {
+                    used.insert(c[1].to_owned());
+                }
+            }
+        }
         for f in key_fn.find_iter(&text) {
             for c in literal.captures_iter(f.as_str()) {
                 used.insert(c[1].to_owned());

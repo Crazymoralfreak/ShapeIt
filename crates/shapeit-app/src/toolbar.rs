@@ -17,6 +17,7 @@ pub const GROUPS: &[&[CommandId]] = &[
         CommandId::AddTorus,
         CommandId::NewSketch,
         CommandId::ConstructionPlane,
+        CommandId::Parts,
     ],
     &[
         CommandId::PushPull,
@@ -64,6 +65,7 @@ pub fn short_key(id: CommandId) -> &'static str {
         CommandId::Scale => "tb-scale",
         CommandId::Mirror => "tb-mirror",
         CommandId::Pattern => "tb-pattern",
+        CommandId::Parts => "tb-parts",
         CommandId::Undo => "tb-undo",
         CommandId::Redo => "tb-redo",
         CommandId::ViewFrame => "tb-frame",
@@ -385,6 +387,18 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
                     egui::StrokeKind::Middle,
                 );
             }
+        }
+        CommandId::Parts => {
+            // A hexagon nut on a washer.
+            circle(0.5, 0.5, 0.44, fill, s);
+            let hex: Vec<(f32, f32)> = (0..6)
+                .map(|k| {
+                    let a = PI / 3.0 * k as f32;
+                    (0.5 + 0.3 * a.cos(), 0.5 + 0.3 * a.sin())
+                })
+                .collect();
+            poly(&hex, fill);
+            circle(0.5, 0.5, 0.13, ground, s);
         }
         CommandId::Undo | CommandId::Redo => {
             let flip = |x: f32| if id == CommandId::Undo { x } else { 1.0 - x };
