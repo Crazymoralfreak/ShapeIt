@@ -15,7 +15,7 @@ workspace = true
 [dependencies]
 boolmesh = "0.2.3"
 monstertruck-meshing = { path = "../../kernel/monstertruck-meshing" }
-monstertruck-modeling = { path = "../../kernel/monstertruck-modeling" }
+monstertruck-modeling = { path = "../../kernel/monstertruck-modeling", features = ["fillet"] }
 monstertruck-solid = { path = "../../kernel/monstertruck-solid" }
 monstertruck-topology = { path = "../../kernel/monstertruck-topology" }
 serde = { version = "1", features = ["derive"] }

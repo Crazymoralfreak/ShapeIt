@@ -18,8 +18,35 @@ pub enum CardAction {
     Cancel,
 }
 
+/// What the card makes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Extrude,
+    Revolve,
+    /// Edges of a body, each by a point on it.
+    Fillet {
+        body: StepId,
+        edges: Vec<[f64; 3]>,
+    },
+    Chamfer {
+        body: StepId,
+        edges: Vec<[f64; 3]>,
+    },
+}
+
+impl Kind {
+    pub fn label_key(&self) -> &'static str {
+        match self {
+            Kind::Extrude => "cmd-extrude",
+            Kind::Revolve => "cmd-revolve",
+            Kind::Fillet { .. } => "cmd-fillet",
+            Kind::Chamfer { .. } => "cmd-chamfer",
+        }
+    }
+}
+
 pub struct FeatureCard {
-    pub revolve: bool,
+    pub kind: Kind,
     pub sketch: StepId,
     /// The step the card made; `None` until the first value works.
     pub step: Option<StepId>,
@@ -53,18 +80,17 @@ fn combine_name(tr: &Localizer, combine: Combine) -> String {
 }
 
 impl FeatureCard {
-    pub fn new(
-        revolve: bool,
-        sketch: StepId,
-        regions: Vec<[f64; 2]>,
-        axis: Option<String>,
-    ) -> Self {
+    pub fn new(kind: Kind, sketch: StepId, regions: Vec<[f64; 2]>, axis: Option<String>) -> Self {
         Self {
-            revolve,
+            distance: if matches!(kind, Kind::Fillet { .. } | Kind::Chamfer { .. }) {
+                "1".into()
+            } else {
+                "10".into()
+            },
+            kind,
             sketch,
             step: None,
             regions,
-            distance: "10".into(),
             symmetric: false,
             combine: Combine::Auto,
             axis: axis.unwrap_or_else(|| "y".into()),
@@ -82,12 +108,22 @@ impl FeatureCard {
             Combine::Cut => "cut",
             Combine::Intersect => "intersect",
         };
+        let edges = |name: &'static str, body: &StepId, edges: &[[f64; 3]], key: &str| {
+            let mut args = json!({ "body": format!("b{}", body.0), "edges": edges });
+            args[key] = json!(self.distance.trim());
+            (name, args)
+        };
+        match &self.kind {
+            Kind::Fillet { body, edges: e } => return edges("model.fillet", body, e, "radius"),
+            Kind::Chamfer { body, edges: e } => return edges("model.chamfer", body, e, "distance"),
+            Kind::Extrude | Kind::Revolve => {}
+        }
         let sketch = format!("s{}", self.sketch.0);
         let mut args = json!({ "sketch": sketch, "combine": combine });
         if !self.regions.is_empty() {
             args["regions"] = json!(self.regions);
         }
-        if self.revolve {
+        if self.kind == Kind::Revolve {
             args["axis"] = json!(self.axis);
             args["degrees"] = json!(self.degrees.trim());
             ("model.revolve", args)
@@ -119,33 +155,39 @@ impl FeatureCard {
                     .fill(palette.surface_raised)
                     .show(ui, |ui| {
                         ui.set_max_width(280.0);
-                        ui.heading(tr.tr(if self.revolve {
-                            "cmd-revolve"
-                        } else {
-                            "cmd-extrude"
-                        }));
-                        let changed = if self.revolve {
-                            self.revolve_fields(ui, tr, lines)
-                        } else {
-                            self.extrude_fields(ui, tr)
+                        ui.heading(tr.tr(self.kind.label_key()));
+                        let changed = match self.kind {
+                            Kind::Revolve => self.revolve_fields(ui, tr, lines),
+                            Kind::Extrude => self.extrude_fields(ui, tr),
+                            Kind::Fillet { .. } => {
+                                Self::number_field(ui, &tr.tr("feature-radius"), &mut self.distance)
+                            }
+                            Kind::Chamfer { .. } => Self::number_field(
+                                ui,
+                                &tr.tr("feature-setback"),
+                                &mut self.distance,
+                            ),
                         };
                         if changed {
                             action = Some(CardAction::Changed);
                         }
-                        let label = ui.label(tr.tr("feature-combine"));
-                        let before = self.combine;
-                        egui::ComboBox::from_id_salt("feature-combine")
-                            .selected_text(combine_name(tr, self.combine))
-                            .show_ui(ui, |ui| {
-                                for combine in COMBINES {
-                                    let name = combine_name(tr, combine);
-                                    ui.selectable_value(&mut self.combine, combine, name);
-                                }
-                            })
-                            .response
-                            .labelled_by(label.id);
-                        if self.combine != before {
-                            action = Some(CardAction::Changed);
+                        let sweeps = matches!(self.kind, Kind::Extrude | Kind::Revolve);
+                        if sweeps {
+                            let label = ui.label(tr.tr("feature-combine"));
+                            let before = self.combine;
+                            egui::ComboBox::from_id_salt("feature-combine")
+                                .selected_text(combine_name(tr, self.combine))
+                                .show_ui(ui, |ui| {
+                                    for combine in COMBINES {
+                                        let name = combine_name(tr, combine);
+                                        ui.selectable_value(&mut self.combine, combine, name);
+                                    }
+                                })
+                                .response
+                                .labelled_by(label.id);
+                            if self.combine != before {
+                                action = Some(CardAction::Changed);
+                            }
                         }
                         if let Some(error) = &self.error {
                             ui.colored_label(ui.visuals().warn_fg_color, error);
@@ -226,7 +268,7 @@ mod tests {
 
     #[test]
     fn values_become_the_command() {
-        let mut card = FeatureCard::new(false, StepId(2), vec![[1.0, 2.0]], None);
+        let mut card = FeatureCard::new(Kind::Extrude, StepId(2), vec![[1.0, 2.0]], None);
         card.distance = "12,5".into();
         card.symmetric = true;
         card.combine = Combine::Cut;
@@ -237,11 +279,26 @@ mod tests {
             json!({"sketch": "s2", "combine": "cut", "regions": [[1.0, 2.0]],
                    "distance": "12,5", "direction": "symmetric"})
         );
-        let card = FeatureCard::new(true, StepId(1), vec![], Some("c4".into()));
+        let card = FeatureCard::new(Kind::Revolve, StepId(1), vec![], Some("c4".into()));
         let (name, args) = card.command();
         assert_eq!(name, "model.revolve");
         assert_eq!(args["axis"], "c4");
         assert_eq!(args["degrees"], "360");
         assert!(args.get("regions").is_none());
+        let card = FeatureCard::new(
+            Kind::Chamfer {
+                body: StepId(3),
+                edges: vec![[1.0, 0.0, 2.0]],
+            },
+            StepId(0),
+            vec![],
+            None,
+        );
+        let (name, args) = card.command();
+        assert_eq!(name, "model.chamfer");
+        assert_eq!(
+            args,
+            json!({"body": "b3", "edges": [[1.0, 0.0, 2.0]], "distance": "1"})
+        );
     }
 }

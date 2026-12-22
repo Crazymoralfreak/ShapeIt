@@ -32,6 +32,7 @@ The manual checks before every release, on top of the automated install, launch,
 - [ ] A sketch on a selected flat face of a box lies on that face.
 - [ ] In a sketch with a rectangle, Select and a click inside it tint the region; Extrude makes a 10 mm body at once and opens the card; typing 30 makes it taller; Done, then Ctrl+Z takes the whole extrusion back. Revolve (R) about a chosen line makes a ring; Esc on the card leaves nothing behind.
 - [ ] A circle sketched on the top face of a box and extruded with −5 cuts a pocket; with 5 it grows a boss on the same body.
+- [ ] A box, the Edges filter, a click on a top edge, Model ▸ Fillet: the edge rounds at once; radius 4 makes it bigger; Done, then Ctrl+Z takes it back. With nothing picked, Fillet says to pick edges first. Chamfer bevels the edge the same way.
 - [ ] Light and dark themes switch without a restart.
 - [ ] The interface switches between Russian and English.
 

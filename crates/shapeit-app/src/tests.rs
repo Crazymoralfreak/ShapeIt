@@ -1337,3 +1337,51 @@ fn the_select_tool_takes_over_from_a_drawing_tool() {
     h.run();
     assert_eq!(h.state().sketch.as_ref().unwrap().tool, Tool::Select);
 }
+
+#[test]
+fn a_picked_edge_is_rounded_from_the_card() {
+    use shapeit_document::commands::Part;
+
+    let (mut h, _dir, _camera) = picking_scene();
+    let ctx = h.ctx.clone();
+    // Nothing picked: a notice, no card.
+    h.state_mut().run_command(&ctx, CommandId::Fillet);
+    assert!(h.state().feature.is_none());
+    let workspace = &h.state().workspace;
+    let (&body, mesh) = workspace.built.meshes.iter().next().unwrap();
+    let long = (0..mesh.edges.len())
+        .find(|&k| (crate::picking::edge_length(mesh, k).unwrap() - 40.0).abs() < 1e-3)
+        .unwrap();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((body, Part::Edge(long))), false);
+    h.state_mut().run_command(&ctx, CommandId::Fillet);
+    settle(&mut h);
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?}",
+        h.state().workspace.built.errors
+    );
+    let volume = |h: &Harness<'static, ShapeItApp>| h.state().workspace.built.mass[&body].volume;
+    let one = (1.0 - std::f64::consts::PI / 4.0) * 40.0;
+    assert!(
+        (12000.0 - volume(&h) - one).abs() < 0.1 * one,
+        "{}",
+        volume(&h)
+    );
+    h.state_mut().feature.as_mut().unwrap().distance = "2".into();
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    assert!(
+        (12000.0 - volume(&h) - 4.0 * one).abs() < 1.0,
+        "{}",
+        volume(&h)
+    );
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+    h.get_by_label("Done").click();
+    settle(&mut h);
+    h.state_mut().run_command(&ctx, CommandId::Undo);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+}

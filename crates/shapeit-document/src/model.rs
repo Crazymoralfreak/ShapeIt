@@ -78,6 +78,15 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<StepId>,
     },
+    /// Edges of a body rounded or bevelled; each edge by a point on it.
+    Fillet {
+        body: StepId,
+        edges: Vec<[f64; 3]>,
+        /// The radius, or for a chamfer the setback along each face.
+        radius: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        chamfer: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

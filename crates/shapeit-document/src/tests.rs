@@ -810,3 +810,117 @@ mod features {
         assert!(model.bodies().is_empty());
     }
 }
+
+mod fillets {
+    #![allow(clippy::panic)]
+    use serde_json::{Value, json};
+
+    use super::volume;
+    use crate::commands::{apply, command};
+    use crate::{Document, Model, Operation, StepId};
+
+    fn run(d: &mut Document, name: &str, args: Value) -> StepId {
+        let c = command(d, name, &args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        apply(d, c)
+    }
+
+    fn refuse(d: &Document, name: &str, args: Value) -> String {
+        command(d, name, &args).unwrap_err().code.to_string()
+    }
+
+    #[test]
+    fn an_edge_is_rounded_and_follows_the_box() {
+        let mut d = Document::new();
+        let b = run(&mut d, "model.box", json!({"size": [20, 20, 10]}));
+        run(
+            &mut d,
+            "model.fillet",
+            json!({"body": "b1", "edges": [[10, 0, 10]], "radius": "2"}),
+        );
+        let mut model = Model::new();
+        model.rebuild_all(&d);
+        assert!(model.errors().is_empty(), "{:?}", model.errors());
+        let removed = 4000.0 - volume(&model, b);
+        assert!(
+            (removed - (4.0 - std::f64::consts::PI) * 20.0).abs() < 1.0,
+            "{removed}"
+        );
+        // A longer box: the edge, found again by its point, is longer too.
+        if let Operation::Primitive { primitive, .. } = &mut d.steps[0].operation {
+            *primitive = shapeit_core::Primitive::Box {
+                size: [40.0, 20.0, 10.0],
+            };
+        }
+        model.rebuild_all(&d);
+        let removed = 8000.0 - volume(&model, b);
+        assert!(
+            (removed - (4.0 - std::f64::consts::PI) * 40.0).abs() < 1.5,
+            "{removed}"
+        );
+    }
+
+    #[test]
+    fn a_chamfer_is_a_step_of_its_own() {
+        let mut d = Document::new();
+        let b = run(&mut d, "model.box", json!({"size": [20, 20, 10]}));
+        run(
+            &mut d,
+            "model.chamfer",
+            json!({"body": "b1", "edges": [10, 0, 10], "distance": 2}),
+        );
+        assert!(matches!(
+            d.steps[1].operation,
+            Operation::Fillet { chamfer: true, .. }
+        ));
+        let mut model = Model::new();
+        model.rebuild_all(&d);
+        assert!((4000.0 - volume(&model, b) - 40.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn an_edge_gone_is_a_step_error_and_bad_input_is_refused() {
+        let mut d = Document::new();
+        run(&mut d, "model.box", json!({"size": [20, 20, 10]}));
+        assert_eq!(
+            refuse(
+                &d,
+                "model.fillet",
+                json!({"body": "b9", "edges": [[0, 0, 0]], "radius": 1})
+            ),
+            "unknown_body"
+        );
+        assert_eq!(
+            refuse(
+                &d,
+                "model.fillet",
+                json!({"body": "b1", "edges": [], "radius": 1})
+            ),
+            "bad_argument"
+        );
+        assert_eq!(
+            refuse(
+                &d,
+                "model.fillet",
+                json!({"body": "b1", "edges": [[0, 0, 0]], "radius": 0})
+            ),
+            "bad_argument"
+        );
+        assert_eq!(
+            refuse(
+                &d,
+                "model.chamfer",
+                json!({"body": "b1", "edges": [[0, 0, 0]]})
+            ),
+            "missing_argument"
+        );
+        // Far from every edge: the step is kept but fails, with a reason.
+        run(
+            &mut d,
+            "model.fillet",
+            json!({"body": "b1", "edges": [[10, 10, 50]], "radius": 1}),
+        );
+        let mut model = Model::new();
+        model.rebuild_all(&d);
+        assert_eq!(model.errors().len(), 1);
+    }
+}

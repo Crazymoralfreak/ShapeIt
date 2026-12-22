@@ -97,6 +97,7 @@ impl ShapeItApp {
             CommandId::Cancel if self.sketch.is_some() => self.sketch_cancel(),
             CommandId::NewSketch => self.start_sketch(),
             CommandId::Extrude | CommandId::Revolve => self.start_sweep(id == CommandId::Revolve),
+            CommandId::Fillet | CommandId::Chamfer => self.start_fillet(id == CommandId::Chamfer),
             CommandId::Delete => self.delete_selected(),
             CommandId::Cancel => {
                 if self.workspace.busy() {
@@ -1074,7 +1075,7 @@ impl ShapeItApp {
                 let Some(mode) = self.sketch.take() else {
                     return;
                 };
-                self.open_feature(revolve, mode.step, regions, axis);
+                self.open_feature(kind_of(revolve), mode.step, regions, axis);
             }
             SketchAction::Run(name, args) => {
                 if self.refuse_read_only() {
@@ -1124,7 +1125,7 @@ impl ShapeItApp {
         }
         if let Some(mode) = self.sketch.take() {
             let axis = mode.selected.iter().find(|id| id.starts_with('c')).cloned();
-            self.open_feature(revolve, mode.step, mode.regions.clone(), axis);
+            self.open_feature(kind_of(revolve), mode.step, mode.regions.clone(), axis);
             return;
         }
         let last = self
@@ -1136,14 +1137,14 @@ impl ShapeItApp {
             .find(|s| matches!(s.operation, Operation::Sketch { .. }) && !s.suppressed)
             .map(|s| s.id);
         match last {
-            Some(step) => self.open_feature(revolve, step, Vec::new(), None),
+            Some(step) => self.open_feature(kind_of(revolve), step, Vec::new(), None),
             None => self.notices.push(self.tr.tr("feature-needs-sketch")),
         }
     }
 
     fn open_feature(
         &mut self,
-        revolve: bool,
+        kind: crate::feature_card::Kind,
         sketch: shapeit_document::StepId,
         regions: Vec<[f64; 2]>,
         axis: Option<String>,
@@ -1151,7 +1152,7 @@ impl ShapeItApp {
         // An axis must be a line; other selected curves are not.
         let axis = axis.filter(|id| self.sketch_lines(sketch).contains(id));
         self.feature = Some(crate::feature_card::FeatureCard::new(
-            revolve, sketch, regions, axis,
+            kind, sketch, regions, axis,
         ));
         self.feature_action(crate::feature_card::CardAction::Changed);
     }
@@ -1184,11 +1185,7 @@ impl ShapeItApp {
             }
             CardAction::Changed => {
                 let (name, args) = card.command();
-                let label = self.tr.tr(if card.revolve {
-                    "cmd-revolve"
-                } else {
-                    "cmd-extrude"
-                });
+                let label = self.tr.tr(card.kind.label_key());
                 match shapeit_document::commands::command(self.workspace.document(), name, &args) {
                     Err(e) => card.error = Some(e.message),
                     Ok(command) => {
@@ -1249,5 +1246,54 @@ impl ShapeItApp {
         if let Some(action) = action {
             self.feature_action(action);
         }
+    }
+}
+
+fn kind_of(revolve: bool) -> crate::feature_card::Kind {
+    if revolve {
+        crate::feature_card::Kind::Revolve
+    } else {
+        crate::feature_card::Kind::Extrude
+    }
+}
+
+/// Fillets and chamfers of the selected edges.
+impl ShapeItApp {
+    pub(crate) fn start_fillet(&mut self, chamfer: bool) {
+        if self.refuse_read_only() || self.feature.is_some() {
+            return;
+        }
+        let Some(body) = self.workspace.parts.iter().find_map(|(b, p)| {
+            matches!(p, shapeit_document::commands::Part::Edge(_)).then_some(*b)
+        }) else {
+            self.notices.push(self.tr.tr("feature-needs-edges"));
+            return;
+        };
+        let Some(mesh) = self.workspace.built.meshes.get(&body) else {
+            return;
+        };
+        // Each edge by the point halfway along it.
+        let edges: Vec<[f64; 3]> = self
+            .workspace
+            .parts
+            .iter()
+            .filter(|(b, _)| *b == body)
+            .filter_map(|(_, p)| match p {
+                shapeit_document::commands::Part::Edge(k) => crate::picking::edge_middle(mesh, *k),
+                _ => None,
+            })
+            .collect();
+        let kind = if chamfer {
+            crate::feature_card::Kind::Chamfer { body, edges }
+        } else {
+            crate::feature_card::Kind::Fillet { body, edges }
+        };
+        self.feature = Some(crate::feature_card::FeatureCard::new(
+            kind,
+            shapeit_document::StepId(0),
+            Vec::new(),
+            None,
+        ));
+        self.feature_action(crate::feature_card::CardAction::Changed);
     }
 }

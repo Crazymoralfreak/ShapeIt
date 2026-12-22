@@ -574,3 +574,118 @@ fn a_cylinder_standing_on_a_face_joins() {
     assert!(joined.is_exact());
     assert!(relative_error(joined.mass_properties(FINE).volume, exact) < 0.002);
 }
+
+mod fillets {
+    use super::*;
+    use crate::EdgeProfile;
+
+    fn block() -> Body {
+        Primitive::Box {
+            size: [20.0, 20.0, 10.0],
+        }
+        .build([0.0; 3])
+        .unwrap()
+    }
+
+    #[test]
+    fn an_edge_is_rounded_and_takes_away_the_right_volume() {
+        // The top front edge, along x at y = 0, z = 10.
+        let body = block()
+            .fillet(&[[10.0, 0.0, 10.0]], 2.0, EdgeProfile::Round, 0.5)
+            .unwrap();
+        assert!(body.is_exact());
+        let removed = 4000.0 - body.mass_properties(0.01).volume;
+        // (r² − πr²/4)·length = (4 − π)·20 ≈ 17.17 mm³.
+        let expected = (4.0 - std::f64::consts::PI) * 20.0;
+        assert!((removed - expected).abs() < 1.0, "{removed} vs {expected}");
+    }
+
+    #[test]
+    fn a_chamfer_cuts_a_triangle_along_the_edge() {
+        let body = block()
+            .fillet(&[[10.0, 0.0, 10.0]], 2.0, EdgeProfile::Chamfer, 0.5)
+            .unwrap();
+        let removed = 4000.0 - body.mass_properties(0.01).volume;
+        assert!((removed - 40.0).abs() < 1.0, "{removed}");
+    }
+
+    #[test]
+    fn four_edges_round_together() {
+        // The kernel refuses this loop; the cut along each edge does it.
+        let points = [
+            [10.0, 0.0, 10.0],
+            [20.0, 10.0, 10.0],
+            [10.0, 20.0, 10.0],
+            [0.0, 10.0, 10.0],
+        ];
+        let body = block()
+            .fillet(&points, 1.0, EdgeProfile::Round, 0.5)
+            .unwrap();
+        let removed = 4000.0 - body.mass_properties(0.01).volume;
+        // Four edges of 20 mm, less what the corners share.
+        let one = (1.0 - std::f64::consts::PI / 4.0) * 20.0;
+        assert!(
+            (removed - 4.0 * one).abs() < 1.0,
+            "{removed} vs {}",
+            4.0 * one
+        );
+    }
+
+    #[test]
+    fn opposite_edges_stay_exact() {
+        let body = block()
+            .fillet(
+                &[[10.0, 0.0, 10.0], [10.0, 20.0, 10.0]],
+                1.0,
+                EdgeProfile::Round,
+                0.5,
+            )
+            .unwrap();
+        assert!(body.is_exact());
+        let removed = 4000.0 - body.mass_properties(0.01).volume;
+        assert!(
+            (removed - 2.0 * (4.0 - std::f64::consts::PI) * 5.0).abs() < 0.5,
+            "{removed}"
+        );
+    }
+
+    #[test]
+    fn the_rim_of_a_cylinder_is_rounded() {
+        let cylinder = Primitive::Cylinder {
+            radius: 5.0,
+            height: 10.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let before = cylinder.mass_properties(0.01).volume;
+        let body = cylinder
+            .fillet(&[[5.0, 0.0, 10.0]], 1.0, EdgeProfile::Round, 0.5)
+            .unwrap();
+        let removed = before - body.mass_properties(0.01).volume;
+        // Pappus: the corner's area times the path of its centroid.
+        let area = 1.0 - std::f64::consts::PI / 4.0;
+        // The corner's centroid sits r(10 − 3π)/(12 − 3π) in from the rim.
+        let centroid =
+            5.0 - (10.0 - 3.0 * std::f64::consts::PI) / (12.0 - 3.0 * std::f64::consts::PI);
+        let expected = area * std::f64::consts::TAU * centroid;
+        assert!((removed - expected).abs() < 0.5, "{removed} vs {expected}");
+    }
+
+    #[test]
+    fn bad_input_is_refused() {
+        let b = block();
+        assert_eq!(
+            b.fillet(&[[50.0, 50.0, 50.0]], 1.0, EdgeProfile::Round, 0.5)
+                .unwrap_err()
+                .kind,
+            ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            b.fillet(&[[10.0, 0.0, 10.0]], -1.0, EdgeProfile::Round, 0.5)
+                .unwrap_err()
+                .kind,
+            ErrorKind::InvalidInput
+        );
+        assert!(b.fillet(&[], 1.0, EdgeProfile::Round, 0.5).is_err());
+    }
+}

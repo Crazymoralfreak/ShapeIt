@@ -259,6 +259,24 @@ pub fn in_box(
 }
 
 /// The length of edge `index` of `mesh`, in millimetres.
+/// The point halfway along edge `index`, by length.
+pub fn edge_middle(mesh: &Mesh, index: usize) -> Option<[f64; 3]> {
+    let line = mesh.edges.get(index)?;
+    let half = edge_length(mesh, index)? / 2.0;
+    let mut gone = 0.0;
+    for w in line.windows(2) {
+        let (a, b) = (point(w[0]), point(w[1]));
+        let step = a.distance(b);
+        if gone + step >= half && step > 0.0 {
+            let p = a + (b - a) * ((half - gone) / step);
+            return Some([p.x, p.y, p.z]);
+        }
+        gone += step;
+    }
+    line.first()
+        .map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
+}
+
 pub fn edge_length(mesh: &Mesh, index: usize) -> Option<f64> {
     let line = mesh.edges.get(index)?;
     Some(

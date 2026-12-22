@@ -404,6 +404,11 @@ feature-combine-intersect = Пересечь
 feature-done = Готово
 feature-cancel = Отмена
 feature-needs-sketch = Сначала нарисуйте эскиз с замкнутым контуром (S).
+cmd-fillet = Скругление
+cmd-chamfer = Фаска
+feature-radius = Радиус, мм
+feature-setback = Отступ от ребра, мм
+feature-needs-edges = Сначала выберите рёбра тела (фильтр «Рёбра», Shift — несколько).
 sketch-dimension-value = Значение
 sketch-freedom = { $count ->
     [one] осталась { $count } степень свободы

@@ -92,6 +92,8 @@ at that point fails; the file is still valid and the step is shown as failed.
 | `extrude` | `sketch`: step; `regions`: `[[x, y], …]`, a point inside each region in sketch coordinates, empty or absent for all; `extent` (below); `combine`: `auto` \| `new` \| `join` \| `cut` \| `intersect`, default `auto`; `target`: body, absent for none | Pulls the regions along the sketch's normal. With a target it changes the target (`auto`: joins when pulled out, cuts when pushed in); otherwise it makes a new body |
 | `revolve` | `sketch`, `regions`, `combine`, `target` as `extrude`; `axis`: `{ "kind": "x" }`, `{ "kind": "y" }` or `{ "kind": "line", "line": "c3" }`; `degrees` | Turns the regions about the axis, counter-clockwise looking against it; 360 closes the ring |
 
+| `fillet` | `body`; `edges`: `[[x, y, z], …]`, a point on each edge (the nearest edge within 1 % of the body's size); `radius`; `chamfer`: `true` for a bevel, absent for a round | Rounds or bevels the edges; for a chamfer `radius` is the setback along each face. Changes the body |
+
 `extent`, by `kind`: `distance` with `distance` (negative: against the
 normal); `symmetric` with `distance` (half each way); `two_sides` with
 `forward` and `backward`.

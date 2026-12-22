@@ -387,6 +387,7 @@ impl Session {
             Operation::Extrude { target, .. } | Operation::Revolve { target, .. } => {
                 target.iter().copied().collect()
             }
+            Operation::Fillet { body, .. } => vec![*body],
             Operation::Primitive { .. }
             | Operation::Sketch { .. }
             | Operation::SpaceSketch { .. } => Vec::new(),

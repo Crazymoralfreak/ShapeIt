@@ -43,6 +43,12 @@ A box picks through the model, hidden sides included. A picked face, edge or ver
 
 Right-click for a menu: fit to view, combine bodies, delete, hide the selected bodies, show hidden bodies, clear the selection.
 
+## Fillet and chamfer
+
+Turn on the **Edges** filter, click an edge (Shift for another), then **Model ▸ Fillet** or **Chamfer**. The card at the top left shows the result at once; change the radius (for a chamfer, the setback along the faces) there. **Done** keeps it as one step of the history, **Cancel** takes it away.
+
+When the kernel cannot round the edges exactly — two edges meeting at a corner, say — ShapeIt cuts the corner away by its profile. The shape is right, but the body becomes a mesh, and another fillet on it is not possible. Round such edges in one step.
+
 ## Software rendering
 
 When the graphics card cannot be used — in a virtual machine, over remote desktop, or with an old driver — ShapeIt draws with the processor instead and says so at the top of the view. Everything works, but large models turn more slowly. You can turn software rendering on yourself in **Settings → Graphics**.

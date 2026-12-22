@@ -122,6 +122,24 @@ pub(crate) const SPECS: &[Spec] = &[
             TARGET,
         ],
     },
+    Spec {
+        name: "model.fillet",
+        summary: "Rounds edges of a body. Edges by a point on each (the nearest edge within 1% of the body's size).",
+        args: &[
+            arg("body", "body", ""),
+            arg("edges", "points3", "mm"),
+            arg("radius", "number", "mm"),
+        ],
+    },
+    Spec {
+        name: "model.chamfer",
+        summary: "Bevels edges of a body: `distance` back along each face. Edges by a point on each.",
+        args: &[
+            arg("body", "body", ""),
+            arg("edges", "points3", "mm"),
+            arg("distance", "number", "mm"),
+        ],
+    },
 ];
 
 fn bad(message: impl Into<String>) -> CommandError {
@@ -284,6 +302,9 @@ pub(crate) fn operation(
     spec: &Spec,
     args: &Value,
 ) -> Result<Operation, CommandError> {
+    if matches!(spec.name, "model.fillet" | "model.chamfer") {
+        return edge_operation(document, spec, args);
+    }
     let (sketch_step, sketch) = sketch_of(document, spec, args)?;
     let regions = region_points(args, sketch)?;
     if regions.is_empty() && regions::regions(sketch).is_empty() {
@@ -349,6 +370,113 @@ pub(crate) fn operation(
         }
         other => Err(CommandError::new("unknown_command", other)),
     }
+}
+
+/// A fillet or chamfer command as its step.
+fn edge_operation(
+    document: &Document,
+    spec: &Spec,
+    args: &Value,
+) -> Result<Operation, CommandError> {
+    let chamfer = spec.name == "model.chamfer";
+    let body = match args.get("body").filter(|v| !v.is_null()) {
+        None => return Err(missing(spec, "body")),
+        Some(Value::String(s)) => parse_id(s).filter(|(_, f)| f.is_none()).map(|(id, _)| id),
+        Some(Value::Number(n)) => n.as_u64().map(StepId),
+        Some(_) => None,
+    }
+    .ok_or_else(|| bad("`body` must be a body id such as b1"))?;
+    if !crate::proposal::alive(document).contains(&body) {
+        return Err(CommandError::new(
+            "unknown_body",
+            format!("there is no body {}", body_id(body)),
+        ));
+    }
+    let list = match args.get("edges").filter(|v| !v.is_null()) {
+        None => return Err(missing(spec, "edges")),
+        Some(Value::Array(items)) => items.clone(),
+        Some(_) => {
+            return Err(bad(
+                "`edges` must be a list of points such as [[10, 0, 10]]",
+            ));
+        }
+    };
+    // One point given as [x, y, z] rather than [[x, y, z]].
+    let list = if list.len() == 3 && list.iter().all(|v| v.is_number()) {
+        vec![Value::Array(list)]
+    } else {
+        list
+    };
+    let edges = list
+        .iter()
+        .map(|item| {
+            item.as_array()
+                .filter(|a| a.len() == 3)
+                .and_then(|a| Some([number_of(&a[0])?, number_of(&a[1])?, number_of(&a[2])?]))
+                .ok_or_else(|| bad("`edges` must be a list of points such as [[10, 0, 10]]"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if edges.is_empty() {
+        return Err(bad("`edges` names no edge"));
+    }
+    let radius = number(
+        spec,
+        args,
+        if chamfer { "distance" } else { "radius" },
+        None,
+    )?;
+    if radius <= 0.0 {
+        return Err(bad(if chamfer {
+            "`distance` must be more than 0"
+        } else {
+            "`radius` must be more than 0"
+        }));
+    }
+    Ok(Operation::Fillet {
+        body,
+        edges,
+        radius,
+        chamfer,
+    })
+}
+
+/// Applies a fillet or chamfer to its body.
+pub(crate) fn apply_fillet(
+    operation: &Operation,
+    before: &Bodies,
+    after: &mut Bodies,
+    limit: std::time::Duration,
+    cancel: &Cancel,
+) -> Result<(), CoreError> {
+    let Operation::Fillet {
+        body,
+        edges,
+        radius,
+        chamfer,
+    } = operation
+    else {
+        return Ok(());
+    };
+    let solid = before.get(body).cloned().ok_or_else(|| {
+        CoreError::new(
+            ErrorKind::MissingBody,
+            format!("body {} does not exist at this step", body_id(*body)),
+        )
+    })?;
+    let (min, max) = solid.bounding_box();
+    let size = (0..3).map(|i| max[i] - min[i]).fold(0.0, f64::max);
+    let reach = (size * 0.01).max(0.05);
+    let (edges, radius) = (edges.clone(), *radius);
+    let profile = if *chamfer {
+        shapeit_core::EdgeProfile::Chamfer
+    } else {
+        shapeit_core::EdgeProfile::Round
+    };
+    let rounded = isolate::run(limit, cancel, move || {
+        solid.fillet(&edges, radius, profile, reach)
+    })?;
+    after.insert(*body, rounded);
+    Ok(())
 }
 
 fn segment(s: &regions::Segment) -> Segment {

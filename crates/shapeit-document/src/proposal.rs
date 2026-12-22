@@ -192,6 +192,7 @@ fn uses(operation: &Operation) -> Vec<StepId> {
         Operation::Extrude { target, .. } | Operation::Revolve { target, .. } => {
             target.iter().copied().collect()
         }
+        Operation::Fillet { body, .. } => vec![*body],
     }
 }
 

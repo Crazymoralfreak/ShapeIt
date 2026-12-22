@@ -472,6 +472,7 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
             Some(target) => (vec![], vec![target], vec![]),
             None => (vec![step], vec![], vec![]),
         },
+        Operation::Fillet { body, .. } => (vec![], vec![*body], vec![]),
     }
 }
 
@@ -498,5 +499,7 @@ pub fn label(operation: &Operation) -> String {
         Operation::Sketch { .. } | Operation::SpaceSketch { .. } => "sketch".to_owned(),
         Operation::Extrude { .. } => "extrude".to_owned(),
         Operation::Revolve { .. } => "revolve".to_owned(),
+        Operation::Fillet { chamfer: false, .. } => "fillet".to_owned(),
+        Operation::Fillet { chamfer: true, .. } => "chamfer".to_owned(),
     }
 }

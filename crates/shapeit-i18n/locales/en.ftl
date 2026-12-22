@@ -404,6 +404,11 @@ feature-combine-intersect = Intersect
 feature-done = Done
 feature-cancel = Cancel
 feature-needs-sketch = Draw a sketch with a closed outline first (S).
+cmd-fillet = Fillet
+cmd-chamfer = Chamfer
+feature-radius = Radius, mm
+feature-setback = Setback from the edge, mm
+feature-needs-edges = Select edges of a body first (the Edges filter; Shift for several).
 sketch-dimension-value = Value
 sketch-freedom = { $count ->
     [one] { $count } degree of freedom left
