@@ -185,6 +185,7 @@ fn the_viewer_holds_the_model_and_nothing_from_outside() {
         tools_label: "Инструменты".into(),
         g: "г".into(),
         kg: "кг".into(),
+        notes: Vec::new(),
     };
     let units = viewer::Units {
         name: "мм".into(),

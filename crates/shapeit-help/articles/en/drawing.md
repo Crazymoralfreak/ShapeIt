@@ -10,6 +10,20 @@ A note with a leader: pick a face, open the drawing, type the text and press **A
 
 The chat and MCP do the same with the `drawing` tool.
 
+## Marks and dimensions
+
+Under **Add to the drawing**, pick an edge, a face or corners in the model and add:
+
+- a **Dimension** between two points; the Text field takes a tolerance: `±0.1`, `H7`;
+- a **Leader**: thread, weld (ГОСТ 2.312), roughness (ГОСТ 2.309), datum, flatness or perpendicularity;
+- a **Detail view**, a part of the front view drawn larger; Value is the radius taken, in millimetres.
+
+**Flat pattern** puts the outline of a sheet-metal part on the sheet with its bend lines and table.
+
+**Standard** switches the conventions: ЕСКД (first angle, the ГОСТ 2.104 title block), ISO, or ASME (third angle, decimal points). The standards check covers ЕСКД only.
+
+The same annotations show as labels in the HTML viewer of the model. They are not written into STEP.
+
 ## A part from a drawing
 
 **File → Part from a drawing…** reads a DXF or vector PDF of one sheet of one part and proposes the history that builds it. The check window shows the sheet (the main view coloured), what will be made, and what was read and what was assumed. Written sizes win over the lengths of lines. Nothing changes until **Create the part**.

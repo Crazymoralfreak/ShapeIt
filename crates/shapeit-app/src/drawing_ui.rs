@@ -6,8 +6,12 @@ use std::path::Path;
 
 use eframe::egui;
 use egui::{RichText, pos2, vec2};
+use shapeit_document::commands::Part;
 use shapeit_drawing::sheet::{Format, scale_name};
-use shapeit_drawing::{Finding, Layer, Note, Prim, Sheet, Spec, View, check, dxf, pdf, svg};
+use shapeit_drawing::{
+    Detail, Dim, Finding, Form, Layer, Mark, MarkKind, Note, Prim, Sheet, Spec, Standard, View,
+    check, dxf, pdf, svg,
+};
 
 use crate::ShapeItApp;
 use crate::show_ui::{caption, title};
@@ -17,6 +21,7 @@ pub(crate) struct DrawingUi {
     /// The sheet as drawn, with its scale, and what it was drawn from.
     shown: Option<(Spec, u64, Sheet, f64)>,
     note: String,
+    extra: Extra,
 }
 
 fn view_key(view: View) -> &'static str {
@@ -93,7 +98,179 @@ fn field(ui: &mut egui::Ui, label: String, value: &mut String) {
     .labelled_by(name);
 }
 
+/// What is being typed for the next mark.
+pub(crate) struct Extra {
+    text: String,
+    value: f64,
+    kind: usize,
+}
+
+impl Default for Extra {
+    fn default() -> Self {
+        Extra {
+            text: String::new(),
+            value: 3.2,
+            kind: 0,
+        }
+    }
+}
+
+const STANDARDS: [(Standard, &str); 3] = [
+    (Standard::Eskd, "ЕСКД"),
+    (Standard::Iso, "ISO"),
+    (Standard::Asme, "ASME"),
+];
+
+fn mark_key(kind: usize) -> &'static str {
+    match kind {
+        0 => "drawing-mark-thread",
+        1 => "drawing-mark-weld",
+        2 => "drawing-mark-roughness",
+        3 => "drawing-mark-datum",
+        4 => "drawing-mark-flatness",
+        _ => "drawing-mark-perpendicularity",
+    }
+}
+
+/// Standard, flat pattern, dimensions, marks and detail views; points come
+/// from what is picked in the model.
+fn annotations(
+    ui: &mut egui::Ui,
+    tr: &shapeit_i18n::Localizer,
+    spec: &mut Spec,
+    extra: &mut Extra,
+    picks: &[[f64; 3]],
+) {
+    ui.horizontal(|ui| {
+        ui.label(tr.tr("drawing-standard"));
+        for (standard, name) in STANDARDS {
+            ui.selectable_value(&mut spec.standard, standard, name);
+        }
+    });
+    ui.checkbox(&mut spec.flat_pattern, tr.tr("drawing-flat"));
+    ui.label(RichText::new(tr.tr("drawing-additions")).strong());
+    ui.horizontal(|ui| {
+        let label = ui.label(tr.tr("drawing-mark-text")).id;
+        ui.add(egui::TextEdit::singleline(&mut extra.text).desired_width(80.0))
+            .labelled_by(label);
+        let label = ui.label(tr.tr("drawing-mark-value")).id;
+        ui.add(
+            egui::DragValue::new(&mut extra.value)
+                .range(0.0..=1000.0)
+                .speed(0.1),
+        )
+        .labelled_by(label);
+    });
+    let two = picks.len() >= 2;
+    ui.horizontal(|ui| {
+        let button = egui::Button::new(tr.tr("drawing-dim-add"));
+        if ui.add_enabled(two, button).clicked()
+            && let [a, b, ..] = picks
+        {
+            spec.dims.push(Dim {
+                view: View::Front,
+                a: *a,
+                b: *b,
+                offset: 10.0,
+                tolerance: extra.text.clone(),
+            });
+        }
+        let button = egui::Button::new(tr.tr("drawing-detail-add"));
+        if ui.add_enabled(!picks.is_empty(), button).clicked()
+            && let [at, ..] = picks
+        {
+            spec.details.push(Detail {
+                view: View::Front,
+                at: *at,
+                radius: extra.value.max(1.0),
+                scale: 4.0,
+            });
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        for kind in 0..6 {
+            ui.selectable_value(&mut extra.kind, kind, tr.tr(mark_key(kind)));
+        }
+    });
+    let button = egui::Button::new(tr.tr("drawing-mark-add"));
+    if ui.add_enabled(!picks.is_empty(), button).clicked()
+        && let [at, ..] = picks
+    {
+        let text = extra.text.trim().to_owned();
+        let or = |fallback: &str| {
+            if text.is_empty() {
+                fallback.to_owned()
+            } else {
+                text.clone()
+            }
+        };
+        let what = match extra.kind {
+            0 => MarkKind::Thread { size: or("M6") },
+            1 => MarkKind::Weld {
+                leg: extra.value,
+                around: false,
+            },
+            2 => MarkKind::Roughness { ra: extra.value },
+            3 => MarkKind::Datum { letter: or("А") },
+            4 => MarkKind::Tolerance {
+                form: Form::Flatness,
+                value: extra.value,
+                datum: String::new(),
+            },
+            _ => MarkKind::Tolerance {
+                form: Form::Perpendicularity,
+                value: extra.value,
+                datum: or("А"),
+            },
+        };
+        spec.marks.push(Mark {
+            view: View::Front,
+            at: *at,
+            what,
+        });
+    }
+    if picks.is_empty() {
+        ui.label(RichText::new(tr.tr("drawing-pick-hint")).small().weak());
+    }
+    let count = spec.dims.len() + spec.marks.len() + spec.details.len();
+    if count > 0 {
+        ui.horizontal(|ui| {
+            ui.label(tr.tr_args("drawing-added", &[("n", &count.to_string())]));
+            if ui.button(tr.tr("drawing-added-remove")).clicked()
+                && spec.marks.pop().is_none()
+                && spec.dims.pop().is_none()
+            {
+                spec.details.pop();
+            }
+        });
+    }
+}
+
 impl ShapeItApp {
+    /// The points of what is picked in the model: the ends of an edge, the
+    /// middle of a face, a corner.
+    fn picked_points(&self) -> Vec<[f64; 3]> {
+        let wide = |p: [f32; 3]| p.map(f64::from);
+        let mut out = Vec::new();
+        for (body, part) in &self.workspace.parts {
+            let Some(mesh) = self.workspace.built.meshes.get(body) else {
+                continue;
+            };
+            match *part {
+                Part::Face(k) => out.extend(crate::picking::face_point(mesh, k)),
+                Part::Edge(k) => {
+                    if let Some(line) = mesh.edges.get(k) {
+                        out.extend(line.first().map(|p| wide(*p)));
+                        out.extend(line.last().map(|p| wide(*p)));
+                    }
+                }
+                Part::Vertex(k) => out.extend(mesh.corners().get(k).map(|p| wide(*p))),
+                Part::Body => {}
+            }
+        }
+        out
+    }
+
     pub(crate) fn open_drawing(&mut self) {
         if self.workspace.built.bodies.is_empty() {
             self.notices.push(self.tr.tr("drawing-needs-bodies"));
@@ -109,6 +286,7 @@ impl ShapeItApp {
             spec,
             shown: None,
             note: String::new(),
+            extra: Extra::default(),
         });
     }
 
@@ -198,6 +376,8 @@ impl ShapeItApp {
         let note = &mut window.note;
         let palette = self.palette(ctx);
         let picked = self.picked_face().map(|(_, at)| at);
+        let picks = self.picked_points();
+        let extra = &mut window.extra;
         let mut close = false;
         let mut export = None;
         let screen = ctx.content_rect();
@@ -379,6 +559,8 @@ impl ShapeItApp {
                                                     text.split('\n').map(str::to_owned).collect()
                                                 };
                                             }
+                                            ui.separator();
+                                            annotations(ui, &self.tr, spec, extra, &picks);
                                             ui.separator();
                                             field(ui, self.tr.tr("drawing-note"), note);
                                             let ready = picked.is_some() && !note.trim().is_empty();

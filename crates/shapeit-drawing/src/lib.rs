@@ -3,16 +3,20 @@
 //! block of ГОСТ 2.104, dimensions, and export to SVG, DXF and PDF.
 //! Coordinates on a sheet are millimetres from its lower left corner.
 
+pub mod annotate;
 pub mod check;
 pub mod export;
 pub mod font;
 pub mod project;
 pub mod sheet;
 
+pub use annotate::{Detail, Dim, Form, Mark, MarkKind};
 pub use check::{Finding, check};
 pub use export::{dxf, pdf, pdf_pages, svg};
 pub use project::{Cut, Solid, View, project};
-pub use sheet::{Format, Note, PartRow, Spec, Title, compose, compose_with};
+pub use sheet::{
+    FlatView, Format, Note, PartRow, Spec, Standard, Title, compose, compose_full, compose_with,
+};
 
 pub type P2 = [f64; 2];
 pub type V3 = [f64; 3];

@@ -59,6 +59,9 @@ input[type=range] { width: 110px; accent-color: var(--accent); }
 .ar img { width: 20px; height: 20px; }
 #message { position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted); }
 .hidden { display: none !important; }
+#notes span { position: fixed; transform: translate(8px, -100%); pointer-events: none; white-space: nowrap;
+  font-size: 13px; padding: 2px 8px; border-radius: 6px; background: var(--card, rgba(30, 32, 38, .85));
+  color: var(--text, #eee); border: 1px solid var(--pick, #4d9bff); }
 @media (max-width: 720px) {
   #parts { top: auto; bottom: 120px; width: calc(100% - 24px); max-height: 30%; }
   header { right: 12px; }
@@ -68,6 +71,7 @@ input[type=range] { width: 110px; accent-color: var(--accent); }
 <body>
 <canvas id="view" tabindex="0" role="img" aria-label="{{VIEW_LABEL}}"></canvas>
 <div id="message" role="status">{{LOADING}}</div>
+<div id="notes"></div>
 <header class="card"><h1 id="title"></h1><p id="subtitle"></p></header>
 <section id="parts" class="card" aria-labelledby="parts-title">
   <h2><span id="parts-title"></span><button id="all" type="button"></button></h2>
@@ -325,6 +329,7 @@ function draw() {
     gl.vertexAttribPointer(lineProg.position, 3, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.LINES, 0, b.edges.length / 3);
   }
+  placeNotes(m, e);
   // What is measured, over everything.
   const marks = [];
   if (state.edge) marks.push([gl.LINES, state.edge.points]);
@@ -346,6 +351,22 @@ function draw() {
       gl.drawArrays(mode, 0, pts.length / 3);
     }
   }
+}
+// Annotations follow their points; none when the parts are pulled apart,
+// as they no longer stand on them.
+function placeNotes(m, e) {
+  const box = $("notes");
+  if (box.childElementCount !== TEXT.notes.length) {
+    box.replaceChildren(...TEXT.notes.map((n) => {
+      const s = document.createElement("span"); s.textContent = n.text; return s;
+    }));
+  }
+  TEXT.notes.forEach((n, i) => {
+    const at = state.explode ? null : project(n.at, m, e);
+    const s = box.children[i];
+    s.style.display = at ? "" : "none";
+    if (at) { s.style.left = at[0] + "px"; s.style.top = at[1] + "px"; }
+  });
 }
 let queued = false;
 function redraw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } }

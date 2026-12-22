@@ -628,7 +628,7 @@ impl ShapeItApp {
             .and_then(|s| s.to_str())
             .unwrap_or("model")
             .to_string();
-        let text = viewer::Text {
+        let mut text = viewer::Text {
             title: self.workspace.name().unwrap_or(stem),
             subtitle: tr.tr_args("viewer-subtitle", &[("count", &bodies.len().to_string())]),
             parts: tr.tr("viewer-parts"),
@@ -655,9 +655,14 @@ impl ShapeItApp {
             tools_label: tr.tr("viewer-tools-label"),
             g: tr.tr("unit-g"),
             kg: tr.tr("unit-kg"),
+            notes: Vec::new(),
         };
         let units = self.workspace.document().units;
         let russian = tr.language() == shapeit_i18n::Language::Russian;
+        text.notes = shapeit_document::drawing::pmi(self.workspace.document())
+            .into_iter()
+            .map(|(at, text)| viewer::Label { at, text })
+            .collect();
         let units = viewer::Units {
             name: crate::units::unit_name(tr, units),
             per_unit: units.millimetres(),

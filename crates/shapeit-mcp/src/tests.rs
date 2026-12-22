@@ -1204,3 +1204,82 @@ fn a_bar_is_checked_and_lightened_over_mcp() {
     let listed = tool(&mut s, "list", json!({})).to_string();
     assert!(listed.contains("b2"), "{listed}");
 }
+
+#[test]
+fn a_drawing_gets_dimensions_marks_and_a_flat_pattern() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("part.shapeit")).unwrap();
+    tool(
+        &mut s,
+        "run",
+        json!({"command": "model.box", "arguments": {"size": [40, 20, 10]}}),
+    );
+    let path = dir.path().join("part.svg");
+    let made = tool(
+        &mut s,
+        "drawing",
+        json!({
+            "path": path,
+            "standard": "asme",
+            "dims": [{"a": [0, 0, 0], "b": [40, 0, 10], "tolerance": "H7"}],
+            "marks": [
+                {"at": [10, 0, 10], "kind": "thread", "size": "M6"},
+                {"at": [20, 0, 10], "kind": "weld", "leg": 4, "around": true},
+                {"at": [30, 0, 10], "kind": "roughness", "ra": 1.6},
+                {"at": [0, 0, 0], "kind": "datum", "letter": "A"},
+                {"at": [40, 0, 0], "kind": "tolerance", "form": "position", "value": 0.1, "datum": "A"}
+            ],
+            "details": [{"at": [0, 0, 0], "radius": 4, "scale": 5}],
+        }),
+    );
+    assert_eq!(made["isError"], false, "{made}");
+    let svg = std::fs::read_to_string(&path).unwrap();
+    assert!(svg.len() > 2000, "{}", svg.len());
+    let wrong = tool(
+        &mut s,
+        "drawing",
+        json!({"path": path, "marks": [{"kind": "paint"}]}),
+    );
+    assert_eq!(wrong["isError"], true, "{wrong}");
+
+    // A sheet part beside the block, so the sheet has a pattern to show.
+    for (command, arguments) in [
+        ("sketch.new", json!({"plane": "xy"})),
+        (
+            "sketch.rectangle",
+            json!({"sketch": "s2", "corner": [0, 60], "opposite": [60, 100]}),
+        ),
+        ("sheet.base", json!({"sketch": "s2", "thickness": 2})),
+    ] {
+        let made = tool(
+            &mut s,
+            "run",
+            json!({"command": command, "arguments": arguments}),
+        );
+        assert_eq!(made["isError"], false, "{command}: {made}");
+    }
+    let flat = tool(
+        &mut s,
+        "drawing",
+        json!({"path": path, "standard": "iso", "flat_pattern": true}),
+    );
+    assert_eq!(flat["isError"], false, "{flat}");
+    let with = std::fs::read_to_string(&path).unwrap();
+    tool(
+        &mut s,
+        "drawing",
+        json!({"path": path, "flat_pattern": false}),
+    );
+    let without = std::fs::read_to_string(&path).unwrap();
+    assert!(with.len() > without.len(), "no flat pattern was drawn");
+
+    // The annotations travel into the three-dimensional viewer.
+    let page = dir.path().join("part.html");
+    let made = tool(&mut s, "export_viewer", json!({"path": page}));
+    assert_eq!(made["isError"], false, "{made}");
+    let page = std::fs::read_to_string(&page).unwrap();
+    assert!(
+        page.contains("\"M6\"") && page.contains("Ra 1.6"),
+        "no annotations"
+    );
+}

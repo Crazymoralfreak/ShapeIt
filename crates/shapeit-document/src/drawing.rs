@@ -1,6 +1,9 @@
 //! The model as the drawing takes it (plan phase 11).
 
-use shapeit_drawing::{PartRow, Sheet, Solid, Spec, compose_with};
+use shapeit_core::profile::Segment;
+use shapeit_drawing::{
+    FlatView, Form, Layer, MarkKind, PartRow, Sheet, Solid, Spec, compose_full, compose_with,
+};
 
 use crate::model::Document;
 use crate::regen::Bodies;
@@ -27,6 +30,48 @@ pub fn solids(bodies: &Bodies) -> Vec<Solid> {
         .collect()
 }
 
+/// The flat pattern of the first sheet-metal body that unfolds.
+fn flat_view(document: &Document, bodies: &Bodies) -> Option<FlatView> {
+    let (_, flat, _) = bodies
+        .keys()
+        .find_map(|id| crate::sheet::flat_of(document, *id).ok())?;
+    let mut out = FlatView::default();
+    let points = |s: &Segment| -> Vec<[f64; 2]> {
+        match *s {
+            Segment::Line { a, b } => vec![a, b],
+            Segment::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+            } => (0..=24)
+                .map(|i| {
+                    let t = start + sweep * f64::from(i) / 24.0;
+                    [center[0] + radius * t.cos(), center[1] + radius * t.sin()]
+                })
+                .collect(),
+        }
+    };
+    for segment in flat.outline.iter().chain(flat.cuts.iter().flatten()) {
+        for pair in points(segment).windows(2) {
+            out.lines.push((Layer::Visible, [pair[0], pair[1]]));
+        }
+    }
+    for (a, b, _) in &flat.bend_lines {
+        out.lines.push((Layer::Centre, [*a, *b]));
+    }
+    for row in &flat.table {
+        let number = |v: f64| format!("{}", (v * 100.0).round() / 100.0).replace('.', ",");
+        out.table.push([
+            row.number.to_string(),
+            format!("{}°", number(row.angle)),
+            number(row.radius),
+            if row.up { "вверх" } else { "вниз" }.to_owned(),
+        ]);
+    }
+    Some(out)
+}
+
 /// What the material column says.
 fn material_text(document: &Document, body: crate::model::StepId) -> String {
     let material = document.material_of(body);
@@ -37,6 +82,50 @@ fn material_text(document: &Document, body: crate::model::StepId) -> String {
     } else {
         material.id.clone()
     }
+}
+
+/// The annotations of the model (PMI, plan Д-28): where each stands and
+/// what it says, for views in three dimensions.
+pub fn pmi(document: &Document) -> Vec<([f64; 3], String)> {
+    let Some(spec) = &document.drawing else {
+        return Vec::new();
+    };
+    let number = |v: f64| format!("{}", (v * 100.0).round() / 100.0);
+    let mut out: Vec<([f64; 3], String)> =
+        spec.notes.iter().map(|n| (n.at, n.text.clone())).collect();
+    out.extend(spec.marks.iter().map(|mark| {
+        let text = match &mark.what {
+            MarkKind::Text { text } => text.clone(),
+            MarkKind::Thread { size } => size.clone(),
+            MarkKind::Weld { leg, around } => {
+                format!("△ {}{}", number(*leg), if *around { " ○" } else { "" })
+            }
+            MarkKind::Roughness { ra } => format!("Ra {}", number(*ra)),
+            MarkKind::Datum { letter } => format!("[{letter}]"),
+            MarkKind::Tolerance { form, value, datum } => {
+                let sign = match form {
+                    Form::Flatness => "⏥",
+                    Form::Roundness => "○",
+                    Form::Parallelism => "∥",
+                    Form::Perpendicularity => "⊥",
+                    Form::Position => "⌖",
+                };
+                format!("{sign} {} {datum}", number(*value))
+                    .trim()
+                    .to_owned()
+            }
+        };
+        (mark.at, text)
+    }));
+    out.extend(spec.dims.iter().map(|dim| {
+        let middle = std::array::from_fn(|i| (dim.a[i] + dim.b[i]) / 2.0);
+        let length = (0..3)
+            .map(|i| (dim.b[i] - dim.a[i]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        (middle, format!("{}{}", number(length), dim.tolerance))
+    }));
+    out
 }
 
 /// The sheet of the built `bodies` of `document` and the scale of its
@@ -78,7 +167,17 @@ pub fn sheet(document: &Document, bodies: &Bodies, spec: &Spec) -> (Sheet, f64) 
     } else {
         Vec::new()
     };
-    compose_with(&solids(&pulled), spec, (mass > 0.0).then_some(mass), &rows)
+    let flat = spec
+        .flat_pattern
+        .then(|| flat_view(document, bodies))
+        .flatten();
+    compose_full(
+        &solids(&pulled),
+        spec,
+        (mass > 0.0).then_some(mass),
+        &rows,
+        flat.as_ref(),
+    )
 }
 
 /// The bodies as the exploded view shows them.

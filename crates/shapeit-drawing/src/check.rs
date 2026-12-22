@@ -2,7 +2,7 @@
 //! person can get wrong, with the standard and whether one button fixes it.
 
 use crate::View;
-use crate::sheet::{SCALES, Spec};
+use crate::sheet::{SCALES, Spec, Standard};
 
 /// One thing to fix. `code` names the message; `standard` the clause.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +25,10 @@ pub fn check(spec: &Spec, scale: f64) -> Vec<Finding> {
     let mut out = Vec::new();
     if !SCALES.iter().any(|s| (s - scale).abs() < s * 1e-6) {
         out.push(finding("scale", "ГОСТ 2.302", true));
+    }
+    // The clauses below are those of ЕСКД.
+    if spec.standard != Standard::Eskd {
+        return out;
     }
     let t = &spec.title;
     for (value, code) in [

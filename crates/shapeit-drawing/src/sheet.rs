@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::annotate::{self, Detail, Dim, Mark};
 use crate::project::{Cut, Projected, hatch, project};
 use crate::{Layer, P2, Prim, Sheet, Solid, View, font};
 
@@ -101,6 +102,28 @@ pub struct Note {
     pub text: String,
 }
 
+/// Whose conventions the sheet follows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Standard {
+    /// ЕСКД: first angle, the title block of ГОСТ 2.104.
+    #[default]
+    Eskd,
+    /// ISO: first angle, a title block after ISO 7200.
+    Iso,
+    /// ASME: third angle, decimal points.
+    Asme,
+}
+
+/// The flat pattern of a sheet-metal part, to be placed on the sheet.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FlatView {
+    /// Lines of the pattern, mm of the part.
+    pub lines: Vec<(Layer, [P2; 2])>,
+    /// The bend table: number, angle, radius, direction.
+    pub table: Vec<[String; 4]>,
+}
+
 /// How a model is drawn. Kept with the document; the views follow it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -125,6 +148,14 @@ pub struct Spec {
     pub parts_list: bool,
     /// A floor plan: only what lies below this height is drawn.
     pub plan_at: Option<f64>,
+    pub standard: Standard,
+    /// Dimensions added by hand.
+    pub dims: Vec<Dim>,
+    /// Threads, welds, roughness, datums and tolerances.
+    pub marks: Vec<Mark>,
+    pub details: Vec<Detail>,
+    /// The flat pattern and the bend table of a sheet-metal part.
+    pub flat_pattern: bool,
 }
 
 /// One line of the parts list.
@@ -153,6 +184,11 @@ impl Default for Spec {
             explode: 0.0,
             parts_list: false,
             plan_at: None,
+            standard: Standard::Eskd,
+            dims: Vec::new(),
+            marks: Vec::new(),
+            details: Vec::new(),
+            flat_pattern: false,
         }
     }
 }
@@ -166,6 +202,126 @@ const TEXT: f64 = 3.5;
 fn number(v: f64) -> String {
     let v = (v * 100.0).round() / 100.0;
     format!("{v}").replace('.', ",")
+}
+
+/// The title block of an ISO or ASME sheet: labelled cells.
+fn plain_block(sheet: &mut Sheet, spec: &Spec, scale: f64, mass_g: Option<f64>) {
+    let (w, h) = (sheet.width, sheet.height);
+    sheet.rect(Layer::Frame, [10.0, 5.0], [w - 5.0, h - 5.0]);
+    let x = w - 5.0 - TITLE_WIDTH;
+    let t = &spec.title;
+    let mass = mass_g.map_or_else(String::new, |m| format!("{:.3} kg", m / 1000.0));
+    let asme = spec.standard == Standard::Asme;
+    let cells: [[(&str, String); 3]; 4] = [
+        [
+            ("Organisation", t.organisation.clone()),
+            ("Title", t.name.clone()),
+            (
+                if asme { "DWG NO" } else { "Drawing number" },
+                t.designation.clone(),
+            ),
+        ],
+        [
+            ("Drawn by", t.author.clone()),
+            ("Checked by", t.checker.clone()),
+            ("Date", t.date.clone()),
+        ],
+        [
+            ("Material", t.material.clone()),
+            ("Mass", mass),
+            ("Scale", scale_name(scale)),
+        ],
+        [
+            (
+                "Projection",
+                if asme { "third angle" } else { "first angle" }.to_owned(),
+            ),
+            ("Units", "mm".to_owned()),
+            ("Sheet", "1 / 1".to_owned()),
+        ],
+    ];
+    let cell = TITLE_WIDTH / 3.0;
+    let row = TITLE_HEIGHT / 4.0;
+    for (i, cells) in cells.iter().enumerate() {
+        let y = 5.0 + TITLE_HEIGHT - row * (i + 1) as f64;
+        for (k, (label, value)) in cells.iter().enumerate() {
+            let left = x + cell * k as f64;
+            sheet.rect(Layer::Frame, [left, y], [left + cell, y + row]);
+            sheet.text([left + 1.0, y + row - 3.0], 2.0, 0.0, label);
+            let fit = font::width(value, 3.5);
+            let size = if fit > cell - 2.0 {
+                3.5 * (cell - 2.0) / fit
+            } else {
+                3.5
+            };
+            sheet.text([left + 1.0, y + 2.0], size, 0.0, value);
+        }
+    }
+    let mut at = 5.0 + TITLE_HEIGHT + 5.0;
+    for (i, text) in spec.requirements.iter().enumerate().rev() {
+        sheet.text([x + 2.0, at], TEXT, 0.0, &format!("{}. {text}", i + 1));
+        at += TEXT * 2.0;
+    }
+}
+
+/// The flat pattern in the box from `lo`, `size` wide and tall, with the
+/// bend table under it.
+fn flat_view(sheet: &mut Sheet, flat: &FlatView, lo: P2, size: P2) {
+    let mut min = [f64::MAX; 2];
+    let mut max = [f64::MIN; 2];
+    for p in flat.lines.iter().flat_map(|l| l.1) {
+        for k in 0..2 {
+            min[k] = min[k].min(p[k]);
+            max[k] = max[k].max(p[k]);
+        }
+    }
+    if flat.lines.is_empty() {
+        return;
+    }
+    let table = ROW * (flat.table.len() + 1) as f64;
+    let room = [size[0], (size[1] - table - 10.0).max(20.0)];
+    let fit = (room[0] / (max[0] - min[0]).max(1e-6)).min(room[1] / (max[1] - min[1]).max(1e-6));
+    let scale = SCALES
+        .iter()
+        .copied()
+        .find(|s| *s <= fit)
+        .unwrap_or(SCALES[SCALES.len() - 1]);
+    let base = lo[1] + table + 5.0;
+    let paper = |p: P2| {
+        [
+            lo[0] + (p[0] - min[0]) * scale,
+            base + (p[1] - min[1]) * scale,
+        ]
+    };
+    for (layer, [a, b]) in &flat.lines {
+        sheet.line(*layer, paper(*a), paper(*b));
+    }
+    let title = format!("Развёртка {}", scale_name(scale));
+    sheet.text(
+        [lo[0], base + (max[1] - min[1]) * scale + 3.0],
+        TEXT,
+        0.0,
+        &title,
+    );
+    let columns = [0.0, 15.0, 40.0, 65.0, 105.0];
+    let head = ["Гиб", "Угол", "Радиус", "Направление"].map(str::to_owned);
+    let rows: Vec<&[String; 4]> = std::iter::once(&head).chain(&flat.table).collect();
+    for (i, cells) in rows.iter().enumerate() {
+        let y = lo[1] + table - ROW * (i + 1) as f64;
+        for (k, cell) in cells.iter().enumerate() {
+            sheet.rect(
+                Layer::Thin,
+                [lo[0] + columns[k], y],
+                [lo[0] + columns[k + 1], y + ROW],
+            );
+            sheet.text_centred(
+                [lo[0] + (columns[k] + columns[k + 1]) / 2.0, y + 1.75],
+                TEXT,
+                0.0,
+                cell,
+            );
+        }
+    }
 }
 
 /// The frame and the title block of form 1.
@@ -259,7 +415,15 @@ fn arrow(sheet: &mut Sheet, tip: P2, direction: P2) {
 
 /// A linear dimension between two points of the paper, its line `offset`
 /// below (horizontal) or to the left (vertical).
-fn dimension(sheet: &mut Sheet, a: P2, b: P2, offset: f64, vertical: bool, value: f64) {
+fn dimension(
+    sheet: &mut Sheet,
+    a: P2,
+    b: P2,
+    offset: f64,
+    vertical: bool,
+    value: f64,
+    number: &dyn Fn(f64) -> String,
+) {
     let off = |p: P2, by: f64| {
         if vertical {
             [p[0] - by, p[1]]
@@ -388,6 +552,17 @@ pub fn compose_with(
     mass_g: Option<f64>,
     rows: &[PartRow],
 ) -> (Sheet, f64) {
+    compose_full(solids, spec, mass_g, rows, None)
+}
+
+/// [`compose_with`] and the flat pattern of a sheet-metal part.
+pub fn compose_full(
+    solids: &[Solid],
+    spec: &Spec,
+    mass_g: Option<f64>,
+    rows: &[PartRow],
+    flat: Option<&FlatView>,
+) -> (Sheet, f64) {
     let (width, height) = spec.format.size();
     let mut sheet = Sheet {
         width,
@@ -436,11 +611,37 @@ pub fn compose_with(
             .find(|s| *s <= fit)
             .unwrap_or(SCALES[SCALES.len() - 1])
     });
-    frame(&mut sheet, spec, scale, mass_g);
+    if spec.standard == Standard::Eskd {
+        frame(&mut sheet, spec, scale, mass_g);
+    } else {
+        plain_block(&mut sheet, spec, scale, mass_g);
+    }
+    // ASME writes a decimal point.
+    let written = |v: f64| {
+        if spec.standard == Standard::Asme {
+            number(v).replace(',', ".")
+        } else {
+            number(v)
+        }
+    };
 
     let x_front = 20.0 + ROOM;
     let top_edge = height - 5.0 - ROOM / 2.0;
-    let y_front = top_edge - front.1 * scale;
+    // Third angle: the top view above the front one, the left view on the
+    // left of it.
+    let third = spec.standard == Standard::Asme;
+    let y_top = top_edge - top.1 * scale;
+    let y_front = if third && top.1 > 0.0 {
+        y_top - ROOM * 1.5 - front.1 * scale
+    } else {
+        top_edge - front.1 * scale
+    };
+    let x_left = x_front;
+    let x_front = if third && left.0 > 0.0 {
+        x_front + left.0 * scale + ROOM * 1.5
+    } else {
+        x_front
+    };
     let x_side = x_front + front.0.max(top.0) * scale + ROOM * 1.5;
     let placed: Vec<Placed> = lines
         .into_iter()
@@ -448,7 +649,9 @@ pub fn compose_with(
             let size = extent(&lines);
             let at = match view {
                 View::Front => [x_front, y_front],
+                View::Top if third => [x_front, y_top],
                 View::Top => [x_front, y_front - ROOM * 1.5 - size.1 * scale],
+                View::Left if third => [x_left, y_front],
                 View::Left => [x_side, y_front],
                 View::Isometric => [
                     (x_side + left.0 * scale + ROOM).min(width - 7.0 - size.0 * scale),
@@ -524,9 +727,9 @@ pub fn compose_with(
                     .filter(|(_, x)| (x * 2.0 - d).abs() < 1e-2)
                     .count();
                 let text = if count > 1 {
-                    format!("{count}×⌀{}", number(d))
+                    format!("{count}×⌀{}", written(d))
                 } else {
-                    format!("⌀{}", number(d))
+                    format!("⌀{}", written(d))
                 };
                 sheet.line(Layer::Thin, on, bend);
                 let end = [bend[0] + font::width(&text, TEXT) + 1.0, bend[1]];
@@ -542,15 +745,47 @@ pub fn compose_with(
             // Each overall size once: width and height on the front view,
             // depth on the top view.
             if view.view == View::Front && size.0 > 0.0 {
-                dimension(&mut sheet, lo, [lo[0] + w, lo[1]], 7.0, false, size.0);
-                dimension(&mut sheet, lo, [lo[0], lo[1] + h], 7.0, true, size.1);
+                dimension(
+                    &mut sheet,
+                    lo,
+                    [lo[0] + w, lo[1]],
+                    7.0,
+                    false,
+                    size.0,
+                    &written,
+                );
+                dimension(
+                    &mut sheet,
+                    lo,
+                    [lo[0], lo[1] + h],
+                    7.0,
+                    true,
+                    size.1,
+                    &written,
+                );
             }
             // Without a front view the width has nowhere else to stand.
             if view.view == View::Top && size.0 > 0.0 && !spec.views.contains(&View::Front) {
-                dimension(&mut sheet, lo, [lo[0] + w, lo[1]], 7.0, false, size.0);
+                dimension(
+                    &mut sheet,
+                    lo,
+                    [lo[0] + w, lo[1]],
+                    7.0,
+                    false,
+                    size.0,
+                    &written,
+                );
             }
             if view.view == View::Top && size.1 > 0.0 {
-                dimension(&mut sheet, lo, [lo[0], lo[1] + h], 7.0, true, size.1);
+                dimension(
+                    &mut sheet,
+                    lo,
+                    [lo[0], lo[1] + h],
+                    7.0,
+                    true,
+                    size.1,
+                    &written,
+                );
             }
         }
         if view.view == View::Front {
@@ -568,9 +803,96 @@ pub fn compose_with(
             }
         }
     }
+    // What the person added, where its view stands.
+    let on_paper = |view: View, at: [f64; 3]| {
+        let placed = placed.iter().find(|p| p.view == view)?;
+        let (right, up, _) = view.axes();
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        Some((placed, placed.paper([dot(at, right), dot(at, up)], scale)))
+    };
+    for dim in &spec.dims {
+        let (Some((_, a)), Some((_, b))) = (on_paper(dim.view, dim.a), on_paper(dim.view, dim.b))
+        else {
+            continue;
+        };
+        let value = (b[0] - a[0]).hypot(b[1] - a[1]) / scale;
+        let text = format!("{}{}", written(value), dim.tolerance);
+        annotate::dimension(&mut sheet, a, b, dim.offset, &text);
+    }
+    for (i, mark) in spec.marks.iter().enumerate() {
+        if let Some((_, on)) = on_paper(mark.view, mark.at) {
+            #[allow(clippy::cast_precision_loss)]
+            let step = (i % 4) as f64 * 9.0;
+            // Under the point when above it would cross the frame.
+            let lift = if on[1] + 9.0 + step + 12.0 < height - 5.0 {
+                9.0 + step
+            } else {
+                -(12.0 + step)
+            };
+            annotate::mark(&mut sheet, on, lift, &mark.what, &written);
+        }
+    }
+    // Details stand in a row above the title block.
+    let mut x = width - 7.0;
+    for (i, detail) in spec.details.iter().enumerate() {
+        let Some((placed, centre)) = on_paper(detail.view, detail.at) else {
+            continue;
+        };
+        let (taken, magnified) = (detail.radius * scale, detail.radius * detail.scale);
+        if !(taken > 0.0 && magnified > 0.0 && magnified < height / 3.0) {
+            continue;
+        }
+        let letter = ["А", "Б", "В", "Г", "Д", "Е"][i % 6];
+        sheet.items.push(crate::Item {
+            layer: Layer::Thin,
+            prim: Prim::Circle {
+                centre,
+                radius: taken,
+            },
+        });
+        sheet.text(
+            [centre[0] + taken * 0.75, centre[1] + taken * 0.75],
+            5.0,
+            0.0,
+            letter,
+        );
+        x -= magnified * 2.0 + 8.0;
+        let to = [x + magnified + 4.0, TITLE_HEIGHT + 12.0 + magnified];
+        let grow = detail.scale / scale;
+        let moved = |p: P2| {
+            [
+                to[0] + (p[0] - centre[0]) * grow,
+                to[1] + (p[1] - centre[1]) * grow,
+            ]
+        };
+        for [a, b] in &placed.lines.visible {
+            let (a, b) = (placed.paper(*a, scale), placed.paper(*b, scale));
+            if let Some([a, b]) = annotate::clip(a, b, centre, taken) {
+                sheet.line(Layer::Visible, moved(a), moved(b));
+            }
+        }
+        sheet.items.push(crate::Item {
+            layer: Layer::Thin,
+            prim: Prim::Circle {
+                centre: to,
+                radius: magnified,
+            },
+        });
+        sheet.text_centred(
+            [to[0], to[1] + magnified + 2.0],
+            5.0,
+            0.0,
+            &format!("{letter} ({})", scale_name(detail.scale)),
+        );
+    }
+    if let Some(flat) = flat {
+        let lo = [25.0, 10.0];
+        let size = [(width - TITLE_WIDTH - 45.0).max(95.0), height * 0.42];
+        flat_view(&mut sheet, flat, lo, size);
+    }
     if !rows.is_empty() {
-        let written = spec.requirements.len() as f64 * ROW;
-        parts_list(&mut sheet, rows, &placed, scale, written + 4.0);
+        let written_lines = spec.requirements.len() as f64 * ROW;
+        parts_list(&mut sheet, rows, &placed, scale, written_lines + 4.0);
     }
     (sheet, scale)
 }

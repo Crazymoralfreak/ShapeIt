@@ -630,6 +630,10 @@ impl Server {
             ..viewer::Text::default()
         };
         text.subtitle = format!("{} parts", bodies.len());
+        text.notes = shapeit_document::drawing::pmi(session.document())
+            .into_iter()
+            .map(|(at, text)| viewer::Label { at, text })
+            .collect();
         let unit = session.document().units;
         let units = viewer::Units {
             name: unit.name().to_string(),

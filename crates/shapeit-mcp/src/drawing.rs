@@ -2,7 +2,7 @@
 //! or PDF, with the check against ЕСКД.
 
 use serde_json::{Value, json};
-use shapeit_drawing::{Format, Note, Spec, View, check, dxf, pdf, svg};
+use shapeit_drawing::{Format, Note, Spec, Standard, View, check, dxf, pdf, svg};
 
 use crate::show::{no_document, write};
 use crate::tools::schema;
@@ -35,6 +35,11 @@ pub fn drawing_schema() -> Value {
                 }
             },
             "requirements": { "type": "array", "items": { "type": "string" }, "description": "Technical requirements on the sheet." },
+            "standard": { "type": "string", "enum": ["eskd", "iso", "asme"], "description": "Conventions and title block; default eskd. asme is third angle." },
+            "dims": { "type": "array", "description": "Dimensions by hand: [{view?, a:[x,y,z], b:[x,y,z], offset?, tolerance?: \"±0,1\"|\"H7\"}].", "items": { "type": "object" } },
+            "marks": { "type": "array", "description": "[{view?, at:[x,y,z], kind: text|thread|weld|roughness|datum|tolerance}] with text; size (thread); leg, around (weld); ra (roughness); letter (datum); form flatness|roundness|parallelism|perpendicularity|position, value, datum (tolerance).", "items": { "type": "object" } },
+            "details": { "type": "array", "description": "Detail views: [{view?, at:[x,y,z], radius mm, scale}].", "items": { "type": "object" } },
+            "flat_pattern": { "type": "boolean", "description": "Flat pattern and bend table of a sheet-metal part." },
             "notes": {
                 "type": "array",
                 "description": "Remarks led from points of the model (mm).",
@@ -78,6 +83,21 @@ fn spec_of(arguments: &Value, mut spec: Spec) -> Result<Spec, String> {
     }
     spec.dimensions = flag("dimensions", spec.dimensions);
     spec.parts_list = flag("parts_list", spec.parts_list);
+    spec.flat_pattern = flag("flat_pattern", spec.flat_pattern);
+    let list = |name: &str| arguments.get(name).cloned();
+    if let Some(standard) = list("standard") {
+        spec.standard =
+            serde_json::from_value::<Standard>(standard).map_err(|e| format!("standard: {e}"))?;
+    }
+    if let Some(dims) = list("dims") {
+        spec.dims = serde_json::from_value(dims).map_err(|e| format!("dims: {e}"))?;
+    }
+    if let Some(marks) = list("marks") {
+        spec.marks = serde_json::from_value(marks).map_err(|e| format!("marks: {e}"))?;
+    }
+    if let Some(details) = list("details") {
+        spec.details = serde_json::from_value(details).map_err(|e| format!("details: {e}"))?;
+    }
     if let Some(title) = arguments.get("title") {
         let text = |name: &str, now: &mut String| {
             if let Some(v) = title.get(name).and_then(Value::as_str) {

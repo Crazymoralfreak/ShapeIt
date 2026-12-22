@@ -38,6 +38,14 @@ pub struct Text {
     pub tools_label: String,
     pub g: String,
     pub kg: String,
+    /// Annotations of the model (PMI): a point, mm, and what stands there.
+    pub notes: Vec<Label>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Label {
+    pub at: [f64; 3],
+    pub text: String,
 }
 
 impl Default for Text {
@@ -71,6 +79,7 @@ impl Default for Text {
             tools_label: s("Viewer tools"),
             g: s("g"),
             kg: s("kg"),
+            notes: Vec::new(),
         }
     }
 }

@@ -245,11 +245,19 @@ Optional: how the model is drawn. The views themselves are not stored; they are 
   "hidden": true, "section": false, "dimensions": true,
   "title": {"name": "", "designation": "", "material": "", "author": "",
             "checker": "", "organisation": "", "date": ""},
-  "requirements": [], "notes": [{"at": [0, 0, 10], "text": "Ra 3,2"}]
+  "requirements": [], "notes": [{"at": [0, 0, 10], "text": "Ra 3,2"}],
+  "standard": "eskd", "flat_pattern": false,
+  "dims": [{"view": "front", "a": [0, 0, 0], "b": [40, 0, 0], "offset": 10, "tolerance": "H7"}],
+  "marks": [{"view": "front", "at": [10, 0, 10], "kind": "thread", "size": "M6"}],
+  "details": [{"view": "front", "at": [40, 0, 10], "radius": 4, "scale": 5}]
 }
 ```
 
-`format` is `A4`, `A3`, `A2`, `A1` or `A0`; `scale` is a number (2 is 2:1) or `null` to fit; `at` of a note is a point of the model in millimetres.
+`format` is `A4`, `A3`, `A2`, `A1` or `A0`; `scale` is a number (2 is 2:1) or `null` to fit; `at`, `a` and `b` are points of the model in millimetres. `standard` is `eskd`,
+`iso` or `asme`. A mark's `kind` is `text` (`text`), `thread` (`size`), `weld`
+(`leg`, `around`), `roughness` (`ra`), `datum` (`letter`) or `tolerance`
+(`form`: `flatness`, `roundness`, `parallelism`, `perpendicularity` or
+`position`; `value`; `datum`).
 
 ### `units`
 
