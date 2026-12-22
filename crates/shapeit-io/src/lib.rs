@@ -14,6 +14,7 @@ pub mod dxf;
 pub mod e57;
 pub mod gltf;
 pub mod obj;
+pub mod pdf;
 pub mod ply;
 pub mod slicer;
 pub mod stl;
@@ -24,7 +25,7 @@ pub mod trace;
 use serde::{Deserialize, Serialize};
 use shapeit_mesh::{Cloud, Soup};
 
-pub use drawing::{Drawing, Element};
+pub use drawing::{Drawing, Element, Label, LineKind, SheetSource};
 
 /// The most triangles a mesh file may hold.
 pub const MAX_TRIANGLES: usize = 50_000_000;
@@ -278,6 +279,19 @@ pub fn read_scan(format: Format, bytes: &[u8]) -> Result<Scan> {
             "{} is not a scan format",
             other.label()
         ))),
+    }
+}
+
+/// A drawing sheet from a DXF or vector PDF file, by its first bytes.
+pub fn read_sheet(bytes: &[u8]) -> Result<SheetSource> {
+    if bytes.starts_with(b"%PDF") {
+        pdf::read_sheet(bytes)
+    } else if bytes.starts_with(b"AC10") {
+        Err(Error::new(
+            "DWG is not read: save the drawing as DXF in the program that made it",
+        ))
+    } else {
+        dxf::read_sheet(bytes)
     }
 }
 

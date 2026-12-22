@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
+use crate::drawing::{Label, LineKind, SheetSource};
 use crate::{Drawing, Element, Error, Result};
 
 /// The most entities read.
@@ -285,8 +286,8 @@ fn entity(e: &Entity, out: &mut Vec<Element>, skipped: &mut BTreeMap<String, usi
     }
 }
 
-pub fn read(bytes: &[u8]) -> Result<Drawing> {
-    let text = String::from_utf8_lossy(bytes);
+/// The millimetres of one unit of the file and its model space entities.
+fn parse(text: &str) -> Result<(f64, Vec<Entity<'_>>)> {
     if !text.trim_start().starts_with('0') {
         return Err(Error::new("not a text DXF file (binary DXF is not read)"));
     }
@@ -344,6 +345,157 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
         }
         i += 1;
     }
+    Ok((scale, entities))
+}
+
+/// The kind of a line by the names of its layer and line type.
+fn line_kind(layer: &str, pattern: &str) -> LineKind {
+    let has = |words: &[&str]| {
+        let (layer, pattern) = (layer.to_uppercase(), pattern.to_uppercase());
+        words
+            .iter()
+            .any(|w| layer.contains(w) || pattern.contains(w))
+    };
+    if has(&["CENTER", "CENTRE", "AXIS", "ОСЕВ", "DASHDOT"]) {
+        LineKind::Centre
+    } else if has(&["HIDDEN", "DASH", "НЕВИД", "ШТРИХ"]) {
+        LineKind::Hidden
+    } else if has(&[
+        "DIM",
+        "THIN",
+        "TEXT",
+        "FRAME",
+        "HATCH",
+        "РАЗМЕР",
+        "ТОНК",
+        "РАМК",
+        "ШТАМП",
+    ]) {
+        LineKind::Thin
+    } else {
+        LineKind::Main
+    }
+}
+
+/// Text without the formatting codes of MTEXT and the `%%` escapes.
+fn plain(text: &str) -> String {
+    let text = text
+        .replace("%%c", "⌀")
+        .replace("%%C", "⌀")
+        .replace("%%d", "°")
+        .replace("%%p", "±")
+        .replace("\\P", " ");
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' | '}' => {}
+            '\\' => {
+                // A code such as \A1; or \fArial|b0; runs to its semicolon.
+                for d in chars.by_ref() {
+                    if d == ';' {
+                        break;
+                    }
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out.trim().to_owned()
+}
+
+/// The sheet with the kind of every line and its texts, to make a part
+/// from.
+pub fn read_sheet(bytes: &[u8]) -> Result<SheetSource> {
+    let text = String::from_utf8_lossy(bytes);
+    let (scale, entities) = parse(&text)?;
+    let value =
+        |e: &Entity<'_>, code: i32| e.codes.iter().find(|c| c.0 == code).map(|c| c.1.to_owned());
+    // The line types of layers, from the tables.
+    let mut layers: BTreeMap<String, String> = BTreeMap::new();
+    let pairs: Vec<(i32, &str)> = Pairs {
+        lines: text.lines(),
+    }
+    .collect();
+    let mut i = 0;
+    while i < pairs.len() {
+        if pairs[i] == (0, "LAYER") {
+            let (mut name, mut pattern) = ("", "");
+            i += 1;
+            while i < pairs.len() && pairs[i].0 != 0 {
+                match pairs[i].0 {
+                    2 => name = pairs[i].1,
+                    6 => pattern = pairs[i].1,
+                    _ => {}
+                }
+                i += 1;
+            }
+            layers.insert(name.to_owned(), pattern.to_owned());
+        } else {
+            i += 1;
+        }
+    }
+    let mut sheet = SheetSource::default();
+    let mut skipped = BTreeMap::new();
+    for e in &entities {
+        let layer = value(e, 8).unwrap_or_default();
+        let at = |x: i32, y: i32| Some([e.f(x)? * scale, e.f(y)? * scale]);
+        match e.kind {
+            "TEXT" | "MTEXT" | "DIMENSION" => {
+                // A dimension says its own text or the measured length.
+                let said = value(e, 1).filter(|t| !t.is_empty() && t != "<>");
+                let said = said.or_else(|| {
+                    (e.kind == "DIMENSION")
+                        .then(|| e.f(42))
+                        .flatten()
+                        .map(|v| format!("{}", (v * scale * 1000.0).round() / 1000.0))
+                });
+                let place = if e.kind == "DIMENSION" {
+                    at(11, 21).or_else(|| at(10, 20))
+                } else {
+                    at(10, 20)
+                };
+                if let (Some(text), Some(at)) = (said, place) {
+                    sheet.labels.push(Label {
+                        at,
+                        text: plain(&text),
+                    });
+                }
+            }
+            _ => {
+                let pattern = value(e, 6)
+                    .filter(|p| !p.eq_ignore_ascii_case("BYLAYER"))
+                    .or_else(|| layers.get(&layer).cloned())
+                    .unwrap_or_default();
+                let kind = line_kind(&layer, &pattern);
+                let mut found = Vec::new();
+                entity(e, &mut found, &mut skipped);
+                let drawing = Drawing {
+                    elements: found,
+                    skipped: Vec::new(),
+                };
+                let drawing = if scale == 1.0 {
+                    drawing
+                } else {
+                    drawing.scaled(scale)
+                };
+                sheet
+                    .lines
+                    .extend(drawing.elements.into_iter().map(|el| (el, kind)));
+            }
+        }
+    }
+    if sheet.lines.is_empty() {
+        return Err(Error::new(
+            "the DXF has no lines, arcs or curves in its model space",
+        ));
+    }
+    Ok(sheet)
+}
+
+pub fn read(bytes: &[u8]) -> Result<Drawing> {
+    let text = String::from_utf8_lossy(bytes);
+    let (scale, entities) = parse(&text)?;
     let mut elements = Vec::new();
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     let mut k = 0;

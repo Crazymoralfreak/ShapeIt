@@ -18,6 +18,7 @@ serde_json = "1"
 shapeit-document = { path = "../crates/shapeit-document" }
 shapeit-core = { path = "../crates/shapeit-core" }
 shapeit-io = { path = "../crates/shapeit-io" }
+shapeit-reconstruct = { path = "../crates/shapeit-reconstruct" }
 shapeit-mcp = { path = "../crates/shapeit-mcp" }
 shapeit-numbers = { path = "../crates/shapeit-numbers" }
 shapeit-table = { path = "../crates/shapeit-table" }

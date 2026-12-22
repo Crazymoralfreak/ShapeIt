@@ -17,6 +17,7 @@ serde_json = "1"
 shapeit-app.workspace = true
 shapeit-i18n.workspace = true
 shapeit-mcp.workspace = true
+shapeit-reconstruct.workspace = true
 shapeit-io.workspace = true
 shapeit-settings.workspace = true
 shapeit-document.workspace = true

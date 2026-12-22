@@ -15,6 +15,7 @@ use std::path::Path;
 pub mod diff;
 mod drawing;
 pub mod files;
+mod from_drawing;
 pub mod live;
 mod make;
 mod session;
@@ -354,6 +355,15 @@ const TOOLS: &[Tool] = &[
                       document. Returns the remarks of the ЕСКД check.",
         input_schema: drawing::drawing_schema,
         call: Server::tool_drawing,
+    },
+    Tool {
+        name: "from_drawing",
+        title: "Part from a drawing",
+        description: "Reads a DXF or vector PDF drawing of one part and says what it \
+                      read and assumed; with create: true writes the history that \
+                      builds the part.",
+        input_schema: from_drawing::from_drawing_schema,
+        call: Server::tool_from_drawing,
     },
 ];
 

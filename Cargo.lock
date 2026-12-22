@@ -5141,6 +5141,7 @@ dependencies = [
  "shapeit-i18n",
  "shapeit-io",
  "shapeit-mcp",
+ "shapeit-reconstruct",
  "shapeit-settings",
  "shapeit-testkit",
  "tempfile",
@@ -5187,6 +5188,7 @@ dependencies = [
  "shapeit-mesh",
  "shapeit-numbers",
  "shapeit-printers",
+ "shapeit-reconstruct",
  "shapeit-redact",
  "shapeit-render",
  "shapeit-secrets",
@@ -5295,6 +5297,7 @@ name = "shapeit-io"
 version = "0.0.1"
 dependencies = [
  "base64",
+ "flate2",
  "image",
  "roxmltree",
  "serde",
@@ -5362,6 +5365,7 @@ dependencies = [
  "shapeit-library",
  "shapeit-materials",
  "shapeit-mesh",
+ "shapeit-reconstruct",
  "shapeit-render",
  "shapeit-settings",
  "shapeit-sheetmetal",
@@ -5394,6 +5398,16 @@ dependencies = [
  "shapeit-redact",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "shapeit-reconstruct"
+version = "0.0.1"
+dependencies = [
+ "shapeit-core",
+ "shapeit-document",
+ "shapeit-io",
+ "shapeit-sketch",
 ]
 
 [[package]]

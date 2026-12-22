@@ -3793,3 +3793,30 @@ fn the_drawing_window_shows_fixes_exports_and_keeps_the_sheet() {
     let kept = h.state().workspace.document().drawing.clone().unwrap();
     assert!(kept.section && kept.requirements.len() == 1);
 }
+
+/// A plate of 80 × 50 × 5 with two ⌀10 holes, as a DXF.
+const PLATE_DXF: &str = "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n80\n21\n0\n0\nLINE\n10\n80\n20\n0\n11\n80\n21\n50\n0\nLINE\n10\n80\n20\n50\n11\n0\n21\n50\n0\nLINE\n10\n0\n20\n50\n11\n0\n21\n0\n0\nCIRCLE\n10\n15\n20\n25\n40\n5\n0\nCIRCLE\n10\n65\n20\n25\n40\n5\n0\nTEXT\n10\n40\n20\n-8\n1\n80\n0\nTEXT\n10\n-8\n20\n25\n1\n50\n0\nTEXT\n10\n70\n20\n40\n1\n2x%%c10\n0\nTEXT\n10\n40\n20\n-20\n1\ns5\n0\nENDSEC\n0\nEOF\n";
+
+#[test]
+fn a_drawing_is_checked_and_made_into_a_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let drawing = dir.path().join("plate.dxf");
+    std::fs::write(&drawing, PLATE_DXF).unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().open_from_drawing(&drawing);
+    settle(&mut h);
+    assert!(
+        h.state().workspace.built.meshes.is_empty(),
+        "not yet written"
+    );
+    h.get_by_label("Read");
+    h.get_by_label("Create the part").click();
+    settle(&mut h);
+    assert!(h.state().from_drawing.is_none());
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    // A file that is not a drawing only leaves a message.
+    let other = dir.path().join("x.pdf");
+    std::fs::write(&other, b"%PDF-1.4").unwrap();
+    h.state_mut().open_from_drawing(&other);
+    assert!(h.state().from_drawing.is_none());
+}

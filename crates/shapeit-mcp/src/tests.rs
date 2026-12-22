@@ -1005,3 +1005,35 @@ fn a_drawing_is_written_in_three_formats_and_kept_with_the_document() {
     let pdf = std::fs::read(&path).unwrap();
     assert!(String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 1683.78 1190.55]"));
 }
+
+/// A plate of 80 × 50 × 5 with two ⌀10 holes, as a DXF.
+const PLATE_DXF: &str = "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n80\n21\n0\n0\nLINE\n10\n80\n20\n0\n11\n80\n21\n50\n0\nLINE\n10\n80\n20\n50\n11\n0\n21\n50\n0\nLINE\n10\n0\n20\n50\n11\n0\n21\n0\n0\nCIRCLE\n10\n15\n20\n25\n40\n5\n0\nCIRCLE\n10\n65\n20\n25\n40\n5\n0\nTEXT\n10\n40\n20\n-8\n1\n80\n0\nTEXT\n10\n-8\n20\n25\n1\n50\n0\nTEXT\n10\n70\n20\n40\n1\n2x%%c10\n0\nTEXT\n10\n40\n20\n-20\n1\ns5\n0\nENDSEC\n0\nEOF\n";
+
+#[test]
+fn a_part_is_proposed_and_then_made_from_a_drawing() {
+    let dir = tempfile::tempdir().unwrap();
+    let drawing = dir.path().join("plate.dxf");
+    std::fs::write(&drawing, PLATE_DXF).unwrap();
+    let mut s = Server::with_file(&dir.path().join("a.shapeit")).unwrap();
+    let path = drawing.to_str().unwrap();
+    let r = tool(&mut s, "from_drawing", json!({"path": path}));
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(r["structuredContent"]["kind"], "extruded");
+    assert!(
+        r["structuredContent"]["bodies"].is_null(),
+        "nothing is written"
+    );
+    let r = tool(
+        &mut s,
+        "from_drawing",
+        json!({"path": path, "create": true}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(r["structuredContent"]["steps"], 4, "{r}");
+    assert_eq!(
+        r["structuredContent"]["bodies"].as_array().unwrap().len(),
+        1
+    );
+    let r = tool(&mut s, "from_drawing", json!({"path": "none.dxf"}));
+    assert_eq!(r["isError"], true, "{r}");
+}

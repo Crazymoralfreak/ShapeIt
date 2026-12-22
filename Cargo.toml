@@ -21,6 +21,7 @@ members = [
   "crates/shapeit-analysis",
   "crates/shapeit-mesh",
   "crates/shapeit-printers",
+  "crates/shapeit-reconstruct",
   "crates/shapeit-numbers",
   "crates/shapeit-redact",
   "crates/shapeit-render",
@@ -64,6 +65,7 @@ shapeit-mcp = { path = "crates/shapeit-mcp" }
 shapeit-analysis = { path = "crates/shapeit-analysis" }
 shapeit-mesh = { path = "crates/shapeit-mesh" }
 shapeit-printers = { path = "crates/shapeit-printers" }
+shapeit-reconstruct = { path = "crates/shapeit-reconstruct" }
 shapeit-numbers = { path = "crates/shapeit-numbers" }
 shapeit-serve-protocol = { path = "crates/shapeit-serve-protocol" }
 shapeit-settings = { path = "crates/shapeit-settings" }

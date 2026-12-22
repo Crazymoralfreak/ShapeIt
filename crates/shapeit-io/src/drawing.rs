@@ -7,6 +7,31 @@ use serde::{Deserialize, Serialize};
 use shapeit_sketch::regions::{Segment, segments_of};
 use shapeit_sketch::{Geometry, PointId, Sketch, SketchPlane, SplineKind};
 
+/// What a line of a drawing means, from its layer, pattern or width.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineKind {
+    #[default]
+    Main,
+    Hidden,
+    Centre,
+    /// Dimensions, hatching, frames: not the outline of the part.
+    Thin,
+}
+
+/// A string placed on a sheet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Label {
+    pub at: [f64; 2],
+    pub text: String,
+}
+
+/// A drawing sheet as it is read to make a part from it, in millimetres.
+#[derive(Clone, Debug, Default)]
+pub struct SheetSource {
+    pub lines: Vec<(Element, LineKind)>,
+    pub labels: Vec<Label>,
+}
+
 /// One piece of a drawing.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

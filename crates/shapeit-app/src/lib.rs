@@ -18,6 +18,7 @@ mod drawing_ui;
 mod examples;
 mod exchange_ui;
 mod feature_card;
+mod from_drawing_ui;
 mod handles;
 mod help_window;
 mod lessons;
@@ -269,6 +270,7 @@ struct ShapeItApp {
     show: show_ui::ShowUi,
     make: make_ui::MakeUi,
     drawing: Option<drawing_ui::DrawingUi>,
+    from_drawing: Option<from_drawing_ui::FromDrawingUi>,
     /// A file to open, once unsaved changes are answered.
     pending_open: Option<std::path::PathBuf>,
     /// The export waiting for the path dialog of `serve`.
@@ -374,6 +376,7 @@ impl ShapeItApp {
             show: show_ui::ShowUi::default(),
             make: make_ui::MakeUi::default(),
             drawing: None,
+            from_drawing: None,
             pending_open: None,
             pending_export: None,
             repaint: std::sync::Arc::default(),
@@ -1470,6 +1473,7 @@ impl ShapeItApp {
         self.show_frame(&ctx, viewport_rect);
         self.make_frame(&ctx, viewport_rect);
         self.drawing_window(&ctx);
+        self.drawing_check_window(&ctx);
         self.trace_window(&ctx);
         self.enclosure_window(&ctx);
         self.part_card(&ctx, viewport_rect);

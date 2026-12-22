@@ -40,6 +40,12 @@ fuzz_target!(|data: &[u8]| {
                 let _ = shapeit_document::import::board_shape(&board);
             }
         }
+        3 if pick & 4 == 0 => {
+            // A drawing a part is made from (DXF or vector PDF).
+            if let Ok(reading) = shapeit_reconstruct::read_file(bytes) {
+                let _ = shapeit_reconstruct::build(&reading, &Default::default());
+            }
+        }
         _ => {
             let _ = shapeit_io::trace::trace(bytes, &shapeit_io::trace::Options::default());
         }

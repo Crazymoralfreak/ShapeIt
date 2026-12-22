@@ -55,6 +55,12 @@ enum Command {
         #[arg(long, default_value_t = shapeit_mcp::files::EXPORT_TOLERANCE)]
         tolerance: f64,
     },
+    FromDrawing {
+        file: std::path::PathBuf,
+        out: std::path::PathBuf,
+        #[arg(long)]
+        depth: Option<f64>,
+    },
     Diff {
         before: std::path::PathBuf,
         after: std::path::PathBuf,
@@ -73,6 +79,7 @@ impl Command {
             Command::Regen { .. } => "regen",
             Command::Export { .. } => "export",
             Command::Diff { .. } => "diff",
+            Command::FromDrawing { .. } => "from-drawing",
         }
     }
 }
@@ -204,6 +211,7 @@ fn main() -> ExitCode {
             }
         }
         Some(Command::Info { file, json }) => info(&tr, &file, json, false),
+        Some(Command::FromDrawing { file, out, depth }) => from_drawing(&tr, &file, &out, depth),
         Some(Command::Regen { file, json }) => info(&tr, &file, json, true),
         Some(Command::Export {
             file,
@@ -224,6 +232,59 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `shapeit from-drawing`: a new document with the part of a drawing. An
+/// existing file is not written over.
+fn from_drawing(
+    tr: &Localizer,
+    file: &std::path::Path,
+    out: &std::path::Path,
+    depth: Option<f64>,
+) -> ExitCode {
+    use shapeit_reconstruct::{Failed, Options, build, read_file};
+    let fail = |reason: &str| {
+        eprintln!("{}", tr.tr_args("cli-file-error", &[("reason", reason)]));
+        ExitCode::FAILURE
+    };
+    if out.exists() {
+        return fail(&tr.tr("cli-from-drawing-exists"));
+    }
+    let bytes = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(e) => return fail(&e.to_string()),
+    };
+    let options = Options { front: None, depth };
+    let part = read_file(&bytes).and_then(|r| build(&r, &options).map_err(Failed::Refused));
+    let part = match part {
+        Ok(part) => part,
+        Err(Failed::File(why)) => return fail(&why),
+        Err(Failed::Refused(r)) => return fail(r.explain()),
+    };
+    let mut document = shapeit_document::Document::default();
+    let steps = part.apply(&mut document).len();
+    if let Err(e) = shapeit_document::file::save(&document, out) {
+        return fail(&format!("{e:?}"));
+    }
+    for f in &part.read {
+        let args = [("what", f.code), ("value", f.value.as_str())];
+        println!("{}", tr.tr_args("cli-from-drawing-read", &args));
+    }
+    for f in &part.guessed {
+        let args = [("what", f.code), ("value", f.value.as_str())];
+        println!("{}", tr.tr_args("cli-from-drawing-assumed", &args));
+    }
+    println!(
+        "{}",
+        tr.tr_args(
+            "cli-from-drawing-done",
+            &[
+                ("file", &out.display().to_string()),
+                ("steps", &steps.to_string())
+            ],
+        )
+    );
+    ExitCode::SUCCESS
 }
 
 /// The command line with help texts in the language of the interface.
@@ -255,6 +316,12 @@ fn localized_cli(tr: &Localizer) -> clap::Command {
                 .mut_arg("file", |a| a.help(tr.tr("cli-arg-file")))
                 .mut_arg("out", |a| a.help(tr.tr("cli-arg-out")))
                 .mut_arg("tolerance", |a| a.help(tr.tr("cli-arg-tolerance")))
+        })
+        .mut_subcommand("from-drawing", |c| {
+            c.about(tr.tr("cli-from-drawing"))
+                .mut_arg("file", |a| a.help(tr.tr("cli-from-drawing-file")))
+                .mut_arg("out", |a| a.help(tr.tr("cli-from-drawing-out")))
+                .mut_arg("depth", |a| a.help(tr.tr("cli-from-drawing-depth")))
         })
         .mut_subcommand("diff", |c| {
             c.about(tr.tr("cli-diff"))

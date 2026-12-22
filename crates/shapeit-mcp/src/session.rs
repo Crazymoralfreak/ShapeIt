@@ -510,6 +510,35 @@ impl Session {
 
     /// Appends steps brought in from a file, as one change, each with its
     /// name; returns their ids. Not with a window: there the person imports.
+    /// Adds the steps `edit` pushes as one change, undone if one of them
+    /// fails to build.
+    pub fn add_steps(
+        &mut self,
+        label: &str,
+        edit: impl FnOnce(&mut Document) -> Vec<StepId>,
+    ) -> Result<Vec<StepId>, (String, String)> {
+        if self.window.is_some() {
+            return Err((
+                "window_imports".into(),
+                "with a window open, files are brought in by the person: File → Import".into(),
+            ));
+        }
+        if self.read_only {
+            return Err(read_only());
+        }
+        let ids = self.editor.change(label, edit);
+        self.rebuild();
+        let errors = self.errors();
+        if let Some((_, error)) = errors.iter().find(|(id, _)| ids.contains(id)) {
+            let failed = step_failed(error);
+            self.editor.undo();
+            self.rebuild();
+            return Err(failed);
+        }
+        self.save()?;
+        Ok(ids)
+    }
+
     pub fn add_imported(
         &mut self,
         label: &str,
