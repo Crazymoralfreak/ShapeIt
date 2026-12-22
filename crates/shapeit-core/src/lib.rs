@@ -6,6 +6,7 @@
 pub mod body;
 pub mod compare;
 pub mod error;
+pub mod exchange;
 pub mod faces;
 mod facets;
 pub mod fillet;

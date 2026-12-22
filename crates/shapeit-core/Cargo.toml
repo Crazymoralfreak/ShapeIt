@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 boolmesh = "0.2.3"
+monstertruck-io = { path = "../../kernel/monstertruck-io", default-features = false, features = ["step"] }
 monstertruck-meshing = { path = "../../kernel/monstertruck-meshing" }
 monstertruck-modeling = { path = "../../kernel/monstertruck-modeling", features = ["fillet"] }
 monstertruck-solid = { path = "../../kernel/monstertruck-solid" }

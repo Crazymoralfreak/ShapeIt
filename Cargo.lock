@@ -4936,6 +4936,7 @@ name = "shapeit-core"
 version = "0.0.1"
 dependencies = [
  "boolmesh",
+ "monstertruck-io",
  "monstertruck-meshing",
  "monstertruck-modeling",
  "monstertruck-solid",
@@ -5020,6 +5021,13 @@ dependencies = [
  "shapeit-render",
  "shapeit-ui-kit",
  "tempfile",
+]
+
+[[package]]
+name = "shapeit-mesh"
+version = "0.0.1"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
