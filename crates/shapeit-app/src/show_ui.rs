@@ -289,7 +289,7 @@ fn swatch(
 }
 
 /// A card at the right of the view.
-fn card<R>(
+pub(crate) fn card<R>(
     ctx: &egui::Context,
     id: &str,
     viewport: egui::Rect,
@@ -314,12 +314,12 @@ fn card<R>(
         .inner
 }
 
-fn title(ui: &mut egui::Ui, text: String) {
+pub(crate) fn title(ui: &mut egui::Ui, text: String) {
     ui.label(RichText::new(text).strong().size(15.0));
     ui.add_space(6.0);
 }
 
-fn caption(ui: &mut egui::Ui, palette: &Palette, text: String) {
+pub(crate) fn caption(ui: &mut egui::Ui, palette: &Palette, text: String) {
     ui.label(RichText::new(text).small().color(palette.text_muted));
 }
 

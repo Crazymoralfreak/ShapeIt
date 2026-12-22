@@ -147,6 +147,18 @@ pub struct Settings {
     /// Keys and mouse like another CAD (`shapeit`, `fusion`, `solidworks`,
     /// `kompas`, `blender`, `shapr3d`).
     pub preset: String,
+    /// Printers to send to (plan Д-19); their keys are in the keyring.
+    pub printers: Vec<PrinterSettings>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrinterSettings {
+    pub id: String,
+    pub name: String,
+    /// `moonraker`, `octoprint` or `prusalink`.
+    pub kind: String,
+    pub address: String,
 }
 
 /// How far a lesson went: the step to go on from, and whether it was
@@ -202,6 +214,7 @@ impl Default for Settings {
             timeline: true,
             lessons: std::collections::BTreeMap::new(),
             preset: "shapeit".to_owned(),
+            printers: Vec::new(),
         }
     }
 }

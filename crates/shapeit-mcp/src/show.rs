@@ -13,7 +13,7 @@ use crate::session::Session;
 use crate::tools::schema;
 use crate::{Server, ToolResult};
 
-fn no_document() -> ToolResult {
+pub(crate) fn no_document() -> ToolResult {
     ToolResult::error(
         "no_document",
         "no document is open; call `open` with a path first",
@@ -115,7 +115,7 @@ fn path_arg<'a>(arguments: &'a Value, tool: &str) -> Result<&'a str, ToolResult>
 
 /// Writes `bytes` to `path` through a `.partial` file, so a half-written
 /// file never takes its name.
-fn write(path: &std::path::Path, bytes: &[u8]) -> Result<(), ToolResult> {
+pub(crate) fn write(path: &std::path::Path, bytes: &[u8]) -> Result<(), ToolResult> {
     let mut partial = path.as_os_str().to_owned();
     partial.push(".partial");
     let partial = std::path::PathBuf::from(partial);
@@ -171,7 +171,9 @@ pub fn set_material_schema() -> Value {
         json!({
             "bodies": { "type": "array", "items": { "type": "string" }, "description": "Bodies such as b3." },
             "material": { "type": "string", "description": "A material id `materials` lists; \"default\" takes it away." },
-            "colour": { "type": ["string", "null"], "description": "#rrggbb over the material's colour; null for the material's own." }
+            "colour": { "type": ["string", "null"], "description": "#rrggbb over the material's colour; null for the material's own." },
+            "extruder": { "type": "integer", "minimum": 0, "maximum": 16, "description": "The printer's extruder; 0 for the first." },
+            "print": { "type": "string", "enum": ["part", "modifier", "support_blocker", "support_enforcer"], "description": "Printed, or only telling the slicer about what is." }
         }),
         &["bodies"],
     )
@@ -319,8 +321,27 @@ impl Server {
             },
             None => None,
         };
-        if material.is_none() && colour.is_none() {
-            return ToolResult::error("missing_argument", "give `material`, `colour` or both");
+        let extruder = arguments.get("extruder").and_then(Value::as_u64);
+        if extruder.is_some_and(|e| e > 16) {
+            return ToolResult::error("bad_argument", "extruders are 0 to 16");
+        }
+        let print = match arguments.get("print") {
+            Some(v) => match serde_json::from_value::<shapeit_document::PrintRole>(v.clone()) {
+                Ok(role) => Some(role),
+                Err(_) => {
+                    return ToolResult::error(
+                        "bad_argument",
+                        "`print` is part, modifier, support_blocker or support_enforcer",
+                    );
+                }
+            },
+            None => None,
+        };
+        if material.is_none() && colour.is_none() && extruder.is_none() && print.is_none() {
+            return ToolResult::error(
+                "missing_argument",
+                "give `material`, `colour`, `extruder` or `print`",
+            );
         }
         let own = own_materials();
         let result = session.change_looks("Material", |d| {
@@ -331,6 +352,12 @@ impl Server {
                 }
                 if let Some(c) = colour {
                     d.look_mut(id).colour = c;
+                }
+                if let Some(e) = extruder {
+                    d.look_mut(id).extruder = e as u8;
+                }
+                if let Some(p) = print {
+                    d.look_mut(id).print = p;
                 }
             }
             Ok(())

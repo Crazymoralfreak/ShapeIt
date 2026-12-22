@@ -15,6 +15,7 @@ use std::path::Path;
 pub mod diff;
 pub mod files;
 pub mod live;
+mod make;
 mod session;
 mod show;
 mod tools;
@@ -317,6 +318,32 @@ const TOOLS: &[Tool] = &[
                       its real size.",
         input_schema: show::ar_schema,
         call: Server::tool_export_ar,
+    },
+    Tool {
+        name: "print_analysis",
+        title: "Printing analysis",
+        description: "For a body: the best ways to stand it on the bed (to turn it use \
+                      the rotate command), and its print mass, cost and time. Nothing \
+                      changes.",
+        input_schema: make::analysis_schema,
+        call: Server::tool_print_analysis,
+    },
+    Tool {
+        name: "make_mold",
+        title: "Make a mould",
+        description: "Adds the two halves of a casting mould of a body as new bodies and \
+                      hides the body.",
+        input_schema: make::mold_schema,
+        call: Server::tool_make_mold,
+    },
+    Tool {
+        name: "export_slicer",
+        title: "Export for a slicer",
+        description: "Writes a 3MF for PrusaSlicer or OrcaSlicer with each body's extruder \
+                      and modifier role (set them with set_material). Sending to a printer \
+                      is done by the person in the window.",
+        input_schema: make::slicer_schema,
+        call: Server::tool_export_slicer,
     },
 ];
 

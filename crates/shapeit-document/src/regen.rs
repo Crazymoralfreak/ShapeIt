@@ -201,6 +201,12 @@ fn apply(
             let built = isolate::run(limit, cancel, move || sheet.body())?;
             after.insert(*body, built);
         }
+        Operation::Process { body, process } => {
+            let solid = before.get(body).cloned().ok_or_else(|| missing(*body))?;
+            let process = process.clone();
+            let made = isolate::run(limit, cancel, move || process.apply(&solid))?;
+            after.insert(*body, made);
+        }
         Operation::Import { data, .. } => {
             let data = data.clone();
             let body = isolate::run(limit, cancel, move || data.build())?;

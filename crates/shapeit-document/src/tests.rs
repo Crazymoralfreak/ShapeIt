@@ -2128,3 +2128,42 @@ mod sheet_steps {
         );
     }
 }
+
+#[test]
+fn print_requirements_count_parts_only() {
+    use crate::requirements::{Status, check};
+
+    let mut document = Document::default();
+    for at in [[0.0, 0.0, 0.0], [40.0, 0.0, 0.0]] {
+        document.push(Operation::Primitive {
+            primitive: shapeit_core::Primitive::Box {
+                size: [20.0, 20.0, 20.0],
+            },
+            at,
+        });
+    }
+    let second = document.steps[1].id;
+    document.looks.entry(second).or_default().extruder = 2;
+    for rule in [
+        r#"{"kind":"print_cost_max","limit":"100","price":"20"}"#,
+        r#"{"kind":"print_time_max","limit":"0.1"}"#,
+        r#"{"kind":"colours_max","limit":"1"}"#,
+    ] {
+        let rule: serde_json::Value = serde_json::from_str(rule).unwrap();
+        document
+            .add_requirement(serde_json::from_value(rule).unwrap(), "")
+            .unwrap();
+    }
+    let mut model = crate::Model::new();
+    model.rebuild_all(&document);
+    let bodies = model.bodies();
+    let passed: Vec<bool> = check(&document, &bodies)
+        .iter()
+        .map(|(_, s)| s.passed())
+        .collect();
+    assert_eq!(passed, [true, false, false]);
+    // As a modifier the second body is not printed: one colour is left.
+    document.looks.entry(second).or_default().print = crate::PrintRole::Modifier;
+    let status = check(&document, &bodies);
+    assert!(matches!(status[2].1, Status::Pass { .. }), "{status:?}");
+}

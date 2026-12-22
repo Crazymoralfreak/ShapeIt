@@ -1065,6 +1065,23 @@ impl ViewportPanel {
         }
         command(ui, CommandId::Delete, bodies >= 1);
         command(ui, CommandId::Material, bodies >= 1);
+        if bodies >= 1 {
+            ui.menu_button(tr.tr("menu-print"), |ui| {
+                command(ui, CommandId::PrintOrientation, true);
+                command(ui, CommandId::PrintEstimate, true);
+                command(ui, CommandId::Lattice, true);
+                command(
+                    ui,
+                    CommandId::Relief,
+                    workspace
+                        .parts
+                        .iter()
+                        .any(|(_, p)| matches!(p, shapeit_document::commands::Part::Face(_))),
+                );
+                command(ui, CommandId::Mold, true);
+                command(ui, CommandId::SlicerExport, true);
+            });
+        }
         if ui
             .add_enabled(
                 !workspace.parts.is_empty(),

@@ -904,3 +904,60 @@ fn a_sheet_part_is_unfolded_and_nested() {
     let r = tool(&mut s, "flat_pattern", json!({"body": "b9"}));
     assert_eq!(r["isError"], true);
 }
+
+#[test]
+fn printing_is_analysed_filled_moulded_and_exported() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("a.shapeit")).unwrap();
+    tool(
+        &mut s,
+        "run",
+        json!({"command":"model.box","arguments":{"size":[20,20,20]}}),
+    );
+    let r = tool(&mut s, "print_analysis", json!({"body": "b1"}));
+    assert_eq!(r["isError"], false, "{r}");
+    assert!(r["structuredContent"]["mass_g"].as_f64().unwrap() > 1.0);
+    assert!(
+        !r["structuredContent"]["orientations"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let r = tool(&mut s, "print_analysis", json!({"body": "b9"}));
+    assert_eq!(r["structuredContent"]["error"], "unknown_body");
+
+    let r = tool(
+        &mut s,
+        "set_material",
+        json!({"bodies": ["b1"], "extruder": 2, "print": "part"}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    let r = tool(&mut s, "make_mold", json!({"body": "b1"}));
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(
+        r["structuredContent"]["bodies"].as_array().unwrap().len(),
+        2
+    );
+    for slicer in ["orca", "prusa"] {
+        let path = dir.path().join(format!("{slicer}.3mf"));
+        let r = tool(
+            &mut s,
+            "export_slicer",
+            json!({"path": path.to_str().unwrap(), "slicer": slicer}),
+        );
+        assert_eq!(r["structuredContent"]["bodies"], 2, "{r}");
+        assert!(std::fs::read(&path).unwrap().starts_with(b"PK"));
+    }
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"model.lattice","arguments":{"body":"b2","pattern":"honeycomb","cell":10,"thickness":1.2}}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command":"model.lattice","arguments":{"body":"b2","pattern":"chainmail"}}),
+    );
+    assert_eq!(r["isError"], true, "{r}");
+}

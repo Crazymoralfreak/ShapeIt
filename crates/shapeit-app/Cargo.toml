@@ -37,6 +37,9 @@ memory-stats = "1.2.0"
 shapeit-chat.workspace = true
 shapeit-core.workspace = true
 shapeit-mcp.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp"] }
+shapeit-analysis.workspace = true
+shapeit-printers.workspace = true
 shapeit-document.workspace = true
 shapeit-io.workspace = true
 shapeit-sheetmetal.workspace = true

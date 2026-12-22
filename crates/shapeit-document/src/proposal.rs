@@ -241,6 +241,7 @@ fn uses(operation: &Operation) -> Vec<StepId> {
         | Operation::Loft { target, .. } => target.iter().copied().collect(),
         Operation::Fillet { body, .. }
         | Operation::Shell { body, .. }
+        | Operation::Process { body, .. }
         | Operation::PushPull { body, .. }
         | Operation::OffsetFaces { body, .. }
         | Operation::DeleteFaces { body, .. }

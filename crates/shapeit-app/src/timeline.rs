@@ -47,6 +47,11 @@ pub fn command_of(operation: &Operation) -> CommandId {
         Operation::Fillet { chamfer: false, .. } => CommandId::Fillet,
         Operation::Fillet { chamfer: true, .. } => CommandId::Chamfer,
         Operation::Shell { .. } => CommandId::Shell,
+        Operation::Process {
+            process: shapeit_document::process::Process::Lattice { .. },
+            ..
+        } => CommandId::Lattice,
+        Operation::Process { .. } => CommandId::Relief,
         Operation::PushPull { .. } => CommandId::PushPull,
         Operation::OffsetFaces { .. } => CommandId::OffsetFaces,
         Operation::DeleteFaces { .. } => CommandId::DeleteFaces,

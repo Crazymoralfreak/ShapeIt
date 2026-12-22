@@ -32,6 +32,9 @@ const KINDS: &[&str] = &[
     "req-kind-size-max",
     "req-kind-bodies-max",
     "req-kind-no-collision",
+    "req-kind-print-cost",
+    "req-kind-print-time",
+    "req-kind-colours",
 ];
 
 fn new_rule(kind: &str) -> Rule {
@@ -51,6 +54,14 @@ fn new_rule(kind: &str) -> Rule {
         },
         "req-kind-bodies-max" => Rule::BodiesMax { limit: "1".into() },
         "req-kind-no-collision" => Rule::NoCollision,
+        "req-kind-print-cost" => Rule::PrintCostMax {
+            limit: "5".into(),
+            price: "20".into(),
+        },
+        "req-kind-print-time" => Rule::PrintTimeMax {
+            limit: "240".into(),
+        },
+        "req-kind-colours" => Rule::ColoursMax { limit: "4".into() },
         _ => Rule::FitsBed {
             x: "220".into(),
             y: "220".into(),
@@ -67,6 +78,8 @@ fn unit_key(unit: Unit) -> &'static str {
         Unit::Count => "req-unit-count",
         Unit::Percent => "req-unit-percent",
         Unit::Factor => "req-unit-factor",
+        Unit::Money => "req-unit-money",
+        Unit::Minutes => "req-unit-minutes",
     }
 }
 
@@ -87,6 +100,9 @@ fn kind_key(rule: &Rule) -> &'static str {
         Rule::SizeMax { .. } => "req-kind-size-max",
         Rule::BodiesMax { .. } => "req-kind-bodies-max",
         Rule::NoCollision => "req-kind-no-collision",
+        Rule::PrintCostMax { .. } => "req-kind-print-cost",
+        Rule::PrintTimeMax { .. } => "req-kind-print-time",
+        Rule::ColoursMax { .. } => "req-kind-colours",
         Rule::Calculation { .. } => "req-kind-calculation",
     }
 }
@@ -98,7 +114,13 @@ fn limits(rule: &Rule) -> Vec<(String, Unit)> {
             vec![(limit.clone(), Unit::Cm3)]
         }
         Rule::SizeMax { limit, .. } => vec![(limit.clone(), Unit::Mm)],
-        Rule::BodiesMax { limit } => vec![(limit.clone(), Unit::Count)],
+        Rule::BodiesMax { limit } | Rule::ColoursMax { limit } => {
+            vec![(limit.clone(), Unit::Count)]
+        }
+        Rule::PrintTimeMax { limit } => vec![(limit.clone(), Unit::Minutes)],
+        Rule::PrintCostMax { limit, price } => {
+            vec![(limit.clone(), Unit::Money), (price.clone(), Unit::Money)]
+        }
         Rule::Calculation { limit, .. } => vec![(limit.clone(), Unit::Factor)],
         Rule::FitsBed { x, y, z } => vec![
             (x.clone(), Unit::Mm),
@@ -116,7 +138,16 @@ fn with_limit(rule: &Rule, field: usize, text: String) -> Rule {
         | Rule::VolumeMin { limit, .. }
         | Rule::SizeMax { limit, .. }
         | Rule::BodiesMax { limit }
+        | Rule::ColoursMax { limit }
+        | Rule::PrintTimeMax { limit }
         | Rule::Calculation { limit, .. } => *limit = text,
+        Rule::PrintCostMax { limit, price } => {
+            if field == 0 {
+                *limit = text;
+            } else {
+                *price = text;
+            }
+        }
         Rule::FitsBed { x, y, z } => match field {
             0 => *x = text,
             1 => *y = text,

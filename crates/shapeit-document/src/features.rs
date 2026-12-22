@@ -174,6 +174,17 @@ pub(crate) const SPECS: &[Spec] = &[
         ],
     },
     Spec {
+        name: "model.lattice",
+        summary: "Fills a body with a lattice for light printing: `pattern` gyroid, schwarz_p, honeycomb or struts; `shell` is the solid skin, 0 for none. Gives a mesh.",
+        args: &[
+            arg("body", "body", ""),
+            optional("pattern", "string", "", "gyroid"),
+            optional("cell", "number", "mm", "8"),
+            optional("thickness", "number", "mm", "0.8"),
+            optional("shell", "number", "mm", "1"),
+        ],
+    },
+    Spec {
         name: "model.push_pull",
         summary: "Moves the flat face at `at` along its normal: + pulls out, - pushes in.",
         args: &[
@@ -461,6 +472,7 @@ pub(crate) fn operation(
     if matches!(
         spec.name,
         "model.shell"
+            | "model.lattice"
             | "model.push_pull"
             | "model.offset_faces"
             | "model.delete_faces"
@@ -719,6 +731,28 @@ fn body_operation(
                 body,
                 open: points3(spec, args, "open", false)?,
                 thickness,
+            })
+        }
+        "model.lattice" => {
+            let pattern = match text(args, "pattern")?.unwrap_or("gyroid") {
+                "gyroid" => crate::process::LatticePattern::Gyroid,
+                "schwarz_p" => crate::process::LatticePattern::SchwarzP,
+                "honeycomb" => crate::process::LatticePattern::Honeycomb,
+                "struts" => crate::process::LatticePattern::Struts,
+                other => return Err(bad(format!("there is no pattern {other}"))),
+            };
+            let cell = number(spec, args, "cell", Some(8.0))?;
+            let thickness = number(spec, args, "thickness", Some(0.8))?;
+            let shell = number(spec, args, "shell", Some(1.0))?;
+            Ok(Operation::Process {
+                body,
+                process: crate::process::Process::Lattice {
+                    pattern,
+                    cell,
+                    thickness,
+                    shell,
+                    step: (thickness / 2.5).clamp(0.2, 2.0),
+                },
             })
         }
         "model.push_pull" => {

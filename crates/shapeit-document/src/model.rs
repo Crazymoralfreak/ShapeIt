@@ -134,6 +134,12 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         chamfer: bool,
     },
+    /// `body` replaced by a mesh made from it: a lattice or a relief.
+    Process {
+        body: StepId,
+        #[serde(flatten)]
+        process: crate::process::Process,
+    },
     /// A body hollowed to walls of `thickness`, open at the faces nearest
     /// the points of `open`.
     Shell {
@@ -316,6 +322,40 @@ pub struct BodyLook {
     /// An sRGB colour painted over the material's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<[u8; 3]>,
+    /// The printer's extruder, 1-based; 0: the first (plan Д-17).
+    #[serde(default, skip_serializing_if = "no_extruder")]
+    pub extruder: u8,
+    /// What the body does in a print (plan Д-18).
+    #[serde(default, skip_serializing_if = "PrintRole::is_part")]
+    pub print: PrintRole,
+}
+
+fn no_extruder(extruder: &u8) -> bool {
+    *extruder == 0
+}
+
+/// A body is printed, or only tells the slicer something about what is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrintRole {
+    #[default]
+    Part,
+    Modifier,
+    SupportBlocker,
+    SupportEnforcer,
+}
+
+impl PrintRole {
+    pub const ALL: [PrintRole; 4] = [
+        PrintRole::Part,
+        PrintRole::Modifier,
+        PrintRole::SupportBlocker,
+        PrintRole::SupportEnforcer,
+    ];
+
+    pub fn is_part(&self) -> bool {
+        *self == PrintRole::Part
+    }
 }
 
 /// How the realistic view lights the model (plan phase 9).

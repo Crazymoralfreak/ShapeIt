@@ -3571,3 +3571,181 @@ fn the_cards_of_showing_open_and_write_their_files() {
     finish_job(&mut h);
     assert!(std::fs::read(out("m.gif")).unwrap().starts_with(b"GIF8"));
 }
+
+fn finish_make(h: &mut Harness<'static, ShapeItApp>) {
+    let started = std::time::Instant::now();
+    while h.state().make.job.is_some() {
+        assert!(started.elapsed().as_secs() < 300, "the job does not finish");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        h.step();
+    }
+    settle(h);
+}
+
+fn only_body(h: &Harness<'static, ShapeItApp>) -> shapeit_document::StepId {
+    *h.state().workspace.built.meshes.keys().next().unwrap()
+}
+
+#[test]
+fn a_lattice_is_built_from_its_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    let body = only_body(&h);
+    let solid = h.state().workspace.built.mass[&body].volume;
+    h.state_mut().run_command(&ctx, CommandId::Lattice);
+    h.run();
+    h.get_by_label("Honeycomb").click();
+    h.run();
+    h.get_by_label("Build").click();
+    settle(&mut h);
+    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(h.state().workspace.built.mass[&body].volume < solid * 0.8);
+}
+
+#[test]
+fn a_relief_is_raised_on_the_picked_face() {
+    let dir = tempfile::tempdir().unwrap();
+    let picture = dir.path().join("white.png");
+    image::GrayImage::from_pixel(4, 4, image::Luma([255]))
+        .save(&picture)
+        .unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    let body = only_body(&h);
+    // Without a face the command says so and opens nothing.
+    h.state_mut().run_command(&ctx, CommandId::Relief);
+    assert!(h.state().make.card.is_none());
+    let top = h.state().workspace.built.mass[&body].max[2];
+    let face = {
+        let mesh = &h.state().workspace.built.meshes[&body];
+        (0..mesh.faces.len())
+            .find(|&k| {
+                let (start, end) = mesh.faces[k];
+                mesh.indices[start as usize * 3..end as usize * 3]
+                    .iter()
+                    .all(|&i| (f64::from(mesh.positions[i as usize][2]) - top).abs() < 1e-3)
+            })
+            .unwrap()
+    };
+    let ws = &mut h.state_mut().workspace;
+    ws.select(Some(body), false);
+    ws.parts
+        .push((body, shapeit_document::commands::Part::Face(face)));
+    h.state_mut().run_command(&ctx, CommandId::Relief);
+    h.run();
+    h.state_mut().set_relief_picture(&picture);
+    h.run();
+    h.get_by_label("Build").click();
+    settle(&mut h);
+    assert!(h.state().workspace.built.errors.is_empty());
+    let raised = h.state().workspace.built.mass[&body].max[2];
+    assert!((raised - top - 0.8).abs() < 0.01, "{top} -> {raised}");
+}
+
+#[test]
+fn a_mould_of_two_halves_is_made_and_the_part_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    let part = only_body(&h);
+    h.state_mut().run_command(&ctx, CommandId::Mold);
+    h.run();
+    h.get_by_label("Build").click();
+    h.step();
+    finish_make(&mut h);
+    assert_eq!(h.state().workspace.built.bodies.len(), 3);
+    assert!(h.state().workspace.document().looks[&part].hidden);
+}
+
+#[test]
+fn orientation_and_estimate_cards_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    let body = only_body(&h);
+    h.state_mut().run_command(&ctx, CommandId::PrintEstimate);
+    h.run();
+    assert!(h.query_by_label_contains(" g · ").is_some());
+    h.state_mut().run_command(&ctx, CommandId::PrintOrientation);
+    h.run();
+    h.get_all_by_label("Lay down").next().unwrap().click();
+    settle(&mut h);
+    assert!(h.state().workspace.built.errors.is_empty());
+    let low = h.state().workspace.built.mass[&body].min[2];
+    assert!(
+        low.abs() < 1e-3,
+        "the part stands on the bed: {low} {:?}",
+        h.state().workspace.document().steps
+    );
+}
+
+#[test]
+fn a_3mf_for_a_slicer_carries_extruders_and_modifiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    let body = only_body(&h);
+    h.state_mut().workspace.change("print", |d| {
+        let look = d.looks.entry(body).or_default();
+        look.extruder = 2;
+        look.print = shapeit_document::PrintRole::Modifier;
+    });
+    settle(&mut h);
+    h.state_mut().run_command(&ctx, CommandId::SlicerExport);
+    h.run();
+    h.get_by_label("PrusaSlicer").click();
+    h.run();
+    let items = h.state().slicer_items();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].volumes[0].extruder, 2);
+    let file = dir.path().join("part.3mf");
+    h.state_mut()
+        .write_slicer_file(&file, shapeit_io::slicer::Flavour::Prusa);
+    assert!(std::fs::read(&file).unwrap().starts_with(b"PK"));
+}
+
+#[test]
+fn a_printer_is_added_and_asked_for_its_status() {
+    use std::io::{Read, Write};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let printer = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 4096];
+        let n = stream.read(&mut request).unwrap();
+        let reply = r#"{"result":{"status":{"print_stats":{"state":"standby","filename":""},"virtual_sdcard":{"progress":0}}}}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        )
+        .unwrap();
+        String::from_utf8_lossy(&request[..n]).into_owned()
+    });
+    h.state_mut().run_command(&ctx, CommandId::SendToPrinter);
+    h.run();
+    h.state_mut().make.draft.name = "Voron".into();
+    h.state_mut().make.draft.address = address;
+    h.state_mut().make.key = "secret-key".into();
+    h.run();
+    h.get_by_label("Add the printer").click();
+    h.run();
+    assert_eq!(h.state().settings.printers.len(), 1);
+    // The key is in the keyring only.
+    let saved = format!("{:?}", h.state().settings);
+    assert!(!saved.contains("secret-key"));
+    h.get_by_label("Refresh status").click();
+    h.step();
+    finish_make(&mut h);
+    let request = printer.join().unwrap().to_lowercase();
+    assert!(request.contains("x-api-key: secret-key"));
+    h.run();
+    h.get_by_label("Forget the printer").click();
+    h.run();
+    assert!(h.state().settings.printers.is_empty());
+}

@@ -46,6 +46,13 @@ pub const GROUPS: &[&[CommandId]] = &[
         CommandId::FlatPattern,
     ],
     &[
+        CommandId::PrintOrientation,
+        CommandId::Lattice,
+        CommandId::Mold,
+        CommandId::SlicerExport,
+        CommandId::SendToPrinter,
+    ],
+    &[
         CommandId::Material,
         CommandId::ViewRealistic,
         CommandId::Environment,
@@ -91,6 +98,13 @@ pub fn short_key(id: CommandId) -> &'static str {
         CommandId::Material => "tb-material",
         CommandId::ViewRealistic => "tb-realistic",
         CommandId::Environment => "tb-scene",
+        CommandId::PrintOrientation => "tb-orient",
+        CommandId::PrintEstimate => "tb-estimate",
+        CommandId::Lattice => "tb-lattice",
+        CommandId::Relief => "tb-relief",
+        CommandId::Mold => "tb-mold",
+        CommandId::SlicerExport => "tb-3mf",
+        CommandId::SendToPrinter => "tb-send",
         _ => "tb-isometric",
     }
 }
@@ -650,6 +664,84 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
                     s,
                 );
             }
+        }
+        CommandId::PrintOrientation => {
+            // A part standing on the bed, and a turning arrow.
+            line(p, vec![at(r, 0.06, 0.88), at(r, 0.94, 0.88)], s);
+            poly(&[(0.3, 0.88), (0.3, 0.52), (0.62, 0.88)], fill);
+            line(p, ellipse(r, 0.56, 0.44, 0.3, 0.3, -PI * 0.9, -PI * 0.1), s);
+            line(
+                p,
+                vec![at(r, 0.74, 0.34), at(r, 0.85, 0.35), at(r, 0.86, 0.22)],
+                s,
+            );
+        }
+        CommandId::PrintEstimate => {
+            // A spool.
+            circle(0.5, 0.5, 0.4, fill, s);
+            circle(0.5, 0.5, 0.14, clear, s);
+            line(p, vec![at(r, 0.5, 0.9), at(r, 0.94, 0.9)], s);
+        }
+        CommandId::Lattice => {
+            // Honeycomb cells.
+            for (x, y) in [(0.34, 0.32), (0.66, 0.32), (0.5, 0.66)] {
+                line(p, ellipse(r, x, y, 0.19, 0.19, -PI / 2.0, PI * 1.5), thin);
+            }
+            p.rect(
+                Rect::from_min_max(at(r, 0.06, 0.06), at(r, 0.94, 0.94)),
+                2.0,
+                clear,
+                s,
+                egui::StrokeKind::Middle,
+            );
+        }
+        CommandId::Relief => {
+            // A plate with a raised wave.
+            poly(
+                &[(0.08, 0.66), (0.92, 0.66), (0.92, 0.84), (0.08, 0.84)],
+                fill,
+            );
+            line(
+                p,
+                vec![
+                    at(r, 0.14, 0.66),
+                    at(r, 0.3, 0.28),
+                    at(r, 0.46, 0.56),
+                    at(r, 0.64, 0.18),
+                    at(r, 0.86, 0.66),
+                ],
+                s,
+            );
+        }
+        CommandId::Mold => {
+            // Two halves apart, the hollow between them.
+            poly(
+                &[(0.12, 0.08), (0.88, 0.08), (0.88, 0.4), (0.12, 0.4)],
+                fill,
+            );
+            poly(
+                &[(0.12, 0.6), (0.88, 0.6), (0.88, 0.92), (0.12, 0.92)],
+                fill,
+            );
+            line(p, ellipse(r, 0.5, 0.4, 0.18, 0.16, -PI, 0.0), s);
+            line(p, ellipse(r, 0.5, 0.6, 0.18, 0.16, 0.0, PI), s);
+        }
+        CommandId::SlicerExport => {
+            // Layers of a print.
+            for k in 0..4 {
+                let y = 0.2 + 0.2 * k as f32;
+                line(p, vec![at(r, 0.16, y), at(r, 0.84, y)], s);
+            }
+        }
+        CommandId::SendToPrinter => {
+            // An arrow up from the bed.
+            line(p, vec![at(r, 0.1, 0.9), at(r, 0.9, 0.9)], s);
+            line(p, vec![at(r, 0.5, 0.72), at(r, 0.5, 0.12)], s);
+            line(
+                p,
+                vec![at(r, 0.26, 0.36), at(r, 0.5, 0.12), at(r, 0.74, 0.36)],
+                s,
+            );
         }
         _ => circle(0.5, 0.5, 0.3, fill, s),
     }

@@ -251,6 +251,14 @@ impl Body {
         }
     }
 
+    /// The body as a closed mesh at `tolerance` millimetres with shared
+    /// points: points, triangles and the face of each triangle.
+    #[allow(clippy::type_complexity)]
+    pub fn triangles(&self, tolerance: f64) -> Result<(Vec<[f64; 3]>, Vec<[u32; 3]>, Vec<u32>)> {
+        let f = self.facets(tolerance)?;
+        Ok((f.positions, f.triangles, f.faces))
+    }
+
     /// The body as a closed mesh at `tolerance` millimetres.
     pub(crate) fn facets(&self, tolerance: f64) -> Result<Facets> {
         use monstertruck_meshing::prelude::*;

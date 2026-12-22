@@ -20,6 +20,7 @@ mod feature_card;
 mod handles;
 mod help_window;
 mod lessons;
+mod make_ui;
 pub mod measure;
 mod model_ui;
 mod parts_ui;
@@ -265,6 +266,7 @@ struct ShapeItApp {
     /// The flat pattern and nesting windows (phase 8).
     sheet: sheet_ui::SheetUi,
     show: show_ui::ShowUi,
+    make: make_ui::MakeUi,
     /// A file to open, once unsaved changes are answered.
     pending_open: Option<std::path::PathBuf>,
     /// The export waiting for the path dialog of `serve`.
@@ -368,6 +370,7 @@ impl ShapeItApp {
             enclosure: None,
             sheet: sheet_ui::SheetUi::default(),
             show: show_ui::ShowUi::default(),
+            make: make_ui::MakeUi::default(),
             pending_open: None,
             pending_export: None,
             repaint: std::sync::Arc::default(),
@@ -1435,6 +1438,7 @@ impl ShapeItApp {
         self.flat_window(&ctx);
         self.nest_window(&ctx);
         self.show_frame(&ctx, viewport_rect);
+        self.make_frame(&ctx, viewport_rect);
         self.trace_window(&ctx);
         self.enclosure_window(&ctx);
         self.part_card(&ctx, viewport_rect);

@@ -64,6 +64,13 @@ pub enum Rule {
     BodiesMax { limit: String },
     /// No two bodies overlap.
     NoCollision,
+    /// The print of all parts costs at most `limit`, at `price` per
+    /// kilogram of filament.
+    PrintCostMax { limit: String, price: String },
+    /// The print takes at most `limit` minutes, by the default profile.
+    PrintTimeMax { limit: String },
+    /// The parts use at most `limit` extruders.
+    ColoursMax { limit: String },
     /// A result of the calculation of part step `step` (its name, such as
     /// `tension_safety`) is at least `limit`: a safety factor kept above 1.
     Calculation {
@@ -94,6 +101,9 @@ pub enum Unit {
     Percent,
     /// A plain number: a safety factor, a result of a calculation.
     Factor,
+    /// Money, in whatever the price per kilogram was given in.
+    Money,
+    Minutes,
 }
 
 /// How a requirement stands.
@@ -229,6 +239,25 @@ pub fn check(document: &Document, bodies: &Bodies) -> Vec<(u32, Status)> {
                     measured(limit, count, Unit::Count, true)
                 }
                 Rule::NoCollision => collisions(bodies),
+                Rule::PrintCostMax { limit, price } => match value(price) {
+                    Ok(price) => match printing(document, bodies, price) {
+                        Ok(e) => measured(limit, e.cost, Unit::Money, true),
+                        Err(why) => Status::Unknown(why),
+                    },
+                    Err(why) => Status::Unknown(why),
+                },
+                Rule::PrintTimeMax { limit } => match printing(document, bodies, 0.0) {
+                    Ok(e) => measured(limit, e.time / 60.0, Unit::Minutes, true),
+                    Err(why) => Status::Unknown(why),
+                },
+                Rule::ColoursMax { limit } => {
+                    let used: std::collections::BTreeSet<u8> = printed(document, bodies)
+                        .map(|(id, _)| document.looks.get(&id).map_or(0, |l| l.extruder).max(1))
+                        .collect();
+                    #[allow(clippy::cast_precision_loss)]
+                    let count = used.len() as f64;
+                    measured(limit, count, Unit::Count, true)
+                }
                 Rule::Calculation {
                     step,
                     result,
@@ -241,6 +270,53 @@ pub fn check(document: &Document, bodies: &Bodies) -> Vec<(u32, Status)> {
             (r.id, status)
         })
         .collect()
+}
+
+/// The bodies that are printed: shown, and parts rather than modifiers.
+fn printed<'a>(
+    document: &'a Document,
+    bodies: &'a Bodies,
+) -> impl Iterator<Item = (StepId, &'a shapeit_core::Body)> {
+    bodies
+        .iter()
+        .filter(|(id, _)| {
+            !document
+                .looks
+                .get(id)
+                .is_some_and(|l| l.hidden || !l.print.is_part())
+        })
+        .map(|(id, b)| (*id, b))
+}
+
+/// The estimate of printing all parts with the default profile in PLA.
+fn printing(
+    document: &Document,
+    bodies: &Bodies,
+    price: f64,
+) -> Result<shapeit_analysis::Estimate, String> {
+    let (mut volume, mut area, mut lo, mut hi) = (0.0, 0.0, f64::MAX, f64::MIN);
+    for (_, body) in printed(document, bodies) {
+        let m = body.mass_properties(0.05);
+        volume += m.volume;
+        area += m.area;
+        lo = lo.min(m.min[2]);
+        hi = hi.max(m.max[2]);
+    }
+    if volume <= 0.0 {
+        return Err(missing(None));
+    }
+    let material = shapeit_analysis::Material {
+        density: 1.24,
+        price,
+    };
+    shapeit_analysis::estimate(
+        volume,
+        area,
+        (hi - lo).max(0.1),
+        &shapeit_analysis::Profile::default(),
+        material,
+    )
+    .map_err(|_| "the print cannot be estimated".to_owned())
 }
 
 /// Result `result` of the calculation of part step `step`.
@@ -384,7 +460,10 @@ fn check_limits(document: &Document, rule: &Rule) -> Result<(), RequirementError
         | Rule::VolumeMin { limit, .. }
         | Rule::SizeMax { limit, .. }
         | Rule::BodiesMax { limit }
+        | Rule::ColoursMax { limit }
+        | Rule::PrintTimeMax { limit }
         | Rule::Calculation { limit, .. } => vec![limit],
+        Rule::PrintCostMax { limit, price } => vec![limit, price],
         Rule::FitsBed { x, y, z } => vec![x, y, z],
         Rule::NoCollision => Vec::new(),
     };
@@ -408,7 +487,7 @@ fn check_limits(document: &Document, rule: &Rule) -> Result<(), RequirementError
 pub const SPECS: &[Spec] = &[
     Spec {
         name: "req.add",
-        summary: "Adds a requirement checked after every change. `rule`: {\"kind\": \"volume_max\"|\"volume_min\", \"limit\": cm³, \"body\"?}, {\"kind\": \"size_max\", \"axis\": \"x\"|\"y\"|\"z\", \"limit\": mm, \"body\"?}, {\"kind\": \"fits_bed\", \"x\", \"y\", \"z\"} mm, {\"kind\": \"bodies_max\", \"limit\"}, {\"kind\": \"no_collision\"} or {\"kind\": \"calculation\", \"step\": part step, \"result\": result name, \"limit\"} (the result at least the limit). Limits may be expressions of variables.",
+        summary: "Adds a requirement checked after every change. `rule`: {\"kind\": \"volume_max\"|\"volume_min\", \"limit\": cm³, \"body\"?}, {\"kind\": \"size_max\", \"axis\": \"x\"|\"y\"|\"z\", \"limit\": mm, \"body\"?}, {\"kind\": \"fits_bed\", \"x\", \"y\", \"z\"} mm, {\"kind\": \"bodies_max\", \"limit\"}, {\"kind\": \"print_cost_max\", \"limit\", \"price\": per kg}, {\"kind\": \"print_time_max\", \"limit\": minutes}, {\"kind\": \"colours_max\", \"limit\": extruders}, {\"kind\": \"no_collision\"} or {\"kind\": \"calculation\", \"step\": part step, \"result\": result name, \"limit\"} (the result at least the limit). Limits may be expressions of variables.",
         args: &[
             arg("rule", "object", ""),
             optional("note", "text", "", "\"\""),

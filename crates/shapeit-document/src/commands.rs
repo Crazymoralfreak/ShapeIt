@@ -618,6 +618,7 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         },
         Operation::Fillet { body, .. }
         | Operation::Shell { body, .. }
+        | Operation::Process { body, .. }
         | Operation::PushPull { body, .. }
         | Operation::OffsetFaces { body, .. }
         | Operation::DeleteFaces { body, .. }
@@ -676,6 +677,10 @@ pub fn label(operation: &Operation) -> String {
         Operation::Fillet { chamfer: false, .. } => "fillet".to_owned(),
         Operation::Fillet { chamfer: true, .. } => "chamfer".to_owned(),
         Operation::Shell { .. } => "shell".to_owned(),
+        Operation::Process { process, .. } => match process {
+            crate::process::Process::Lattice { .. } => "lattice".to_owned(),
+            crate::process::Process::Relief { .. } => "relief".to_owned(),
+        },
         Operation::PushPull { .. } => "push/pull".to_owned(),
         Operation::OffsetFaces { .. } => "offset faces".to_owned(),
         Operation::DeleteFaces { .. } => "delete faces".to_owned(),

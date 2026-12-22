@@ -13,6 +13,7 @@ pub mod import;
 pub mod model;
 pub mod parts;
 pub mod perf;
+pub mod process;
 pub mod proposal;
 pub mod regen;
 pub mod requirements;
@@ -26,8 +27,8 @@ pub mod versions;
 pub use file::{FileError, Lock};
 pub use history::Editor;
 pub use model::{
-    BodyLook, Document, Operation, PartKind, Pin, PinPart, Reference, SCHEMA, Scene, Step, StepId,
-    Units,
+    BodyLook, Document, Operation, PartKind, Pin, PinPart, PrintRole, Reference, SCHEMA, Scene,
+    Step, StepId, Units,
 };
 pub use regen::{Bodies, Model, StepState};
 

@@ -41,6 +41,7 @@ pub const ARTICLES: &[Article] = &[
     article!("files"),
     article!("sheet"),
     article!("materials"),
+    article!("printing"),
     article!("ai"),
 ];
 

@@ -107,8 +107,10 @@ new version first; step ids stay unique across all versions.
 `"requirements": [ { "id": 1, "kind": "fits_bed", "x": "220", "y": "220", "z": "250", "note": "printer" }, … ]`,
 optional. `kind` is `volume_max` / `volume_min` (`limit` cm³, optional
 `body`), `size_max` (`axis` x|y|z, `limit` mm, optional `body`), `fits_bed`
-(`x`, `y`, `z` mm; X and Y may swap), `bodies_max` (`limit`) or
-`no_collision`. Limits are text: numbers or expressions of variables. They
+(`x`, `y`, `z` mm; X and Y may swap), `bodies_max` (`limit`),
+`print_cost_max` (`limit`, `price` per kg), `print_time_max` (`limit`,
+minutes), `colours_max` (`limit` extruders) or `no_collision`. The print
+rules count the shown parts with the default profile in PLA. Limits are text: numbers or expressions of variables. They
 are checked after each rebuild and never change the model.
 
 ### Variables
@@ -161,6 +163,7 @@ at that point fails; the file is still valid and the step is shown as failed.
 | `script` | `name`; `code`: a Rhai script; `params`: `{name: value}`; `declared`: the parameters the script asks for, `{name, default, min, max}`; `api`: the version of the functions it calls, now 1 | A new body: every shown body the script makes in an empty document, joined. A script for a newer `api` fails with a note to update ShapeIt |
 | `blank` | `name`; `source`: a whole `document.json` with `blank` set; `params`: `{variable: value}`; `at` | A new body: `source` with its variables set to `params`, every shown body joined, moved by `at`. The copy makes the file open without the user's blank |
 | `import` | `name`; `data`: `{kind: "step", text}` — a STEP file of one body — or `{kind: "mesh", points, triangles, faces}` — base64 of little-endian `f32` x, y, z per point, `u32` three corners per triangle, `u32` the recognised face of each triangle | A new body from a file, carried in the document so it opens without that file |
+| `process` | `body`; `process`: `lattice` with `pattern` (`gyroid`, `schwarz_p`, `honeycomb`, `struts`), `cell`, `thickness`, `shell`, `step` (sampling), or `relief` with `at` (a point on the face), `depth`, `detail`, `picture` `{width, height, data}` — base64 of one grey byte per pixel, at most 512 a side | `body` replaced by a mesh made from it |
 | `scan` | `name`; `points`: base64 of little-endian `f32` x, y, z, at most 2 000 000 points | A cloud of points from a scan to fit planes and axes to; no body |
 | `enclosure` | `board`: `{min, max, thickness, holes: [[[x, y], d], …], openings: [{edge: 0–3 (−x, +x, −y, +y), from, to, bottom}]}`; `params`: `{wall, floor, clearance, standoff, above, lid, port, fit}`; `lid`: `true` for the lid | A new body: the base of a box round the board's rectangle, with standoffs and openings, or its lid |
 | `sheet_base` | `sketch`, `regions` (empty: all; one region), `gauge`: `{thickness, radius, k_factor}`, `material` (optional) | A new sheet metal body: the base wall on the side of the sketch's normal |
@@ -205,6 +208,8 @@ steps: hiding a body is not part of its history.
 | `folder` | string | `""`: none |
 | `material` | string | `""`: the default material. Built-in ids are fixed ("aluminium"); a person's own start with "user:" |
 | `colour` | `[r, g, b]`, sRGB bytes | absent: the material's own |
+| `extruder` | 0–16 | 0: the first |
+| `print` | `part`, `modifier`, `support_blocker`, `support_enforcer` | `part`: the others are told to the slicer and not printed |
 
 ### `materials`
 

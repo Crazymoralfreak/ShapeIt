@@ -5163,12 +5163,14 @@ dependencies = [
  "eframe",
  "egui_commonmark",
  "egui_kittest",
+ "image",
  "memory-stats",
  "png",
  "pollster",
  "rfd",
  "serde",
  "serde_json",
+ "shapeit-analysis",
  "shapeit-assets",
  "shapeit-chat",
  "shapeit-commands",
@@ -5183,6 +5185,7 @@ dependencies = [
  "shapeit-mcp",
  "shapeit-mesh",
  "shapeit-numbers",
+ "shapeit-printers",
  "shapeit-redact",
  "shapeit-render",
  "shapeit-secrets",
@@ -5249,6 +5252,7 @@ dependencies = [
  "rhai",
  "serde",
  "serde_json",
+ "shapeit-analysis",
  "shapeit-core",
  "shapeit-io",
  "shapeit-library",
@@ -5338,12 +5342,14 @@ dependencies = [
  "getrandom 0.3.4",
  "serde",
  "serde_json",
+ "shapeit-analysis",
  "shapeit-commands",
  "shapeit-core",
  "shapeit-document",
  "shapeit-io",
  "shapeit-library",
  "shapeit-materials",
+ "shapeit-mesh",
  "shapeit-render",
  "shapeit-settings",
  "shapeit-sheetmetal",
@@ -5364,6 +5370,18 @@ name = "shapeit-numbers"
 version = "0.0.1"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "shapeit-printers"
+version = "0.0.1"
+dependencies = [
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+ "shapeit-redact",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]

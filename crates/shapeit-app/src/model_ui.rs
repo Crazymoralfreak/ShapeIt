@@ -101,6 +101,13 @@ impl ShapeItApp {
             | CommandId::FlatPattern
             | CommandId::Nesting => self.start_sheet(id),
             CommandId::CompareFiles => self.ask_compare(),
+            CommandId::PrintOrientation
+            | CommandId::PrintEstimate
+            | CommandId::Lattice
+            | CommandId::Relief
+            | CommandId::Mold
+            | CommandId::SlicerExport
+            | CommandId::SendToPrinter => self.make_command(id),
             CommandId::Material
             | CommandId::ViewRealistic
             | CommandId::Environment

@@ -22,6 +22,7 @@ shapeit-io.workspace = true
 shapeit-library.workspace = true
 shapeit-sheetmetal.workspace = true
 shapeit-materials.workspace = true
+shapeit-analysis.workspace = true
 shapeit-mesh.workspace = true
 shapeit-numbers.workspace = true
 shapeit-sketch.workspace = true
