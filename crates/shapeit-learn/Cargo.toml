@@ -1,0 +1,23 @@
+[package]
+name = "shapeit-learn"
+description = "Lessons inside ShapeIt: steps, what finishes each, and a check that every lesson can be passed."
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+shapeit-assets = { path = "../shapeit-assets" }
+shapeit-document.workspace = true
+shapeit-i18n.workspace = true
+
+[dev-dependencies]
+shapeit-commands.workspace = true

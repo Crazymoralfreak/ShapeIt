@@ -19,6 +19,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 shapeit-assets = { path = "../shapeit-assets" }
 shapeit-commands.workspace = true
 shapeit-help = { path = "../shapeit-help" }
+shapeit-learn = { path = "../shapeit-learn" }
 shapeit-render = { path = "../shapeit-render" }
 shapeit-sketch.workspace = true
 shapeit-numbers.workspace = true

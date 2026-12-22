@@ -1817,3 +1817,85 @@ fn a_sweep_and_a_loft_are_made_from_the_model_menu() {
     let expected = 30.0 / 3.0 * (100.0 + 16.0 + 40.0);
     assert!((volume - expected).abs() < 5.0, "{volume}");
 }
+
+#[test]
+fn a_lesson_moves_on_as_its_steps_are_done_and_remembers_where_it_was() {
+    use serde_json::json;
+    use shapeit_commands::CommandId;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Lessons);
+    settle(&mut h);
+    assert!(h.state().lessons_open);
+    let first = h
+        .state_mut()
+        .lessons()
+        .iter()
+        .position(|l| l.id == "first-part")
+        .unwrap();
+    h.state_mut().start_lesson(first, false);
+    settle(&mut h);
+    h.get_by_label("Step 1 of 4");
+    assert_eq!(h.state().lesson_highlight().as_deref(), Some("sketch.new"));
+
+    let run = |h: &mut Harness<'static, ShapeItApp>, name: &str, args: serde_json::Value| {
+        let c = shapeit_document::commands::command(h.state().workspace.document(), name, &args)
+            .unwrap();
+        h.state_mut()
+            .workspace
+            .change(name, |d| shapeit_document::commands::apply(d, c));
+        settle(h);
+    };
+    run(&mut h, "sketch.new", json!({}));
+    h.get_by_label("Step 2 of 4");
+    // Stopped and started again: it goes on from step 2.
+    h.get_by_label("Stop").click();
+    settle(&mut h);
+    assert!(h.state().lesson.is_none());
+    assert_eq!(h.state().settings.lessons["first-part"].step, 1);
+    h.state_mut().start_lesson(first, false);
+    settle(&mut h);
+    h.get_by_label("Step 2 of 4");
+    run(
+        &mut h,
+        "sketch.rectangle",
+        json!({"sketch": "s1", "corner": [0, 0], "opposite": [40, 20]}),
+    );
+    run(
+        &mut h,
+        "model.extrude",
+        json!({"sketch": "s1", "distance": 10}),
+    );
+    h.get_by_label("Step 4 of 4");
+    run(
+        &mut h,
+        "model.fillet",
+        json!({"body": "b2", "edges": [[20, 0, 10]], "radius": 3}),
+    );
+    h.get_by_label("Lesson passed. Well done!");
+    assert!(h.state().settings.lessons["first-part"].passed);
+
+    // Navigation: the camera's own moves finish its steps.
+    let nav = h
+        .state_mut()
+        .lessons()
+        .iter()
+        .position(|l| l.id == "navigation")
+        .unwrap();
+    h.state_mut().start_lesson(nav, true);
+    settle(&mut h);
+    h.state_mut().viewport.camera.yaw += 0.3;
+    settle(&mut h);
+    h.get_by_label("Step 2 of 4");
+    h.state_mut().viewport.camera.distance *= 0.8;
+    settle(&mut h);
+    h.get_by_label("Step 3 of 4");
+    h.state_mut().viewport.camera.target.x += 5.0;
+    settle(&mut h);
+    h.get_by_label("Step 4 of 4");
+    h.state_mut().run_command(&ctx, CommandId::ViewTop);
+    settle(&mut h);
+    h.get_by_label("Lesson passed. Well done!");
+}

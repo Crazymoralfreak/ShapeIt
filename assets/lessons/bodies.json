@@ -1,0 +1,25 @@
+{
+  "id": "bodies",
+  "title": { "en": "Bodies and booleans", "ru": "Тела и булевы операции" },
+  "about": { "en": "Add a box and a cylinder and cut one from the other.", "ru": "Добавьте параллелепипед и цилиндр и вырежьте одно из другого." },
+  "steps": [
+    {
+      "text": { "en": "Add a box: Model ▸ Box. Drag its arrows or type sizes in the panel.", "ru": "Добавьте параллелепипед: Модель ▸ Параллелепипед. Тяните её стрелки или введите размеры на панели." },
+      "highlight": "model.box",
+      "done": { "kind": "step", "op": "primitive" },
+      "solution": [{ "command": "model.box", "args": { "size": [30, 30, 20] } }]
+    },
+    {
+      "text": { "en": "Add a cylinder: Model ▸ Cylinder, so that it passes through the box.", "ru": "Добавьте цилиндр: Модель ▸ Цилиндр, чтобы он проходил сквозь параллелепипед." },
+      "highlight": "model.cylinder",
+      "done": { "kind": "step", "op": "primitive", "count": 2 },
+      "solution": [{ "command": "model.cylinder", "args": { "radius": 5, "height": 40, "at": [15, 15, -10] } }]
+    },
+    {
+      "text": { "en": "Select the box, then the cylinder with Shift, and choose Model ▸ Subtract: a hole is left.", "ru": "Выберите параллелепипед, затем цилиндр с Shift и выберите Модель ▸ Вычесть: останется отверстие." },
+      "highlight": "model.subtract",
+      "done": { "kind": "step", "op": "boolean" },
+      "solution": [{ "command": "model.subtract", "args": { "target": "b1", "tools": ["b2"] } }]
+    }
+  ]
+}

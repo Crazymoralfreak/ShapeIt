@@ -215,6 +215,7 @@ pub enum CommandId {
     OpenSettings,
     Quit,
     CheckUpdates,
+    Lessons,
     About,
     Help,
     ReportProblem,
@@ -268,6 +269,7 @@ impl CommandId {
             CommandId::CheckUpdates => "app.check-updates",
             CommandId::About => "app.about",
             CommandId::Help => "app.help",
+            CommandId::Lessons => "app.lessons",
             CommandId::ReportProblem => "app.report-problem",
             CommandId::ExportSettings => "app.export-settings",
             CommandId::ImportSettings => "app.import-settings",
@@ -538,6 +540,12 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::Help,
         label_key: "cmd-help",
         shortcut: Some(Shortcut::key(Key::F1)),
+    },
+    Command {
+        id: CommandId::Lessons,
+        menu: Menu::Help,
+        label_key: "cmd-lessons",
+        shortcut: None,
     },
     Command {
         id: CommandId::CheckUpdates,

@@ -117,6 +117,17 @@ pub struct Settings {
     pub decimals: u8,
     /// Sizes of what is selected and under the pointer, in the view.
     pub show_sizes: bool,
+    /// How far each lesson went, by its id.
+    pub lessons: std::collections::BTreeMap<String, LessonProgress>,
+}
+
+/// How far a lesson went: the step to go on from, and whether it was
+/// passed to the end once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LessonProgress {
+    pub step: usize,
+    pub passed: bool,
 }
 
 /// The chat model. Its key is in the keyring, never here.
@@ -158,6 +169,7 @@ impl Default for Settings {
             chat: ChatSettings::default(),
             decimals: 2,
             show_sizes: true,
+            lessons: std::collections::BTreeMap::new(),
         }
     }
 }

@@ -30,6 +30,8 @@ struct Gpu {
 #[derive(Default)]
 pub struct ViewportPanel {
     pub camera: Camera,
+    /// A standard view was chosen since the app last looked.
+    pub view_chosen: bool,
     gpu: Option<Gpu>,
     /// The software-rendering note was closed for this session.
     software_note_closed: bool,
@@ -103,6 +105,7 @@ const EMPTY_RADIUS: f64 = 100.0;
 impl ViewportPanel {
     pub fn set_view(&mut self, view: StandardView) {
         self.camera.set_view(view);
+        self.view_chosen = true;
     }
 
     /// Fits `bounds` (or an empty scene) into the view.

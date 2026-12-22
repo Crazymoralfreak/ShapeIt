@@ -4713,6 +4713,7 @@ dependencies = [
  "shapeit-document",
  "shapeit-help",
  "shapeit-i18n",
+ "shapeit-learn",
  "shapeit-mcp",
  "shapeit-numbers",
  "shapeit-redact",
@@ -4806,6 +4807,18 @@ dependencies = [
  "monstertruck-modeling",
  "monstertruck-solid",
  "monstertruck-topology",
+]
+
+[[package]]
+name = "shapeit-learn"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shapeit-assets",
+ "shapeit-commands",
+ "shapeit-document",
+ "shapeit-i18n",
 ]
 
 [[package]]

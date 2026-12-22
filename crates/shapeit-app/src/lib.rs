@@ -17,6 +17,7 @@ mod examples;
 mod feature_card;
 mod handles;
 mod help_window;
+mod lessons;
 pub mod measure;
 mod model_ui;
 mod path_dialog;
@@ -190,6 +191,11 @@ struct ShapeItApp {
     assets: Option<std::path::PathBuf>,
     /// The examples, read the first time the start card shows.
     examples: Option<Result<examples::Examples, String>>,
+    /// The lessons, read the first time they are needed.
+    lesson_list: Option<Vec<shapeit_learn::Lesson>>,
+    /// The lesson under way.
+    lesson: Option<lessons::Running>,
+    lessons_open: bool,
     /// The title last sent to the window.
     title: String,
     /// MCP clients of this window, and its chat's tools.
@@ -268,6 +274,9 @@ impl ShapeItApp {
             frame_after_build: false,
             assets: startup.assets,
             examples: None,
+            lesson_list: None,
+            lesson: None,
+            lessons_open: false,
             title: String::new(),
             bridge: bridge::Bridge::new(),
             chat: chat::ChatPanel::default(),
@@ -629,6 +638,7 @@ impl ShapeItApp {
         }
         match id {
             CommandId::OpenSettings => self.settings_open = true,
+            CommandId::Lessons => self.lessons_open = true,
             CommandId::ToggleChat => self.chat.open = !self.chat.open,
             CommandId::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             CommandId::CheckUpdates => {
@@ -664,15 +674,27 @@ impl ShapeItApp {
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let mac = cfg!(target_os = "macos");
         let mut chosen = None;
+        // A lesson step lights up its command and the menu holding it.
+        let lit = self.lesson_highlight();
+        let ring = egui::Stroke::new(2.0, self.palette(ui.ctx()).accent);
         egui::MenuBar::new().ui(ui, |ui| {
             for menu in Menu::ALL {
-                ui.menu_button(self.tr.tr(menu.label_key()), |ui| {
+                let response = ui.menu_button(self.tr.tr(menu.label_key()), |ui| {
                     for command in COMMANDS.iter().filter(|c| c.menu == menu) {
                         let mut button = egui::Button::new(self.tr.tr(command.label_key));
                         if let Some(s) = command.shortcut {
                             button = button.shortcut_text(s.label_in(mac, &self.layout));
                         }
-                        if ui.add(button).clicked() {
+                        let item = ui.add(button);
+                        if lit.as_deref() == Some(command.id.name()) {
+                            ui.painter().rect_stroke(
+                                item.rect.expand(1.0),
+                                4.0,
+                                ring,
+                                egui::StrokeKind::Outside,
+                            );
+                        }
+                        if item.clicked() {
                             chosen = Some(command.id);
                         }
                     }
@@ -681,6 +703,17 @@ impl ShapeItApp {
                         self.units_menu(ui);
                     }
                 });
+                if COMMANDS
+                    .iter()
+                    .any(|c| c.menu == menu && lit.as_deref() == Some(c.id.name()))
+                {
+                    ui.painter().rect_stroke(
+                        response.response.rect.expand(1.0),
+                        4.0,
+                        ring,
+                        egui::StrokeKind::Outside,
+                    );
+                }
             }
         });
         if let Some(id) = chosen {
@@ -1048,6 +1081,34 @@ impl ShapeItApp {
         if let Some(index) = chosen {
             self.ask_or(model_ui::Pending::Example(index), &ctx);
         }
+        let lessons: Vec<(String, String)> = self
+            .lessons()
+            .iter()
+            .map(|l| {
+                (
+                    l.title.get(language).to_owned(),
+                    l.about.get(language).to_owned(),
+                )
+            })
+            .collect();
+        if !lessons.is_empty() {
+            ui.add_space(12.0);
+            ui.strong(self.tr.tr("start-lessons"));
+            let mut chosen = None;
+            for (index, (title, about)) in lessons.iter().enumerate() {
+                if ui
+                    .add(egui::Button::new(title).frame(false))
+                    .on_hover_text(about)
+                    .clicked()
+                {
+                    chosen = Some(index);
+                }
+            }
+            if let Some(index) = chosen {
+                self.start_lesson(index, false);
+                self.start_closed = true;
+            }
+        }
     }
 }
 
@@ -1142,6 +1203,8 @@ impl ShapeItApp {
             self.viewport_action(&ctx, action);
         }
         self.start_card(&ctx, viewport_rect);
+        self.lesson_card(&ctx, viewport_rect);
+        self.lessons_window(&ctx);
         self.unsaved_dialog(&ctx);
         self.settings_window(&ctx);
         self.path_dialog_window(&ctx);
