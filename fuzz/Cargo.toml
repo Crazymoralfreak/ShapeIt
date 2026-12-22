@@ -91,3 +91,10 @@ path = "fuzz_targets/table.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "scripts"
+path = "fuzz_targets/scripts.rs"
+test = false
+doc = false
+bench = false

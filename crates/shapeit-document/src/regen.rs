@@ -157,6 +157,15 @@ fn apply(
             let body = isolate::run(limit, cancel, move || generator.build(&params, at))?;
             after.insert(step.id, body);
         }
+        Operation::Script {
+            code, params, api, ..
+        } => {
+            let (code, params, api) = (code.clone(), params.clone(), *api);
+            let body = isolate::run(limit, cancel, move || {
+                crate::scripts::build(&code, &params, api, limit)
+            })?;
+            after.insert(step.id, body);
+        }
         Operation::Blank {
             source, params, at, ..
         } => {

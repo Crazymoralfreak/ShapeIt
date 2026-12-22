@@ -3234,3 +3234,180 @@ fn a_document_saved_as_a_blank_goes_in_from_my_blanks_and_its_card_sets_a_parame
     h.state_mut().blank_changed();
     assert!(h.state().blanks.card.as_ref().unwrap().error.is_some());
 }
+
+/// Waits for the editor's script to end.
+fn finish_script(h: &mut Harness<'static, ShapeItApp>) {
+    for _ in 0..400 {
+        h.step();
+        if !h
+            .state()
+            .scripts
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.running())
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    settle(h);
+}
+
+#[test]
+fn a_script_goes_in_as_a_step_whose_card_sets_its_parameter() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Script);
+    settle(&mut h);
+    // A line that is not code: the error names its line.
+    h.state_mut().scripts.editor.as_mut().unwrap().code = "let a = 1;\nlet b = a +;\n".into();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Check")
+        .click_accesskit();
+    finish_script(&mut h);
+    let error = h
+        .state()
+        .scripts
+        .editor
+        .as_ref()
+        .unwrap()
+        .error
+        .clone()
+        .unwrap();
+    assert_eq!(error.line, Some(2));
+    h.get_by_label("Line 2");
+    // The example shelf, as a step.
+    h.state_mut().scripts.editor.as_mut().unwrap().code =
+        shapeit_document::scripts::HEX_SHELF.into();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Insert as a step")
+        .click_accesskit();
+    finish_script(&mut h);
+    assert!(h.state().scripts.editor.is_none());
+    let step = h.state().scripts.card.as_ref().unwrap().step;
+    let volume = |h: &Harness<'static, ShapeItApp>| {
+        h.state().workspace.built.bodies[&step]
+            .mass_properties(0.01)
+            .volume
+    };
+    let first = volume(&h);
+    assert!(first > 100_000.0, "{first}");
+    assert_eq!(h.state().workspace.document().looks[&step].name, "Script");
+    // The card sets the side; out of range it says so.
+    {
+        let card = h.state_mut().scripts.card.as_mut().unwrap();
+        let side = card
+            .fields
+            .iter_mut()
+            .find(|(p, _)| p.name == "side")
+            .unwrap();
+        side.1 = "200".into();
+    }
+    h.state_mut().script_changed();
+    settle(&mut h);
+    // The ring between the hexagons grows about as the side: 1.7 times.
+    assert!(volume(&h) > first * 1.6);
+    {
+        let card = h.state_mut().scripts.card.as_mut().unwrap();
+        card.fields[0].1 = "5".into();
+    }
+    h.state_mut().script_changed();
+    assert!(h.state().scripts.card.as_ref().unwrap().error.is_some());
+    // The card has grown by the error: draw it before clicking.
+    h.run();
+    h.get_by_label("side: from 40 … 400");
+    // «Edit code» opens the step's code; updating keeps the parameter.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Edit code")
+        .click();
+    settle(&mut h);
+    let editor = h.state().scripts.editor.as_ref().unwrap();
+    assert_eq!(editor.step, Some(step));
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Update the step")
+        .click_accesskit();
+    finish_script(&mut h);
+    let shapeit_document::Operation::Script { params, .. } =
+        &h.state().workspace.document().step(step).unwrap().operation
+    else {
+        panic!("not a script");
+    };
+    assert_eq!(params["side"], 200.0);
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+}
+
+#[test]
+fn an_endless_script_is_stopped_and_the_window_keeps_drawing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Script);
+    settle(&mut h);
+    h.state_mut().scripts.editor.as_mut().unwrap().code = "loop {}".into();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Check")
+        .click_accesskit();
+    h.step();
+    h.step();
+    assert!(h.state().scripts.editor.as_ref().unwrap().running());
+    // Frames go on while it runs.
+    let started = std::time::Instant::now();
+    for _ in 0..5 {
+        h.step();
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Stop")
+        .click_accesskit();
+    finish_script(&mut h);
+    let error = h
+        .state()
+        .scripts
+        .editor
+        .as_ref()
+        .unwrap()
+        .error
+        .clone()
+        .unwrap();
+    assert_eq!(error.kind, shapeit_document::scripts::ErrorKind::Stopped);
+}
+
+#[test]
+fn a_saved_script_is_found_by_name_and_runs_on_the_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Script);
+    settle(&mut h);
+    {
+        let editor = h.state_mut().scripts.editor.as_mut().unwrap();
+        editor.name = "Three boxes".into();
+        editor.code =
+            "for i in 0..3 { run(\"model.box\", #{ size: [5, 5, 5], at: [i * 10, 0, 0] }); }"
+                .into();
+    }
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Save as a command")
+        .click_accesskit();
+    settle(&mut h);
+    h.state_mut().scripts.editor = None;
+    // Ctrl+K finds commands of the program and the saved script.
+    h.state_mut().run_command(&ctx, CommandId::FindCommand);
+    settle(&mut h);
+    h.state_mut().scripts.find.as_mut().unwrap().query = "sphere".into();
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Sphere");
+    h.state_mut().scripts.find.as_mut().unwrap().query = "three".into();
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Three boxes")
+        .click_accesskit();
+    finish_script(&mut h);
+    assert!(h.state().scripts.find.is_none());
+    assert_eq!(h.state().workspace.document().steps.len(), 3);
+    // One change: one undo takes all three away.
+    h.state_mut().workspace.undo();
+    assert!(h.state().workspace.document().steps.is_empty());
+}

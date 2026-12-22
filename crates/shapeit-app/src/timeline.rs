@@ -56,6 +56,7 @@ pub fn command_of(operation: &Operation) -> CommandId {
         Operation::Pattern { .. } => CommandId::Pattern,
         Operation::Part { .. } => CommandId::Parts,
         Operation::Frame { .. } => CommandId::Frame,
+        Operation::Script { .. } => CommandId::Script,
         Operation::Blank { .. } => CommandId::Parts,
     }
 }
@@ -202,6 +203,7 @@ impl ShapeItApp {
                                         | Operation::Part { .. }
                                         | Operation::Frame { .. }
                                         | Operation::Blank { .. }
+                                        | Operation::Script { .. }
                                 ) && ui.button(self.tr.tr("timeline-edit")).clicked()
                                 {
                                     action = Some(TimelineAction::Edit(step.id));
@@ -284,6 +286,7 @@ impl ShapeItApp {
                     Some(Operation::Part { .. }) => self.edit_part(id),
                     Some(Operation::Frame { .. }) => self.edit_frame(id),
                     Some(Operation::Blank { .. }) => self.edit_blank(id),
+                    Some(Operation::Script { .. }) => self.edit_script(id),
                     _ => {}
                 }
             }

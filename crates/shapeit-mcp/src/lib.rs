@@ -688,4 +688,5 @@ fn is_library(name: &str) -> bool {
     shapeit_document::parts::is_part_command(name)
         || name == shapeit_document::parts::FRAME
         || name == shapeit_document::blanks::BLANK
+        || name == shapeit_document::scripts::SCRIPT
 }

@@ -158,6 +158,7 @@ at that point fails; the file is still valid and the step is shown as failed.
 | `pattern` | `body`; `pattern`: `{kind: linear, direction, count, spacing}` or `{kind: circular, origin, axis, count, degrees}` | Joins `count` copies (the body included) into the body; round a full turn they are spaced 360 / count |
 | `part` | `part`: a standard part's id (`bolt_hex`, `spur_gear`, …); `params`: its sizes and loads by name; `at` | A new body from the part library of this version; an unknown id or size makes the step fail |
 | `frame` | `sketch`: a `space_sketch` step; `section`: a profile such as `al_2020`, `tube_sq_40x2`; `rotation`: degrees, absent for 0 | A new body: a bar along each line of the sketch, mitred where two meet, cut square where three or more meet |
+| `script` | `name`; `code`: a Rhai script; `params`: `{name: value}`; `declared`: the parameters the script asks for, `{name, default, min, max}`; `api`: the version of the functions it calls, now 1 | A new body: every shown body the script makes in an empty document, joined. A script for a newer `api` fails with a note to update ShapeIt |
 | `blank` | `name`; `source`: a whole `document.json` with `blank` set; `params`: `{variable: value}`; `at` | A new body: `source` with its variables set to `params`, every shown body joined, moved by `at`. The copy makes the file open without the user's blank |
 
 `extent`, by `kind`: `distance` with `distance` (negative: against the

@@ -204,6 +204,16 @@ pub enum Operation {
         params: BTreeMap<String, f64>,
         at: [f64; 3],
     },
+    /// A new body: a Rhai script (plan Д-15) run with its parameters set;
+    /// `declared` keeps the parameters it asked for, for the card.
+    Script {
+        name: String,
+        code: String,
+        params: BTreeMap<String, f64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        declared: Vec<crate::scripts::ParamDecl>,
+        api: u32,
+    },
     /// A new body: bars of profile `section` along the lines of the sketch
     /// in space `sketch`, mitred where two meet (plan Д-21).
     Frame {

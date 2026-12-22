@@ -70,6 +70,10 @@ jobs:
           - target: commands
             corpus: tests/corpus/commands
             limit: time
+          # Rhai scripts (plan Д-15).
+          - target: scripts
+            corpus: tests/corpus/scripts
+            limit: time
     steps:
       - uses: actions/checkout@v7
 

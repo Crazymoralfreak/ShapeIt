@@ -109,6 +109,7 @@ impl ShapeItApp {
             CommandId::Parts => self.parts.open = !self.parts.open,
             CommandId::Frame => self.start_frame(),
             CommandId::SaveBlank => self.open_save_blank(),
+            CommandId::Script => self.open_script_editor(None),
             CommandId::Sweep => self.start_along(false),
             CommandId::Loft => self.start_along(true),
             CommandId::Mirror | CommandId::Pattern => self.start_copies(id == CommandId::Pattern),

@@ -467,6 +467,7 @@ impl Session {
             | Operation::Part { .. }
             | Operation::Frame { .. }
             | Operation::Blank { .. }
+            | Operation::Script { .. }
             | Operation::Sketch { .. }
             | Operation::SpaceSketch { .. }
             | Operation::Plane { .. }

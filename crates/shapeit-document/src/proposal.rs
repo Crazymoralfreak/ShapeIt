@@ -218,6 +218,7 @@ fn uses(operation: &Operation) -> Vec<StepId> {
         | Operation::Part { .. }
         | Operation::Frame { .. }
         | Operation::Blank { .. }
+        | Operation::Script { .. }
         | Operation::Sketch { .. }
         | Operation::SpaceSketch { .. }
         | Operation::Plane { .. }

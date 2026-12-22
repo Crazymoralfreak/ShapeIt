@@ -13,6 +13,7 @@ description = "The ShapeIt document: history of operations, undo and redo, .shap
 workspace = true
 
 [dependencies]
+rhai = { version = "1.27.0", features = ["sync", "no_module"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 shapeit-core.workspace = true

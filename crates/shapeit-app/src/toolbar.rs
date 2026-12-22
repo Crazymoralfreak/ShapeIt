@@ -19,6 +19,7 @@ pub const GROUPS: &[&[CommandId]] = &[
         CommandId::ConstructionPlane,
         CommandId::Parts,
         CommandId::Frame,
+        CommandId::Script,
     ],
     &[
         CommandId::PushPull,
@@ -68,6 +69,7 @@ pub fn short_key(id: CommandId) -> &'static str {
         CommandId::Pattern => "tb-pattern",
         CommandId::Parts => "tb-parts",
         CommandId::Frame => "tb-bars",
+        CommandId::Script => "tb-script",
         CommandId::Undo => "tb-undo",
         CommandId::Redo => "tb-redo",
         CommandId::ViewFrame => "tb-frame",
@@ -408,6 +410,36 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
                 &[(0.08, 0.92), (0.08, 0.08), (0.26, 0.26), (0.26, 0.74)],
                 fill,
             );
+        }
+        CommandId::Script => {
+            // Curly braces round a line of code.
+            line(
+                p,
+                vec![
+                    at(r, 0.34, 0.1),
+                    at(r, 0.24, 0.14),
+                    at(r, 0.24, 0.42),
+                    at(r, 0.1, 0.5),
+                    at(r, 0.24, 0.58),
+                    at(r, 0.24, 0.86),
+                    at(r, 0.34, 0.9),
+                ],
+                s,
+            );
+            line(
+                p,
+                vec![
+                    at(r, 0.66, 0.1),
+                    at(r, 0.76, 0.14),
+                    at(r, 0.76, 0.42),
+                    at(r, 0.9, 0.5),
+                    at(r, 0.76, 0.58),
+                    at(r, 0.76, 0.86),
+                    at(r, 0.66, 0.9),
+                ],
+                s,
+            );
+            line(p, vec![at(r, 0.38, 0.5), at(r, 0.62, 0.5)], s);
         }
         CommandId::Parts => {
             // A hexagon nut on a washer.

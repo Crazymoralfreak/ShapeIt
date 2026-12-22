@@ -27,6 +27,7 @@ mod picking;
 mod recovery;
 mod report;
 mod requirements_ui;
+mod scripts_ui;
 pub mod serve;
 mod sidebar;
 mod size_edit;
@@ -243,6 +244,7 @@ struct ShapeItApp {
     versions_ui: versions_ui::VersionsUi,
     parts: parts_ui::PartsUi,
     blanks: blanks_ui::BlanksUi,
+    scripts: scripts_ui::ScriptsUi,
     variants_ui: variants_ui::VariantsUi,
     /// What the handle being dragged does, and whether its last value
     /// waits for the rebuild before it.
@@ -255,6 +257,10 @@ struct ShapeItApp {
 impl ShapeItApp {
     fn new(tr: Localizer, startup: Startup) -> Self {
         let mut notices = Vec::new();
+        let scripts_dir = startup
+            .paths
+            .as_ref()
+            .map(shapeit_settings::Paths::scripts_dir);
         // The first window of the process says where blanks are kept.
         if shapeit_document::blanks::folder().is_none() {
             shapeit_document::blanks::set_folder(
@@ -333,6 +339,7 @@ impl ShapeItApp {
             versions_ui: versions_ui::VersionsUi::default(),
             parts: parts_ui::PartsUi::default(),
             blanks: blanks_ui::BlanksUi::default(),
+            scripts: scripts_ui::ScriptsUi::new(scripts_dir),
             variants_ui: variants_ui::VariantsUi::default(),
             grip: None,
             grip_pending: false,
@@ -694,6 +701,7 @@ impl ShapeItApp {
             }
             CommandId::About => self.about_open = true,
             CommandId::Help => self.open_help(self.context_article()),
+            CommandId::FindCommand => self.open_finder(),
             CommandId::ViewFrame => self.viewport.frame_all(self.workspace.frame_bounds()),
             CommandId::ViewFront => self.viewport.set_view(StandardView::Front),
             CommandId::ViewBack => self.viewport.set_view(StandardView::Back),
@@ -1379,6 +1387,9 @@ impl ShapeItApp {
         self.blank_card(&ctx, viewport_rect);
         self.save_blank_dialog(&ctx);
         self.blank_delete_dialog(&ctx);
+        self.script_card(&ctx, viewport_rect);
+        self.script_editor(&ctx);
+        self.command_finder(&ctx);
         self.start_card(&ctx, viewport_rect);
         self.lesson_card(&ctx, viewport_rect);
         self.lessons_window(&ctx);

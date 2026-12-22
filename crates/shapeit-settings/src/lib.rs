@@ -73,6 +73,11 @@ impl Paths {
         self.config.join("blanks")
     }
 
+    /// The user's scripts, run as commands (plan Д-15).
+    pub fn scripts_dir(&self) -> PathBuf {
+        self.config.join("scripts")
+    }
+
     pub fn settings_file(&self) -> PathBuf {
         self.config.join(SETTINGS_FILE)
     }

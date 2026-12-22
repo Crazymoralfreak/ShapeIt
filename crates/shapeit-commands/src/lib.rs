@@ -218,6 +218,8 @@ pub enum CommandId {
     Pattern,
     Parts,
     Frame,
+    Script,
+    FindCommand,
     Scale,
     Copy,
     Split,
@@ -287,6 +289,8 @@ impl CommandId {
             CommandId::Pattern => "model.pattern",
             CommandId::Parts => "model.parts",
             CommandId::Frame => "model.frame",
+            CommandId::Script => "model.script",
+            CommandId::FindCommand => "app.find-command",
             CommandId::Scale => "model.scale",
             CommandId::Copy => "model.copy",
             CommandId::Split => "model.split",
@@ -546,6 +550,12 @@ pub const COMMANDS: &[Command] = &[
         shortcut: None,
     },
     Command {
+        id: CommandId::Script,
+        menu: Menu::Model,
+        label_key: "cmd-script",
+        shortcut: None,
+    },
+    Command {
         id: CommandId::Copy,
         menu: Menu::Model,
         label_key: "cmd-copy",
@@ -670,6 +680,12 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::View,
         label_key: "cmd-view-chat",
         shortcut: Some(Shortcut::command(Key::L)),
+    },
+    Command {
+        id: CommandId::FindCommand,
+        menu: Menu::Help,
+        label_key: "cmd-find-command",
+        shortcut: Some(Shortcut::command(Key::K)),
     },
     Command {
         id: CommandId::Help,

@@ -304,12 +304,17 @@ pub fn build(
             .set_variable(name, &value.to_string(), None)
             .map_err(|e| CoreError::new(ErrorKind::InvalidInput, e.to_string()))?;
     }
+    joined(&document).map(|b| b.translated(at))
+}
+
+/// Every shown body of `document`, joined into one.
+pub(crate) fn joined(document: &Document) -> Result<Body, CoreError> {
     let mut model = crate::Model::new();
-    model.rebuild_all(&document);
+    model.rebuild_all(document);
     if let Some((step, error)) = model.errors().into_iter().next() {
         return Err(CoreError::new(
             ErrorKind::InvalidInput,
-            format!("step s{} of the blank failed: {}", step.0, error.detail),
+            format!("step s{} failed: {}", step.0, error.detail),
         ));
     }
     let built = model.bodies();
@@ -317,17 +322,14 @@ pub fn build(
         .iter()
         .filter(|(id, _)| !document.looks.get(id).is_some_and(|l| l.hidden))
         .map(|(_, b)| b.clone());
-    let first = bodies.next().ok_or_else(|| {
-        CoreError::new(
-            ErrorKind::InvalidInput,
-            "the blank has no bodies".to_owned(),
-        )
-    })?;
+    let first = bodies
+        .next()
+        .ok_or_else(|| CoreError::new(ErrorKind::InvalidInput, "it makes no bodies".to_owned()))?;
     let mut joined = first;
     for body in bodies {
         joined = joined.boolean(Boolean::Union, &body)?;
     }
-    Ok(joined.translated(at))
+    Ok(joined)
 }
 
 /// The parameters of blank step `operation` and their values, in the
