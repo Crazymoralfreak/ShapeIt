@@ -220,6 +220,8 @@ struct ShapeItApp {
     /// An extrusion or revolution being set.
     feature: Option<feature_card::FeatureCard>,
     side_tab: sidebar::SideTab,
+    /// The "why is it slow" window (plan Д-35).
+    slow_open: bool,
     variables_ui: sidebar::VariablesUi,
     /// What the handle being dragged does, and whether its last value
     /// waits for the rebuild before it.
@@ -294,6 +296,7 @@ impl ShapeItApp {
             sketch: None,
             feature: None,
             side_tab: sidebar::SideTab::default(),
+            slow_open: false,
             variables_ui: sidebar::VariablesUi::default(),
             grip: None,
             grip_pending: false,
@@ -1337,6 +1340,7 @@ impl ShapeItApp {
         self.start_card(&ctx, viewport_rect);
         self.lesson_card(&ctx, viewport_rect);
         self.lessons_window(&ctx);
+        self.slow_window(&ctx);
         self.unsaved_dialog(&ctx);
         self.settings_window(&ctx);
         self.path_dialog_window(&ctx);
@@ -1380,6 +1384,10 @@ impl ShapeItApp {
                 self.tr.tr("menu-timeline"),
             ))
             .changed();
+        if ui.button(self.tr.tr("menu-slow")).clicked() {
+            self.slow_open = true;
+            ui.close();
+        }
         if changed {
             self.save_settings();
         }

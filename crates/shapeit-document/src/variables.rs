@@ -130,6 +130,24 @@ pub fn resolve(
         };
         match arg.kind {
             "number" => work(arg.name, value)?,
+            "integer" => {
+                work(arg.name, value)?;
+                // A count from an expression: the nearest whole number.
+                if let Some(n) = value.as_f64()
+                    && n.fract() != 0.0
+                    && (n.round() - n).abs() < 1e-9
+                {
+                    *value = serde_json::json!(n.round());
+                }
+                if let Some(n) = value.as_f64()
+                    && n.fract() == 0.0
+                    && (0.0..9.0e15).contains(&n)
+                {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let whole = n as u64;
+                    *value = serde_json::json!(whole);
+                }
+            }
             "vector" => {
                 if let Some(items) = value.as_array_mut() {
                     for item in items {

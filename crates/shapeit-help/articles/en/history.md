@@ -27,3 +27,7 @@ Right-click a step:
 - **Delete step** — removes the step; steps that used its body show an error.
 
 All of this undoes with Ctrl+Z. Hide the timeline with **View → History timeline**.
+
+## Why is it slow
+
+**View → Why is it slow…** shows how long each step took in the last rebuild, the costliest first, with its share of the whole. Under a step are hints: many edges in one fillet, a pattern of many copies, work on a mesh body, following variables. A click on a row selects the step's body. The times stay on this computer.

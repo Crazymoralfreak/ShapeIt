@@ -2743,3 +2743,29 @@ fn the_timeline_shows_steps_and_suppresses_one_from_its_menu() {
     settle(&mut h);
     assert_eq!(h.state().workspace.built.meshes.len(), 2);
 }
+
+#[test]
+fn the_slow_window_lists_steps_by_cost() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [10, 10, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    h.get_by_label("View").click();
+    h.run();
+    h.get_by_label("Why is it slow…").click();
+    settle(&mut h);
+    assert!(h.query_by_label_contains("The last rebuild took").is_some());
+    // The timeline chip and the window's row.
+    assert_eq!(h.query_all_by_label("1. Box").count(), 2);
+}

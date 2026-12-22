@@ -68,14 +68,16 @@ pub enum TimelineAction {
 }
 
 /// How long a step took, as people say it.
-pub fn duration_text(time: Duration) -> String {
+pub fn duration_text(tr: &shapeit_i18n::Localizer, time: Duration) -> String {
     let ms = time.as_secs_f64() * 1000.0;
     if ms < 1.0 {
-        "<1 ms".to_owned()
+        tr.tr("time-under-ms")
     } else if ms < 1000.0 {
-        format!("{ms:.0} ms")
+        tr.tr_args("time-ms", &[("n", &format!("{ms:.0}"))])
     } else {
-        format!("{:.1} s", ms / 1000.0)
+        let comma = tr.language() == shapeit_i18n::Language::Russian;
+        let n = shapeit_numbers::format(ms / 1000.0, 1, comma);
+        tr.tr_args("time-s", &[("n", &n)])
     }
 }
 
@@ -143,7 +145,7 @@ impl ShapeItApp {
                             let error = errors.get(&step.id);
                             let mut tip = format!("{} · #{}", name, i + 1);
                             if let Some(t) = times.get(&step.id) {
-                                tip.push_str(&format!(" · {}", duration_text(*t)));
+                                tip.push_str(&format!(" · {}", duration_text(&self.tr, *t)));
                             }
                             if step.suppressed {
                                 tip.push('\n');
@@ -353,4 +355,136 @@ fn marker(ui: &mut egui::Ui, palette: &Palette, tip: &str) {
         palette.warning,
     );
     response.on_hover_text(tip);
+}
+
+impl ShapeItApp {
+    /// Plan Д-35: the window "Why is it slow".
+    pub(crate) fn slow_window(&mut self, ctx: &egui::Context) {
+        if !self.slow_open {
+            return;
+        }
+        let palette = self.palette(ctx);
+        let document = self.workspace.document();
+        let rows = shapeit_document::perf::report(
+            document,
+            &self.workspace.built.states,
+            &self.workspace.built.faceted,
+        );
+        let total: Duration = rows.iter().map(|r| r.time).sum();
+        let names: Vec<(CommandId, String)> = rows
+            .iter()
+            .map(|r| {
+                let id = document
+                    .step(r.step)
+                    .map_or(CommandId::AddBox, |s| command_of(&s.operation));
+                let name = shapeit_commands::find(id)
+                    .map(|c| self.tr.tr(c.label_key))
+                    .unwrap_or_default();
+                (id, name)
+            })
+            .collect();
+        let mut open = true;
+        let mut pick = None;
+        egui::Window::new(self.tr.tr("slow-title"))
+            .open(&mut open)
+            .default_width(420.0)
+            .resizable(true)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(
+                        self.tr
+                            .tr_args("slow-total", &[("time", &duration_text(&self.tr, total))]),
+                    )
+                    .strong(),
+                );
+                ui.label(
+                    RichText::new(self.tr.tr("slow-local"))
+                        .small()
+                        .color(palette.text_muted),
+                );
+                ui.add_space(6.0);
+                if rows.is_empty() {
+                    ui.label(self.tr.tr("slow-empty"));
+                    return;
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(360.0)
+                    .show(ui, |ui| {
+                        for (row, (id, name)) in rows.iter().zip(&names) {
+                            let response = crate::sidebar::card(&palette)
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        let (icon, _) = ui.allocate_exact_size(
+                                            egui::vec2(20.0, 20.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        toolbar::paint(
+                                            ui.painter(),
+                                            *id,
+                                            icon,
+                                            palette.text,
+                                            palette.accent.gamma_multiply(0.6),
+                                            palette.surface_raised,
+                                        );
+                                        ui.label(format!("{}. {name}", row.number));
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "{} · {:.0}%",
+                                                        duration_text(&self.tr, row.time),
+                                                        row.share * 100.0
+                                                    ))
+                                                    .monospace()
+                                                    .color(palette.text_muted),
+                                                );
+                                            },
+                                        );
+                                    });
+                                    // The share as a bar.
+                                    let (bar, _) = ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width(), 4.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(bar, 2.0, palette.surface_sunken);
+                                    #[allow(clippy::cast_possible_truncation)]
+                                    let width = bar.width() * row.share.clamp(0.0, 1.0) as f32;
+                                    let tint = if row.share > 0.5 {
+                                        palette.warning
+                                    } else {
+                                        palette.accent
+                                    };
+                                    ui.painter().rect_filled(
+                                        egui::Rect::from_min_size(bar.min, egui::vec2(width, 4.0)),
+                                        2.0,
+                                        tint,
+                                    );
+                                    for hint in &row.hints {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "• {}",
+                                                self.tr.tr(hint.message_key())
+                                            ))
+                                            .small()
+                                            .color(palette.text_muted),
+                                        );
+                                    }
+                                })
+                                .response
+                                .interact(egui::Sense::click());
+                            if response.clicked() {
+                                pick = Some(row.step);
+                            }
+                            ui.add_space(4.0);
+                        }
+                    });
+            });
+        self.slow_open = open;
+        if let Some(step) = pick {
+            self.timeline_action(TimelineAction::Select(step));
+        }
+    }
 }

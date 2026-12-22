@@ -1629,3 +1629,43 @@ mod timeline {
         assert_eq!(back.rollback, Some(a));
     }
 }
+
+mod perf {
+    #![allow(clippy::unwrap_used)]
+    use std::collections::BTreeSet;
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use crate::commands::{apply, command};
+    use crate::perf::{Hint, report};
+    use crate::{Document, Model};
+
+    #[test]
+    fn the_slowest_step_comes_first_with_its_hints() {
+        let mut d = Document::new();
+        d.set_variable("n", "20", None).unwrap();
+        let c = command(&d, "model.box", &json!({"size": [4, 4, 4]})).unwrap();
+        let b = apply(&mut d, c);
+        let c = command(
+            &d,
+            "model.pattern_linear",
+            &json!({"body": "b1", "count": "n", "spacing": 6, "direction": [1, 0, 0]}),
+        )
+        .unwrap();
+        let p = apply(&mut d, c);
+        let mut m = Model::new();
+        m.rebuild_all(&d);
+        let mut states = m.states();
+        // Times are measured; set them to known values for the check.
+        states[0].time = Duration::from_millis(5);
+        states[1].time = Duration::from_millis(95);
+        let rows = report(&d, &states, &BTreeSet::from([b]));
+        assert_eq!(rows[0].step, p);
+        assert!((rows[0].share - 0.95).abs() < 1e-9);
+        assert!(rows[0].hints.contains(&Hint::ManyCopies));
+        assert!(rows[0].hints.contains(&Hint::OnMesh));
+        assert!(rows[0].hints.contains(&Hint::FollowsVariables));
+        assert_eq!(rows[1].number, 1);
+    }
+}
