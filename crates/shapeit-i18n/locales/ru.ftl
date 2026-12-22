@@ -430,6 +430,7 @@ feature-radius = Радиус, мм
 feature-setback = Отступ от ребра, мм
 feature-needs-edges = Сначала выберите рёбра тела (фильтр «Рёбра», Shift — несколько).
 cmd-shell = Оболочка
+status-placing = Щёлкните по сетке, чтобы поставить тело. Enter — рядом с остальными, Esc — отмена.
 cmd-rotate-body = Повернуть тело
 feature-rotate-axis = Вокруг оси
 cmd-copy = Копия

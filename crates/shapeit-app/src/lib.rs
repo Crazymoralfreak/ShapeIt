@@ -604,6 +604,7 @@ impl ShapeItApp {
             ViewportAction::Filter(filter) => self.workspace.filter = filter,
             ViewportAction::SetSize(target, value) => self.set_size(target, value),
             ViewportAction::Handle(event) => self.handle_event(event),
+            ViewportAction::Place(at) => self.place(Some(at)),
             // Pinned sizes are kept in the document, not in its history.
             ViewportAction::PinSizes => {
                 let pins = crate::size_labels::pins_of_selection(&self.workspace);
@@ -1200,6 +1201,13 @@ impl ShapeItApp {
         self.viewport.navigation = preset.navigation();
         for id in ctx.input(|i| shapeit_commands::triggered_in(i, typing, preset)) {
             self.run_command(&ctx, id);
+        }
+        // Enter puts a primitive being placed beside the other bodies.
+        if self.viewport.placing.is_some()
+            && !typing
+            && ctx.input(|i| i.key_pressed(egui::Key::Enter))
+        {
+            self.place(None);
         }
         let palette = self.palette(&ctx);
         egui::Panel::top("menu").show(ui, |ui| {

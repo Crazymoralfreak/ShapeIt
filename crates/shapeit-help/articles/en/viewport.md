@@ -2,6 +2,10 @@
 
 The view shows the model on a grid lying in the XY plane, with Z pointing up. The X axis is red, Y green and Z blue; the darker half of each axis is its negative side.
 
+## A new body
+
+Choose a body in the **Model** menu (box, cylinder, sphere, cone, torus): its outline follows the pointer on the grid in 1 mm steps. A click puts it there, its base on the grid and its middle at the click. **Enter**, or choosing the same item again, puts it beside the other bodies; **Esc** cancels.
+
 ## Moving around
 
 | Action | Mouse | Touchpad or touch screen |

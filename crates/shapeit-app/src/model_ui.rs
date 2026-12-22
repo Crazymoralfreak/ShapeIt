@@ -91,6 +91,9 @@ impl ShapeItApp {
                 self.workspace.redo();
             }
             CommandId::Delete if self.sketch.is_some() => self.sketch_delete(),
+            CommandId::Cancel if self.viewport.placing.is_some() => {
+                self.viewport.placing = None;
+            }
             CommandId::Cancel if self.feature.is_some() => {
                 self.feature_action(crate::feature_card::CardAction::Cancel);
             }
@@ -125,14 +128,42 @@ impl ShapeItApp {
         true
     }
 
+    /// The primitive waits for a click on the grid; choosing it again,
+    /// or Enter, puts it beside the other bodies.
     fn add_primitive(&mut self, primitive: Primitive) {
         if self.refuse_read_only() {
             return;
         }
-        // Beside what is there, on the grid, so it is not hidden inside.
-        let at = match self.workspace.bounds() {
-            Some((_, hi)) => [(hi.x + 10.0).round(), 0.0, 0.0],
-            None => [0.0; 3],
+        if self.viewport.placing.as_ref() == Some(&primitive) {
+            self.place(None);
+            return;
+        }
+        if self.feature.is_some() {
+            self.feature_action(crate::feature_card::CardAction::Apply);
+        }
+        self.viewport.placing = Some(primitive);
+    }
+
+    /// Puts the primitive being placed with its base centre at `centre`
+    /// on the grid, or beside the other bodies.
+    pub(crate) fn place(&mut self, centre: Option<[f64; 3]>) {
+        let Some(primitive) = self.viewport.placing.take() else {
+            return;
+        };
+        let at = match centre {
+            // The anchor of each kind: a box by its corner, a sphere and a
+            // torus by their middle, the others by the base centre.
+            Some(c) => match primitive {
+                Primitive::Box { size } => [c[0] - size[0] / 2.0, c[1] - size[1] / 2.0, c[2]],
+                Primitive::Sphere { radius } => [c[0], c[1], c[2] + radius],
+                Primitive::Torus { minor, .. } => [c[0], c[1], c[2] + minor],
+                Primitive::Cylinder { .. } | Primitive::Cone { .. } => c,
+            },
+            // Beside what is there, on the grid, so it is not hidden inside.
+            None => match self.workspace.bounds() {
+                Some((_, hi)) => [(hi.x + 10.0).round(), 0.0, 0.0],
+                None => [0.0; 3],
+            },
         };
         let label = self.tr.tr(label_key(&primitive));
         let id = self
@@ -566,6 +597,9 @@ impl ShapeItApp {
     /// volume of the selection.
     pub(crate) fn status_line(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
+            if self.viewport.placing.is_some() {
+                ui.label(self.tr.tr("status-placing"));
+            }
             if self.workspace.busy() {
                 ui.spinner();
                 ui.label(self.tr.tr("status-rebuilding"));

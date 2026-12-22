@@ -4,7 +4,7 @@
   "about": { "en": "Add a box and a cylinder and cut one from the other.", "ru": "Добавьте параллелепипед и цилиндр и вырежьте одно из другого." },
   "steps": [
     {
-      "text": { "en": "Add a box: Model ▸ Box. Drag its arrows or type sizes in the panel.", "ru": "Добавьте параллелепипед: Модель ▸ Параллелепипед. Тяните её стрелки или введите размеры на панели." },
+      "text": { "en": "Add a box: Model ▸ Box, then click the grid where it should stand (or press Enter). Drag its arrows or type sizes in the panel.", "ru": "Добавьте параллелепипед: Модель ▸ Параллелепипед, затем щёлкните по сетке, где он должен стоять (или нажмите Enter). Тяните его стрелки или введите размеры на панели." },
       "highlight": "model.box",
       "done": { "kind": "step", "op": "primitive" },
       "solution": [{ "command": "model.box", "args": { "size": [30, 30, 20] } }]

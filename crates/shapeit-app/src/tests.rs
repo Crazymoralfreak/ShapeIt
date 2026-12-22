@@ -246,10 +246,16 @@ fn bodies_are_made_combined_undone_and_saved() {
     h.get_by_label("Model").click();
     h.run();
     h.get_by_label("Box").click();
+    h.run();
+    // It waits for a click on the grid; Enter puts it beside the rest.
+    assert_eq!(h.state().workspace.document().steps.len(), 0);
+    assert!(h.state().viewport.placing.is_some());
+    h.key_press(egui::Key::Enter);
     settle(&mut h);
     h.get_by_label("Body 1");
     assert_eq!(h.state().workspace.built.meshes.len(), 1);
     h.state_mut().run_command(&ctx, CommandId::AddCylinder);
+    h.state_mut().place(None);
     settle(&mut h);
     assert_eq!(h.state().workspace.built.meshes.len(), 2);
     // Through the box: the cylinder's parameters are a step to edit.
@@ -303,6 +309,7 @@ fn a_boolean_needs_two_bodies() {
     let mut h = harness(app_in(dir.path()));
     let ctx = h.ctx.clone();
     h.state_mut().run_command(&ctx, CommandId::AddSphere);
+    h.state_mut().place(None);
     settle(&mut h);
     h.state_mut().run_command(&ctx, CommandId::Union);
     h.run();
@@ -315,6 +322,7 @@ fn closing_with_unsaved_changes_asks_first() {
     let mut h = harness(app_in(dir.path()));
     let ctx = h.ctx.clone();
     h.state_mut().run_command(&ctx, CommandId::AddBox);
+    h.state_mut().place(None);
     settle(&mut h);
     h.state_mut().run_command(&ctx, CommandId::New);
     h.run();
@@ -349,6 +357,7 @@ fn opened_and_saved_files_become_recent() {
     let mut h = harness(app_in(dir.path()));
     let ctx = h.ctx.clone();
     h.state_mut().run_command(&ctx, CommandId::AddBox);
+    h.state_mut().place(None);
     settle(&mut h);
     let path = dir.path().join("Плита.shapeit");
     h.state_mut().workspace.save_to(&path).unwrap();
@@ -381,6 +390,7 @@ fn a_file_of_a_newer_shapeit_opens_to_view_only() {
     // Changes are refused, and it is never written over.
     let ctx = h.ctx.clone();
     h.state_mut().run_command(&ctx, CommandId::AddBox);
+    h.state_mut().place(None);
     settle(&mut h);
     assert_eq!(h.state().workspace.built.meshes.len(), 1);
     assert!(h.state_mut().workspace.save_to(&path).is_err());
@@ -2102,4 +2112,64 @@ fn a_ring_dragged_a_quarter_turn_rotates_the_body_like_the_command() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// Plan phase 4: a primitive takes two clicks — the menu item, then a
+/// point on the grid, where its base centre goes.
+#[test]
+fn a_primitive_is_put_where_the_grid_is_clicked() {
+    use crate::picking::View;
+    use shapeit_commands::CommandId;
+    use shapeit_render::glam::DVec3;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.get_by_label("Close").click();
+    h.run();
+    h.state_mut().run_command(&ctx, CommandId::AddCylinder);
+    h.run();
+    let rect = h.state().viewport.last.as_ref().unwrap().0;
+    let camera = h.state().viewport.camera;
+    let view = View {
+        camera: &camera,
+        width: f64::from(rect.width()),
+        height: f64::from(rect.height()),
+    };
+    let at = view
+        .project(DVec3::new(30.0, -20.0, 0.0))
+        .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
+        .unwrap();
+    h.event(egui::Event::PointerMoved(at));
+    h.run();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        });
+        h.step();
+    }
+    settle(&mut h);
+    assert!(h.state().viewport.placing.is_none());
+    match &h.state().workspace.document().steps[0].operation {
+        shapeit_document::Operation::Primitive { at, .. } => {
+            // On the 1 mm grid, within a step of the point (the pointer is
+            // a whole pixel).
+            assert!(
+                (at[0] - 30.0).abs() <= 1.0 && (at[1] + 20.0).abs() <= 1.0,
+                "{at:?}"
+            );
+            assert!(at[0].fract() == 0.0 && at[1].fract() == 0.0, "{at:?}");
+            assert_eq!(at[2], 0.0);
+        }
+        other => panic!("{other:?}"),
+    }
+    // Esc leaves nothing.
+    h.state_mut().run_command(&ctx, CommandId::AddBox);
+    h.key_press(egui::Key::Escape);
+    settle(&mut h);
+    assert!(h.state().viewport.placing.is_none());
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
 }

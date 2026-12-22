@@ -430,6 +430,7 @@ feature-radius = Radius, mm
 feature-setback = Setback from the edge, mm
 feature-needs-edges = Select edges of a body first (the Edges filter; Shift for several).
 cmd-shell = Shell
+status-placing = Click the grid to put the body there. Enter puts it beside the others, Esc cancels.
 cmd-rotate-body = Rotate body
 feature-rotate-axis = Round axis
 cmd-copy = Copy

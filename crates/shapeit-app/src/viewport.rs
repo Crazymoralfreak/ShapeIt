@@ -35,6 +35,8 @@ pub struct ViewportPanel {
     pub view_chosen: bool,
     /// Which drags turn and move the view.
     pub navigation: Navigation,
+    /// A primitive waiting for a click on the grid to be placed there.
+    pub placing: Option<shapeit_core::Primitive>,
     gpu: Option<Gpu>,
     /// The software-rendering note was closed for this session.
     software_note_closed: bool,
@@ -89,6 +91,8 @@ pub enum ViewportAction {
     UnpinAll,
     /// A handle on the selection.
     Handle(HandleEvent),
+    /// Put the primitive being placed with its base centre here.
+    Place([f64; 3]),
 }
 
 /// What a drag of a handle does, in order: one start, drags, one end or
@@ -291,7 +295,37 @@ impl ViewportPanel {
             view.project(p)
                 .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
         };
-        let handles = if sketching || self.size_edit.is_some() {
+        // A primitive being placed: its outline follows the pointer on
+        // the grid, a click puts it there.
+        let placing = self.placing.clone().filter(|_| !sketching);
+        let ground = |at: egui::Pos2| -> Option<DVec3> {
+            let (o, d) = view.ray_of(local(at));
+            if d.z.abs() < 1e-9 {
+                return None;
+            }
+            let t = -o.z / d.z;
+            let step = crate::handles::step(workspace.document().units);
+            (t > 0.0).then(|| {
+                let p = o + d * t;
+                DVec3::new(
+                    (p.x / step).round() * step,
+                    (p.y / step).round() * step,
+                    0.0,
+                )
+            })
+        };
+        let ghost = placing.as_ref().and_then(|_| {
+            ui.input(|i| i.pointer.latest_pos())
+                .filter(|p| rect.contains(*p))
+                .and_then(ground)
+        });
+        if let Some(p) = ghost {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            if response.clicked_by(egui::PointerButton::Primary) {
+                actions.push(ViewportAction::Place(p.to_array()));
+            }
+        }
+        let handles = if sketching || placing.is_some() || self.size_edit.is_some() {
             Vec::new()
         } else {
             crate::handles::of_selection(workspace)
@@ -356,6 +390,7 @@ impl ViewportPanel {
             }
         }
         if !sketching
+            && placing.is_none()
             && !gripping
             && hot.is_none()
             && response.clicked_by(egui::PointerButton::Primary)
@@ -420,6 +455,22 @@ impl ViewportPanel {
 
         let painter = ui.painter_at(rect);
         Self::draw_vertices(&painter, workspace, palette, screen);
+        // The outline of a primitive being placed, where it would go.
+        if let (Some(primitive), Some(p)) = (&placing, ghost) {
+            let stroke = egui::Stroke::new(2.0, palette.accent);
+            let outline: Vec<egui::Pos2> = footprint(primitive)
+                .into_iter()
+                .filter_map(|[x, y]| screen(p + DVec3::new(x, y, 0.0)))
+                .collect();
+            painter.add(egui::Shape::closed_line(outline, stroke));
+            if let Some(c) = screen(p) {
+                painter.circle_filled(c, 3.0, palette.accent);
+                if let Some(sizes) = sizes {
+                    let text = sizes.point(p.to_array());
+                    Self::badge(&painter, palette, c + egui::vec2(12.0, 12.0), &text);
+                }
+            }
+        }
         let mut hovered = None;
         if !sketching
             && self.box_from.is_none()
@@ -1082,6 +1133,29 @@ fn inside(corners: &[egui::Pos2], p: egui::Pos2) -> bool {
         }
     }
     true
+}
+
+/// The outline of a primitive on the grid round its base centre, in
+/// millimetres.
+fn footprint(primitive: &shapeit_core::Primitive) -> Vec<[f64; 2]> {
+    use shapeit_core::Primitive;
+    let circle = |r: f64| {
+        (0..48)
+            .map(|i| {
+                let a = f64::from(i) * std::f64::consts::TAU / 48.0;
+                [r * a.cos(), r * a.sin()]
+            })
+            .collect()
+    };
+    match *primitive {
+        Primitive::Box { size } => {
+            let (x, y) = (size[0] / 2.0, size[1] / 2.0);
+            vec![[-x, -y], [x, -y], [x, y], [-x, y]]
+        }
+        Primitive::Cylinder { radius, .. } | Primitive::Cone { radius, .. } => circle(radius),
+        Primitive::Sphere { radius } => circle(radius),
+        Primitive::Torus { major, minor } => circle(major + minor),
+    }
 }
 
 #[cfg(test)]
