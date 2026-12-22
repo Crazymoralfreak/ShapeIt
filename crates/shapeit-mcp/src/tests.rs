@@ -1037,3 +1037,43 @@ fn a_part_is_proposed_and_then_made_from_a_drawing() {
     let r = tool(&mut s, "from_drawing", json!({"path": "none.dxf"}));
     assert_eq!(r["isError"], true, "{r}");
 }
+
+#[test]
+fn an_assembly_is_mated_listed_and_written_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("a.shapeit")).unwrap();
+    for args in [
+        json!({"command": "model.box", "arguments": {"size": [40, 40, 10]}}),
+        json!({"command": "model.box", "arguments": {"size": [10, 10, 10], "at": [30, 0, 0]}}),
+        json!({"command": "assembly.mate", "arguments": {"bodies": ["b2"], "mates": [
+            {"kind": "coincident", "at": [35, 5, 0], "to": "b1", "to_at": [20, 20, 10]}
+        ]}}),
+    ] {
+        let r = tool(&mut s, "run", args);
+        assert_eq!(r["isError"], false, "{r}");
+    }
+    let sheet = dir.path().join("steps.pdf");
+    let r = tool(&mut s, "assembly", json!({"path": sheet.to_str().unwrap()}));
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(r["structuredContent"]["bill"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        r["structuredContent"]["closer_than_1mm"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "{r}"
+    );
+    assert!(std::fs::read(&sheet).unwrap().starts_with(b"%PDF"));
+    let r = tool(&mut s, "assembly", json!({"path": sheet.to_str().unwrap()}));
+    assert_eq!(r["isError"], true, "not written over");
+    // A mate that cannot hold is refused and leaves no step.
+    let r = tool(
+        &mut s,
+        "run",
+        json!({"command": "assembly.mate", "arguments": {"bodies": ["b2"], "mates": [
+            {"kind": "concentric", "at": [20, 20, 20], "to": "b1", "to_at": [20, 20, 10]}
+        ]}}),
+    );
+    assert_eq!(r["isError"], true, "{r}");
+}

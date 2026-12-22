@@ -52,6 +52,7 @@ pub fn command_of(operation: &Operation) -> CommandId {
             ..
         } => CommandId::Lattice,
         Operation::Process { .. } => CommandId::Relief,
+        Operation::Mate { .. } | Operation::Route { .. } => CommandId::Assembly,
         Operation::PushPull { .. } => CommandId::PushPull,
         Operation::OffsetFaces { .. } => CommandId::OffsetFaces,
         Operation::DeleteFaces { .. } => CommandId::DeleteFaces,

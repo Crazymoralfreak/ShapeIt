@@ -316,3 +316,10 @@ step is of a kind it does not know, the file cannot be shown.
   its test expects.
 - [`assets/examples/`](../assets/examples): the example parts of the start
   screen.
+
+## Шаги сборки
+
+`mate`: `bodies` — тела, которые переносятся; `mates` — список `{kind, at, to, to_at, value, flip}`: `at` — точка на грани первого переносимого тела, `to` — шаг тела-опоры, `to_at` — точка на его грани.
+
+`route`: `points` (мм), `diameter`, `wall` (0 — сплошное), `bend` (радиус гиба, 0 — острый угол).
+

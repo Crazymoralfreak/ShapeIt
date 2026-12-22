@@ -214,6 +214,12 @@ pub fn alive(document: &Document) -> BTreeSet<StepId> {
 /// Every body `operation` names.
 fn uses(operation: &Operation) -> Vec<StepId> {
     match operation {
+        Operation::Mate { bodies, mates } => bodies
+            .iter()
+            .copied()
+            .chain(mates.iter().map(|m| m.to))
+            .collect(),
+        Operation::Route { .. } => Vec::new(),
         Operation::Primitive { .. }
         | Operation::Part { .. }
         | Operation::Frame { .. }

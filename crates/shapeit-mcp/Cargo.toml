@@ -18,6 +18,7 @@ shapeit-analysis.workspace = true
 shapeit-mesh.workspace = true
 shapeit-document.workspace = true
 shapeit-drawing.workspace = true
+shapeit-table.workspace = true
 shapeit-reconstruct.workspace = true
 shapeit-io.workspace = true
 shapeit-sheetmetal.workspace = true

@@ -172,6 +172,7 @@ pub fn specs() -> impl Iterator<Item = &'static Spec> {
         .chain(crate::blanks::SPECS.iter())
         .chain(crate::scripts::SPECS.iter())
         .chain(crate::sheet::SPECS.iter())
+        .chain(crate::assembly::SPECS)
 }
 
 /// What a command does to a document.
@@ -482,6 +483,10 @@ pub fn operation(document: &Document, name: &str, args: &Value) -> Result<Operat
     if name == crate::scripts::SCRIPT {
         return crate::scripts::command(args);
     }
+    if let Some(spec) = crate::assembly::SPECS.iter().find(|s| s.name == name) {
+        check_names(spec, args)?;
+        return crate::assembly::operation(document, name, args);
+    }
     if let Some(spec) = crate::features::SPECS.iter().find(|s| s.name == name) {
         check_names(spec, args)?;
         return crate::features::operation(document, spec, args);
@@ -633,6 +638,7 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
             separate: false,
             ..
         } => (vec![], vec![*body], vec![]),
+        Operation::Mate { bodies, .. } => (vec![], bodies.clone(), vec![]),
         Operation::Mirror { separate: true, .. }
         | Operation::Part { .. }
         | Operation::Frame { .. }
@@ -640,7 +646,8 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         | Operation::Enclosure { .. }
         | Operation::SheetBase { .. }
         | Operation::Blank { .. }
-        | Operation::Script { .. } => (vec![step], vec![], vec![]),
+        | Operation::Script { .. }
+        | Operation::Route { .. } => (vec![step], vec![], vec![]),
     }
 }
 
@@ -687,6 +694,8 @@ pub fn label(operation: &Operation) -> String {
         Operation::Draft { .. } => "draft".to_owned(),
         Operation::Hole { hole, .. } => format!("hole ⌀{}", hole.diameter),
         Operation::Mirror { .. } => "mirror".to_owned(),
+        Operation::Mate { .. } => "mate".to_owned(),
+        Operation::Route { .. } => "route".to_owned(),
         Operation::Pattern { .. } => "pattern".to_owned(),
         Operation::Part { part, params, .. } => crate::parts::label(part, params),
         Operation::Frame { section, .. } => format!("frame {section}"),

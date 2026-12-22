@@ -467,7 +467,13 @@ impl Session {
             | Operation::Flange { body, .. }
             | Operation::Fold { body, .. }
             | Operation::SheetCut { body, .. } => vec![*body],
-            Operation::Primitive { .. }
+            Operation::Mate { bodies, mates } => bodies
+                .iter()
+                .copied()
+                .chain(mates.iter().map(|m| m.to))
+                .collect(),
+            Operation::Route { .. }
+            | Operation::Primitive { .. }
             | Operation::Part { .. }
             | Operation::Frame { .. }
             | Operation::Import { .. }

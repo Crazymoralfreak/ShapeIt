@@ -3820,3 +3820,61 @@ fn a_drawing_is_checked_and_made_into_a_part() {
     h.state_mut().open_from_drawing(&other);
     assert!(h.state().from_drawing.is_none());
 }
+
+#[test]
+fn two_picked_faces_are_mated_and_the_bill_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    for args in [
+        serde_json::json!({"size": [40, 40, 10]}),
+        serde_json::json!({"size": [10, 10, 10], "at": [70, 0, 0]}),
+    ] {
+        let app = h.state_mut();
+        let made =
+            shapeit_document::commands::command(app.workspace.document(), "model.box", &args)
+                .unwrap();
+        app.workspace.change("box", |d| {
+            d.push(made.operation);
+        });
+    }
+    settle(&mut h);
+    h.state_mut().assembly.open = true;
+    settle(&mut h);
+    h.get_by_label("Bill of materials");
+    h.get_by_label("1. Body 1: 1 pcs, 16.0 g");
+    // The lower face of the small box onto the top of the big one.
+    let app = h.state_mut();
+    let ids: Vec<_> = app.workspace.built.bodies.keys().copied().collect();
+    let face = |app: &ShapeItApp, id, z: f32, normal_z: f32| {
+        let mesh = &app.workspace.built.meshes[&id];
+        (0..mesh.faces.len())
+            .find(|k| {
+                let info = mesh.face_info(*k);
+                (info.centre[2] as f32 - z).abs() < 1e-3 && info.normal[2] as f32 * normal_z > 0.9
+            })
+            .unwrap()
+    };
+    let moving = face(app, ids[1], 0.0, -1.0);
+    let fixed = face(app, ids[0], 10.0, 1.0);
+    app.workspace.parts = vec![
+        (ids[1], shapeit_document::commands::Part::Face(moving)),
+        (ids[0], shapeit_document::commands::Part::Face(fixed)),
+    ];
+    settle(&mut h);
+    h.get_by_label("Join the faces").click();
+    settle(&mut h);
+    let small = &h.state().workspace.built.bodies[&ids[1]];
+    assert!((small.bounding_box().0[2] - 10.0).abs() < 0.2);
+    let steps = h.state().workspace.document().steps.len();
+    assert_eq!(steps, 3, "one mate step");
+    for name in ["bill.csv", "bill.xlsx", "steps.pdf"] {
+        let path = dir.path().join(name);
+        h.state_mut().export_assembly(&path);
+        assert!(std::fs::metadata(&path).unwrap().len() > 20, "{name}");
+    }
+    assert_eq!(
+        crate::assembly_ui::read_points("0 0 0; 1,5 0 0").unwrap()[1][0],
+        1.5
+    );
+    assert!(crate::assembly_ui::read_points("0 0; 1 1 1").is_none());
+}

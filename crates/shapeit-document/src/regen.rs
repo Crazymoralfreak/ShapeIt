@@ -232,6 +232,21 @@ fn apply(
             })?;
             after.insert(step.id, body);
         }
+        Operation::Mate { bodies, mates } => {
+            crate::assembly::apply_mate(bodies, mates, before, &mut after)?;
+        }
+        Operation::Route {
+            points,
+            diameter,
+            wall,
+            bend,
+        } => {
+            let (points, diameter, wall, bend) = (points.clone(), *diameter, *wall, *bend);
+            let body = isolate::run(limit, cancel, move || {
+                Body::route(&points, diameter, wall, bend)
+            })?;
+            after.insert(step.id, body);
+        }
         Operation::Boolean {
             operation,
             target,

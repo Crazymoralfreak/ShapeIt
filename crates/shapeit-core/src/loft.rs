@@ -89,6 +89,11 @@ impl Profile {
     /// The profile carried along `path` (points in space), keeping its
     /// place relative to the path's first point and turning with it.
     pub fn sweep(&self, path: &[[f64; 3]]) -> Result<Body> {
+        skin(&self.carried(path)?)
+    }
+
+    /// The sections of a sweep along `path`, one at each of its points.
+    pub(crate) fn carried(&self, path: &[[f64; 3]]) -> Result<Vec<Vec<Vector3>>> {
         let mut points: Vec<Vector3> = Vec::new();
         for p in path {
             let p = v(*p);
@@ -147,7 +152,7 @@ impl Profile {
         }
         let last = points.len() - 1;
         sections.push(runs[last - 1].iter().map(|q| points[last] + q).collect());
-        skin(&sections)
+        Ok(sections)
     }
 }
 
@@ -191,10 +196,8 @@ fn align(previous: &[Vector3], next: &mut Vec<Vector3>) {
     *next = (0..n).map(|i| source[(i + shift) % n]).collect();
 }
 
-/// The closed solid through `sections`: ruled faces between neighbours and
-/// a flat cap at each end.
-fn skin(sections: &[Vec<Vector3>]) -> Result<Body> {
-    let wires: Vec<Wire> = sections
+fn rings(sections: &[Vec<Vector3>]) -> Vec<Wire> {
+    sections
         .iter()
         .map(|s| {
             let vertices: Vec<Vertex> = s
@@ -205,7 +208,49 @@ fn skin(sections: &[Vec<Vector3>]) -> Result<Body> {
                 .map(|i| builder::line(&vertices[i], &vertices[(i + 1) % vertices.len()]))
                 .collect()
         })
-        .collect();
+        .collect()
+}
+
+/// A hollow sweep: the walls of `outer` and `inner` and a ring at each end.
+pub(crate) fn skin_tube(outer: &[Vec<Vector3>], inner: &[Vec<Vector3>]) -> Result<Body> {
+    let failed = |e: String| CoreError::new(ErrorKind::InvalidResult, e);
+    let (outer, inner) = (rings(outer), rings(inner));
+    let walls = |wires: &[Wire]| -> Result<Vec<Face>> {
+        let shell: Shell =
+            builder::try_skin_wires(wires).map_err(|e| failed(format!("the sides: {e}")))?;
+        Ok(shell.face_iter().cloned().collect())
+    };
+    let ring = |at: usize| -> Result<Face> {
+        builder::try_attach_plane(&[outer[at].clone(), inner[at].inverse()])
+            .map_err(|e| failed(format!("an end: {e}")))
+    };
+    let (out, within) = (walls(&outer)?, walls(&inner)?);
+    let (first, last) = (ring(0)?, ring(outer.len() - 1)?);
+    let turned = |f: &Face, yes: bool| if yes { f.inverse() } else { f.clone() };
+    for way in 0..16u8 {
+        let bit = |k: u8| way & (1 << k) != 0;
+        let mut faces: Vec<Face> = out.iter().map(|f| turned(f, bit(0))).collect();
+        faces.extend(within.iter().map(|f| turned(f, bit(1))));
+        faces.push(turned(&first, bit(2)));
+        faces.push(turned(&last, bit(3)));
+        let shell: Shell = faces.into_iter().collect();
+        let Ok(solid) = Solid::try_new(vec![shell]) else {
+            continue;
+        };
+        let Ok(body) = Body::checked(solid) else {
+            continue;
+        };
+        if body.mass_properties(0.1).volume > 0.0 {
+            return Ok(body);
+        }
+    }
+    Err(failed("the pipe's walls cross each other".to_owned()))
+}
+
+/// The closed solid through `sections`: ruled faces between neighbours and
+/// a flat cap at each end.
+fn skin(sections: &[Vec<Vector3>]) -> Result<Body> {
+    let wires = rings(sections);
     let side: Shell = builder::try_skin_wires(&wires)
         .map_err(|e| CoreError::new(ErrorKind::InvalidResult, format!("the sides: {e}")))?;
     let cap = |wire: &Wire| -> Result<Face> {

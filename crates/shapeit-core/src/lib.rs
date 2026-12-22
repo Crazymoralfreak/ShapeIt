@@ -13,6 +13,7 @@ pub mod fillet;
 pub mod hole;
 pub mod isolate;
 pub mod loft;
+pub mod mate;
 pub mod measure;
 pub mod mesh;
 pub mod mold;
@@ -29,6 +30,7 @@ pub use isolate::Cancel;
 pub use mesh::{FaceInfo, MassProperties, Mesh};
 pub use mold::{Mold, MoldOptions};
 pub use profile::{Extent, Profile};
+pub mod route;
 
 #[cfg(test)]
 mod tests;

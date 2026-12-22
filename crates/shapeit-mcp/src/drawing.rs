@@ -18,6 +18,8 @@ pub fn drawing_schema() -> Value {
             "section": { "type": "boolean", "description": "Front view as a section through the middle." },
             "hidden": { "type": "boolean", "description": "Hidden lines; default true." },
             "dimensions": { "type": "boolean", "description": "Default true." },
+            "parts_list": { "type": "boolean", "description": "Position numbers and the list of parts." },
+            "explode": { "type": "number", "minimum": 0, "description": "Parts pulled apart, 0 as built, 1 twice as far." },
             "title": {
                 "type": "object",
                 "description": "The title block.",
@@ -70,7 +72,11 @@ fn spec_of(arguments: &Value, mut spec: Spec) -> Result<Spec, String> {
     let flag = |name: &str, now: bool| arguments.get(name).and_then(Value::as_bool).unwrap_or(now);
     spec.section = flag("section", spec.section);
     spec.hidden = flag("hidden", spec.hidden);
+    if let Some(factor) = arguments.get("explode").and_then(Value::as_f64) {
+        spec.explode = factor.clamp(0.0, 10.0);
+    }
     spec.dimensions = flag("dimensions", spec.dimensions);
+    spec.parts_list = flag("parts_list", spec.parts_list);
     if let Some(title) = arguments.get("title") {
         let text = |name: &str, now: &mut String| {
             if let Some(v) = title.get(name).and_then(Value::as_str) {

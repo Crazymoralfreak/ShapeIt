@@ -103,6 +103,7 @@ impl ShapeItApp {
             CommandId::CompareFiles => self.ask_compare(),
             CommandId::Drawing => self.open_drawing(),
             CommandId::FromDrawing => self.ask_from_drawing(),
+            CommandId::Assembly => self.assembly.open = !self.assembly.open,
             CommandId::PrintOrientation
             | CommandId::PrintEstimate
             | CommandId::Lattice

@@ -216,7 +216,7 @@ const ENVIRONMENTS: [Environment; 4] = [
 ];
 
 /// A material's name for a person: their own name, or the library's.
-fn material_name(tr: &shapeit_i18n::Localizer, material: &Material) -> String {
+pub(crate) fn material_name(tr: &shapeit_i18n::Localizer, material: &Material) -> String {
     if material.name.is_empty() {
         tr.tr(material_key(&material.id))
     } else {

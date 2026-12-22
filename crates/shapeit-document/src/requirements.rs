@@ -64,6 +64,8 @@ pub enum Rule {
     BodiesMax { limit: String },
     /// No two bodies overlap.
     NoCollision,
+    /// No two parts closer than this, mm.
+    ClearanceMin { limit: String },
     /// The print of all parts costs at most `limit`, at `price` per
     /// kilogram of filament.
     PrintCostMax { limit: String, price: String },
@@ -239,6 +241,10 @@ pub fn check(document: &Document, bodies: &Bodies) -> Vec<(u32, Status)> {
                     measured(limit, count, Unit::Count, true)
                 }
                 Rule::NoCollision => collisions(bodies),
+                Rule::ClearanceMin { limit } => match clearance(bodies) {
+                    Some(apart) => measured(limit, apart, Unit::Mm, false),
+                    None => Status::Unknown("fewer than two parts".to_owned()),
+                },
                 Rule::PrintCostMax { limit, price } => match value(price) {
                     Ok(price) => match printing(document, bodies, price) {
                         Ok(e) => measured(limit, e.cost, Unit::Money, true),
@@ -369,6 +375,27 @@ fn extent(bodies: &[(StepId, &shapeit_core::Body)]) -> Option<[f64; 3]> {
     (!bodies.is_empty()).then(|| [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]])
 }
 
+/// The smallest gap between any two bodies, mm.
+fn clearance(bodies: &Bodies) -> Option<f64> {
+    let list: Vec<&shapeit_core::Body> = bodies.values().collect();
+    let mut best: Option<f64> = None;
+    for (i, a) in list.iter().enumerate() {
+        for b in &list[i + 1..] {
+            let ((lo1, hi1), (lo2, hi2)) = (a.bounding_box(), b.bounding_box());
+            // Boxes further apart than what is found cannot matter.
+            let boxes = (0..3)
+                .map(|k| (lo1[k] - hi2[k]).max(lo2[k] - hi1[k]).max(0.0).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            if best.is_none_or(|best| boxes < best) {
+                let apart = crate::assembly::gap(a, b);
+                best = Some(best.map_or(apart, |best| best.min(apart)));
+            }
+        }
+    }
+    best
+}
+
 fn collisions(bodies: &Bodies) -> Status {
     let list: Vec<(StepId, shapeit_core::Body)> =
         bodies.iter().map(|(id, b)| (*id, b.clone())).collect();
@@ -460,6 +487,7 @@ fn check_limits(document: &Document, rule: &Rule) -> Result<(), RequirementError
         | Rule::VolumeMin { limit, .. }
         | Rule::SizeMax { limit, .. }
         | Rule::BodiesMax { limit }
+        | Rule::ClearanceMin { limit }
         | Rule::ColoursMax { limit }
         | Rule::PrintTimeMax { limit }
         | Rule::Calculation { limit, .. } => vec![limit],
@@ -487,7 +515,7 @@ fn check_limits(document: &Document, rule: &Rule) -> Result<(), RequirementError
 pub const SPECS: &[Spec] = &[
     Spec {
         name: "req.add",
-        summary: "Adds a requirement checked after every change. `rule`: {\"kind\": \"volume_max\"|\"volume_min\", \"limit\": cm³, \"body\"?}, {\"kind\": \"size_max\", \"axis\": \"x\"|\"y\"|\"z\", \"limit\": mm, \"body\"?}, {\"kind\": \"fits_bed\", \"x\", \"y\", \"z\"} mm, {\"kind\": \"bodies_max\", \"limit\"}, {\"kind\": \"print_cost_max\", \"limit\", \"price\": per kg}, {\"kind\": \"print_time_max\", \"limit\": minutes}, {\"kind\": \"colours_max\", \"limit\": extruders}, {\"kind\": \"no_collision\"} or {\"kind\": \"calculation\", \"step\": part step, \"result\": result name, \"limit\"} (the result at least the limit). Limits may be expressions of variables.",
+        summary: "Adds a requirement checked after every change. `rule`: {\"kind\": \"volume_max\"|\"volume_min\", \"limit\": cm³, \"body\"?}, {\"kind\": \"size_max\", \"axis\": \"x\"|\"y\"|\"z\", \"limit\": mm, \"body\"?}, {\"kind\": \"fits_bed\", \"x\", \"y\", \"z\"} mm, {\"kind\": \"bodies_max\", \"limit\"}, {\"kind\": \"print_cost_max\", \"limit\", \"price\": per kg}, {\"kind\": \"print_time_max\", \"limit\": minutes}, {\"kind\": \"colours_max\", \"limit\": extruders}, {\"kind\": \"no_collision\"}, {\"kind\": \"clearance_min\", \"limit\": mm} or {\"kind\": \"calculation\", \"step\": part step, \"result\": result name, \"limit\"} (the result at least the limit). Limits may be expressions of variables.",
         args: &[
             arg("rule", "object", ""),
             optional("note", "text", "", "\"\""),

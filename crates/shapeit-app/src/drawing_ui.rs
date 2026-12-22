@@ -292,6 +292,17 @@ impl ShapeItApp {
                                                 &mut spec.dimensions,
                                                 self.tr.tr("drawing-dimensions"),
                                             );
+                                            ui.checkbox(
+                                                &mut spec.parts_list,
+                                                self.tr.tr("drawing-parts-list"),
+                                            );
+                                            let name = ui.label(self.tr.tr("drawing-explode")).id;
+                                            ui.add(
+                                                egui::DragValue::new(&mut spec.explode)
+                                                    .range(0.0..=10.0)
+                                                    .speed(0.05),
+                                            )
+                                            .labelled_by(name);
                                             if !findings.is_empty() {
                                                 ui.separator();
                                                 ui.label(

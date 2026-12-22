@@ -5370,6 +5370,7 @@ dependencies = [
  "shapeit-settings",
  "shapeit-sheetmetal",
  "shapeit-showcase",
+ "shapeit-table",
  "shapeit-ui-kit",
  "tempfile",
 ]

@@ -10,9 +10,9 @@ pub mod project;
 pub mod sheet;
 
 pub use check::{Finding, check};
-pub use export::{dxf, pdf, svg};
+pub use export::{dxf, pdf, pdf_pages, svg};
 pub use project::{Cut, Solid, View, project};
-pub use sheet::{Format, Note, Spec, Title, compose};
+pub use sheet::{Format, Note, PartRow, Spec, Title, compose, compose_with};
 
 pub type P2 = [f64; 2];
 pub type V3 = [f64; 3];

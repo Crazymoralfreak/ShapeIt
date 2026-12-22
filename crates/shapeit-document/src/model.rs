@@ -148,6 +148,20 @@ pub enum Operation {
         open: Vec<[f64; 3]>,
         thickness: f64,
     },
+    /// Parts moved to where their mates put them (plan phase 13).
+    Mate {
+        bodies: Vec<StepId>,
+        mates: Vec<crate::assembly::MateRef>,
+    },
+    /// A pipe or cable along points (plan Д-27).
+    Route {
+        points: Vec<[f64; 3]>,
+        diameter: f64,
+        #[serde(default)]
+        wall: f64,
+        #[serde(default)]
+        bend: f64,
+    },
     /// The flat face of `body` at `at` moved along its outward normal by
     /// `distance`: pulled out (positive) or pushed in (negative).
     PushPull {

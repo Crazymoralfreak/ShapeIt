@@ -192,30 +192,47 @@ fn pdf_page(sheet: &Sheet) -> String {
 }
 
 pub fn pdf(sheet: &Sheet) -> Vec<u8> {
-    let content = pdf_page(sheet);
+    pdf_pages(std::slice::from_ref(sheet))
+}
+
+/// One page for each sheet.
+pub fn pdf_pages(sheets: &[Sheet]) -> Vec<u8> {
     let count = Layer::ALL.len();
-    // Objects: 1 catalog, 2 pages, 3 page, 4 content, 5.. layers.
-    let refs: Vec<String> = (0..count).map(|i| format!("{} 0 R", 5 + i)).collect();
-    let names: Vec<String> = (0..count).map(|i| format!("/L{i} {} 0 R", 5 + i)).collect();
+    // Objects: 1 catalog, 2 pages, 3.. layers, then a page and its content
+    // for each sheet.
+    let refs: Vec<String> = (0..count).map(|i| format!("{} 0 R", 3 + i)).collect();
+    let names: Vec<String> = (0..count).map(|i| format!("/L{i} {} 0 R", 3 + i)).collect();
+    let first = 3 + count;
+    let kids: Vec<String> = (0..sheets.len())
+        .map(|i| format!("{} 0 R", first + 2 * i))
+        .collect();
     let mut objects = vec![
         format!(
             "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [{r}] /D << /Order [{r}] >> >> >>",
             r = refs.join(" ")
         ),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
         format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2} {:.2}] /Contents 4 0 R /Resources << /Properties << {} >> >> >>",
-            sheet.width * PT,
-            sheet.height * PT,
-            names.join(" ")
-        ),
-        format!(
-            "<< /Length {} >>\nstream\n{content}endstream",
-            content.len()
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            sheets.len()
         ),
     ];
     for layer in Layer::ALL {
         objects.push(format!("<< /Type /OCG /Name ({}) >>", layer.name()));
+    }
+    for (i, sheet) in sheets.iter().enumerate() {
+        let content = pdf_page(sheet);
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2} {:.2}] /Contents {} 0 R /Resources << /Properties << {} >> >> >>",
+            sheet.width * PT,
+            sheet.height * PT,
+            first + 2 * i + 1,
+            names.join(" ")
+        ));
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{content}endstream",
+            content.len()
+        ));
     }
     let mut out = b"%PDF-1.5\n".to_vec();
     let mut offsets = Vec::new();

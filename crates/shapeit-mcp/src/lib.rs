@@ -12,6 +12,7 @@
 use std::io::{BufRead, Write};
 use std::path::Path;
 
+mod assembly;
 pub mod diff;
 mod drawing;
 pub mod files;
@@ -364,6 +365,16 @@ const TOOLS: &[Tool] = &[
                       builds the part.",
         input_schema: from_drawing::from_drawing_schema,
         call: Server::tool_from_drawing,
+    },
+    Tool {
+        name: "assembly",
+        title: "Assembly",
+        description: "Bill of materials and parts closer than 1 mm; path: writes \
+                      .csv/.xlsx (bill) or .pdf (instruction). assembly.mate kinds: \
+                      coincident, concentric, parallel, perpendicular, tangent, \
+                      distance, angle.",
+        input_schema: assembly::assembly_schema,
+        call: Server::tool_assembly,
     },
 ];
 

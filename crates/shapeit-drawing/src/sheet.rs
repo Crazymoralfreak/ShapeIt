@@ -118,6 +118,22 @@ pub struct Spec {
     pub requirements: Vec<String>,
     /// Remarks on the model, led out on the front view (PMI).
     pub notes: Vec<Note>,
+    /// Parts of an assembly pulled apart: how much further from the middle
+    /// each stands; 0: as built.
+    pub explode: f64,
+    /// Position numbers on the parts and the list of them.
+    pub parts_list: bool,
+}
+
+/// One line of the parts list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartRow {
+    /// Where the balloon's leader starts, in the model.
+    pub at: [f64; 3],
+    pub position: usize,
+    pub name: String,
+    pub count: usize,
+    pub material: String,
 }
 
 impl Default for Spec {
@@ -132,6 +148,8 @@ impl Default for Spec {
             title: Title::default(),
             requirements: Vec::new(),
             notes: Vec::new(),
+            explode: 0.0,
+            parts_list: false,
         }
     }
 }
@@ -289,6 +307,84 @@ fn extent(p: &Projected) -> (f64, f64) {
 /// Draws `solids` by `spec`, giving the sheet and the scale of its views.
 /// `mass_g` goes into the title block.
 pub fn compose(solids: &[Solid], spec: &Spec, mass_g: Option<f64>) -> (Sheet, f64) {
+    compose_with(solids, spec, mass_g, &[])
+}
+
+/// Rows of the parts list are this tall, mm.
+const ROW: f64 = 7.0;
+
+/// The balloons on one view and the list above the title block.
+fn parts_list(sheet: &mut Sheet, rows: &[PartRow], placed: &[Placed], scale: f64, taken: f64) {
+    let view = placed
+        .iter()
+        .find(|p| p.view == View::Isometric)
+        .or_else(|| placed.first());
+    if let Some(view) = view {
+        let (right, up, _) = view.view.axes();
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        for row in rows {
+            let on = view.paper([dot(row.at, right), dot(row.at, up)], scale);
+            let centre = [on[0] + 9.0, on[1] + 9.0];
+            let k = std::f64::consts::FRAC_1_SQRT_2 * 4.0;
+            sheet.line(Layer::Thin, on, [centre[0] - k, centre[1] - k]);
+            sheet.items.push(crate::Item {
+                layer: Layer::Thin,
+                prim: Prim::Circle {
+                    centre,
+                    radius: 4.0,
+                },
+            });
+            sheet.text_centred(
+                [centre[0], centre[1] - 1.75],
+                TEXT,
+                0.0,
+                &row.position.to_string(),
+            );
+        }
+    }
+    // The list: position, name, count, material; its head at the bottom.
+    let x = sheet.width - 5.0 - TITLE_WIDTH;
+    let columns = [0.0, 15.0, 100.0, 120.0, TITLE_WIDTH];
+    let bottom = 5.0 + TITLE_HEIGHT + taken;
+    let mut lines: Vec<[String; 4]> = vec![[
+        "Поз.".to_owned(),
+        "Наименование".to_owned(),
+        "Кол.".to_owned(),
+        "Материал".to_owned(),
+    ]];
+    lines.extend(rows.iter().map(|r| {
+        [
+            r.position.to_string(),
+            r.name.clone(),
+            r.count.to_string(),
+            r.material.clone(),
+        ]
+    }));
+    let top = bottom + lines.len() as f64 * ROW;
+    for (i, cells) in lines.iter().enumerate() {
+        let y = bottom + i as f64 * ROW;
+        for (k, cell) in cells.iter().enumerate() {
+            sheet.text_centred(
+                [x + (columns[k] + columns[k + 1]) / 2.0, y + 1.75],
+                TEXT,
+                0.0,
+                cell,
+            );
+        }
+        sheet.line(Layer::Thin, [x, y + ROW], [x + TITLE_WIDTH, y + ROW]);
+    }
+    for c in columns {
+        sheet.line(Layer::Frame, [x + c, bottom], [x + c, top]);
+    }
+}
+
+/// [`compose`] with the parts list of an assembly.
+pub fn compose_with(
+    solids: &[Solid],
+    spec: &Spec,
+    mass_g: Option<f64>,
+    rows: &[PartRow],
+) -> (Sheet, f64) {
     let (width, height) = spec.format.size();
     let mut sheet = Sheet {
         width,
@@ -464,6 +560,10 @@ pub fn compose(solids: &[Solid], spec: &Spec, mass_g: Option<f64>) -> (Sheet, f6
                 sheet.text([bend[0] + 0.5, bend[1] + 1.0], TEXT, 0.0, &note.text);
             }
         }
+    }
+    if !rows.is_empty() {
+        let written = spec.requirements.len() as f64 * ROW;
+        parts_list(&mut sheet, rows, &placed, scale, written + 4.0);
     }
     (sheet, scale)
 }

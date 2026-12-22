@@ -1,6 +1,7 @@
 //! The ShapeIt document: a history of steps, the model rebuilt from it,
 //! undo and redo, and `.shapeit` files.
 
+pub mod assembly;
 pub mod autosave;
 pub mod blanks;
 pub mod commands;

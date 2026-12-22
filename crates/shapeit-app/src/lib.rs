@@ -10,6 +10,7 @@ use shapeit_render::camera::StandardView;
 use shapeit_settings::{LoadNotice, Paths, Settings};
 use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
 
+mod assembly_ui;
 mod blanks_ui;
 mod bridge;
 mod chat;
@@ -271,6 +272,7 @@ struct ShapeItApp {
     make: make_ui::MakeUi,
     drawing: Option<drawing_ui::DrawingUi>,
     from_drawing: Option<from_drawing_ui::FromDrawingUi>,
+    assembly: assembly_ui::AssemblyUi,
     /// A file to open, once unsaved changes are answered.
     pending_open: Option<std::path::PathBuf>,
     /// The export waiting for the path dialog of `serve`.
@@ -377,6 +379,7 @@ impl ShapeItApp {
             make: make_ui::MakeUi::default(),
             drawing: None,
             from_drawing: None,
+            assembly: assembly_ui::AssemblyUi::default(),
             pending_open: None,
             pending_export: None,
             repaint: std::sync::Arc::default(),
@@ -1472,6 +1475,7 @@ impl ShapeItApp {
         self.nest_window(&ctx);
         self.show_frame(&ctx, viewport_rect);
         self.make_frame(&ctx, viewport_rect);
+        self.assembly_card(&ctx, viewport_rect);
         self.drawing_window(&ctx);
         self.drawing_check_window(&ctx);
         self.trace_window(&ctx);

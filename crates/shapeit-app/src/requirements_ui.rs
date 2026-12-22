@@ -32,6 +32,7 @@ const KINDS: &[&str] = &[
     "req-kind-size-max",
     "req-kind-bodies-max",
     "req-kind-no-collision",
+    "req-kind-clearance",
     "req-kind-print-cost",
     "req-kind-print-time",
     "req-kind-colours",
@@ -54,6 +55,7 @@ fn new_rule(kind: &str) -> Rule {
         },
         "req-kind-bodies-max" => Rule::BodiesMax { limit: "1".into() },
         "req-kind-no-collision" => Rule::NoCollision,
+        "req-kind-clearance" => Rule::ClearanceMin { limit: "1".into() },
         "req-kind-print-cost" => Rule::PrintCostMax {
             limit: "5".into(),
             price: "20".into(),
@@ -100,6 +102,7 @@ fn kind_key(rule: &Rule) -> &'static str {
         Rule::SizeMax { .. } => "req-kind-size-max",
         Rule::BodiesMax { .. } => "req-kind-bodies-max",
         Rule::NoCollision => "req-kind-no-collision",
+        Rule::ClearanceMin { .. } => "req-kind-clearance",
         Rule::PrintCostMax { .. } => "req-kind-print-cost",
         Rule::PrintTimeMax { .. } => "req-kind-print-time",
         Rule::ColoursMax { .. } => "req-kind-colours",
@@ -113,7 +116,9 @@ fn limits(rule: &Rule) -> Vec<(String, Unit)> {
         Rule::VolumeMax { limit, .. } | Rule::VolumeMin { limit, .. } => {
             vec![(limit.clone(), Unit::Cm3)]
         }
-        Rule::SizeMax { limit, .. } => vec![(limit.clone(), Unit::Mm)],
+        Rule::SizeMax { limit, .. } | Rule::ClearanceMin { limit } => {
+            vec![(limit.clone(), Unit::Mm)]
+        }
         Rule::BodiesMax { limit } | Rule::ColoursMax { limit } => {
             vec![(limit.clone(), Unit::Count)]
         }
@@ -138,6 +143,7 @@ fn with_limit(rule: &Rule, field: usize, text: String) -> Rule {
         | Rule::VolumeMin { limit, .. }
         | Rule::SizeMax { limit, .. }
         | Rule::BodiesMax { limit }
+        | Rule::ClearanceMin { limit }
         | Rule::ColoursMax { limit }
         | Rule::PrintTimeMax { limit }
         | Rule::Calculation { limit, .. } => *limit = text,
