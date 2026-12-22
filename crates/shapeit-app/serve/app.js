@@ -12,6 +12,9 @@ const g = canvas.getContext("2d");
 let socket = null;
 let lastSize = "";
 
+// Roles that may carry aria-valuetext.
+const RANGES = new Set(["slider", "progressbar", "spinbutton", "scrollbar", "meter"]);
+
 function send(message) {
   if (socket && socket.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify(message));
@@ -123,7 +126,13 @@ function showTree(nodes) {
     if ((node.role === "textbox" || node.role === "textarea") && document.activeElement !== el) {
       el.value = node.value || "";
     }
-    if (node.value !== undefined && node.role !== "textbox" && node.role !== "textarea") {
+    // Only range roles take a value text; a closed list shows its choice
+    // as its content.
+    el.removeAttribute("aria-valuetext");
+    if (node.role === "combobox") {
+      el.setAttribute("aria-expanded", "false");
+      el.textContent = node.value || "";
+    } else if (node.value !== undefined && RANGES.has(node.role)) {
       el.setAttribute("aria-valuetext", node.value);
     }
   }

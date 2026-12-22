@@ -1927,7 +1927,10 @@ fn a_key_preset_moves_shortcuts_and_mouse_drags() {
     // The menu shows the preset's key.
     h.get_by_label("View").click();
     h.run();
-    h.get_by_label_contains("Ctrl+5");
+    // Ctrl+5, or ⌘5 on macOS.
+    assert!(
+        h.query_by_label_contains("Ctrl+5").is_some() || h.query_by_label_contains("⌘5").is_some()
+    );
 }
 
 #[test]
