@@ -1144,3 +1144,33 @@ fn a_plate_is_machined_over_mcp() {
     let card = std::fs::read_to_string(&card).unwrap();
     assert!(card.contains("перемычками"), "{card}");
 }
+
+#[test]
+fn a_smooth_body_is_shaped_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("handle.shapeit")).unwrap();
+    let listed = tool(&mut s, "commands", json!({"group": "smooth"}));
+    assert!(listed.to_string().contains("subd.extrude"), "{listed}");
+    let run = |s: &mut Server, command: &str, arguments: Value| {
+        let made = tool(
+            s,
+            "run",
+            json!({"command": command, "arguments": arguments}),
+        );
+        assert_eq!(made["isError"], false, "{made}");
+    };
+    run(&mut s, "subd.new", json!({"size": [30, 30, 30]}));
+    run(
+        &mut s,
+        "subd.extrude",
+        json!({"body": "b1", "at": [15, 15, 30], "distance": 12}),
+    );
+    run(
+        &mut s,
+        "subd.crease",
+        json!({"body": "b1", "at": [15, 15, 40]}),
+    );
+    let listed = tool(&mut s, "list", json!({}));
+    let text = listed.to_string();
+    assert!(text.contains("b1") && !text.contains("b2"), "{text}");
+}

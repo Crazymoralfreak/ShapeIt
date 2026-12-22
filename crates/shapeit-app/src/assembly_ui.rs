@@ -91,7 +91,7 @@ enum Ask {
 
 impl ShapeItApp {
     /// The picked faces, as body and a point on the face.
-    fn picked_faces(&self) -> Vec<(StepId, [f64; 3])> {
+    pub(crate) fn picked_faces(&self) -> Vec<(StepId, [f64; 3])> {
         self.workspace
             .parts
             .iter()
@@ -125,7 +125,7 @@ impl ShapeItApp {
         let made = command(self.workspace.document(), name, args).map_err(|e| e.message)?;
         // Tried on a copy first: a mate that cannot hold leaves no step.
         let mut trial = self.workspace.document().clone();
-        let id = trial.push(made.operation.clone());
+        let id = put(&mut trial, made.replaces, made.operation.clone());
         let mut model = shapeit_document::regen::Model::new();
         model.rebuild_all(&trial);
         let error = model
@@ -137,7 +137,7 @@ impl ShapeItApp {
             return Err(why);
         }
         self.workspace.change(label, |d| {
-            d.push(made.operation);
+            put(d, made.replaces, made.operation);
         });
         Ok(())
     }
@@ -473,5 +473,21 @@ impl ShapeItApp {
                 });
         });
         ask
+    }
+}
+
+/// Adds the step, or puts it in the place of the one it replaces.
+fn put(
+    document: &mut shapeit_document::model::Document,
+    replaces: Option<StepId>,
+    operation: shapeit_document::model::Operation,
+) -> StepId {
+    let old = replaces.and_then(|id| document.steps.iter_mut().find(|s| s.id == id));
+    match old {
+        Some(step) => {
+            step.operation = operation;
+            step.id
+        }
+        None => document.push(operation),
     }
 }

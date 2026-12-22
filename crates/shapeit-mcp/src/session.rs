@@ -475,6 +475,7 @@ impl Session {
             Operation::Opening { wall, .. } => vec![*wall],
             Operation::Route { .. }
             | Operation::Wall { .. }
+            | Operation::Subd { .. }
             | Operation::Slab { .. }
             | Operation::Roof { .. }
             | Operation::Stair { .. }

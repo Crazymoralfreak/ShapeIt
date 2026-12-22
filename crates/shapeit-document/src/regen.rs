@@ -297,6 +297,11 @@ fn apply(
             })?;
             after.insert(step.id, body);
         }
+        Operation::Subd { cage } => {
+            let cage = cage.clone();
+            let body = isolate::run(limit, cancel, move || crate::subd::build(&cage))?;
+            after.insert(step.id, body);
+        }
         Operation::Mate { bodies, mates } => {
             crate::assembly::apply_mate(bodies, mates, before, &mut after)?;
         }

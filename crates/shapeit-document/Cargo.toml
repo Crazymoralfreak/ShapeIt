@@ -20,6 +20,7 @@ serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 shapeit-core.workspace = true
 shapeit-drawing.workspace = true
 shapeit-cam.workspace = true
+shapeit-subd.workspace = true
 shapeit-io.workspace = true
 shapeit-library.workspace = true
 shapeit-sheetmetal.workspace = true

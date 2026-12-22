@@ -31,6 +31,7 @@ members = [
   "crates/shapeit-sketch",
   "crates/shapeit-table",
   "crates/shapeit-cam",
+  "crates/shapeit-subd",
   "crates/shapeit-library",
   "crates/shapeit-solver",
   "crates/shapeit-system",
@@ -73,6 +74,7 @@ shapeit-settings = { path = "crates/shapeit-settings" }
 shapeit-sketch = { path = "crates/shapeit-sketch" }
 shapeit-table = { path = "crates/shapeit-table" }
 shapeit-cam = { path = "crates/shapeit-cam" }
+shapeit-subd = { path = "crates/shapeit-subd" }
 shapeit-library = { path = "crates/shapeit-library" }
 shapeit-solver = { path = "crates/shapeit-solver" }
 shapeit-ui-kit = { path = "crates/shapeit-ui-kit" }

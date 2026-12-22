@@ -1,0 +1,16 @@
+[package]
+name = "shapeit-subd"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "Subdivision modelling: a cage of faces, Catmull-Clark with sharp creases and the edits of the cage."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

@@ -222,6 +222,7 @@ fn uses(operation: &Operation) -> Vec<StepId> {
         Operation::Opening { wall, .. } => vec![*wall],
         Operation::Route { .. }
         | Operation::Wall { .. }
+        | Operation::Subd { .. }
         | Operation::Slab { .. }
         | Operation::Roof { .. }
         | Operation::Stair { .. } => Vec::new(),

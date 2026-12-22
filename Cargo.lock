@@ -5274,6 +5274,7 @@ dependencies = [
  "shapeit-numbers",
  "shapeit-sheetmetal",
  "shapeit-sketch",
+ "shapeit-subd",
  "tempfile",
  "zip 9.10.0",
 ]
@@ -5512,6 +5513,13 @@ version = "0.0.1"
 dependencies = [
  "nalgebra",
  "proptest",
+]
+
+[[package]]
+name = "shapeit-subd"
+version = "0.0.1"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

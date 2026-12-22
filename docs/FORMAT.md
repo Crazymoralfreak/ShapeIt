@@ -334,3 +334,8 @@ step is of a kind it does not know, the file cannot be shown.
 ## `machining`
 
 Задание на обработку (фаза 15), необязательное поле документа: `margin`, `top`, `safe` (мм); `tools` — `{number, kind, diameter, flute, rpm, feed, plunge, stepdown, stepover}`; `operations` — `{kind: face|contour|pocket|drill|engrave, tool, …}` (пустые `lines` у гравировки — по эскизам); `post`; `origin`; `manual` — ручные операции маршрутной карты. Траектории не хранятся: они считаются по построенным телам.
+
+## Шаг `subd`
+
+Сглаженное тело (фаза 16): `cage` — `points` (мм), `faces` (номера углов против часовой стрелки снаружи), `creases` — острые рёбра парами номеров. Правки клетки меняют этот же шаг.
+

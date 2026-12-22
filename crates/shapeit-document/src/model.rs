@@ -162,6 +162,8 @@ pub enum Operation {
         #[serde(default)]
         bend: f64,
     },
+    /// A smooth body from a cage of faces (plan phase 16).
+    Subd { cage: shapeit_subd::Cage },
     /// A wall on the line from `from` to `to`, standing on `from[2]`
     /// (plan phase 14).
     Wall {

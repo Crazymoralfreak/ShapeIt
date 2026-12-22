@@ -42,6 +42,7 @@ mod sidebar;
 mod size_edit;
 mod size_labels;
 mod sketch_mode;
+mod subd_ui;
 mod table_ui;
 mod theme_editor;
 mod timeline;
@@ -277,6 +278,7 @@ struct ShapeItApp {
     assembly: assembly_ui::AssemblyUi,
     building: building_ui::BuildingUi,
     machining: machining_ui::MachiningUi,
+    subd: subd_ui::SubdUi,
     /// A file to open, once unsaved changes are answered.
     pending_open: Option<std::path::PathBuf>,
     /// The export waiting for the path dialog of `serve`.
@@ -386,6 +388,7 @@ impl ShapeItApp {
             assembly: assembly_ui::AssemblyUi::default(),
             building: building_ui::BuildingUi::default(),
             machining: machining_ui::MachiningUi::default(),
+            subd: subd_ui::SubdUi::default(),
             pending_open: None,
             pending_export: None,
             repaint: std::sync::Arc::default(),
@@ -1484,6 +1487,7 @@ impl ShapeItApp {
         self.assembly_card(&ctx, viewport_rect);
         self.building_card(&ctx, viewport_rect);
         self.machining_card(&ctx, viewport_rect);
+        self.subd_card(&ctx, viewport_rect);
         self.drawing_window(&ctx);
         self.drawing_check_window(&ctx);
         self.trace_window(&ctx);

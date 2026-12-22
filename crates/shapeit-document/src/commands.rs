@@ -174,6 +174,7 @@ pub fn specs() -> impl Iterator<Item = &'static Spec> {
         .chain(crate::sheet::SPECS.iter())
         .chain(crate::assembly::SPECS)
         .chain(crate::bim::SPECS)
+        .chain(crate::subd::SPECS)
 }
 
 /// What a command does to a document.
@@ -219,6 +220,10 @@ pub fn command(document: &Document, name: &str, args: &Value) -> Result<Command,
         command: name.to_owned(),
         args: original.clone(),
     });
+    // An edit of a cage changes its step, so no variable stays bound to it.
+    if crate::subd::is_subd_command(name) {
+        return crate::subd::command(document, spec, args);
+    }
     if crate::datums::SPECS.iter().any(|s| s.name == name) {
         let operation = crate::datums::operation(document, spec, args)?;
         return Ok(Command {
@@ -660,6 +665,7 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         | Operation::Script { .. }
         | Operation::Route { .. }
         | Operation::Wall { .. }
+        | Operation::Subd { .. }
         | Operation::Slab { .. }
         | Operation::Roof { .. }
         | Operation::Stair { .. } => (vec![step], vec![], vec![]),
@@ -712,6 +718,7 @@ pub fn label(operation: &Operation) -> String {
         Operation::Mate { .. } => "mate".to_owned(),
         Operation::Route { .. } => "route".to_owned(),
         Operation::Wall { .. } => "wall".to_owned(),
+        Operation::Subd { .. } => "smooth body".to_owned(),
         Operation::Opening { door: true, .. } => "door".to_owned(),
         Operation::Opening { door: false, .. } => "window".to_owned(),
         Operation::Slab { .. } => "floor".to_owned(),

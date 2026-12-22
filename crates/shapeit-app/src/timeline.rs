@@ -53,6 +53,7 @@ pub fn command_of(operation: &Operation) -> CommandId {
         } => CommandId::Lattice,
         Operation::Process { .. } => CommandId::Relief,
         Operation::Mate { .. } | Operation::Route { .. } => CommandId::Assembly,
+        Operation::Subd { .. } => CommandId::Smooth,
         Operation::Wall { .. }
         | Operation::Opening { .. }
         | Operation::Slab { .. }

@@ -94,7 +94,7 @@ fn commands_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables", "part", "sheet", "building"], "description": "Default model: primitives and booleans, with the others by name. part: standard parts (screws, nuts, bearings, gears, pulleys, springs, profiles, plastic features) with their sizes and the choices each size takes, model.frame (profile bars along a sketch in space) and model.blank with the blanks the user saved. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass). sheet: sheet metal (sheet.base from a sketch, flange, hem, fold, cut); the flat_pattern and nesting tools unfold and lay it out. building: bim.wall, bim.door, bim.window, bim.slab, bim.roof, bim.stair; drawing {floor} draws a floor plan, export to .ifc writes IFC4." }
+            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables", "part", "sheet", "building", "smooth"], "description": "Default model: primitives and booleans, with the others by name. part: standard parts (screws, nuts, bearings, gears, pulleys, springs, profiles, plastic features) with their sizes and the choices each size takes, model.frame (profile bars along a sketch in space) and model.blank with the blanks the user saved. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass). sheet: sheet metal (sheet.base from a sketch, flange, hem, fold, cut); the flat_pattern and nesting tools unfold and lay it out. building: bim.wall, bim.door, bim.window, bim.slab, bim.roof, bim.stair; drawing {floor} draws a floor plan, export to .ifc writes IFC4. smooth: subd.new and edits of its cage, a face named by a point near it." }
         },
         "additionalProperties": false
     })
@@ -691,13 +691,13 @@ impl Server {
             None => "model",
             Some(
                 g @ ("model" | "sketch" | "feature" | "construction" | "variables" | "part"
-                | "sheet" | "building"),
+                | "sheet" | "building" | "smooth"),
             ) => g,
             Some(other) => {
                 return ToolResult::error(
                     "bad_argument",
                     &format!(
-                        "group is model, feature, sketch, construction, variables, part, sheet or building, not {other}"
+                        "group is model, feature, sketch, construction, variables, part, sheet, building or smooth, not {other}"
                     ),
                 );
             }
@@ -716,6 +716,8 @@ impl Server {
                 "sheet"
             } else if s.name.starts_with("bim.") {
                 "building"
+            } else if s.name.starts_with("subd.") {
+                "smooth"
             } else if s.name == "model.plane" || s.name == "model.axis" {
                 "construction"
             } else if shapeit_document::features::is_feature(s.name) {
@@ -759,19 +761,21 @@ impl Server {
                     && !is_library(s.name)
                     && !s.name.starts_with("sheet.")
                     && !s.name.starts_with("bim.")
+                    && !s.name.starts_with("subd.")
             })
             .map(|s| s.name)
             .collect();
-        if group != "sheet" {
-            others.push("sheet.* (group sheet)");
-        }
-        if group != "building" {
-            others.push("bim.* (group building)");
+        for (name, hint) in [
+            ("sheet", "sheet.*"),
+            ("building", "bim.*"),
+            ("smooth", "subd.* (groups by name)"),
+        ] {
+            if group != name {
+                others.push(hint);
+            }
         }
         if group != "part" {
-            others.push(
-                "part.*, model.frame and model.blank (standard parts, frames, the user's blanks: group part)",
-            );
+            others.push("part.*, model.frame, model.blank (group part)");
         }
         let run_text = shapeit_document::commands::specs()
             .filter(in_group)

@@ -3965,3 +3965,39 @@ fn a_part_is_machined_from_the_card() {
     settle(&mut h);
     h.get_by_label("The settings or the model changed: compute again.");
 }
+
+#[test]
+fn a_smooth_body_is_shaped_from_the_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1200.0, 1200.0))
+        .build_ui_state(|ui, app: &mut ShapeItApp| app.draw(ui), app_in(dir.path()));
+    h.ctx
+        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+    settle(&mut h);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Smooth);
+    settle(&mut h);
+    h.get_by_label("From a box").click();
+    settle(&mut h);
+    h.get_by_label("Pick a face of a smooth body to edit its cage.");
+    let body = h.state().workspace.document().steps[0].id;
+    // The second face of the box cage is its top.
+    let top = shapeit_document::commands::Part::Face(1);
+    h.state_mut().workspace.pick_part(Some((body, top)), false);
+    settle(&mut h);
+    h.get_by_label("Extrude the face").click();
+    settle(&mut h);
+    let cage = |h: &Harness<'_, ShapeItApp>| {
+        shapeit_document::subd::cage_of(h.state().workspace.document(), body)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(cage(&h).faces.len(), 10);
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+    h.state_mut().workspace.pick_part(Some((body, top)), false);
+    settle(&mut h);
+    h.get_by_label("Sharp edges").click();
+    settle(&mut h);
+    assert_eq!(cage(&h).creases.len(), 4);
+}

@@ -108,10 +108,18 @@ impl ShapeItApp {
                 // The cards share a corner of the view.
                 self.building.open = false;
                 self.machining.open = false;
+                self.subd.open = false;
             }
             CommandId::Building => {
                 self.building.open = !self.building.open;
                 self.assembly.open = false;
+                self.machining.open = false;
+                self.subd.open = false;
+            }
+            CommandId::Smooth => {
+                self.subd.open = !self.subd.open;
+                self.assembly.open = false;
+                self.building.open = false;
                 self.machining.open = false;
             }
             CommandId::Machining => {

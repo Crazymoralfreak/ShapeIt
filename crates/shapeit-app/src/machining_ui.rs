@@ -129,17 +129,6 @@ pub(crate) struct MachiningUi {
     running: Option<Receiver<Done>>,
 }
 
-#[cfg(test)]
-impl MachiningUi {
-    pub(crate) fn busy(&self) -> bool {
-        self.running.is_some()
-    }
-
-    pub(crate) fn machined(&self) -> Option<&Machined> {
-        self.done.as_ref().and_then(|d| d.result.as_ref().ok())
-    }
-}
-
 enum Ask {
     Compute,
     Gcode,
@@ -493,5 +482,16 @@ impl ShapeItApp {
             *job = choice.applied(job);
         }
         ask
+    }
+}
+
+#[cfg(test)]
+impl MachiningUi {
+    pub(crate) fn busy(&self) -> bool {
+        self.running.is_some()
+    }
+
+    pub(crate) fn machined(&self) -> Option<&Machined> {
+        self.done.as_ref().and_then(|d| d.result.as_ref().ok())
     }
 }
