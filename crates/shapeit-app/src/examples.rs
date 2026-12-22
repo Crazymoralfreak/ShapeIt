@@ -276,6 +276,130 @@ mod tests {
         b.document
     }
 
+    /// A document made by the same commands a person or the chat runs.
+    fn script(commands: &[(&str, serde_json::Value)]) -> Document {
+        let mut document = Document::new();
+        for (name, args) in commands {
+            if shapeit_document::variables::is_variable_command(name) {
+                shapeit_document::variables::change(&mut document, name, args).unwrap();
+            } else {
+                let command = shapeit_document::commands::command(&document, name, args).unwrap();
+                shapeit_document::commands::apply(&mut document, command);
+            }
+        }
+        document
+    }
+
+    fn organiser() -> Document {
+        use serde_json::json;
+        let mut commands = vec![("model.box", json!({"size": [120, 60, 30]}))];
+        for x in [20, 50, 80] {
+            commands.push((
+                "model.hole",
+                json!({"body": "b1", "at": [x, 30, 30], "diameter": 24, "depth": 26}),
+            ));
+        }
+        commands.push((
+            "model.hole",
+            json!({"body": "b1", "at": [105, 30, 30], "diameter": 12, "depth": 26}),
+        ));
+        script(&commands)
+    }
+
+    fn plate() -> Document {
+        use serde_json::json;
+        script(&[
+            ("var.set", json!({"name": "width", "expression": "80"})),
+            ("var.set", json!({"name": "thickness", "expression": "6"})),
+            ("var.set", json!({"name": "hole", "expression": "6.6"})),
+            (
+                "model.box",
+                json!({"size": ["width", "width / 2", "thickness"]}),
+            ),
+            (
+                "model.hole",
+                json!({"body": "b1", "at": [10, 10, 6], "diameter": "hole"}),
+            ),
+            (
+                "model.hole",
+                json!({"body": "b1", "at": [70, 30, 6], "diameter": "hole"}),
+            ),
+        ])
+    }
+
+    fn corner() -> Document {
+        use serde_json::json;
+        script(&[
+            ("sketch.new", json!({})),
+            (
+                "sketch.rectangle",
+                json!({"sketch": "s1", "corner": [0, 0], "opposite": [80, 40]}),
+            ),
+            ("sheet.base", json!({"sketch": "s1", "thickness": 2})),
+            (
+                "sheet.flange",
+                json!({"body": "b2", "at": [80, 20, 2], "length": 30, "angle": 90}),
+            ),
+        ])
+    }
+
+    fn gears() -> Document {
+        use serde_json::json;
+        script(&[
+            (
+                "part.spur_gear",
+                json!({"module": 2, "teeth": 20, "at": [0, 0, 0]}),
+            ),
+            (
+                "part.spur_gear",
+                json!({"module": 2, "teeth": 40, "at": [60, 0, 0]}),
+            ),
+        ])
+    }
+
+    fn shelf() -> Document {
+        use serde_json::json;
+        script(&[
+            (
+                "model.box",
+                json!({"size": [18, 200, 400], "at": [0, 0, 0]}),
+            ),
+            (
+                "model.box",
+                json!({"size": [18, 200, 400], "at": [482, 0, 0]}),
+            ),
+            (
+                "model.box",
+                json!({"size": [464, 200, 18], "at": [18, 0, 40]}),
+            ),
+            (
+                "model.box",
+                json!({"size": [464, 200, 18], "at": [18, 0, 200]}),
+            ),
+            (
+                "model.box",
+                json!({"size": [464, 200, 18], "at": [18, 0, 382]}),
+            ),
+        ])
+    }
+
+    fn box_with_lid() -> Document {
+        use serde_json::json;
+        script(&[
+            ("model.box", json!({"size": [70, 50, 25]})),
+            (
+                "model.shell",
+                json!({"body": "b1", "thickness": 2, "open": [[35, 25, 25]]}),
+            ),
+            ("model.box", json!({"size": [70, 50, 3], "at": [0, 60, 0]})),
+            (
+                "model.box",
+                json!({"size": [65.6, 45.6, 3], "at": [2.2, 62.2, 3]}),
+            ),
+            ("model.union", json!({"target": "b3", "tools": ["b4"]})),
+        ])
+    }
+
     #[test]
     #[ignore]
     fn write_examples() {
@@ -317,6 +441,60 @@ mod tests {
                     "Стержень, повёрнутый набок, и два шара на его концах.",
                 ),
                 dumbbell(),
+            ),
+            (
+                "plate.shapeit",
+                text("Plate from variables", "Пластина на переменных"),
+                text(
+                    "Change width, thickness or hole in the Variables tab: the part follows.",
+                    "Меняйте width, thickness или hole во вкладке «Переменные»: деталь следует за ними.",
+                ),
+                plate(),
+            ),
+            (
+                "organiser.shapeit",
+                text("Desk organiser", "Органайзер"),
+                text(
+                    "A block with blind holes for pens, ready to print.",
+                    "Брусок с глухими отверстиями под ручки, готовый к печати.",
+                ),
+                organiser(),
+            ),
+            (
+                "lidded-box.shapeit",
+                text("Box with a lid", "Коробка с крышкой"),
+                text(
+                    "A shelled box and a lid with a lip that fits inside with 0.2 mm to spare.",
+                    "Оболочка и крышка с буртиком, который входит внутрь с зазором 0,2 мм.",
+                ),
+                box_with_lid(),
+            ),
+            (
+                "sheet-corner.shapeit",
+                text("Sheet corner", "Уголок из листа"),
+                text(
+                    "A base wall and a flange with the flat pattern to cut.",
+                    "Основание и полка из листа с развёрткой под резку.",
+                ),
+                corner(),
+            ),
+            (
+                "gear-pair.shapeit",
+                text("Pair of gears", "Пара шестерён"),
+                text(
+                    "Two spur gears of module 2 at their centre distance, from the parts library.",
+                    "Две прямозубые шестерни модуля 2 на межосевом расстоянии, из библиотеки деталей.",
+                ),
+                gears(),
+            ),
+            (
+                "shelf.shapeit",
+                text("Bookshelf", "Полка"),
+                text(
+                    "Five boards of 18 mm: a cutting list and a bill of materials come from it.",
+                    "Пять досок по 18 мм: из них получаются карта раскроя и спецификация.",
+                ),
+                shelf(),
             ),
         ];
         let mut index = Vec::new();
