@@ -1113,3 +1113,34 @@ fn a_house_is_built_drawn_and_written_to_ifc() {
     assert_eq!(text.matches("IFCDOOR(").count(), 1);
     assert_eq!(text.matches("IFCBUILDINGSTOREY(").count(), 2);
 }
+
+#[test]
+fn a_plate_is_machined_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("plate.shapeit")).unwrap();
+    tool(
+        &mut s,
+        "run",
+        json!({"command": "model.box", "arguments": {"size": [30, 20, 6]}}),
+    );
+    let wrong = tool(&mut s, "machining", json!({"job": {"speed": 1}}));
+    assert_eq!(wrong["isError"], true, "{wrong}");
+    let program = dir.path().join("plate.nc");
+    let made = tool(
+        &mut s,
+        "machining",
+        json!({"path": program, "job": {"post": "linuxcnc", "operations": [{"kind": "contour", "tool": 1, "tabs": 2}]}}),
+    );
+    assert_eq!(made["isError"], false, "{made}");
+    assert_eq!(made["structuredContent"]["gouged_mm3"], 0.0);
+    let program = std::fs::read_to_string(&program).unwrap();
+    assert!(
+        program.contains("T1 M6") && program.ends_with("M2\n"),
+        "{program}"
+    );
+    // The job is kept with the document.
+    let card = dir.path().join("card.csv");
+    tool(&mut s, "machining", json!({"path": card}));
+    let card = std::fs::read_to_string(&card).unwrap();
+    assert!(card.contains("перемычками"), "{card}");
+}

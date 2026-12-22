@@ -18,6 +18,7 @@ mod drawing;
 pub mod files;
 mod from_drawing;
 pub mod live;
+mod machining;
 mod make;
 mod session;
 mod show;
@@ -356,6 +357,15 @@ const TOOLS: &[Tool] = &[
                       document. Returns the remarks of the ЕСКД check.",
         input_schema: drawing::drawing_schema,
         call: Server::tool_drawing,
+    },
+    Tool {
+        name: "machining",
+        title: "Machine the part",
+        description: "2.5D milling of the model: toolpaths, simulation, G-code \
+                      (GRBL, LinuxCNC, Mach3, Marlin laser) and the route card \
+                      (ГОСТ 3.1118). Nothing is sent to a machine.",
+        input_schema: machining::machining_schema,
+        call: Server::tool_machining,
     },
     Tool {
         name: "from_drawing",
@@ -753,7 +763,7 @@ impl Server {
             .map(|s| s.name)
             .collect();
         if group != "sheet" {
-            others.push("sheet.* (sheet metal: group sheet)");
+            others.push("sheet.* (group sheet)");
         }
         if group != "building" {
             others.push("bim.* (group building)");

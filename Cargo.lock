@@ -5173,6 +5173,7 @@ dependencies = [
  "serde_json",
  "shapeit-analysis",
  "shapeit-assets",
+ "shapeit-cam",
  "shapeit-chat",
  "shapeit-commands",
  "shapeit-core",
@@ -5217,6 +5218,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "shapeit-cam"
+version = "0.0.1"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "shapeit-chat"
 version = "0.0.1"
 dependencies = [
@@ -5256,6 +5264,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shapeit-analysis",
+ "shapeit-cam",
  "shapeit-core",
  "shapeit-drawing",
  "shapeit-io",
@@ -5357,6 +5366,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shapeit-analysis",
+ "shapeit-cam",
  "shapeit-commands",
  "shapeit-core",
  "shapeit-document",

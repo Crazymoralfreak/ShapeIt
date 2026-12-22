@@ -3919,3 +3919,49 @@ fn a_house_is_built_from_the_card() {
     let spec = h.state().workspace.document().drawing.clone().unwrap();
     assert_eq!(spec.plan_at, Some(1200.0));
 }
+
+#[test]
+fn a_part_is_machined_from_the_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1200.0, 1200.0))
+        .build_ui_state(|ui, app: &mut ShapeItApp| app.draw(ui), app_in(dir.path()));
+    h.ctx
+        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+    settle(&mut h);
+    h.state_mut()
+        .checked_step("model.box", &serde_json::json!({"size": [30, 20, 6]}), "x")
+        .unwrap();
+    settle(&mut h);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Machining);
+    settle(&mut h);
+    h.get_by_label("Compute").click();
+    let wait = |h: &mut Harness<'static, ShapeItApp>| {
+        for _ in 0..1500 {
+            h.step();
+            if !h.state().machining.busy() && h.state().machining.machined().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        settle(h);
+    };
+    wait(&mut h);
+    let machined = h.state().machining.machined().unwrap();
+    assert!(!machined.paths.is_empty());
+    assert!(h.state().workspace.document().machining.is_some());
+
+    let program = dir.path().join("part.nc");
+    h.state_mut().save_gcode(&program);
+    shapeit_cam::check_gcode(&std::fs::read_to_string(&program).unwrap()).unwrap();
+    let card = dir.path().join("card.pdf");
+    h.state_mut().save_route_card(&card);
+    assert!(std::fs::read(&card).unwrap().starts_with(b"%PDF"));
+
+    // Another choice makes the result stale until it is computed again.
+    settle(&mut h);
+    h.get_by_label("Engrave the sketches").click();
+    settle(&mut h);
+    h.get_by_label("The settings or the model changed: compute again.");
+}

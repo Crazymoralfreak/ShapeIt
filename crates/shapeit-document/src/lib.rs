@@ -5,6 +5,7 @@ pub mod assembly;
 pub mod autosave;
 pub mod bim;
 pub mod blanks;
+pub mod cam;
 pub mod commands;
 pub mod datums;
 pub mod design_table;

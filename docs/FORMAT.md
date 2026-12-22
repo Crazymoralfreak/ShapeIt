@@ -331,3 +331,6 @@ step is of a kind it does not know, the file cannot be shown.
 - `roof`: `from`, `to` (противоположные углы на высоте карниза), `pitch` (градусы), `overhang`.
 - `stair`: `from` (низ), `to` (верх), `width`, `riser` (наибольший подступенок).
 
+## `machining`
+
+Задание на обработку (фаза 15), необязательное поле документа: `margin`, `top`, `safe` (мм); `tools` — `{number, kind, diameter, flute, rpm, feed, plunge, stepdown, stepover}`; `operations` — `{kind: face|contour|pocket|drill|engrave, tool, …}` (пустые `lines` у гравировки — по эскизам); `post`; `origin`; `manual` — ручные операции маршрутной карты. Траектории не хранятся: они считаются по построенным телам.

@@ -494,6 +494,9 @@ pub struct Document {
     /// How the model is drawn (plan phase 11); the views follow it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing: Option<shapeit_drawing::Spec>,
+    /// How the part is machined (plan phase 15); the toolpaths follow it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machining: Option<shapeit_cam::Job>,
     /// The lighting of the realistic view.
     #[serde(default, skip_serializing_if = "Scene::is_default")]
     pub scene: Scene,
@@ -583,6 +586,7 @@ impl Default for Document {
             blank: None,
             materials: Vec::new(),
             drawing: None,
+            machining: None,
             scene: Scene::default(),
             next_id: 1,
         }

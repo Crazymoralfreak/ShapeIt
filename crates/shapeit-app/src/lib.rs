@@ -24,6 +24,7 @@ mod from_drawing_ui;
 mod handles;
 mod help_window;
 mod lessons;
+mod machining_ui;
 mod make_ui;
 pub mod measure;
 mod model_ui;
@@ -275,6 +276,7 @@ struct ShapeItApp {
     from_drawing: Option<from_drawing_ui::FromDrawingUi>,
     assembly: assembly_ui::AssemblyUi,
     building: building_ui::BuildingUi,
+    machining: machining_ui::MachiningUi,
     /// A file to open, once unsaved changes are answered.
     pending_open: Option<std::path::PathBuf>,
     /// The export waiting for the path dialog of `serve`.
@@ -383,6 +385,7 @@ impl ShapeItApp {
             from_drawing: None,
             assembly: assembly_ui::AssemblyUi::default(),
             building: building_ui::BuildingUi::default(),
+            machining: machining_ui::MachiningUi::default(),
             pending_open: None,
             pending_export: None,
             repaint: std::sync::Arc::default(),
@@ -1480,6 +1483,7 @@ impl ShapeItApp {
         self.make_frame(&ctx, viewport_rect);
         self.assembly_card(&ctx, viewport_rect);
         self.building_card(&ctx, viewport_rect);
+        self.machining_card(&ctx, viewport_rect);
         self.drawing_window(&ctx);
         self.drawing_check_window(&ctx);
         self.trace_window(&ctx);

@@ -223,6 +223,7 @@ pub enum CommandId {
     FromDrawing,
     Assembly,
     Building,
+    Machining,
     Undo,
     Redo,
     Delete,
@@ -326,6 +327,7 @@ impl CommandId {
             CommandId::FromDrawing => "drawing.from",
             CommandId::Assembly => "assembly.open",
             CommandId::Building => "building.open",
+            CommandId::Machining => "cam.open",
             CommandId::Undo => "edit.undo",
             CommandId::Redo => "edit.redo",
             CommandId::Delete => "edit.delete",
@@ -473,6 +475,12 @@ pub const COMMANDS: &[Command] = &[
         id: CommandId::Building,
         menu: Menu::Model,
         label_key: "cmd-building",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::Machining,
+        menu: Menu::Model,
+        label_key: "cmd-machining",
         shortcut: None,
     },
     Command {
