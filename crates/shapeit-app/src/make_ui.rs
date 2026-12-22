@@ -185,6 +185,18 @@ fn read_picture(path: &Path) -> Result<Picture, String> {
     Ok(Picture::pack(grey.width(), grey.height(), grey.as_raw()))
 }
 
+/// The button that does what the card is for.
+fn primary(
+    ui: &mut egui::Ui,
+    palette: &shapeit_ui_kit::Palette,
+    enabled: bool,
+    text: String,
+) -> bool {
+    let button =
+        egui::Button::new(RichText::new(text).color(palette.on_accent)).fill(palette.accent);
+    ui.add_enabled(enabled, button).clicked()
+}
+
 fn number(ui: &mut egui::Ui, label: String, value: &mut f64, range: std::ops::RangeInclusive<f64>) {
     ui.horizontal(|ui| {
         let name = ui.label(label).id;
@@ -776,7 +788,7 @@ impl ShapeItApp {
                     number(ui, self.tr.tr("make-shell"), &mut c.shell, 0.0..=20.0);
                     caption(ui, &palette, self.tr.tr("make-lattice-note"));
                     ui.horizontal(|ui| {
-                        make = ui.button(self.tr.tr("make-apply")).clicked();
+                        make = primary(ui, &palette, true, self.tr.tr("make-apply"));
                         close = ui.button(self.tr.tr("path-dialog-cancel")).clicked();
                     });
                 });
@@ -798,12 +810,7 @@ impl ShapeItApp {
                     number(ui, self.tr.tr("make-depth"), &mut c.depth, -10.0..=10.0);
                     number(ui, self.tr.tr("make-detail"), &mut c.detail, 0.2..=5.0);
                     ui.horizontal(|ui| {
-                        make = ui
-                            .add_enabled(
-                                c.picture.is_some(),
-                                egui::Button::new(self.tr.tr("make-apply")),
-                            )
-                            .clicked();
+                        make = primary(ui, &palette, c.picture.is_some(), self.tr.tr("make-apply"));
                         close = ui.button(self.tr.tr("path-dialog-cancel")).clicked();
                     });
                 });
@@ -832,7 +839,7 @@ impl ShapeItApp {
                     ui.checkbox(&mut o.pins, self.tr.tr("make-pins"));
                     caption(ui, &palette, self.tr.tr("make-mold-note"));
                     ui.horizontal(|ui| {
-                        make = ui.button(self.tr.tr("make-apply")).clicked();
+                        make = primary(ui, &palette, true, self.tr.tr("make-apply"));
                         close = ui.button(self.tr.tr("path-dialog-cancel")).clicked();
                     });
                 });
@@ -883,8 +890,14 @@ impl ShapeItApp {
                                 ui.horizontal(|ui| {
                                     let (mut e, mut r) = (*extruder, *print);
                                     let extruder_name = ui.label(self.tr.tr("make-extruder")).id;
-                                    ui.add(egui::DragValue::new(&mut e).range(0..=16))
-                                        .labelled_by(extruder_name);
+                                    let mut shown = e.max(1);
+                                    if ui
+                                        .add(egui::DragValue::new(&mut shown).range(1..=16))
+                                        .labelled_by(extruder_name)
+                                        .changed()
+                                    {
+                                        e = shown;
+                                    }
                                     let combo = egui::ComboBox::from_id_salt(("role", id.0))
                                         .selected_text(self.tr.tr(role_key(r)))
                                         .show_ui(ui, |ui| {
@@ -904,7 +917,7 @@ impl ShapeItApp {
                             }
                         });
                     ui.horizontal(|ui| {
-                        save = ui.button(self.tr.tr("make-save-3mf")).clicked();
+                        save = primary(ui, &palette, true, self.tr.tr("make-save-3mf"));
                         close = ui.button(self.tr.tr("show-done")).clicked();
                     });
                 });
@@ -961,7 +974,7 @@ impl ShapeItApp {
                             ui.add(egui::TextEdit::singleline(&mut key).password(true))
                                 .labelled_by(name);
                             caption(ui, &palette, self.tr.tr("make-key-note"));
-                            add = ui.button(self.tr.tr("make-add-printer")).clicked();
+                            add = primary(ui, &palette, true, self.tr.tr("make-add-printer"));
                         }
                         Some(p) => {
                             ui.label(format!("{} · {}", p.name, p.address));

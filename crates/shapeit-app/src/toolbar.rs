@@ -46,19 +46,23 @@ pub const GROUPS: &[&[CommandId]] = &[
         CommandId::FlatPattern,
     ],
     &[
-        CommandId::PrintOrientation,
-        CommandId::Lattice,
-        CommandId::Mold,
-        CommandId::SlicerExport,
-        CommandId::SendToPrinter,
-    ],
-    &[
         CommandId::Material,
         CommandId::ViewRealistic,
         CommandId::Environment,
     ],
     &[CommandId::Undo, CommandId::Redo],
     &[CommandId::ViewFrame, CommandId::ViewIsometric],
+];
+
+/// The commands of printing and making, behind one button of the toolbar.
+pub const PRINT_MENU: &[CommandId] = &[
+    CommandId::PrintOrientation,
+    CommandId::PrintEstimate,
+    CommandId::Lattice,
+    CommandId::Relief,
+    CommandId::Mold,
+    CommandId::SlicerExport,
+    CommandId::SendToPrinter,
 ];
 
 /// The short name under a button.

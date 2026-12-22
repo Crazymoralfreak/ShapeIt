@@ -862,6 +862,33 @@ impl ShapeItApp {
                     ui.separator();
                     ui.add_space(4.0);
                 }
+                // Printing sits before the look of the model.
+                if group.first() == Some(&CommandId::Material) {
+                    let name = self.tr.tr("menu-print");
+                    let response = toolbar::button(
+                        ui,
+                        palette,
+                        CommandId::SlicerExport,
+                        &name,
+                        &self.tr.tr("tb-print"),
+                        &name,
+                        true,
+                        labels,
+                        false,
+                    );
+                    egui::Popup::menu(&response).show(|ui| {
+                        for &id in toolbar::PRINT_MENU {
+                            if let Some(command) = shapeit_commands::find(id)
+                                && ui.button(self.tr.tr(command.label_key)).clicked()
+                            {
+                                chosen = Some(id);
+                            }
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                }
                 for &id in *group {
                     let Some(command) = shapeit_commands::find(id) else {
                         continue;

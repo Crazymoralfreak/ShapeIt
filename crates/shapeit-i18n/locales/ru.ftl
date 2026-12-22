@@ -1432,3 +1432,4 @@ tb-relief = Рельеф
 tb-mold = Форма
 tb-3mf = 3MF
 tb-send = Принтер
+tb-print = Печать

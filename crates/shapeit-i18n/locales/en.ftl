@@ -1425,3 +1425,4 @@ tb-relief = Relief
 tb-mold = Mould
 tb-3mf = 3MF
 tb-send = Printer
+tb-print = Print

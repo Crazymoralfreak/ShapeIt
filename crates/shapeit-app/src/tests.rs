@@ -3749,3 +3749,16 @@ fn a_printer_is_added_and_asked_for_its_status() {
     h.run();
     assert!(h.state().settings.printers.is_empty());
 }
+
+#[test]
+fn the_print_button_of_the_toolbar_opens_its_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    app.settings.toolbar = true;
+    let mut h = harness(app);
+    h.get_by_label("Printing and making").click();
+    h.run();
+    h.get_by_label("Print mass, cost and time").click();
+    h.run();
+    assert!(h.state().make.card.is_some());
+}

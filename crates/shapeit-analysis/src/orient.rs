@@ -101,7 +101,15 @@ pub fn orient(soup: &Soup, overhang_degrees: f64, count: usize) -> Result<Vec<Or
         if best.len() == count {
             break;
         }
-        if best.iter().all(|b| dot(b.down, o.down) < 0.98) {
+        // The same way of standing by another face of a symmetric part is
+        // no other choice.
+        let same = |b: &Orientation| {
+            dot(b.down, o.down) >= 0.98
+                || ((b.overhang - o.overhang).abs() < total * 1e-3
+                    && (b.contact - o.contact).abs() < total * 1e-3
+                    && (b.height - o.height).abs() < size * 1e-3)
+        };
+        if !best.iter().any(same) {
             best.push(o);
         }
     }
@@ -137,6 +145,13 @@ mod tests {
         assert!(best[0].overhang < 1e-6);
         assert!(best.len() == 3);
         assert!(best[0].score <= best[1].score);
+    }
+
+    #[test]
+    fn a_cube_has_one_way_to_stand_on_a_face() {
+        let found = orient(&cube([0.0; 3], [10.0; 3]), 45.0, 5).unwrap();
+        let flat = found.iter().filter(|o| o.contact > 99.0).count();
+        assert_eq!(flat, 1, "{found:?}");
     }
 
     #[test]
