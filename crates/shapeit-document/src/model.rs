@@ -196,6 +196,15 @@ pub struct Step {
     /// Skipped when the model is rebuilt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
+    /// The command the step was made from, when an argument of it is an
+    /// expression with variables; the step is made again from it when a
+    /// variable changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::variables::Source>,
+    /// Why the command no longer works with the variables as they are;
+    /// worked out again on loading.
+    #[serde(skip)]
+    pub binding_error: Option<String>,
 }
 
 /// How a body is shown; kept apart from the steps so hiding one is not a
@@ -235,6 +244,9 @@ pub struct Document {
     /// Sizes pinned to the model; like looks, not steps of the history.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<Pin>,
+    /// Named values steps can use (plan phase 5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<crate::variables::Variable>,
     next_id: u64,
 }
 
@@ -311,6 +323,7 @@ impl Default for Document {
             selections: BTreeMap::new(),
             units: Units::Mm,
             pins: Vec::new(),
+            variables: Vec::new(),
             next_id: 1,
         }
     }
@@ -323,12 +336,23 @@ impl Document {
 
     /// Appends a step and returns its id.
     pub fn push(&mut self, operation: Operation) -> StepId {
+        self.push_from(operation, None)
+    }
+
+    /// Appends a step that keeps the command it came from, if any.
+    pub fn push_from(
+        &mut self,
+        operation: Operation,
+        source: Option<crate::variables::Source>,
+    ) -> StepId {
         let id = StepId(self.next_id.max(1));
         self.next_id = id.0 + 1;
         self.steps.push(Step {
             id,
             operation,
             suppressed: false,
+            source,
+            binding_error: None,
         });
         id
     }
@@ -380,6 +404,7 @@ impl Document {
         }
         let largest = seen.last().map_or(0, |id| id.0);
         self.next_id = self.next_id.clamp(largest + 1, MAX_ID);
+        crate::variables::refresh(&mut self);
         Ok(self)
     }
 }

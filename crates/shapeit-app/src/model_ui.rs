@@ -428,7 +428,6 @@ impl ShapeItApp {
 
     /// The list of bodies and the properties of the selected one.
     pub(crate) fn bodies_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading(self.tr.tr("bodies-heading"));
         let ids: Vec<StepId> = self.workspace.built.meshes.keys().copied().collect();
         if ids.is_empty() {
             ui.label(self.tr.tr("bodies-empty"));

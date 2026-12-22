@@ -70,6 +70,15 @@ them so they read back to the same `f64`.
 | `id` | integer, 1 ≤ id < 2⁵³ | Unique in the document; never reused |
 | `operation` | object | What the step does (below) |
 | `suppressed` | boolean, optional | Skipped when rebuilding; default false |
+| `source` | object, optional | `{ "command": "model.box", "args": { … } }`: the command the step came from, when some of its numbers are expressions of variables. After any change of a variable, and on reading the file, the command runs again on those arguments and its result replaces `operation`. If it fails (a variable gone), the step fails with the reason and the stored `operation` is kept |
+
+### Variables
+
+`"variables": [ { "name": "wall", "expression": "2", "comment": "…" }, … ]`,
+optional, in order. A name starts with a letter, then letters, digits and `_`;
+not a function or constant of the expression language and not an id such as
+`b1`. An expression may use the variables above it only. Lengths are in mm,
+angles in degrees.
 
 Steps run in the order of the array. **A body is known by the id of the step
 that made it**: the box above is body 1 for every later step, and stays body 1

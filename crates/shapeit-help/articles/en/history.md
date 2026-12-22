@@ -1,0 +1,18 @@
+# History and variables
+
+## Variables
+
+A variable gives a size a name: `wall = 2`, `width = 60`, `hole = width / 10`. Open the **Variables** tab of the left panel and press **+ Add**.
+
+- A name starts with a letter, then letters, digits and `_`. Names of functions (`sin`, `max`…) and ids such as `b1` cannot be used.
+- The value is a number or an expression. An expression may use only the variables above it; the ↑ ↓ arrows change the order.
+- Lengths are in millimetres, angles in degrees.
+- Under each variable are its value and how many steps use it.
+
+For a step to follow a variable, type an expression instead of a number: `2*wall`, `width - 2*wall`. When the variable changes, every such step is made again and the model rebuilds. Changing a variable is one entry of undo (Ctrl+Z).
+
+If you delete a variable a step uses, the step shows an error and the model stays as it was before that step. Bring the variable back and the error goes.
+
+## Variables from the chat and MCP
+
+The chat and outside agents set variables with `var.set`, `var.rename` and `var.delete`, and write expressions in the numbers of other commands: `{"size": ["2*wall", 40, "wall"]}`.

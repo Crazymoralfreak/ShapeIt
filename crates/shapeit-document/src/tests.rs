@@ -1469,3 +1469,105 @@ mod face_steps {
         }
     }
 }
+
+mod variables {
+    #![allow(clippy::unwrap_used)]
+    use serde_json::json;
+
+    use crate::commands::{apply, command};
+    use crate::{Document, Model};
+
+    fn volume(document: &Document) -> f64 {
+        let mut model = Model::new();
+        model.rebuild_all(document);
+        assert!(model.errors().is_empty(), "{:?}", model.errors());
+        model
+            .bodies()
+            .values()
+            .map(|b| b.mass_properties(0.01).volume)
+            .sum()
+    }
+
+    #[test]
+    fn a_step_follows_its_variables() {
+        let mut d = Document::new();
+        d.set_variable("w", "20", None).unwrap();
+        d.set_variable("h", "w / 2", Some("half the width"))
+            .unwrap();
+        let c = command(&d, "model.box", &json!({"size": ["w", "w", "h"]})).unwrap();
+        assert!(c.source.is_some());
+        apply(&mut d, c);
+        assert!((volume(&d) - 4000.0).abs() < 1e-6);
+        d.set_variable("w", "10", None).unwrap();
+        assert!((volume(&d) - 500.0).abs() < 1e-6);
+        // Saved and read back, the step still follows.
+        let text = serde_json::to_string(&d).unwrap();
+        let back: Document = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.variables.len(), 2);
+        assert!(back.steps[0].source.is_some());
+        // Plain numbers keep no command.
+        let c = command(&d, "model.box", &json!({"size": [1, "2,5", 3]})).unwrap();
+        assert!(c.source.is_none());
+    }
+
+    #[test]
+    fn names_are_checked_renamed_and_deleted() {
+        let mut d = Document::new();
+        for bad in ["1x", "sin", "b2", "a-b", ""] {
+            assert!(d.set_variable(bad, "1", None).is_err(), "{bad}");
+        }
+        assert!(d.set_variable("t", "nope + 1", None).is_err());
+        d.set_variable("t", "3", None).unwrap();
+        d.set_variable("r", "t * 2", None).unwrap();
+        let c = command(&d, "model.cylinder", &json!({"radius": "r", "height": "t"})).unwrap();
+        let id = apply(&mut d, c);
+        d.rename_variable("t", "thick").unwrap();
+        assert_eq!(d.variables[1].expression, "thick * 2");
+        assert_eq!(d.uses_of("thick"), vec![id]);
+        assert!(d.steps[0].binding_error.is_none());
+        // Deleting a variable a step uses leaves the step with an error.
+        d.delete_variable("r").unwrap();
+        assert!(d.steps[0].binding_error.is_some());
+        let mut model = Model::new();
+        model.rebuild_all(&d);
+        assert_eq!(model.errors().len(), 1);
+        // A wrong expression in a command is refused with why.
+        let e = command(&d, "model.box", &json!({"size": ["x", 1, 1]})).unwrap_err();
+        assert_eq!(e.code, "bad_expression");
+    }
+}
+
+mod variable_commands {
+    #![allow(clippy::unwrap_used)]
+    use serde_json::json;
+
+    use crate::Document;
+    use crate::proposal::{Author, Proposal};
+
+    #[test]
+    fn a_proposal_sets_a_variable_uses_it_and_takes_it_back() {
+        let mut p = Proposal::new(Document::new(), Author::Chat);
+        p.run("var.set", &json!({"name": "wall", "expression": "2"}))
+            .unwrap();
+        p.run("model.box", &json!({"size": ["10*wall", 10, "wall"]}))
+            .unwrap();
+        p.run("var.set", &json!({"name": "wall", "expression": "3"}))
+            .unwrap();
+        let crate::Operation::Primitive { primitive, .. } = &p.document.steps[0].operation else {
+            unreachable!()
+        };
+        assert!(format!("{primitive:?}").contains("30.0"), "{primitive:?}");
+        assert!(p.undo());
+        assert_eq!(p.document.variables[0].expression, "2");
+        let e = p
+            .run("var.rename", &json!({"name": "nope", "to": "x"}))
+            .unwrap_err();
+        assert_eq!(e.code, "bad_variable");
+        assert_eq!(
+            crate::commands::command(&p.document, "var.delete", &json!({"name": "wall"}))
+                .unwrap_err()
+                .code,
+            "not_a_step"
+        );
+    }
+}

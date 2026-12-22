@@ -62,6 +62,11 @@ impl Model {
                 .unwrap_or_default();
             let (bodies, error) = if step.suppressed {
                 (before, None)
+            } else if let Some(why) = &step.binding_error {
+                (
+                    before,
+                    Some(CoreError::new(ErrorKind::InvalidInput, why.clone())),
+                )
             } else {
                 match apply(document, step, &before, limit, cancel) {
                     Ok(after) => (after, None),

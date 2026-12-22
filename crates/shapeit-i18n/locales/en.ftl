@@ -201,7 +201,6 @@ cmd-add-torus = Torus
 cmd-union = Union
 cmd-subtract = Subtract
 cmd-intersect = Intersect
-bodies-heading = Bodies
 bodies-empty = No bodies yet. Add them from the Model menu.
 body-show = Show
 body-hide = Hide
@@ -430,6 +429,35 @@ feature-radius = Radius, mm
 feature-setback = Setback from the edge, mm
 feature-needs-edges = Select edges of a body first (the Edges filter; Shift for several).
 cmd-shell = Shell
+side-bodies = Bodies
+side-variables = Variables
+side-requirements = Requirements
+variables-heading = Variables
+variables-add = + Add
+variables-add-tip = A named size: type 2*wall in any field and the step follows wall.
+variables-empty-title = No variables yet
+variables-empty = A variable names a size, such as wall = 2. Type 2*wall in any operation's field, and when wall changes the model follows it. Add one with + Add.
+variables-name = name
+variables-expression = value or expression
+variables-comment = what it is for (optional)
+variables-no-value = no value
+variables-used = { $count ->
+    [0] not used yet
+    [one] used in 1 step
+   *[other] used in { $count } steps
+}
+variables-delete = Delete the variable
+variables-up = Move up
+variables-down = Move down
+variables-create = Create
+variables-bad-name = { $name } cannot be a name: start with a letter, use letters, digits and _, not a function (sin, max…) or an id such as b1.
+variables-taken = There is already a variable { $name }.
+variables-not-found = There is no variable { $name }.
+variables-bad-expression = { $name } has no value: check the expression; it can use only the variables above it.
+history-variables = Variables
+requirements-heading = Requirements
+requirements-empty-title = No requirements yet
+requirements-empty = A requirement is a check the model must pass, such as "fits the printer bed" or "volume ≤ 50 cm³". It is checked after every change.
 menu-views = Standard views
 menu-viewport-help = Help on the view
 menu-toolbar = Toolbar

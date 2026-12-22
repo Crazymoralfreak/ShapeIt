@@ -87,7 +87,7 @@ fn commands_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction"], "description": "Default model: primitives and booleans, with the others by name. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on." }
+            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables"], "description": "Default model: primitives and booleans, with the others by name. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.set and the like; numbers elsewhere may then be expressions." }
         },
         "additionalProperties": false
     })
@@ -506,17 +506,21 @@ impl Server {
     fn tool_commands(&mut self, arguments: &Value) -> ToolResult {
         let group = match arguments.get("group").and_then(Value::as_str) {
             None => "model",
-            Some(g @ ("model" | "sketch" | "feature" | "construction")) => g,
+            Some(g @ ("model" | "sketch" | "feature" | "construction" | "variables")) => g,
             Some(other) => {
                 return ToolResult::error(
                     "bad_argument",
-                    &format!("group is model, feature, sketch or construction, not {other}"),
+                    &format!(
+                        "group is model, feature, sketch, construction or variables, not {other}"
+                    ),
                 );
             }
         };
         let in_group = |s: &&shapeit_document::commands::Spec| {
             let of = if s.name.starts_with("sketch.") {
                 "sketch"
+            } else if s.name.starts_with("var.") {
+                "variables"
             } else if s.name == "model.plane" || s.name == "model.axis" {
                 "construction"
             } else if shapeit_document::features::is_feature(s.name) {
@@ -574,7 +578,7 @@ impl Server {
             format!(
                 "run takes: {run_text}. Arguments with ? may be left out; structuredContent.run has types and units. Also: {}{}. The window has {} more commands (structuredContent.window), not for run.",
                 others.join(" "),
-                " (`commands` with group feature, sketch or construction describes them)",
+                " (`commands` with a group describes them)",
                 window.len()
             ),
             json!({ "run": run, "window": window }),

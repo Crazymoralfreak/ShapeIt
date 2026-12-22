@@ -411,6 +411,7 @@ fn finish(step: StepId, before: &Sketch, mut sketch: Sketch) -> Result<Command, 
         map.insert("added".into(), added(before, &sketch));
     }
     Ok(Command {
+        source: None,
         replaces: Some(step),
         operation: Operation::Sketch { sketch },
         details,
@@ -447,6 +448,7 @@ fn finish_space(step: StepId, mut sketch: Sketch3) -> Result<Command, CommandErr
         "curves": sketch.curves.len(),
     });
     Ok(Command {
+        source: None,
         replaces: Some(step),
         operation: Operation::SpaceSketch { sketch },
         details,
@@ -471,6 +473,7 @@ pub(crate) fn command(
     if spec.name == "sketch.new" {
         let operation = new_sketch(document, spec, args)?;
         return Ok(Command {
+            source: None,
             replaces: None,
             details: json!({ "status": "under", "degrees_of_freedom": 0 }),
             operation,

@@ -10,6 +10,7 @@ pub mod model;
 pub mod proposal;
 pub mod regen;
 pub mod sketching;
+pub mod variables;
 
 pub use file::{FileError, Lock};
 pub use history::Editor;

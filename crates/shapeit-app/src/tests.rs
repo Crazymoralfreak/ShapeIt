@@ -2652,3 +2652,47 @@ fn the_toolbar_places_a_box_and_dims_what_cannot_run() {
     h.run();
     assert!(h.query_by_label("Union").is_none());
 }
+
+#[test]
+fn a_variable_is_added_in_the_sidebar_and_the_model_follows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    h.get_by_label("Variables").click();
+    h.run();
+    assert!(h.query_by_label("No variables yet").is_some());
+    h.get_by_label("+ Add").click();
+    h.run();
+    h.get_by_label("Create").click();
+    settle(&mut h);
+    let doc = h.state().workspace.document();
+    assert_eq!(doc.variables.len(), 1);
+    assert_eq!(doc.variables[0].name, "p1");
+    // A box sized by p1 follows it.
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": ["p1", "p1", "p1"]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    assert!((h.state().workspace.built.mass[&block].volume - 1000.0).abs() < 1e-3);
+    assert!(h.query_by_label_contains("used in 1 step").is_some());
+    // The value typed in the card and Enter.
+    h.state_mut().variables_ui.rows[0].expression = "20".into();
+    h.state_mut().variables_ui.refused = None;
+    let row = h.state().variables_ui.rows[0].clone();
+    let _ = h.state_mut().change_variables_for_test(&row);
+    settle(&mut h);
+    assert!((h.state().workspace.built.mass[&block].volume - 8000.0).abs() < 1e-3);
+    // One undo takes the change back.
+    h.state_mut().workspace.undo();
+    settle(&mut h);
+    assert!((h.state().workspace.built.mass[&block].volume - 1000.0).abs() < 1e-3);
+}

@@ -165,6 +165,7 @@ pub fn specs() -> impl Iterator<Item = &'static Spec> {
         .chain(crate::features::SPECS)
         .chain(crate::datums::SPECS)
         .chain(crate::sketching::SPECS)
+        .chain(crate::variables::SPECS)
 }
 
 /// What a command does to a document.
@@ -177,6 +178,9 @@ pub struct Command {
     /// What changed, for the one who ran it (ids of new sketch items, the
     /// sketch's status); `null` for body commands.
     pub details: Value,
+    /// The command itself, when an argument was an expression with
+    /// variables.
+    pub source: Option<crate::variables::Source>,
 }
 
 /// Command `name` with `args` as a change of `document`.
@@ -188,15 +192,29 @@ pub fn command(document: &Document, name: &str, args: &Value) -> Result<Command,
         )
     })?;
     check_names(spec, args)?;
+    if crate::variables::is_variable_command(name) {
+        return Err(CommandError::new(
+            "not_a_step",
+            format!("{name} changes the variables; run it with variables::change"),
+        ));
+    }
     if crate::sketching::is_sketch_command(name) {
         return crate::sketching::command(document, spec, args);
     }
+    let original = args;
+    let (resolved, bound) = crate::variables::resolve(document, spec, args)?;
+    let args = &resolved;
+    let source = bound.then(|| crate::variables::Source {
+        command: name.to_owned(),
+        args: original.clone(),
+    });
     if crate::datums::SPECS.iter().any(|s| s.name == name) {
         let operation = crate::datums::operation(document, spec, args)?;
         return Ok(Command {
             replaces: None,
             details: serde_json::json!({ "datum": "the new step's id with d, e.g. d4" }),
             operation,
+            source,
         });
     }
     if crate::features::SPECS.iter().any(|s| s.name == name) {
@@ -205,12 +223,14 @@ pub fn command(document: &Document, name: &str, args: &Value) -> Result<Command,
             replaces: None,
             details: crate::features::details(&operation),
             operation,
+            source,
         });
     }
     Ok(Command {
         replaces: None,
         operation: operation(document, name, args)?,
         details: Value::Null,
+        source,
     })
 }
 
@@ -218,7 +238,7 @@ pub fn command(document: &Document, name: &str, args: &Value) -> Result<Command,
 pub fn apply(document: &mut Document, command: Command) -> StepId {
     match command.replaces {
         Some(step) if document.replace(step, command.operation.clone()) => step,
-        _ => document.push(command.operation),
+        _ => document.push_from(command.operation, command.source),
     }
 }
 

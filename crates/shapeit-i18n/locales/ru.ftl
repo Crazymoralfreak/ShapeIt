@@ -201,7 +201,6 @@ cmd-add-torus = Тор
 cmd-union = Объединить
 cmd-subtract = Вычесть
 cmd-intersect = Пересечь
-bodies-heading = Тела
 bodies-empty = Тел пока нет. Добавьте их из меню «Модель».
 body-show = Показать
 body-hide = Скрыть
@@ -430,6 +429,36 @@ feature-radius = Радиус, мм
 feature-setback = Отступ от ребра, мм
 feature-needs-edges = Сначала выберите рёбра тела (фильтр «Рёбра», Shift — несколько).
 cmd-shell = Оболочка
+side-bodies = Тела
+side-variables = Переменные
+side-requirements = Требования
+variables-heading = Переменные
+variables-add = + Добавить
+variables-add-tip = Именованный размер: напишите 2*wall в любом поле, и шаг будет следовать за wall.
+variables-empty-title = Переменных пока нет
+variables-empty = Переменная даёт размеру имя, например wall = 2. Напишите 2*wall в поле любой операции — когда wall изменится, модель перестроится. Добавьте первую кнопкой «+ Добавить».
+variables-name = имя
+variables-expression = значение или выражение
+variables-comment = для чего она (необязательно)
+variables-no-value = нет значения
+variables-used = { $count ->
+    [0] пока не используется
+    [one] используется в { $count } шаге
+    [few] используется в { $count } шагах
+   *[other] используется в { $count } шагах
+}
+variables-delete = Удалить переменную
+variables-up = Выше
+variables-down = Ниже
+variables-create = Создать
+variables-bad-name = { $name } не подходит как имя: начните с буквы, используйте буквы, цифры и _, не имя функции (sin, max…) и не идентификатор вроде b1.
+variables-taken = Переменная { $name } уже есть.
+variables-not-found = Переменной { $name } нет.
+variables-bad-expression = У { $name } нет значения: проверьте выражение; в нём можно использовать только переменные выше.
+history-variables = Переменные
+requirements-heading = Требования
+requirements-empty-title = Требований пока нет
+requirements-empty = Требование — проверка, которую модель должна проходить: «входит в стол принтера», «объём ≤ 50 см³». Оно проверяется после каждого изменения.
 menu-views = Стандартные виды
 menu-viewport-help = Справка по виду
 menu-toolbar = Панель инструментов

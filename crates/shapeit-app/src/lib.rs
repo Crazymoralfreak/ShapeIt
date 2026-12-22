@@ -24,6 +24,7 @@ mod path_dialog;
 mod picking;
 mod report;
 pub mod serve;
+mod sidebar;
 mod size_edit;
 mod size_labels;
 mod sketch_mode;
@@ -217,6 +218,8 @@ struct ShapeItApp {
     sketch: Option<sketch_mode::SketchMode>,
     /// An extrusion or revolution being set.
     feature: Option<feature_card::FeatureCard>,
+    side_tab: sidebar::SideTab,
+    variables_ui: sidebar::VariablesUi,
     /// What the handle being dragged does, and whether its last value
     /// waits for the rebuild before it.
     grip: Option<handles::Grip>,
@@ -289,6 +292,8 @@ impl ShapeItApp {
             local_model: None,
             sketch: None,
             feature: None,
+            side_tab: sidebar::SideTab::default(),
+            variables_ui: sidebar::VariablesUi::default(),
             grip: None,
             grip_pending: false,
             grip_closing: false,
@@ -1282,9 +1287,10 @@ impl ShapeItApp {
         egui::Panel::bottom("status").show(ui, |ui| self.status_line(ui));
         egui::Panel::left("bodies")
             .resizable(true)
-            .default_size(240.0)
+            .default_size(290.0)
+            .min_size(220.0)
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.bodies_panel(ui));
+                self.sidebar(ui);
             });
         if self.chat.open {
             egui::Panel::right("chat")

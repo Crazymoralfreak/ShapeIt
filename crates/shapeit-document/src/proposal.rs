@@ -75,6 +75,17 @@ impl Proposal {
 
     /// Runs command `name` on the proposal's document.
     pub fn run(&mut self, name: &str, arguments: &Value) -> Result<StepId, CommandError> {
+        if crate::variables::is_variable_command(name) {
+            let changed = crate::variables::change(&mut self.document, name, arguments)?;
+            let step = changed.first().copied().unwrap_or(StepId(0));
+            self.changes.push(Change {
+                command: name.to_owned(),
+                arguments: arguments.clone(),
+                step,
+                details: serde_json::json!({ "remade": changed.iter().map(|s| format!("b{}", s.0)).collect::<Vec<_>>() }),
+            });
+            return Ok(step);
+        }
         let command = commands::command(&self.document, name, arguments)?;
         // A body it names must still be there at the end of the history.
         let alive = alive(&self.document);

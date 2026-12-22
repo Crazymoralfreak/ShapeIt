@@ -373,6 +373,28 @@ impl Session {
         if self.read_only {
             return Err(read_only());
         }
+        if shapeit_document::variables::is_variable_command(name) {
+            let mut result = Ok(Vec::new());
+            self.editor.change(name, |d| {
+                result = shapeit_document::variables::change(d, name, args);
+            });
+            let changed = match result {
+                Ok(changed) => changed,
+                Err(e) => {
+                    self.editor.undo();
+                    return Err((e.code.to_owned(), e.message));
+                }
+            };
+            self.rebuild();
+            self.save()?;
+            return Ok(RunResult {
+                step: changed.first().copied().unwrap_or(StepId(0)),
+                created: Vec::new(),
+                changed,
+                deleted: Vec::new(),
+                details: serde_json::Value::Null,
+            });
+        }
         let args = self.with_face_plane(name, args)?;
         let command = commands::command(self.document(), name, &args)
             .map_err(|e| (e.code.to_owned(), e.message))?;
