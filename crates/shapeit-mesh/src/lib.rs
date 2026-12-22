@@ -175,9 +175,8 @@ pub fn point_normals(soup: &Soup) -> Vec<V3> {
     normals.into_iter().map(linalg::unit).collect()
 }
 
-#[cfg(test)]
-pub(crate) mod shapes {
-    //! Meshes for the tests.
+pub mod shapes {
+    //! Simple closed meshes: for tests here and in other crates.
     use super::*;
     use std::f64::consts::PI;
 

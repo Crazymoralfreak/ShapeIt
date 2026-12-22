@@ -17,6 +17,7 @@ members = [
   "crates/shapeit-kernel-probe",
   "crates/shapeit-learn",
   "crates/shapeit-mcp",
+  "crates/shapeit-analysis",
   "crates/shapeit-mesh",
   "crates/shapeit-numbers",
   "crates/shapeit-redact",
@@ -57,6 +58,7 @@ shapeit-materials = { path = "crates/shapeit-materials" }
 shapeit-showcase = { path = "crates/shapeit-showcase" }
 shapeit-sheetmetal = { path = "crates/shapeit-sheetmetal" }
 shapeit-mcp = { path = "crates/shapeit-mcp" }
+shapeit-analysis = { path = "crates/shapeit-analysis" }
 shapeit-mesh = { path = "crates/shapeit-mesh" }
 shapeit-numbers = { path = "crates/shapeit-numbers" }
 shapeit-serve-protocol = { path = "crates/shapeit-serve-protocol" }

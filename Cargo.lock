@@ -5149,6 +5149,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "shapeit-analysis"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "shapeit-mesh",
+]
+
+[[package]]
 name = "shapeit-app"
 version = "0.0.1"
 dependencies = [
