@@ -13,6 +13,7 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 
 pub mod diff;
+mod drawing;
 pub mod files;
 pub mod live;
 mod make;
@@ -344,6 +345,15 @@ const TOOLS: &[Tool] = &[
                       is done by the person in the window.",
         input_schema: make::slicer_schema,
         call: Server::tool_export_slicer,
+    },
+    Tool {
+        name: "drawing",
+        title: "Draw a sheet",
+        description: "Writes the drawing of the model (views, hidden lines, dimensions, \
+                      title block) as PDF, DXF or SVG and keeps its settings in the \
+                      document. Returns the remarks of the ЕСКД check.",
+        input_schema: drawing::drawing_schema,
+        call: Server::tool_drawing,
     },
 ];
 

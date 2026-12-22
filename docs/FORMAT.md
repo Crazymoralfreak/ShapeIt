@@ -235,6 +235,22 @@ How the realistic view lights the model; not a step of the history.
 Face numbers follow the faces of the rebuilt body and can change when its
 steps change.
 
+### `drawing`
+
+Optional: how the model is drawn. The views themselves are not stored; they are made from the model every time.
+
+```json
+"drawing": {
+  "format": "A3", "scale": null, "views": ["front", "top", "left", "isometric"],
+  "hidden": true, "section": false, "dimensions": true,
+  "title": {"name": "", "designation": "", "material": "", "author": "",
+            "checker": "", "organisation": "", "date": ""},
+  "requirements": [], "notes": [{"at": [0, 0, 10], "text": "Ra 3,2"}]
+}
+```
+
+`format` is `A4`, `A3`, `A2`, `A1` or `A0`; `scale` is a number (2 is 2:1) or `null` to fit; `at` of a note is a point of the model in millimetres.
+
 ### `units`
 
 The units sizes are shown in: `"mm"` (the default, left out), `"cm"`, `"m"`

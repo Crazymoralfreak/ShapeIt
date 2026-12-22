@@ -961,3 +961,47 @@ fn printing_is_analysed_filled_moulded_and_exported() {
     );
     assert_eq!(r["isError"], true, "{r}");
 }
+
+#[test]
+fn a_drawing_is_written_in_three_formats_and_kept_with_the_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("a.shapeit")).unwrap();
+    let path = dir.path().join("a.pdf");
+    let r = tool(&mut s, "drawing", json!({"path": path.to_str().unwrap()}));
+    assert_eq!(r["isError"], true, "nothing to draw: {r}");
+    tool(
+        &mut s,
+        "run",
+        json!({"command":"model.box","arguments":{"size":[60,40,10]}}),
+    );
+    for name in ["a.pdf", "a.dxf", "a.svg"] {
+        let path = dir.path().join(name);
+        let r = tool(
+            &mut s,
+            "drawing",
+            json!({"path": path.to_str().unwrap(), "title": {"name": "Plate"}}),
+        );
+        assert_eq!(r["isError"], false, "{r}");
+        assert!(std::fs::metadata(&path).unwrap().len() > 500, "{name}");
+        let findings = r["structuredContent"]["findings"].as_array().unwrap();
+        assert!(!findings.iter().any(|f| f["code"] == "name"), "{r}");
+        assert!(findings.iter().any(|f| f["code"] == "author"), "{r}");
+    }
+    let r = tool(&mut s, "drawing", json!({"path": "a.png"}));
+    assert_eq!(r["isError"], true, "{r}");
+    let r = tool(
+        &mut s,
+        "drawing",
+        json!({"path": path.to_str().unwrap(), "format": "B5"}),
+    );
+    assert_eq!(r["isError"], true, "{r}");
+    // The settings are kept: the next drawing is on the same sheet.
+    tool(
+        &mut s,
+        "drawing",
+        json!({"path": path.to_str().unwrap(), "format": "A2"}),
+    );
+    tool(&mut s, "drawing", json!({"path": path.to_str().unwrap()}));
+    let pdf = std::fs::read(&path).unwrap();
+    assert!(String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 1683.78 1190.55]"));
+}

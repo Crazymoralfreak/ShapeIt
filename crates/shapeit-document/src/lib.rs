@@ -6,6 +6,7 @@ pub mod blanks;
 pub mod commands;
 pub mod datums;
 pub mod design_table;
+pub mod drawing;
 pub mod features;
 pub mod file;
 pub mod history;

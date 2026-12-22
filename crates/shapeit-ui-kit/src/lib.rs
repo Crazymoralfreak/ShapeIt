@@ -67,6 +67,12 @@ pub struct ViewportColors {
     pub faces: String,
 }
 
+/// A drawing is shown as it prints, in every theme.
+pub const PAPER: Color32 = Color32::from_rgb(250, 250, 248);
+pub const INK: Color32 = Color32::from_rgb(20, 20, 24);
+/// Hidden and centre lines.
+pub const PENCIL: Color32 = Color32::from_rgb(110, 110, 120);
+
 /// The resolved colours of the 3D view.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewportPalette {

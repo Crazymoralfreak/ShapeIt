@@ -8,6 +8,7 @@ members = [
   "crates/shapeit-commands",
   "crates/shapeit-core",
   "crates/shapeit-document",
+  "crates/shapeit-drawing",
   "crates/shapeit-help",
   "crates/shapeit-i18n",
   "crates/shapeit-io",
@@ -53,6 +54,7 @@ shapeit-chat = { path = "crates/shapeit-chat" }
 shapeit-commands = { path = "crates/shapeit-commands" }
 shapeit-core = { path = "crates/shapeit-core" }
 shapeit-document = { path = "crates/shapeit-document" }
+shapeit-drawing = { path = "crates/shapeit-drawing" }
 shapeit-i18n = { path = "crates/shapeit-i18n" }
 shapeit-io = { path = "crates/shapeit-io" }
 shapeit-materials = { path = "crates/shapeit-materials" }

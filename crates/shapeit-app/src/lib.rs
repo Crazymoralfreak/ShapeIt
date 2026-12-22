@@ -14,6 +14,7 @@ mod blanks_ui;
 mod bridge;
 mod chat;
 mod document;
+mod drawing_ui;
 mod examples;
 mod exchange_ui;
 mod feature_card;
@@ -267,6 +268,7 @@ struct ShapeItApp {
     sheet: sheet_ui::SheetUi,
     show: show_ui::ShowUi,
     make: make_ui::MakeUi,
+    drawing: Option<drawing_ui::DrawingUi>,
     /// A file to open, once unsaved changes are answered.
     pending_open: Option<std::path::PathBuf>,
     /// The export waiting for the path dialog of `serve`.
@@ -371,6 +373,7 @@ impl ShapeItApp {
             sheet: sheet_ui::SheetUi::default(),
             show: show_ui::ShowUi::default(),
             make: make_ui::MakeUi::default(),
+            drawing: None,
             pending_open: None,
             pending_export: None,
             repaint: std::sync::Arc::default(),
@@ -863,7 +866,7 @@ impl ShapeItApp {
                     ui.add_space(4.0);
                 }
                 // Printing sits before the look of the model.
-                if group.first() == Some(&CommandId::Material) {
+                if group.contains(&CommandId::Material) {
                     let name = self.tr.tr("menu-print");
                     let response = toolbar::button(
                         ui,
@@ -1466,6 +1469,7 @@ impl ShapeItApp {
         self.nest_window(&ctx);
         self.show_frame(&ctx, viewport_rect);
         self.make_frame(&ctx, viewport_rect);
+        self.drawing_window(&ctx);
         self.trace_window(&ctx);
         self.enclosure_window(&ctx);
         self.part_card(&ctx, viewport_rect);

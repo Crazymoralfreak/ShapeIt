@@ -17,6 +17,7 @@ serde_json = "1.0.157"
 shapeit-analysis.workspace = true
 shapeit-mesh.workspace = true
 shapeit-document.workspace = true
+shapeit-drawing.workspace = true
 shapeit-io.workspace = true
 shapeit-sheetmetal.workspace = true
 shapeit-library.workspace = true

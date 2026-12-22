@@ -46,6 +46,7 @@ pub const GROUPS: &[&[CommandId]] = &[
         CommandId::FlatPattern,
     ],
     &[
+        CommandId::Drawing,
         CommandId::Material,
         CommandId::ViewRealistic,
         CommandId::Environment,
@@ -107,6 +108,7 @@ pub fn short_key(id: CommandId) -> &'static str {
         CommandId::Lattice => "tb-lattice",
         CommandId::Relief => "tb-relief",
         CommandId::Mold => "tb-mold",
+        CommandId::Drawing => "tb-drawing",
         CommandId::SlicerExport => "tb-3mf",
         CommandId::SendToPrinter => "tb-send",
         _ => "tb-isometric",
@@ -729,6 +731,17 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
             );
             line(p, ellipse(r, 0.5, 0.4, 0.18, 0.16, -PI, 0.0), s);
             line(p, ellipse(r, 0.5, 0.6, 0.18, 0.16, 0.0, PI), s);
+        }
+        CommandId::Drawing => {
+            // A sheet with its title block.
+            poly(&[(0.14, 0.1), (0.86, 0.1), (0.86, 0.9), (0.14, 0.9)], fill);
+            line(
+                p,
+                vec![at(r, 0.42, 0.9), at(r, 0.42, 0.68), at(r, 0.86, 0.68)],
+                s,
+            );
+            line(p, vec![at(r, 0.3, 0.3), at(r, 0.68, 0.3)], s);
+            line(p, vec![at(r, 0.3, 0.46), at(r, 0.55, 0.46)], s);
         }
         CommandId::SlicerExport => {
             // Layers of a print.

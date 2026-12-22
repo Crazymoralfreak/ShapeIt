@@ -3762,3 +3762,34 @@ fn the_print_button_of_the_toolbar_opens_its_menu() {
     h.run();
     assert!(h.state().make.card.is_some());
 }
+
+#[test]
+fn the_drawing_window_shows_fixes_exports_and_keeps_the_sheet() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    let ctx = egui::Context::default();
+    app.run_command(&ctx, CommandId::Drawing);
+    assert!(app.drawing.is_none(), "nothing to draw");
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Drawing);
+    settle(&mut h);
+    // The check offers to add the general tolerances.
+    h.get_by_label("Fix").click();
+    settle(&mut h);
+    let spec = &h.state().drawing.as_ref().unwrap().spec;
+    assert_eq!(spec.requirements.len(), 1, "{spec:?}");
+    h.get_by_label("Section on the front view").click();
+    settle(&mut h);
+    let path = dir.path().join("sheet.dxf");
+    h.state_mut().export_drawing(&path);
+    assert!(std::fs::read_to_string(&path).unwrap().contains("ENTITIES"));
+    let path = dir.path().join("sheet.pdf");
+    h.state_mut().export_drawing(&path);
+    assert!(std::fs::read(&path).unwrap().starts_with(b"%PDF"));
+    h.get_by_label("Done").click();
+    settle(&mut h);
+    assert!(h.state().drawing.is_none());
+    let kept = h.state().workspace.document().drawing.clone().unwrap();
+    assert!(kept.section && kept.requirements.len() == 1);
+}

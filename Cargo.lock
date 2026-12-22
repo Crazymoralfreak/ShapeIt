@@ -5176,6 +5176,7 @@ dependencies = [
  "shapeit-commands",
  "shapeit-core",
  "shapeit-document",
+ "shapeit-drawing",
  "shapeit-help",
  "shapeit-i18n",
  "shapeit-io",
@@ -5254,6 +5255,7 @@ dependencies = [
  "serde_json",
  "shapeit-analysis",
  "shapeit-core",
+ "shapeit-drawing",
  "shapeit-io",
  "shapeit-library",
  "shapeit-materials",
@@ -5263,6 +5265,15 @@ dependencies = [
  "shapeit-sketch",
  "tempfile",
  "zip 9.10.0",
+]
+
+[[package]]
+name = "shapeit-drawing"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "shapeit-core",
+ "shapeit-io",
 ]
 
 [[package]]
@@ -5346,6 +5357,7 @@ dependencies = [
  "shapeit-commands",
  "shapeit-core",
  "shapeit-document",
+ "shapeit-drawing",
  "shapeit-io",
  "shapeit-library",
  "shapeit-materials",

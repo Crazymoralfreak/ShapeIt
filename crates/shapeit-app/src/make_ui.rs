@@ -276,7 +276,7 @@ impl ShapeItApp {
     }
 
     /// The picked flat or curved face: its body and a point on it.
-    fn picked_face(&self) -> Option<(StepId, [f64; 3])> {
+    pub(crate) fn picked_face(&self) -> Option<(StepId, [f64; 3])> {
         let (body, face) = self.workspace.parts.iter().find_map(|(b, p)| match p {
             Part::Face(k) => Some((*b, *k)),
             _ => None,

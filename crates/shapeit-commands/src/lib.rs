@@ -219,6 +219,7 @@ pub enum CommandId {
     Record,
     ExportViewer,
     ExportAr,
+    Drawing,
     Undo,
     Redo,
     Delete,
@@ -318,6 +319,7 @@ impl CommandId {
             CommandId::Record => "file.record",
             CommandId::ExportViewer => "file.export-viewer",
             CommandId::ExportAr => "file.export-ar",
+            CommandId::Drawing => "drawing.sheet",
             CommandId::Undo => "edit.undo",
             CommandId::Redo => "edit.redo",
             CommandId::Delete => "edit.delete",
@@ -453,6 +455,12 @@ pub const COMMANDS: &[Command] = &[
         id: CommandId::ExportViewer,
         menu: Menu::File,
         label_key: "cmd-export-viewer",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::Drawing,
+        menu: Menu::File,
+        label_key: "cmd-drawing",
         shortcut: None,
     },
     Command {

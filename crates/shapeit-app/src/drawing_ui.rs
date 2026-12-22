@@ -1,0 +1,413 @@
+//! The drawing window (plan phase 11): what the sheet holds on the left,
+//! the sheet itself on the right, the remarks of the ЕСКД check under the
+//! options, and export to PDF, DXF and SVG.
+
+use std::path::Path;
+
+use eframe::egui;
+use egui::{RichText, pos2, vec2};
+use shapeit_drawing::sheet::{Format, scale_name};
+use shapeit_drawing::{Finding, Layer, Note, Prim, Sheet, Spec, View, check, dxf, pdf, svg};
+
+use crate::ShapeItApp;
+use crate::show_ui::{caption, title};
+
+pub(crate) struct DrawingUi {
+    pub spec: Spec,
+    /// The sheet as drawn, with its scale, and what it was drawn from.
+    shown: Option<(Spec, u64, Sheet, f64)>,
+    note: String,
+}
+
+fn view_key(view: View) -> &'static str {
+    match view {
+        View::Front => "drawing-view-front",
+        View::Top => "drawing-view-top",
+        View::Left => "drawing-view-left",
+        View::Isometric => "drawing-view-isometric",
+    }
+}
+
+fn finding_key(code: &str) -> &'static str {
+    match code {
+        "scale" => "drawing-check-scale",
+        "name" => "drawing-check-name",
+        "designation" => "drawing-check-designation",
+        "material" => "drawing-check-material",
+        "author" => "drawing-check-author",
+        "front" => "drawing-check-front",
+        "dimensions" => "drawing-check-dimensions",
+        _ => "drawing-check-tolerances",
+    }
+}
+
+/// The paper with its lines, as large as `area` allows.
+fn paint(ui: &egui::Ui, area: egui::Rect, sheet: &Sheet) {
+    let scale =
+        (f64::from(area.width()) / sheet.width).min(f64::from(area.height()) / sheet.height) as f32;
+    let size = vec2(sheet.width as f32, sheet.height as f32) * scale;
+    let paper = egui::Rect::from_center_size(area.center(), size);
+    let painter = ui.painter_at(area);
+    painter.rect_filled(paper, 2.0, shapeit_ui_kit::PAPER);
+    let at = |p: [f64; 2]| {
+        pos2(
+            paper.left() + p[0] as f32 * scale,
+            paper.bottom() - p[1] as f32 * scale,
+        )
+    };
+    for item in &sheet.items {
+        let colour = match item.layer {
+            Layer::Hidden | Layer::Centre => shapeit_ui_kit::PENCIL,
+            _ => shapeit_ui_kit::INK,
+        };
+        let width = (item.layer.width() as f32 * scale).clamp(0.6, 3.0);
+        let stroke = egui::Stroke::new(width, colour);
+        match item.prim {
+            Prim::Line { a, b } => {
+                let line = [at(a), at(b)];
+                if item.layer == Layer::Hidden {
+                    painter.extend(egui::Shape::dashed_line(
+                        &line,
+                        stroke,
+                        4.0 * scale,
+                        1.5 * scale,
+                    ));
+                } else {
+                    painter.line_segment(line, stroke);
+                }
+            }
+            Prim::Circle { centre, radius } => {
+                painter.circle_stroke(at(centre), radius as f32 * scale, stroke);
+            }
+        }
+    }
+}
+
+fn field(ui: &mut egui::Ui, label: String, value: &mut String) {
+    let name = ui.label(label).id;
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .desired_width(f32::INFINITY)
+            .char_limit(120),
+    )
+    .labelled_by(name);
+}
+
+impl ShapeItApp {
+    pub(crate) fn open_drawing(&mut self) {
+        if self.workspace.built.bodies.is_empty() {
+            self.notices.push(self.tr.tr("drawing-needs-bodies"));
+            return;
+        }
+        let spec = self
+            .workspace
+            .document()
+            .drawing
+            .clone()
+            .unwrap_or_default();
+        self.drawing = Some(DrawingUi {
+            spec,
+            shown: None,
+            note: String::new(),
+        });
+    }
+
+    /// Keeps the settings of the sheet with the document.
+    fn keep_drawing(&mut self, spec: &Spec) {
+        let kept = self.workspace.document().drawing.clone();
+        let untouched = kept.is_none() && *spec == Spec::default();
+        if kept.as_ref() != Some(spec) && !untouched && !self.workspace.read_only {
+            let spec = spec.clone();
+            self.workspace
+                .change(&self.tr.tr("cmd-drawing"), |d| d.drawing = Some(spec));
+        }
+    }
+
+    /// Writes the sheet by the extension of `path`.
+    pub(crate) fn export_drawing(&mut self, path: &Path) {
+        let Some(spec) = self.drawing.as_ref().map(|d| d.spec.clone()) else {
+            return;
+        };
+        let (sheet, _) = shapeit_document::drawing::sheet(
+            self.workspace.document(),
+            &self.workspace.built.bodies,
+            &spec,
+        );
+        let kind = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        let bytes = match kind.as_deref() {
+            Some("dxf") => dxf(&sheet).into_bytes(),
+            Some("svg") => svg(&sheet).into_bytes(),
+            _ => pdf(&sheet),
+        };
+        match std::fs::write(path, bytes) {
+            Ok(()) => {
+                self.keep_drawing(&spec);
+                let file = path.display().to_string();
+                self.notices
+                    .push(self.tr.tr_args("show-saved", &[("file", &file)]));
+            }
+            Err(e) => self.notices.push(
+                self.tr
+                    .tr_args("make-failed-why", &[("why", &e.to_string())]),
+            ),
+        }
+    }
+
+    fn ask_drawing_path(&mut self, extension: &str) {
+        let name = self.drawing.as_ref().map(|d| d.spec.title.name.clone());
+        let name = name.filter(|n| !n.trim().is_empty());
+        let file = format!(
+            "{}.{extension}",
+            name.unwrap_or_else(|| self.tr.tr("drawing-file-name"))
+        );
+        // The system dialog asks before writing over a file.
+        let picked = rfd::FileDialog::new()
+            .add_filter(extension.to_uppercase(), &[extension])
+            .set_file_name(file)
+            .save_file();
+        if let Some(path) = picked {
+            self.export_drawing(&path);
+        }
+    }
+
+    pub(crate) fn drawing_window(&mut self, ctx: &egui::Context) {
+        let Some(mut window) = self.drawing.take() else {
+            return;
+        };
+        let revision = self.workspace.editor.revision();
+        let fresh = window
+            .shown
+            .as_ref()
+            .is_some_and(|(spec, r, ..)| *spec == window.spec && *r == revision);
+        if !fresh {
+            let (sheet, scale) = shapeit_document::drawing::sheet(
+                self.workspace.document(),
+                &self.workspace.built.bodies,
+                &window.spec,
+            );
+            window.shown = Some((window.spec.clone(), revision, sheet, scale));
+        }
+        let Some((_, _, sheet, scale)) = &window.shown else {
+            return;
+        };
+        let findings: Vec<Finding> = check(&window.spec, *scale);
+        let spec = &mut window.spec;
+        let note = &mut window.note;
+        let palette = self.palette(ctx);
+        let picked = self.picked_face().map(|(_, at)| at);
+        let mut close = false;
+        let mut export = None;
+        let screen = ctx.content_rect();
+        let size = screen.size() - vec2(48.0, 48.0);
+        egui::Area::new(egui::Id::unique("drawing-window"))
+            .fixed_pos(screen.min + vec2(24.0, 24.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(palette.surface_raised)
+                    .corner_radius(12.0)
+                    .inner_margin(egui::Margin::same(14))
+                    .show(ui, |ui| {
+                        ui.set_min_size(size - vec2(28.0, 28.0));
+                        ui.set_max_size(size - vec2(28.0, 28.0));
+                        ui.horizontal_top(|ui| {
+                            ui.allocate_ui_with_layout(
+                                vec2(280.0, ui.available_height()),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(280.0);
+                                    title(ui, self.tr.tr("tb-drawing"));
+                                    ui.horizontal(|ui| {
+                                        for kind in ["pdf", "dxf", "svg"] {
+                                            let text = RichText::new(kind.to_uppercase())
+                                                .color(palette.on_accent);
+                                            let button =
+                                                egui::Button::new(text).fill(palette.accent);
+                                            if ui.add(button).clicked() {
+                                                export = Some(kind);
+                                            }
+                                        }
+                                        close = ui.button(self.tr.tr("show-done")).clicked();
+                                    });
+                                    ui.separator();
+                                    egui::ScrollArea::vertical()
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                for f in Format::ALL {
+                                                    ui.selectable_value(
+                                                        &mut spec.format,
+                                                        f,
+                                                        f.name(),
+                                                    );
+                                                }
+                                            });
+                                            let mut auto = spec.scale.is_none();
+                                            let text = format!(
+                                                "{} ({})",
+                                                self.tr.tr("drawing-scale-auto"),
+                                                scale_name(*scale)
+                                            );
+                                            if ui.checkbox(&mut auto, text).changed() {
+                                                spec.scale = (!auto).then_some(*scale);
+                                            }
+                                            if let Some(value) = &mut spec.scale {
+                                                let name = ui.label(self.tr.tr("drawing-scale")).id;
+                                                ui.add(
+                                                    egui::DragValue::new(value)
+                                                        .range(0.01..=100.0)
+                                                        .speed(0.05),
+                                                )
+                                                .labelled_by(name);
+                                            }
+                                            ui.horizontal_wrapped(|ui| {
+                                                for view in [
+                                                    View::Front,
+                                                    View::Top,
+                                                    View::Left,
+                                                    View::Isometric,
+                                                ] {
+                                                    let mut on = spec.views.contains(&view);
+                                                    let text = self.tr.tr(view_key(view));
+                                                    if ui.checkbox(&mut on, text).changed() {
+                                                        spec.views.retain(|v| *v != view);
+                                                        if on {
+                                                            spec.views.push(view);
+                                                        }
+                                                    }
+                                                }
+                                            });
+                                            ui.checkbox(
+                                                &mut spec.hidden,
+                                                self.tr.tr("drawing-hidden"),
+                                            );
+                                            ui.checkbox(
+                                                &mut spec.section,
+                                                self.tr.tr("drawing-section"),
+                                            );
+                                            ui.checkbox(
+                                                &mut spec.dimensions,
+                                                self.tr.tr("drawing-dimensions"),
+                                            );
+                                            if !findings.is_empty() {
+                                                ui.separator();
+                                                ui.label(
+                                                    RichText::new(self.tr.tr("drawing-check"))
+                                                        .strong(),
+                                                );
+                                                for f in &findings {
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        ui.colored_label(
+                                                            palette.warning,
+                                                            f.standard,
+                                                        );
+                                                        ui.label(self.tr.tr(finding_key(f.code)));
+                                                        if f.fixable
+                                                            && ui
+                                                                .small_button(
+                                                                    self.tr.tr("drawing-fix"),
+                                                                )
+                                                                .clicked()
+                                                        {
+                                                            shapeit_drawing::check::fix(
+                                                                spec, f.code,
+                                                            );
+                                                        }
+                                                    });
+                                                }
+                                            }
+                                            ui.separator();
+                                            let t = &mut spec.title;
+                                            field(ui, self.tr.tr("drawing-name"), &mut t.name);
+                                            field(
+                                                ui,
+                                                self.tr.tr("drawing-designation"),
+                                                &mut t.designation,
+                                            );
+                                            field(
+                                                ui,
+                                                self.tr.tr("drawing-material"),
+                                                &mut t.material,
+                                            );
+                                            field(ui, self.tr.tr("drawing-author"), &mut t.author);
+                                            field(
+                                                ui,
+                                                self.tr.tr("drawing-checker"),
+                                                &mut t.checker,
+                                            );
+                                            field(
+                                                ui,
+                                                self.tr.tr("drawing-organisation"),
+                                                &mut t.organisation,
+                                            );
+                                            field(ui, self.tr.tr("drawing-date"), &mut t.date);
+                                            let name =
+                                                ui.label(self.tr.tr("drawing-requirements")).id;
+                                            let mut text = spec.requirements.join("\n");
+                                            let edit = egui::TextEdit::multiline(&mut text)
+                                                .desired_width(f32::INFINITY)
+                                                .desired_rows(2)
+                                                .char_limit(600);
+                                            if ui.add(edit).labelled_by(name).changed() {
+                                                spec.requirements = if text.is_empty() {
+                                                    Vec::new()
+                                                } else {
+                                                    text.split('\n').map(str::to_owned).collect()
+                                                };
+                                            }
+                                            ui.separator();
+                                            field(ui, self.tr.tr("drawing-note"), note);
+                                            let ready = picked.is_some() && !note.trim().is_empty();
+                                            let add =
+                                                egui::Button::new(self.tr.tr("drawing-note-add"));
+                                            if ui.add_enabled(ready, add).clicked()
+                                                && let Some(at) = picked
+                                            {
+                                                spec.notes.push(Note {
+                                                    at,
+                                                    text: std::mem::take(note),
+                                                });
+                                            }
+                                            if picked.is_none() {
+                                                caption(
+                                                    ui,
+                                                    &palette,
+                                                    self.tr.tr("drawing-note-hint"),
+                                                );
+                                            }
+                                            let mut removed = None;
+                                            for (i, n) in spec.notes.iter().enumerate() {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(&n.text);
+                                                    if ui.small_button("×").clicked() {
+                                                        removed = Some(i);
+                                                    }
+                                                });
+                                            }
+                                            if let Some(i) = removed {
+                                                spec.notes.remove(i);
+                                            }
+                                        });
+                                },
+                            );
+                            let (area, _) =
+                                ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+                            paint(ui, area, sheet);
+                        });
+                    });
+            });
+        let spec = window.spec.clone();
+        if !close {
+            self.drawing = Some(window);
+        }
+        if let Some(kind) = export {
+            self.ask_drawing_path(kind);
+        }
+        if close {
+            self.keep_drawing(&spec);
+        }
+    }
+}

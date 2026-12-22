@@ -1,0 +1,153 @@
+//! The drawing tool (plan phase 11): the sheet of the model as SVG, DXF
+//! or PDF, with the check against ЕСКД.
+
+use serde_json::{Value, json};
+use shapeit_drawing::{Format, Note, Spec, View, check, dxf, pdf, svg};
+
+use crate::show::{no_document, write};
+use crate::tools::schema;
+use crate::{Server, ToolResult};
+
+pub fn drawing_schema() -> Value {
+    schema(
+        json!({
+            "path": { "type": "string", "description": "The .pdf, .dxf or .svg file to write." },
+            "format": { "type": "string", "enum": ["A4", "A3", "A2", "A1", "A0"], "description": "Sheet; default A3." },
+            "scale": { "type": "number", "exclusiveMinimum": 0, "description": "2 is 2:1; omit to fit." },
+            "views": { "type": "array", "items": { "type": "string", "enum": ["front", "top", "left", "isometric"] } },
+            "section": { "type": "boolean", "description": "Front view as a section through the middle." },
+            "hidden": { "type": "boolean", "description": "Hidden lines; default true." },
+            "dimensions": { "type": "boolean", "description": "Default true." },
+            "title": {
+                "type": "object",
+                "description": "The title block.",
+                "properties": {
+                    "name": { "type": "string" },
+                    "designation": { "type": "string" },
+                    "material": { "type": "string" },
+                    "author": { "type": "string" },
+                    "checker": { "type": "string" },
+                    "organisation": { "type": "string" },
+                    "date": { "type": "string" }
+                }
+            },
+            "requirements": { "type": "array", "items": { "type": "string" }, "description": "Technical requirements on the sheet." },
+            "notes": {
+                "type": "array",
+                "description": "Remarks led from points of the model (mm).",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "at": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                        "text": { "type": "string" }
+                    },
+                    "required": ["at", "text"]
+                }
+            }
+        }),
+        &["path"],
+    )
+}
+
+/// What the arguments say, over what the document already has.
+fn spec_of(arguments: &Value, mut spec: Spec) -> Result<Spec, String> {
+    if let Some(format) = arguments.get("format").and_then(Value::as_str) {
+        spec.format = Format::ALL
+            .into_iter()
+            .find(|f| f.name() == format)
+            .ok_or_else(|| format!("there is no sheet \"{format}\""))?;
+    }
+    if let Some(scale) = arguments.get("scale").and_then(Value::as_f64) {
+        if !(0.001..=1000.0).contains(&scale) {
+            return Err("the scale goes from 0.001 to 1000".into());
+        }
+        spec.scale = Some(scale);
+    }
+    if let Some(views) = arguments.get("views") {
+        spec.views = serde_json::from_value::<Vec<View>>(views.clone())
+            .map_err(|e| format!("views: {e}"))?;
+    }
+    let flag = |name: &str, now: bool| arguments.get(name).and_then(Value::as_bool).unwrap_or(now);
+    spec.section = flag("section", spec.section);
+    spec.hidden = flag("hidden", spec.hidden);
+    spec.dimensions = flag("dimensions", spec.dimensions);
+    if let Some(title) = arguments.get("title") {
+        let text = |name: &str, now: &mut String| {
+            if let Some(v) = title.get(name).and_then(Value::as_str) {
+                *now = v.chars().take(120).collect();
+            }
+        };
+        let t = &mut spec.title;
+        text("name", &mut t.name);
+        text("designation", &mut t.designation);
+        text("material", &mut t.material);
+        text("author", &mut t.author);
+        text("checker", &mut t.checker);
+        text("organisation", &mut t.organisation);
+        text("date", &mut t.date);
+    }
+    if let Some(list) = arguments.get("requirements") {
+        spec.requirements =
+            serde_json::from_value(list.clone()).map_err(|e| format!("requirements: {e}"))?;
+    }
+    if let Some(notes) = arguments.get("notes") {
+        spec.notes = serde_json::from_value::<Vec<Note>>(notes.clone())
+            .map_err(|e| format!("notes: {e}"))?;
+    }
+    Ok(spec)
+}
+
+impl Server {
+    pub(crate) fn tool_drawing(&mut self, arguments: &Value) -> ToolResult {
+        let Some(session) = &mut self.session else {
+            return no_document();
+        };
+        let path =
+            std::path::PathBuf::from(arguments.get("path").and_then(Value::as_str).unwrap_or(""));
+        let kind = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if !matches!(kind.as_str(), "pdf" | "dxf" | "svg") {
+            return ToolResult::error("bad_argument", "the path ends in .pdf, .dxf or .svg");
+        }
+        let bodies = session.bodies();
+        if bodies.is_empty() {
+            return ToolResult::error("failed", "there are no bodies to draw");
+        }
+        let now = session.document().drawing.clone().unwrap_or_default();
+        let spec = match spec_of(arguments, now) {
+            Ok(spec) => spec,
+            Err(message) => return ToolResult::error("bad_argument", &message),
+        };
+        let (sheet, scale) = shapeit_document::drawing::sheet(session.document(), &bodies, &spec);
+        let bytes = match kind.as_str() {
+            "pdf" => pdf(&sheet),
+            "dxf" => dxf(&sheet).into_bytes(),
+            _ => svg(&sheet).into_bytes(),
+        };
+        if let Err(e) = write(&path, &bytes) {
+            return e;
+        }
+        let findings: Vec<Value> = check(&spec, scale)
+            .iter()
+            .map(|f| json!({ "code": f.code, "standard": f.standard, "fixable": f.fixable }))
+            .collect();
+        if let Err((code, message)) = session.change_looks("Drawing", |d| {
+            d.drawing = Some(spec);
+            Ok(())
+        }) {
+            return ToolResult::error(&code, &message);
+        }
+        ToolResult::ok(
+            format!(
+                "wrote {} at {}; {} remarks of the standards check",
+                path.display(),
+                shapeit_drawing::sheet::scale_name(scale),
+                findings.len()
+            ),
+            json!({ "scale": scale, "findings": findings }),
+        )
+    }
+}

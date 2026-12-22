@@ -101,6 +101,7 @@ impl ShapeItApp {
             | CommandId::FlatPattern
             | CommandId::Nesting => self.start_sheet(id),
             CommandId::CompareFiles => self.ask_compare(),
+            CommandId::Drawing => self.open_drawing(),
             CommandId::PrintOrientation
             | CommandId::PrintEstimate
             | CommandId::Lattice

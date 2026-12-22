@@ -439,6 +439,9 @@ pub struct Document {
     /// looks the same on another computer (plan phase 9).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub materials: Vec<shapeit_materials::Material>,
+    /// How the model is drawn (plan phase 11); the views follow it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<shapeit_drawing::Spec>,
     /// The lighting of the realistic view.
     #[serde(default, skip_serializing_if = "Scene::is_default")]
     pub scene: Scene,
@@ -527,6 +530,7 @@ impl Default for Document {
             table: None,
             blank: None,
             materials: Vec::new(),
+            drawing: None,
             scene: Scene::default(),
             next_id: 1,
         }
