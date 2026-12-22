@@ -1174,3 +1174,33 @@ fn a_smooth_body_is_shaped_over_mcp() {
     let text = listed.to_string();
     assert!(text.contains("b1") && !text.contains("b2"), "{text}");
 }
+
+#[test]
+fn a_bar_is_checked_and_lightened_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("bar.shapeit")).unwrap();
+    tool(
+        &mut s,
+        "run",
+        json!({"command": "model.box", "arguments": {"size": [30, 5, 15]}}),
+    );
+    let unheld = tool(&mut s, "strength", json!({}));
+    assert_eq!(unheld["isError"], true, "{unheld}");
+    let end = |x: f64| json!({"min": [x, -1, -1], "max": [x, 6, 16]});
+    let study = json!({
+        "cell": 1.5, "iterations": 12, "fraction": 0.5,
+        "fixed": [end(0.0)], "loads": [{"at": end(30.0), "force": [0, 0, -50]}],
+    });
+    let checked = tool(&mut s, "strength", json!({"study": study}));
+    assert_eq!(checked["isError"], false, "{checked}");
+    let deflection = checked["structuredContent"]["deflection_mm"]
+        .as_f64()
+        .unwrap();
+    assert!(deflection > 0.0 && deflection < 1.0, "{deflection}");
+    let deck = dir.path().join("bar.inp");
+    let lighter = tool(&mut s, "strength", json!({"optimise": true, "path": deck}));
+    assert_eq!(lighter["isError"], false, "{lighter}");
+    assert!(std::fs::read_to_string(&deck).unwrap().contains("*ELEMENT"));
+    let listed = tool(&mut s, "list", json!({})).to_string();
+    assert!(listed.contains("b2"), "{listed}");
+}

@@ -5200,6 +5200,7 @@ dependencies = [
  "shapeit-sketch",
  "shapeit-system",
  "shapeit-table",
+ "shapeit-topopt",
  "shapeit-ui-kit",
  "shapeit-update",
  "tempfile",
@@ -5275,6 +5276,7 @@ dependencies = [
  "shapeit-sheetmetal",
  "shapeit-sketch",
  "shapeit-subd",
+ "shapeit-topopt",
  "tempfile",
  "zip 9.10.0",
 ]
@@ -5382,6 +5384,7 @@ dependencies = [
  "shapeit-sheetmetal",
  "shapeit-showcase",
  "shapeit-table",
+ "shapeit-topopt",
  "shapeit-ui-kit",
  "tempfile",
 ]
@@ -5543,6 +5546,13 @@ version = "0.0.1"
 dependencies = [
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "shapeit-topopt"
+version = "0.0.1"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

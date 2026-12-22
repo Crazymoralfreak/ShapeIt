@@ -4001,3 +4001,70 @@ fn a_smooth_body_is_shaped_from_the_card() {
     settle(&mut h);
     assert_eq!(cage(&h).creases.len(), 4);
 }
+
+#[test]
+fn a_bar_is_checked_and_lightened_from_the_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1200.0, 1400.0))
+        .build_ui_state(|ui, app: &mut ShapeItApp| app.draw(ui), app_in(dir.path()));
+    h.ctx
+        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+    settle(&mut h);
+    h.state_mut()
+        .checked_step("model.box", &serde_json::json!({"size": [30, 5, 15]}), "x")
+        .unwrap();
+    settle(&mut h);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Strength);
+    settle(&mut h);
+    // The faces at the two ends of x.
+    let body = h.state().workspace.document().steps[0].id;
+    let end = |h: &Harness<'_, ShapeItApp>, x: f64| {
+        let solid = &h.state().workspace.built.bodies[&body];
+        (0..6)
+            .find(|f| {
+                let r = shapeit_document::strength::face_region(solid, *f).unwrap();
+                (r.min[0] - x).abs() < 1e-6 && (r.max[0] - x).abs() < 1e-6
+            })
+            .map(shapeit_document::commands::Part::Face)
+            .unwrap()
+    };
+    let near = end(&h, 0.0);
+    let far = end(&h, 30.0);
+    h.state_mut().workspace.pick_part(Some((body, near)), false);
+    settle(&mut h);
+    h.get_by_label("Hold").click();
+    settle(&mut h);
+    h.state_mut().workspace.pick_part(Some((body, far)), false);
+    settle(&mut h);
+    h.get_by_label("Load with this force").click();
+    settle(&mut h);
+    h.get_by_label("Held: 1 · loaded: 1 · kept: 0");
+
+    let wait = |h: &mut Harness<'static, ShapeItApp>| {
+        for _ in 0..3000 {
+            h.step();
+            if !h.state().strength.busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        settle(h);
+    };
+    h.get_by_label("Check strength").click();
+    h.step();
+    wait(&mut h);
+    assert!(h.state().workspace.document().study.is_some());
+    h.get_by_label("Optimise the shape").click();
+    h.step();
+    wait(&mut h);
+    let deck = dir.path().join("study.inp");
+    h.state_mut().save_deck(&deck);
+    assert!(std::fs::read_to_string(&deck).unwrap().contains("*ELEMENT"));
+    settle(&mut h);
+    h.state_mut().add_optimised();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+    assert_eq!(h.state().workspace.built.bodies.len(), 2);
+}

@@ -32,6 +32,7 @@ members = [
   "crates/shapeit-table",
   "crates/shapeit-cam",
   "crates/shapeit-subd",
+  "crates/shapeit-topopt",
   "crates/shapeit-library",
   "crates/shapeit-solver",
   "crates/shapeit-system",
@@ -75,6 +76,7 @@ shapeit-sketch = { path = "crates/shapeit-sketch" }
 shapeit-table = { path = "crates/shapeit-table" }
 shapeit-cam = { path = "crates/shapeit-cam" }
 shapeit-subd = { path = "crates/shapeit-subd" }
+shapeit-topopt = { path = "crates/shapeit-topopt" }
 shapeit-library = { path = "crates/shapeit-library" }
 shapeit-solver = { path = "crates/shapeit-solver" }
 shapeit-ui-kit = { path = "crates/shapeit-ui-kit" }
@@ -106,3 +108,7 @@ panic = "unwind"
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+# The solver is arithmetic over thousands of cells: unusably slow unoptimised.
+[profile.dev.package.shapeit-topopt]
+opt-level = 3

@@ -109,10 +109,19 @@ impl ShapeItApp {
                 self.building.open = false;
                 self.machining.open = false;
                 self.subd.open = false;
+                self.strength.open = false;
             }
             CommandId::Building => {
                 self.building.open = !self.building.open;
                 self.assembly.open = false;
+                self.machining.open = false;
+                self.subd.open = false;
+                self.strength.open = false;
+            }
+            CommandId::Strength => {
+                self.strength.open = !self.strength.open;
+                self.assembly.open = false;
+                self.building.open = false;
                 self.machining.open = false;
                 self.subd.open = false;
             }

@@ -21,6 +21,7 @@ shapeit-core.workspace = true
 shapeit-drawing.workspace = true
 shapeit-cam.workspace = true
 shapeit-subd.workspace = true
+shapeit-topopt.workspace = true
 shapeit-io.workspace = true
 shapeit-library.workspace = true
 shapeit-sheetmetal.workspace = true

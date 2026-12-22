@@ -339,3 +339,7 @@ step is of a kind it does not know, the file cannot be shown.
 
 Сглаженное тело (фаза 16): `cage` — `points` (мм), `faces` (номера углов против часовой стрелки снаружи), `creases` — острые рёбра парами номеров. Правки клетки меняют этот же шаг.
 
+## `study`
+
+Постановка расчёта прочности (фаза 17), необязательное поле: `material` (`young`, `poisson`, `strength`, МПа); `cell` (мм, 0 — подобрать); `fixed`, `keep` — коробки `{min, max}` в мм; `loads` — `{at, force}` (Н); `fraction`, `symmetry`, `extrude`, `thickness`, `iterations`. Результаты не хранятся; оптимизированная форма добавляется шагом импорта сетки.
+

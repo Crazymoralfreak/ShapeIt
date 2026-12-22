@@ -225,6 +225,7 @@ pub enum CommandId {
     Building,
     Machining,
     Smooth,
+    Strength,
     Undo,
     Redo,
     Delete,
@@ -330,6 +331,7 @@ impl CommandId {
             CommandId::Building => "building.open",
             CommandId::Machining => "cam.open",
             CommandId::Smooth => "subd.open",
+            CommandId::Strength => "fea.open",
             CommandId::Undo => "edit.undo",
             CommandId::Redo => "edit.redo",
             CommandId::Delete => "edit.delete",
@@ -489,6 +491,12 @@ pub const COMMANDS: &[Command] = &[
         id: CommandId::Smooth,
         menu: Menu::Model,
         label_key: "cmd-smooth",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::Strength,
+        menu: Menu::Model,
+        label_key: "cmd-strength",
         shortcut: None,
     },
     Command {

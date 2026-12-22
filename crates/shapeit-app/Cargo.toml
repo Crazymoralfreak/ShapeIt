@@ -41,6 +41,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 shapeit-analysis.workspace = true
 shapeit-printers.workspace = true
 shapeit-cam.workspace = true
+shapeit-topopt.workspace = true
 shapeit-document.workspace = true
 shapeit-drawing.workspace = true
 shapeit-reconstruct.workspace = true

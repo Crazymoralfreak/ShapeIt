@@ -499,6 +499,9 @@ pub struct Document {
     /// How the part is machined (plan phase 15); the toolpaths follow it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machining: Option<shapeit_cam::Job>,
+    /// The strength study of one body (plan phase 17).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub study: Option<shapeit_topopt::Study>,
     /// The lighting of the realistic view.
     #[serde(default, skip_serializing_if = "Scene::is_default")]
     pub scene: Scene,
@@ -589,6 +592,7 @@ impl Default for Document {
             materials: Vec::new(),
             drawing: None,
             machining: None,
+            study: None,
             scene: Scene::default(),
             next_id: 1,
         }

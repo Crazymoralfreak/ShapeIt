@@ -24,6 +24,7 @@ pub mod requirements;
 pub mod scripts;
 pub mod sheet;
 pub mod sketching;
+pub mod strength;
 pub mod subd;
 pub mod variables;
 pub mod variants;

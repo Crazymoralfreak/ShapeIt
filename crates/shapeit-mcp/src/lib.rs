@@ -22,6 +22,7 @@ mod machining;
 mod make;
 mod session;
 mod show;
+mod strength;
 mod tools;
 
 pub use session::{Outcome, WindowState};
@@ -366,6 +367,15 @@ const TOOLS: &[Tool] = &[
                       (ГОСТ 3.1118). Nothing is sent to a machine.",
         input_schema: machining::machining_schema,
         call: Server::tool_machining,
+    },
+    Tool {
+        name: "strength",
+        title: "Strength and optimisation",
+        description: "Deflection and stress of a body under loads on cubic cells; \
+                      with optimise: true makes a lighter shape as a new body; \
+                      writes a CalculiX deck.",
+        input_schema: strength::strength_schema,
+        call: Server::tool_strength,
     },
     Tool {
         name: "from_drawing",
