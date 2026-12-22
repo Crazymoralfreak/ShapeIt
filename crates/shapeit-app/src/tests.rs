@@ -2018,3 +2018,88 @@ fn a_body_is_copied_scaled_split_and_cut_through_from_the_model_menu() {
     assert!((volume(&h, half) - (2000.0 - hole)).abs() < 10.0);
     assert!((volume(&h, block) - 2000.0).abs() < 5.0);
 }
+
+/// Plan Д-39: dragging the vertical ring a quarter turn turns the body
+/// 90° round its centre, the same as the command.
+#[test]
+fn a_ring_dragged_a_quarter_turn_rotates_the_body_like_the_command() {
+    use crate::picking::View;
+    use shapeit_render::glam::{DVec2, DVec3};
+
+    let (mut h, _dir, camera) = picking_scene();
+    h.state_mut().viewport.camera = camera;
+    let body = *h.state().workspace.built.meshes.keys().next().unwrap();
+    h.state_mut().workspace.select(Some(body), false);
+    settle(&mut h);
+    let steps = h.state().workspace.document().steps.len();
+    let handles = crate::handles::of_selection(&h.state().workspace);
+    assert_eq!(handles.len(), 6, "three arrows and three rings");
+    let ring = handles
+        .iter()
+        .find(|x| x.ring && x.direction.z > 0.9)
+        .unwrap()
+        .clone();
+
+    let rect = h.state().viewport.last.as_ref().unwrap().0;
+    let camera = h.state().viewport.camera;
+    let view = View {
+        camera: &camera,
+        width: f64::from(rect.width()),
+        height: f64::from(rect.height()),
+    };
+    let screen = |p: DVec3| {
+        view.project(p)
+            .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
+    };
+    let (_, grip) = crate::handles::ring_on_screen(&ring, &screen).unwrap();
+    // Points round the ring from the grip on, a quarter turn further.
+    let local = |p: egui::Pos2| {
+        let d = p - rect.center();
+        DVec2::new(f64::from(d.x), f64::from(d.y))
+    };
+    let (o, d) = view.ray_of(local(grip));
+    let start = crate::handles::turn(&ring, o, d).unwrap();
+    let mut path = Vec::new();
+    for k in 1..=9 {
+        let mut turned = ring.clone();
+        turned.turned = start - 45.0 + f64::from(k) * 10.0;
+        let (_, at) = crate::handles::ring_on_screen(&turned, &screen).unwrap();
+        path.push(at);
+    }
+    let press = |h: &mut Harness<'static, ShapeItApp>, at: egui::Pos2, pressed: bool| {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        });
+    };
+    h.event(egui::Event::PointerMoved(grip));
+    h.step();
+    press(&mut h, grip, true);
+    h.step();
+    for at in &path {
+        h.event(egui::Event::PointerMoved(*at));
+        h.step();
+        let ctx = h.ctx.clone();
+        h.state_mut().workspace.wait(&ctx);
+    }
+    press(&mut h, *path.last().unwrap(), false);
+    settle(&mut h);
+
+    let document = h.state().workspace.document();
+    assert_eq!(document.steps.len(), steps + 1);
+    match &document.steps.last().unwrap().operation {
+        shapeit_document::Operation::Rotate {
+            degrees,
+            axis,
+            about,
+            ..
+        } => {
+            assert!((degrees - 90.0).abs() < 1e-9, "{degrees}");
+            assert_eq!(*axis, [0.0, 0.0, 1.0]);
+            assert!((DVec3::from(*about) - ring.origin).length() < 1e-9);
+        }
+        other => panic!("{other:?}"),
+    }
+}

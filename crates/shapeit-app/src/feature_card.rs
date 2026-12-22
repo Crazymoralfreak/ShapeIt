@@ -76,6 +76,11 @@ pub enum Kind {
         body: StepId,
         centre: [f64; 3],
     },
+    /// A body turned about its centre round a world axis.
+    Rotate {
+        body: StepId,
+        centre: [f64; 3],
+    },
     /// A copy of a body moved along a world axis.
     Copy {
         body: StepId,
@@ -105,6 +110,7 @@ impl Kind {
             Kind::Loft { .. } => "cmd-loft",
             Kind::Scale { .. } => "cmd-scale",
             Kind::Copy { .. } => "cmd-copy",
+            Kind::Rotate { .. } => "cmd-rotate-body",
             Kind::Split { .. } => "cmd-split",
         }
     }
@@ -311,6 +317,17 @@ impl FeatureCard {
                     }),
                 );
             }
+            Kind::Rotate { body, centre } => {
+                return (
+                    "model.rotate",
+                    json!({
+                        "bodies": [format!("b{}", body.0)],
+                        "degrees": self.degrees.trim(),
+                        "axis": unit,
+                        "about": centre,
+                    }),
+                );
+            }
             Kind::Copy { body } => {
                 let mut offset = json!([0.0, 0.0, 0.0]);
                 offset[self.world_axis.min(2)] = length;
@@ -417,6 +434,15 @@ impl FeatureCard {
                             Kind::Mirror { .. } => self.mirror_fields(ui, tr),
                             Kind::Scale { .. } => {
                                 Self::number_field(ui, &tr.tr("feature-factor"), &mut self.factor)
+                            }
+                            Kind::Rotate { .. } => {
+                                let label = tr.tr("feature-rotate-axis");
+                                self.axis_field(ui, &label, tr)
+                                    | Self::number_field(
+                                        ui,
+                                        &tr.tr("feature-degrees"),
+                                        &mut self.degrees,
+                                    )
                             }
                             Kind::Copy { .. } => {
                                 let label = tr.tr("feature-copy-direction");

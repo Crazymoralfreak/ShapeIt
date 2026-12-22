@@ -312,7 +312,11 @@ impl ViewportPanel {
         {
             let (o, d) = view.ray_of(local(at));
             if let Some(handle) = handles.get(i)
-                && let Some(t) = crate::handles::along(handle, o, d)
+                && let Some(t) = if handle.ring {
+                    crate::handles::turn(handle, o, d)
+                } else {
+                    crate::handles::along(handle, o, d)
+                }
             {
                 actions.push(ViewportAction::Handle(HandleEvent::Start(
                     handle.grip.clone(),
@@ -329,7 +333,16 @@ impl ViewportPanel {
             } else if ui.input(|i| i.pointer.primary_down()) {
                 if let Some(at) = pointer {
                     let (o, d) = view.ray_of(local(at));
-                    if let Some(t) = crate::handles::along(handle, o, d) {
+                    if handle.ring {
+                        // Degrees round the ring, by 5° steps; the turn
+                        // goes on past a half turn.
+                        if let Some(t) = crate::handles::turn(handle, o, d) {
+                            let last = handle.turned;
+                            let raw = last + crate::handles::wrap(t - *start - last);
+                            handle.turned = raw;
+                            *value = crate::handles::snapped(raw, 5.0, fine, free);
+                        }
+                    } else if let Some(t) = crate::handles::along(handle, o, d) {
                         let step = crate::handles::step(workspace.document().units);
                         *value = crate::handles::snapped(t - *start, step, fine, free);
                     }
@@ -450,10 +463,18 @@ impl ViewportPanel {
             // pointer.
             Some((handle, _, value)) => {
                 let mut moved = handle.clone();
-                moved.origin += moved.direction * *value;
+                if moved.ring {
+                    moved.turned = *value;
+                } else {
+                    moved.origin += moved.direction * *value;
+                }
                 crate::handles::draw(&painter, &[moved], Some(0), colours, ink, &screen);
                 if let (Some(at), Some(sizes)) = (pointer, sizes) {
-                    let text = format!("{}{}", handle.grip.prefix(), sizes.length(*value));
+                    let text = if handle.ring {
+                        sizes.angle(*value)
+                    } else {
+                        format!("{}{}", handle.grip.prefix(), sizes.length(*value))
+                    };
                     Self::badge(&painter, palette, at + egui::vec2(16.0, 18.0), &text);
                 }
             }

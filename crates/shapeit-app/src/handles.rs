@@ -1,7 +1,8 @@
 //! Handles on the selection (plan Д-39): an arrow on a flat face pushes or
 //! pulls it, a grip on edges rounds them, three arrows on a body move it.
-//! A drag drives the same operation card as the menu, so a handle, the
-//! card, the chat and MCP make the same step.
+//! Three rings round the body turn it about its centre. A drag drives the
+//! same operation card as the menu, so a handle, the card, the chat and
+//! MCP make the same step.
 
 use eframe::egui::{self, Color32, Pos2, Stroke};
 use shapeit_core::measure::{EdgeShape, FaceShape, Measure};
@@ -18,13 +19,31 @@ pub const ARROW: f32 = 70.0;
 /// wider one takes the pointer, at least 8 mm across on a 96 dpi screen.
 pub const GRIP: f32 = 9.0;
 pub const REACH: f32 = 16.0;
+/// A turning ring's radius on screen, in points: outside the arrows.
+pub const RING: f32 = 95.0;
+/// Where a ring's grip sits, in degrees round the ring.
+const RING_GRIP: f64 = 45.0;
 
 /// What a handle does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Grip {
-    PushPull { body: StepId, at: [f64; 3] },
-    Move { body: StepId, axis: usize },
-    Fillet { body: StepId, edges: Vec<[f64; 3]> },
+    PushPull {
+        body: StepId,
+        at: [f64; 3],
+    },
+    Move {
+        body: StepId,
+        axis: usize,
+    },
+    Fillet {
+        body: StepId,
+        edges: Vec<[f64; 3]>,
+    },
+    Rotate {
+        body: StepId,
+        axis: usize,
+        centre: [f64; 3],
+    },
 }
 
 impl Grip {
@@ -43,7 +62,16 @@ impl Grip {
                 body: *body,
                 edges: edges.clone(),
             },
+            Grip::Rotate { body, centre, .. } => Kind::Rotate {
+                body: *body,
+                centre: *centre,
+            },
         }
+    }
+
+    /// Whether the value is an angle in degrees rather than a length.
+    pub fn turns(&self) -> bool {
+        matches!(self, Grip::Rotate { .. })
     }
 
     /// A rounding cannot go below zero; the others go both ways.
@@ -60,7 +88,8 @@ impl Grip {
     }
 }
 
-/// A handle: dragging along `direction` from `origin` changes the value.
+/// A handle: dragging along `direction` from `origin` changes the value;
+/// a ring turns round `direction` through `origin` instead.
 #[derive(Clone, Debug)]
 pub struct Handle {
     pub grip: Grip,
@@ -68,6 +97,9 @@ pub struct Handle {
     pub direction: DVec3,
     /// Which colour: 0–2 the axes, 3 the accent.
     pub tint: usize,
+    pub ring: bool,
+    /// Degrees a ring's grip has turned during a drag.
+    pub turned: f64,
 }
 
 /// The handles of what is selected.
@@ -107,6 +139,8 @@ fn face_handle(workspace: &Workspace, body: StepId, part: Part) -> Option<Handle
         origin: DVec3::from(at),
         direction: DVec3::from(normal).normalize_or_zero(),
         tint: 3,
+        ring: false,
+        turned: 0.0,
     })
 }
 
@@ -127,14 +161,27 @@ fn body_handles(workspace: &Workspace, body: StepId) -> Vec<Handle> {
     let Some(origin) = centre(workspace, body) else {
         return Vec::new();
     };
-    (0..3)
-        .map(|axis| Handle {
-            grip: Grip::Move { body, axis },
-            origin,
-            direction: DVec3::AXES[axis],
-            tint: axis,
-        })
-        .collect()
+    let arrows = (0..3).map(|axis| Handle {
+        grip: Grip::Move { body, axis },
+        origin,
+        direction: DVec3::AXES[axis],
+        tint: axis,
+        ring: false,
+        turned: 0.0,
+    });
+    let rings = (0..3).map(|axis| Handle {
+        grip: Grip::Rotate {
+            body,
+            axis,
+            centre: origin.to_array(),
+        },
+        origin,
+        direction: DVec3::AXES[axis],
+        tint: axis,
+        ring: true,
+        turned: 0.0,
+    });
+    arrows.chain(rings).collect()
 }
 
 /// One grip for all the selected edges, on the first, pointing into the
@@ -175,7 +222,77 @@ fn fillet_handle(workspace: &Workspace, body: StepId) -> Option<Handle> {
         origin: at,
         direction,
         tint: 3,
+        ring: false,
+        turned: 0.0,
     })
+}
+
+/// Two directions across a ring's axis: `u` at 0°, `v` at 90°.
+fn ring_basis(axis: DVec3) -> (DVec3, DVec3) {
+    let a = axis.normalize_or_zero();
+    // X turns from Y, Y from Z, Z from X: rings read the same way round.
+    let u = if a.x.abs() > 0.9 {
+        DVec3::Y
+    } else if a.y.abs() > 0.9 {
+        DVec3::Z
+    } else {
+        DVec3::X
+    };
+    let u = (u - a * u.dot(a)).normalize_or_zero();
+    (u, a.cross(u))
+}
+
+/// A ring on screen: points round it and its grip. `None` when its
+/// plane is seen edge on.
+pub fn ring_on_screen(
+    handle: &Handle,
+    screen: &impl Fn(DVec3) -> Option<Pos2>,
+) -> Option<(Vec<Pos2>, Pos2)> {
+    let (u, v) = ring_basis(handle.direction);
+    let base = screen(handle.origin)?;
+    let scale = [u, v]
+        .iter()
+        .filter_map(|d| screen(handle.origin + *d).map(|p| (p - base).length()))
+        .fold(0.0_f32, f32::max);
+    if scale < 1e-4 {
+        return None;
+    }
+    let radius = f64::from(RING / scale);
+    let at = |degrees: f64| {
+        let r = degrees.to_radians();
+        screen(handle.origin + (u * r.cos() + v * r.sin()) * radius)
+    };
+    let points: Vec<Pos2> = (0..=48).filter_map(|i| at(f64::from(i) * 7.5)).collect();
+    // Seen nearly edge on, the ring is a line: no way to turn it.
+    let area = points
+        .windows(2)
+        .map(|w| (w[0].x * w[1].y - w[1].x * w[0].y) / 2.0)
+        .sum::<f32>()
+        .abs();
+    if points.len() < 49 || area < RING * RING * 0.35 {
+        return None;
+    }
+    Some((points, at(RING_GRIP + handle.turned)?))
+}
+
+/// The angle in degrees round a ring's axis of where the ray from
+/// `origin` along `direction` meets the ring's plane.
+pub fn turn(handle: &Handle, origin: DVec3, direction: DVec3) -> Option<f64> {
+    let n = handle.direction.normalize_or_zero();
+    let denominator = n.dot(direction);
+    if denominator.abs() < 1e-9 {
+        return None;
+    }
+    let p = origin + direction * ((handle.origin - origin).dot(n) / denominator);
+    let (u, v) = ring_basis(n);
+    let w = p - handle.origin;
+    Some(w.dot(v).atan2(w.dot(u)).to_degrees())
+}
+
+/// The difference of two angles in degrees, in (-180, 180].
+pub fn wrap(degrees: f64) -> f64 {
+    let d = degrees.rem_euclid(360.0);
+    if d > 180.0 { d - 360.0 } else { d }
 }
 
 /// Where a handle is on screen: its base and the grip at its end. `None`
@@ -211,6 +328,15 @@ pub fn hit(
         .iter()
         .enumerate()
         .filter_map(|(i, h)| {
+            if h.ring {
+                let (points, grip) = ring_on_screen(h, screen)?;
+                let d = points
+                    .windows(2)
+                    .map(|w| segment_distance(pointer, w[0], w[1]))
+                    .fold((grip - pointer).length(), f32::min);
+                // A little behind the arrows, which cross the rings.
+                return (d <= REACH * 0.6).then_some((i, d + 2.0));
+            }
             let (base, tip) = on_screen(h, screen)?;
             // The grip, or the arrow's shaft.
             let d = segment_distance(pointer, base + (tip - base) * 0.3, tip);
@@ -267,14 +393,27 @@ pub fn draw(
     screen: &impl Fn(DVec3) -> Option<Pos2>,
 ) {
     for (i, h) in handles.iter().enumerate() {
-        let Some((base, tip)) = on_screen(h, screen) else {
-            continue;
-        };
         let colour = colours[h.tint.min(3)];
         let (width, radius) = if hot == Some(i) {
             (3.5, GRIP + 2.0)
         } else {
             (2.5, GRIP)
+        };
+        if h.ring {
+            let Some((points, grip)) = ring_on_screen(h, screen) else {
+                continue;
+            };
+            let width = width - 0.5;
+            painter.add(egui::Shape::line(
+                points.clone(),
+                Stroke::new(width + 2.0, halo),
+            ));
+            painter.add(egui::Shape::line(points, Stroke::new(width, colour)));
+            painter.circle(grip, radius - 2.0, colour, Stroke::new(1.5, outline));
+            continue;
+        }
+        let Some((base, tip)) = on_screen(h, screen) else {
+            continue;
         };
         let shadow = Stroke::new(width + 2.0, halo);
         painter.line_segment([base, tip], shadow);
@@ -310,11 +449,34 @@ mod tests {
             origin: DVec3::ZERO,
             direction: DVec3::Z,
             tint: 2,
+            ring: false,
+            turned: 0.0,
         };
         // A ray along X through z = 7 crosses the Z axis at 7.
         let t = along(&h, DVec3::new(-50.0, 0.0, 7.0), DVec3::X).unwrap_or(0.0);
         assert!((t - 7.0).abs() < 1e-9);
         // A ray along the axis has no single nearest point.
         assert!(along(&h, DVec3::new(0.0, 0.0, -5.0), DVec3::Z).is_none());
+    }
+
+    #[test]
+    fn a_ray_gives_the_angle_round_a_ring() {
+        let h = Handle {
+            grip: Grip::Rotate {
+                body: StepId(1),
+                axis: 2,
+                centre: [0.0; 3],
+            },
+            origin: DVec3::ZERO,
+            direction: DVec3::Z,
+            tint: 2,
+            ring: true,
+            turned: 0.0,
+        };
+        // Looking down at (0, 5): a quarter turn from X.
+        let a = turn(&h, DVec3::new(0.0, 5.0, 50.0), -DVec3::Z).unwrap_or(0.0);
+        assert!((a - 90.0).abs() < 1e-9);
+        assert!((wrap(350.0) + 10.0).abs() < 1e-9);
+        assert!((wrap(-190.0) - 170.0).abs() < 1e-9);
     }
 }

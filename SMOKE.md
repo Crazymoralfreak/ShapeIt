@@ -40,6 +40,7 @@ The manual checks before every release, on top of the automated install, launch,
 - [ ] Handles: a box's top face shows an arrow; dragging it up pulls the face, the value shows by the pointer and in the card, letting go is one undo step. A selected body shows X/Y/Z arrows that move it; a selected edge shows a grip that rounds it. Esc during a drag leaves nothing.
 - [ ] Model ▸ Hole on a selected top face drills a 6 mm hole through; Counterbore shows an 11 mm recess 6 mm deep live; Done keeps it as one step.
 - [ ] A 10 mm square in one sketch and an L of lines in another: Model ▸ Sweep with that path makes a mitred bar live; a circle and a square in two sketches: Model ▸ Loft makes a smooth body; Ctrl+Z takes either back in one step.
+- [ ] Select a box: three rings show round its arrows; dragging the blue ring turns it about Z in 5° steps with the angle by the pointer, Esc puts it back, letting go makes one step.
 - [ ] Select a box: Model ▸ Copy puts one beside it, Model ▸ Scale grows it about its centre, Model ▸ Split body cuts it in two across Z; an extrusion with Through all goes right through the body.
 - [ ] Help ▸ Lessons ▸ Your first part: the card shows step 1 of 4 and Model ▸ Sketch is ringed; each step moves on by itself once done; Stop and Continue go on from the same step.
 - [ ] Settings ▸ Keys and mouse ▸ Like SolidWorks: middle drag turns the view, Ctrl + middle slides it, Ctrl+5 is Top, and the View menu shows Ctrl+5.

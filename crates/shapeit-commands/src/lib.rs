@@ -215,6 +215,7 @@ pub enum CommandId {
     Scale,
     Copy,
     Split,
+    RotateBody,
     OpenSettings,
     Quit,
     CheckUpdates,
@@ -270,6 +271,7 @@ impl CommandId {
             CommandId::Scale => "model.scale",
             CommandId::Copy => "model.copy",
             CommandId::Split => "model.split",
+            CommandId::RotateBody => "model.rotate",
             CommandId::OpenSettings => "app.settings",
             CommandId::Quit => "app.quit",
             CommandId::CheckUpdates => "app.check-updates",
@@ -485,6 +487,12 @@ pub const COMMANDS: &[Command] = &[
         id: CommandId::Copy,
         menu: Menu::Model,
         label_key: "cmd-copy",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::RotateBody,
+        menu: Menu::Model,
+        label_key: "cmd-rotate-body",
         shortcut: None,
     },
     Command {

@@ -103,7 +103,9 @@ impl ShapeItApp {
             CommandId::Sweep => self.start_along(false),
             CommandId::Loft => self.start_along(true),
             CommandId::Mirror | CommandId::Pattern => self.start_copies(id == CommandId::Pattern),
-            CommandId::Scale | CommandId::Copy | CommandId::Split => self.start_body_tool(id),
+            CommandId::Scale | CommandId::Copy | CommandId::Split | CommandId::RotateBody => {
+                self.start_body_tool(id)
+            }
             CommandId::Delete => self.delete_selected(),
             CommandId::Cancel => {
                 if self.workspace.busy() {
@@ -1517,6 +1519,7 @@ impl ShapeItApp {
             match id {
                 CommandId::Scale => Kind::Scale { body, centre },
                 CommandId::Copy => Kind::Copy { body },
+                CommandId::RotateBody => Kind::Rotate { body, centre },
                 _ => Kind::Split { body, centre },
             },
             shapeit_document::StepId(0),
@@ -1530,8 +1533,12 @@ impl ShapeItApp {
                 let width = max[0] - min[0];
                 card.distance = crate::units::length_text((width * 1.2).max(10.0), units);
             }
-            // Across the height.
+            // Across the height; turned round the vertical.
             CommandId::Split => card.world_axis = 2,
+            CommandId::RotateBody => {
+                card.world_axis = 2;
+                card.degrees = "90".into();
+            }
             _ => {}
         }
         self.feature = Some(card);
@@ -1559,6 +1566,10 @@ impl ShapeItApp {
                     FeatureCard::new(grip.kind(), shapeit_document::StepId(0), Vec::new(), None)
                         .with_units(units);
                 card.distance = crate::units::length_text(0.0, units);
+                if let crate::handles::Grip::Rotate { axis, .. } = &grip {
+                    card.world_axis = *axis;
+                    card.degrees = "0".into();
+                }
                 self.feature = Some(card);
                 self.grip_closing = false;
                 self.grip = Some(grip);
@@ -1567,12 +1578,22 @@ impl ShapeItApp {
                 let Some(grip) = &self.grip else { return };
                 let value = grip.least().map_or(moved, |least| moved.max(least));
                 let units = self.workspace.document().units;
-                let text = crate::units::length_text(value, units);
+                let turns = grip.turns();
+                let text = if turns {
+                    shapeit_numbers::format(value, 3, false)
+                } else {
+                    crate::units::length_text(value, units)
+                };
                 let Some(card) = &mut self.feature else {
                     return;
                 };
-                let changed = card.distance != text;
-                card.distance = text;
+                let field = if turns {
+                    &mut card.degrees
+                } else {
+                    &mut card.distance
+                };
+                let changed = *field != text;
+                *field = text;
                 // One rebuild at a time: the next asks once the last is in.
                 if (changed || self.grip_pending) && value != 0.0 {
                     if self.workspace.busy() {
