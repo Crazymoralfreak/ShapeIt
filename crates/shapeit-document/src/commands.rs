@@ -31,7 +31,7 @@ pub struct Spec {
     pub args: &'static [Arg],
 }
 
-const fn arg(name: &'static str, kind: &'static str, unit: &'static str) -> Arg {
+pub(crate) const fn arg(name: &'static str, kind: &'static str, unit: &'static str) -> Arg {
     Arg {
         name,
         kind,
@@ -40,7 +40,7 @@ const fn arg(name: &'static str, kind: &'static str, unit: &'static str) -> Arg 
     }
 }
 
-const fn optional(
+pub(crate) const fn optional(
     name: &'static str,
     kind: &'static str,
     unit: &'static str,
@@ -127,7 +127,7 @@ const BODY_SPECS: &[Spec] = &[
     },
     Spec {
         name: "model.scale",
-        summary: "Makes bodies `factor` times larger (0.5 halves them) about the point `about`.",
+        summary: "Makes bodies `factor` times larger about `about`.",
         args: &[
             arg("bodies", "bodies", ""),
             arg("factor", "number", ""),
@@ -144,7 +144,7 @@ const BODY_SPECS: &[Spec] = &[
     },
     Spec {
         name: "model.split",
-        summary: "Cuts a body by the plane through `origin` with `normal`; the body keeps the side the normal points to, the other side becomes a new body.",
+        summary: "Cuts a body by the plane `origin`, `normal`: it keeps the side the normal points to; the rest is a new body.",
         args: &[
             arg("body", "body", ""),
             optional("origin", "vector", "mm", "[0,0,0]"),
@@ -163,6 +163,7 @@ pub fn specs() -> impl Iterator<Item = &'static Spec> {
     BODY_SPECS
         .iter()
         .chain(crate::features::SPECS)
+        .chain(crate::datums::SPECS)
         .chain(crate::sketching::SPECS)
 }
 
@@ -189,6 +190,14 @@ pub fn command(document: &Document, name: &str, args: &Value) -> Result<Command,
     check_names(spec, args)?;
     if crate::sketching::is_sketch_command(name) {
         return crate::sketching::command(document, spec, args);
+    }
+    if crate::datums::SPECS.iter().any(|s| s.name == name) {
+        let operation = crate::datums::operation(document, spec, args)?;
+        return Ok(Command {
+            replaces: None,
+            details: serde_json::json!({ "datum": "the new step's id with d, e.g. d4" }),
+            operation,
+        });
     }
     if crate::features::SPECS.iter().any(|s| s.name == name) {
         let operation = crate::features::operation(document, spec, args)?;
@@ -504,7 +513,10 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         Operation::Copy { .. } => (vec![step], vec![], vec![]),
         Operation::Split { body, .. } => (vec![step], vec![*body], vec![]),
         Operation::Delete { bodies } => (vec![], vec![], bodies.clone()),
-        Operation::Sketch { .. } | Operation::SpaceSketch { .. } => (vec![], vec![], vec![]),
+        Operation::Sketch { .. }
+        | Operation::SpaceSketch { .. }
+        | Operation::Plane { .. }
+        | Operation::Axis { .. } => (vec![], vec![], vec![]),
         Operation::Extrude {
             combine, target, ..
         }
@@ -558,6 +570,8 @@ pub fn label(operation: &Operation) -> String {
         Operation::Split { .. } => "split".to_owned(),
         Operation::Delete { .. } => "delete".to_owned(),
         Operation::Sketch { .. } | Operation::SpaceSketch { .. } => "sketch".to_owned(),
+        Operation::Plane { .. } => "plane".to_owned(),
+        Operation::Axis { .. } => "axis".to_owned(),
         Operation::Extrude { .. } => "extrude".to_owned(),
         Operation::Revolve { .. } => "revolve".to_owned(),
         Operation::Sweep { .. } => "sweep".to_owned(),

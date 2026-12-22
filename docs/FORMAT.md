@@ -101,6 +101,8 @@ at that point fails; the file is still valid and the step is shown as failed.
 | `scale` | `bodies`; `about`: a point; `factor` above zero | Makes the bodies that many times larger about the point |
 | `copy` | `body`; `offset` | A copy of the body moved by the offset: a new body |
 | `split` | `body`; `origin`, `normal` of the plane | The body keeps the side the normal points to; the other side becomes a new body |
+| `plane` | `plane` (`origin`, `x_axis`, `y_axis`, `source`) | A construction plane, worked out when made; no body. Its id in commands is `d<n>` |
+| `axis` | `origin`, `direction` (unit) | A construction axis; no body. A `delete` naming a plane or axis hides it |
 | `mirror` | `body`; `origin`, `normal` of the plane; `separate`: `true` for a new body | Joins the reflection to the body, or makes it a body of its own |
 | `pattern` | `body`; `pattern`: `{kind: linear, direction, count, spacing}` or `{kind: circular, origin, axis, count, degrees}` | Joins `count` copies (the body included) into the body; round a full turn they are spaced 360 / count |
 

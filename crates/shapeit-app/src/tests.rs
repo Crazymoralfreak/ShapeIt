@@ -2173,3 +2173,58 @@ fn a_primitive_is_put_where_the_grid_is_clicked() {
     assert!(h.state().viewport.placing.is_none());
     assert_eq!(h.state().workspace.document().steps.len(), 1);
 }
+
+#[test]
+fn a_construction_plane_from_the_menu_takes_a_sketch_and_can_be_deleted() {
+    use shapeit_commands::CommandId;
+    use shapeit_document::Operation;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    let ctx = h.ctx.clone();
+    // Nothing selected: a plane 20 mm above XY.
+    h.state_mut()
+        .run_command(&ctx, CommandId::ConstructionPlane);
+    settle(&mut h);
+    h.get_by_label("Construction plane");
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    let plane = h.state().workspace.document().steps[0].id;
+    match &h.state().workspace.document().steps[0].operation {
+        Operation::Plane { plane } => assert!((plane.origin[2] - 20.0).abs() < 1e-9),
+        other => panic!("{other:?}"),
+    }
+    // It is listed; its sketch button opens a sketch on it.
+    let name = format!("Plane d{}", plane.0);
+    h.get_by_label(&name);
+    h.get_by_label("Sketch").click();
+    settle(&mut h);
+    assert!(h.state().sketch.is_some());
+    match &h.state().workspace.document().steps[1].operation {
+        Operation::Sketch { sketch } => assert!((sketch.plane.origin[2] - 20.0).abs() < 1e-9),
+        other => panic!("{other:?}"),
+    }
+    h.state_mut().sketch_cancel();
+    settle(&mut h);
+    // An upright axis.
+    h.state_mut().run_command(&ctx, CommandId::ConstructionAxis);
+    settle(&mut h);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    assert_eq!(
+        shapeit_document::datums::live(h.state().workspace.document()).len(),
+        2
+    );
+    // Deleting the plane leaves the axis, with no rebuild error.
+    // The first delete button is the plane's.
+    h.get_all_by_label("Delete").next().unwrap().click();
+    settle(&mut h);
+    assert!(h.state().workspace.built.errors.is_empty());
+    let left = shapeit_document::datums::live(h.state().workspace.document());
+    assert_eq!(left.len(), 1);
+    assert!(matches!(left[0].1, Operation::Axis { .. }));
+}

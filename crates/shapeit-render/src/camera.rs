@@ -112,6 +112,15 @@ impl Camera {
         (right, up)
     }
 
+    /// Looks against `normal`: the camera sits on its side.
+    pub fn look_along(&mut self, normal: DVec3) {
+        let Some(n) = normal.try_normalize() else {
+            return;
+        };
+        self.yaw = n.y.atan2(n.x).rem_euclid(std::f64::consts::TAU);
+        self.pitch = n.z.clamp(-1.0, 1.0).asin().clamp(-PITCH_LIMIT, PITCH_LIMIT);
+    }
+
     pub fn set_view(&mut self, view: StandardView) {
         let (yaw, pitch) = view.angles();
         self.yaw = yaw;

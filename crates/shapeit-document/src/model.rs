@@ -62,6 +62,14 @@ pub enum Operation {
     },
     /// Removes bodies.
     Delete { bodies: Vec<StepId> },
+    /// A construction plane; makes no body.
+    Plane { plane: shapeit_sketch::SketchPlane },
+    /// A construction axis through `origin` along `direction` (unit);
+    /// makes no body.
+    Axis {
+        origin: [f64; 3],
+        direction: [f64; 3],
+    },
     /// A sketch on a plane; makes no body. Its sketch commands change this
     /// step in place.
     Sketch { sketch: shapeit_sketch::Sketch },

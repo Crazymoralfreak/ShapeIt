@@ -180,9 +180,11 @@ pub fn alive(document: &Document) -> BTreeSet<StepId> {
 /// Every body `operation` names.
 fn uses(operation: &Operation) -> Vec<StepId> {
     match operation {
-        Operation::Primitive { .. } | Operation::Sketch { .. } | Operation::SpaceSketch { .. } => {
-            Vec::new()
-        }
+        Operation::Primitive { .. }
+        | Operation::Sketch { .. }
+        | Operation::SpaceSketch { .. }
+        | Operation::Plane { .. }
+        | Operation::Axis { .. } => Vec::new(),
         Operation::Boolean { target, tools, .. } => std::iter::once(*target)
             .chain(tools.iter().copied())
             .collect(),

@@ -115,6 +115,12 @@ impl ViewportPanel {
         self.view_chosen = true;
     }
 
+    /// Turns the view to face a plane with `normal`.
+    pub fn look_along(&mut self, normal: [f64; 3]) {
+        self.camera.look_along(DVec3::from_array(normal));
+        self.view_chosen = true;
+    }
+
     /// Fits `bounds` (or an empty scene) into the view.
     pub fn frame_all(&mut self, bounds: Option<(DVec3, DVec3)>) {
         match bounds {
@@ -455,6 +461,10 @@ impl ViewportPanel {
 
         let painter = ui.painter_at(rect);
         Self::draw_vertices(&painter, workspace, palette, screen);
+        if !sketching {
+            let mm_per_point = camera.units_per_point(f64::from(rect.height()));
+            Self::draw_datums(&painter, workspace, palette, mm_per_point, screen);
+        }
         // The outline of a primitive being placed, where it would go.
         if let (Some(primitive), Some(p)) = (&placing, ghost) {
             let stroke = egui::Stroke::new(2.0, palette.accent);
@@ -581,6 +591,64 @@ impl ViewportPanel {
     }
 
     /// Picked vertices, as dots.
+    /// Construction planes as a square of the accent colour round their
+    /// origin, axes as a long line; each named by its id. Their size is
+    /// kept on screen, not in millimetres.
+    fn draw_datums(
+        painter: &egui::Painter,
+        workspace: &Workspace,
+        palette: &Palette,
+        mm_per_point: f64,
+        screen: impl Fn(DVec3) -> Option<egui::Pos2>,
+    ) {
+        use shapeit_document::Operation;
+        let stroke = egui::Stroke::new(1.5, palette.accent);
+        let fill = palette.accent.gamma_multiply(0.12);
+        let font = egui::FontId::proportional(12.0);
+        for (id, op) in shapeit_document::datums::live(workspace.document()) {
+            let name = shapeit_document::datums::datum_id(id);
+            match op {
+                Operation::Plane { plane } => {
+                    let half = 90.0 * mm_per_point;
+                    let o = DVec3::from_array(plane.origin);
+                    let x = DVec3::from_array(plane.x_axis) * half;
+                    let y = DVec3::from_array(plane.y_axis) * half;
+                    let corners: Option<Vec<egui::Pos2>> = [-x - y, x - y, x + y, -x + y]
+                        .into_iter()
+                        .map(|c| screen(o + c))
+                        .collect();
+                    if let Some(corners) = corners {
+                        let label = corners[3];
+                        painter.add(egui::Shape::convex_polygon(corners, fill, stroke));
+                        painter.text(
+                            label + egui::vec2(4.0, 2.0),
+                            egui::Align2::LEFT_TOP,
+                            &name,
+                            font.clone(),
+                            palette.accent,
+                        );
+                    }
+                }
+                Operation::Axis { origin, direction } => {
+                    let reach = 250.0 * mm_per_point;
+                    let o = DVec3::from_array(*origin);
+                    let d = DVec3::from_array(*direction) * reach;
+                    if let (Some(a), Some(b)) = (screen(o - d), screen(o + d)) {
+                        painter.add(egui::Shape::dashed_line(&[a, b], stroke, 8.0, 5.0));
+                        painter.text(
+                            b + egui::vec2(4.0, -2.0),
+                            egui::Align2::LEFT_BOTTOM,
+                            &name,
+                            font.clone(),
+                            palette.accent,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn draw_vertices(
         painter: &egui::Painter,
         workspace: &Workspace,

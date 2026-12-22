@@ -209,11 +209,20 @@ fn apply(
         }
         Operation::Delete { bodies } => {
             for id in bodies {
-                after.remove(id).ok_or_else(|| missing(*id))?;
+                let datum = matches!(
+                    document.step(*id).map(|s| &s.operation),
+                    Some(Operation::Plane { .. } | Operation::Axis { .. })
+                );
+                if after.remove(id).is_none() && !datum {
+                    return Err(missing(*id));
+                }
             }
         }
         // A sketch is solved when it is changed; it makes no body.
-        Operation::Sketch { .. } | Operation::SpaceSketch { .. } => {}
+        Operation::Sketch { .. }
+        | Operation::SpaceSketch { .. }
+        | Operation::Plane { .. }
+        | Operation::Axis { .. } => {}
         Operation::Shell { .. }
         | Operation::PushPull { .. }
         | Operation::Hole { .. }

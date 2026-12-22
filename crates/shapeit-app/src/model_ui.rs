@@ -109,6 +109,9 @@ impl ShapeItApp {
             CommandId::Scale | CommandId::Copy | CommandId::Split | CommandId::RotateBody => {
                 self.start_body_tool(id)
             }
+            CommandId::ConstructionPlane | CommandId::ConstructionAxis => {
+                self.start_datum(id == CommandId::ConstructionAxis)
+            }
             CommandId::Delete => self.delete_selected(),
             CommandId::Cancel => {
                 if self.workspace.busy() {
@@ -455,8 +458,102 @@ impl ShapeItApp {
             self.workspace.select(Some(id), add);
         }
         self.sketches_list(ui);
+        self.datums_list(ui);
         ui.separator();
         self.properties(ui);
+    }
+
+    /// Construction planes and axes, each with a sketch button (planes)
+    /// and a delete button.
+    fn datums_list(&mut self, ui: &mut egui::Ui) {
+        let datums: Vec<(StepId, bool)> = shapeit_document::datums::live(self.workspace.document())
+            .into_iter()
+            .map(|(id, op)| (id, matches!(op, Operation::Plane { .. })))
+            .collect();
+        if datums.is_empty() {
+            return;
+        }
+        ui.separator();
+        ui.label(egui::RichText::new(self.tr.tr("datums-heading")).strong());
+        let mut sketch = None;
+        let mut delete = None;
+        for (id, plane) in datums {
+            let name = shapeit_document::datums::datum_id(id);
+            ui.horizontal(|ui| {
+                let kind = if plane {
+                    self.tr.tr("datum-plane")
+                } else {
+                    self.tr.tr("datum-axis")
+                };
+                ui.label(format!("{kind} {name}"));
+                if plane && ui.small_button(self.tr.tr("datum-sketch")).clicked() {
+                    sketch = Some(name.clone());
+                }
+                if ui.small_button(self.tr.tr("datum-delete")).clicked() {
+                    delete = Some(id);
+                }
+            });
+        }
+        if let Some(name) = sketch {
+            self.start_sketch_on(Some(name));
+        }
+        if let Some(id) = delete
+            && !self.refuse_read_only()
+        {
+            let label = self.tr.tr("cmd-delete");
+            self.workspace
+                .change(&label, |d| d.push(Operation::Delete { bodies: vec![id] }));
+        }
+    }
+
+    /// A construction plane or axis card, from what is selected: a flat
+    /// face gives its plane and normal, a body its centre.
+    pub(crate) fn start_datum(&mut self, axis: bool) {
+        use crate::feature_card::{CardAction, FeatureCard, Kind};
+        if self.refuse_read_only() || self.feature.is_some() {
+            return;
+        }
+        let face = self
+            .workspace
+            .parts
+            .iter()
+            .find_map(|&(body, part)| match part {
+                shapeit_document::commands::Part::Face(k) => {
+                    let info = self.workspace.built.meshes.get(&body)?.face_info(k);
+                    info.flat.then_some((info.centre, info.normal))
+                }
+                _ => None,
+            });
+        let centre = face.map(|f| f.0).or_else(|| {
+            let body = self.workspace.selection.first()?;
+            let m = self.workspace.built.mass.get(body)?;
+            Some([0, 1, 2].map(|i| (m.min[i] + m.max[i]) / 2.0))
+        });
+        let kind = if axis {
+            Kind::Axis {
+                origin: centre.unwrap_or([0.0; 3]),
+                normal: face.map(|f| f.1),
+            }
+        } else {
+            let mut bases: Vec<String> = ["xy", "xz", "yz"].map(String::from).to_vec();
+            bases.extend(
+                shapeit_document::datums::live(self.workspace.document())
+                    .into_iter()
+                    .filter(|(_, op)| matches!(op, Operation::Plane { .. }))
+                    .map(|(id, _)| shapeit_document::datums::datum_id(id)),
+            );
+            Kind::Plane { bases, face }
+        };
+        let units = self.workspace.document().units;
+        let mut card = FeatureCard::new(kind, StepId(0), Vec::new(), None).with_units(units);
+        if axis {
+            // Along the face's normal if one is selected, else upright.
+            card.world_axis = if face.is_some() { 3 } else { 2 };
+        } else if face.is_none() {
+            card.distance = crate::units::length_text(20.0, units);
+        }
+        self.feature = Some(card);
+        self.feature_action(CardAction::Changed);
     }
 
     /// The document's sketches; a click opens one in sketch mode.
@@ -1013,6 +1110,12 @@ impl ShapeItApp {
     /// A new sketch on the selected flat face, or on the ground plane, and
     /// sketch mode on it.
     pub(crate) fn start_sketch(&mut self) {
+        self.start_sketch_on(None);
+    }
+
+    /// A new sketch on the construction plane `datum` (`d<n>`), or else on
+    /// the flat face selected, or else on XY.
+    pub(crate) fn start_sketch_on(&mut self, datum: Option<String>) {
         if self.refuse_read_only() {
             return;
         }
@@ -1029,6 +1132,7 @@ impl ShapeItApp {
                 _ => None,
             });
         let args = match face {
+            _ if datum.is_some() => serde_json::json!({ "plane": datum }),
             Some((body, k, info)) => serde_json::json!({
                 "face": format!("b{}.f{k}", body.0),
                 "origin": info.centre,
@@ -1065,7 +1169,7 @@ impl ShapeItApp {
                 PlaneSource::Xy => self.viewport.set_view(StandardView::Top),
                 PlaneSource::Xz => self.viewport.set_view(StandardView::Front),
                 PlaneSource::Yz => self.viewport.set_view(StandardView::Right),
-                _ => {}
+                _ => self.viewport.look_along(sketch.plane.normal()),
             }
             self.sketch = Some(crate::sketch_mode::SketchMode::new(step));
         }

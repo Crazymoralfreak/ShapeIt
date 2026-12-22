@@ -74,6 +74,15 @@ fn commands_tool_lists_the_registry() {
     assert!(run.iter().any(|c| c["name"] == "model.union"));
     // The answer stays small: a quarter of its characters in tokens.
     assert!(r.to_string().len() / 4 < 1200, "{}", r.to_string().len());
+
+    // Planes and axes have their own group.
+    let r = call(
+        &mut s,
+        json!({"jsonrpc":"2.0","id":"b","method":"tools/call","params":{"name":"commands","arguments":{"group":"construction"},"_meta": meta()}}),
+    );
+    let run = r["result"]["structuredContent"]["run"].as_array().unwrap();
+    assert_eq!(run.len(), 2);
+    assert!(run.iter().any(|c| c["name"] == "model.plane"));
 }
 
 #[test]

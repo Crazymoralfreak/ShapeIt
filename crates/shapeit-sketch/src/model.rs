@@ -89,6 +89,10 @@ pub enum PlaneSource {
     },
     /// A plane set by hand.
     Custom,
+    /// A construction plane of the document, by its id (`d4`).
+    Datum {
+        datum: String,
+    },
 }
 
 impl SketchPlane {

@@ -2,6 +2,7 @@
 //! undo and redo, and `.shapeit` files.
 
 pub mod commands;
+pub mod datums;
 pub mod features;
 pub mod file;
 pub mod history;

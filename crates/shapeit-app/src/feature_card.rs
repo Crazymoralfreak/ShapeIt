@@ -91,6 +91,19 @@ pub enum Kind {
         body: StepId,
         centre: [f64; 3],
     },
+    /// A construction plane from a named plane (`xy`, `xz`, `yz`, `d<n>`,
+    /// listed in `bases`) or from a flat `face` (centre, normal), moved by
+    /// the card's distance and turned by its degrees.
+    Plane {
+        bases: Vec<String>,
+        face: Option<([f64; 3], [f64; 3])>,
+    },
+    /// A construction axis through `origin` along a world axis, or along
+    /// `normal` (a flat face's) when the card's world axis is 3.
+    Axis {
+        origin: [f64; 3],
+        normal: Option<[f64; 3]>,
+    },
 }
 
 impl Kind {
@@ -112,6 +125,8 @@ impl Kind {
             Kind::Copy { .. } => "cmd-copy",
             Kind::Rotate { .. } => "cmd-rotate-body",
             Kind::Split { .. } => "cmd-split",
+            Kind::Plane { .. } => "cmd-plane",
+            Kind::Axis { .. } => "cmd-axis",
         }
     }
 }
@@ -153,6 +168,9 @@ pub struct FeatureCard {
     pub head: usize,
     pub head_size: String,
     pub head_depth: String,
+    /// The plane a construction plane starts from: one of the kind's
+    /// `bases`, or `face`.
+    pub base: String,
 }
 
 const COMBINES: [Combine; 5] = [
@@ -181,7 +199,7 @@ impl FeatureCard {
                 Kind::Shell { .. } => "2",
                 Kind::Pattern { .. } => "20",
                 Kind::Hole { .. } => "6",
-                Kind::Split { .. } => "0",
+                Kind::Split { .. } | Kind::Plane { .. } => "0",
                 _ => "10",
             }
             .into(),
@@ -193,6 +211,15 @@ impl FeatureCard {
             head: 0,
             head_size: "11".into(),
             head_depth: "6".into(),
+            base: match &kind {
+                Kind::Plane { face: Some(_), .. } => "face".into(),
+                _ => "xy".into(),
+            },
+            degrees: match kind {
+                Kind::Plane { .. } => "0",
+                _ => "360",
+            }
+            .into(),
             kind,
             sketch,
             step: None,
@@ -203,7 +230,6 @@ impl FeatureCard {
             factor: "1.5".into(),
             combine: Combine::Auto,
             axis: axis.unwrap_or_else(|| "y".into()),
-            degrees: "360".into(),
             error: None,
             units: shapeit_document::Units::Mm,
         }
@@ -327,6 +353,45 @@ impl FeatureCard {
                         "about": centre,
                     }),
                 );
+            }
+            Kind::Plane { face, .. } => {
+                let mm = shapeit_numbers::evaluate_plain(&self.distance)
+                    .map(|v| v * self.units.millimetres())
+                    .unwrap_or(0.0);
+                if let (Some((centre, normal)), "face") = (face, self.base.as_str()) {
+                    let origin: Vec<f64> = (0..3).map(|i| centre[i] + normal[i] * mm).collect();
+                    return (
+                        "model.plane",
+                        json!({ "how": "point_normal", "origin": origin, "normal": normal }),
+                    );
+                }
+                let degrees = shapeit_numbers::evaluate_plain(&self.degrees).unwrap_or(0.0);
+                let how = if degrees.abs() > 1e-12 {
+                    "angle"
+                } else {
+                    "offset"
+                };
+                return (
+                    "model.plane",
+                    json!({ "how": how, "base": self.base, "distance": mm, "degrees": degrees }),
+                );
+            }
+            Kind::Axis { origin, normal } => {
+                let world = ["x", "y", "z"][self.world_axis.min(2)];
+                return match (normal, self.world_axis) {
+                    (Some(n), 3) => (
+                        "model.axis",
+                        json!({ "how": "point_direction", "origin": origin, "direction": n }),
+                    ),
+                    _ => (
+                        "model.axis",
+                        json!({
+                            "how": "world",
+                            "origin": origin,
+                            "axis": world,
+                        }),
+                    ),
+                };
             }
             Kind::Copy { body } => {
                 let mut offset = json!([0.0, 0.0, 0.0]);
@@ -471,6 +536,8 @@ impl FeatureCard {
                                 &crate::units::unit_name(tr, self.units),
                             ),
                             Kind::Pattern { .. } => self.pattern_fields(ui, tr),
+                            Kind::Plane { .. } => self.plane_fields(ui, tr),
+                            Kind::Axis { .. } => self.axis_kind_fields(ui, tr),
                             Kind::Hole { .. } => self.hole_fields(ui, tr),
                         };
                         if changed {
@@ -542,6 +609,70 @@ impl FeatureCard {
         ui.add(egui::TextEdit::singleline(text).desired_width(120.0))
             .labelled_by(label.id);
         *text != before && shapeit_numbers::evaluate_plain(text).is_ok()
+    }
+
+    /// A construction plane's base, offset and turn.
+    fn plane_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
+        let Kind::Plane { bases, face } = &self.kind else {
+            return false;
+        };
+        let mut choices: Vec<String> = bases.clone();
+        if face.is_some() {
+            choices.insert(0, "face".into());
+        }
+        let name = |c: &str| match c {
+            "face" => tr.tr("feature-plane-face"),
+            "xy" | "xz" | "yz" => c.to_uppercase(),
+            other => other.to_owned(),
+        };
+        let label = ui.label(tr.tr("feature-plane-base"));
+        let before = self.base.clone();
+        egui::ComboBox::from_id_salt("feature-plane-base")
+            .selected_text(name(&self.base))
+            .show_ui(ui, |ui| {
+                for c in &choices {
+                    ui.selectable_value(&mut self.base, c.clone(), name(c));
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        let mut changed = self.base != before;
+        changed |= Self::length_field(
+            ui,
+            &tr.tr("feature-offset"),
+            &mut self.distance,
+            &crate::units::unit_name(tr, self.units),
+        );
+        if self.base != "face" {
+            changed |= Self::number_field(ui, &tr.tr("feature-degrees"), &mut self.degrees);
+        }
+        changed
+    }
+
+    /// A construction axis's direction: a world axis or a face's normal.
+    fn axis_kind_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
+        let Kind::Axis { normal, .. } = &self.kind else {
+            return false;
+        };
+        let count = if normal.is_some() { 4 } else { 3 };
+        let name = |i: usize| match i {
+            0 => tr.tr("feature-world-x"),
+            1 => tr.tr("feature-world-y"),
+            2 => tr.tr("feature-world-z"),
+            _ => tr.tr("feature-axis-normal"),
+        };
+        let label = ui.label(tr.tr("feature-axis-direction"));
+        let before = self.world_axis;
+        egui::ComboBox::from_id_salt("feature-axis-direction")
+            .selected_text(name(self.world_axis))
+            .show_ui(ui, |ui| {
+                for i in 0..count {
+                    ui.selectable_value(&mut self.world_axis, i, name(i));
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        self.world_axis != before
     }
 
     /// A choice of the world axis, labelled `label`.

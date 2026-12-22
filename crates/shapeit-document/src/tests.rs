@@ -1223,3 +1223,161 @@ mod split_scale_copy {
         );
     }
 }
+
+mod datums {
+    #![allow(clippy::panic)]
+    use serde_json::{Value, json};
+
+    use crate::commands::{apply, command};
+    use crate::{Document, Operation, StepId};
+
+    fn run(d: &mut Document, name: &str, args: Value) -> StepId {
+        let c = command(d, name, &args).unwrap_or_else(|e| panic!("{name} {args}: {e:?}"));
+        apply(d, c)
+    }
+
+    fn plane(d: &Document, id: StepId) -> shapeit_sketch::SketchPlane {
+        match &d.step(id).map(|s| &s.operation) {
+            Some(Operation::Plane { plane }) => plane.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn axis(d: &Document, id: StepId) -> ([f64; 3], [f64; 3]) {
+        match &d.step(id).map(|s| &s.operation) {
+            Some(Operation::Axis { origin, direction }) => (*origin, *direction),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn near(a: [f64; 3], b: [f64; 3]) -> bool {
+        (0..3).all(|i| (a[i] - b[i]).abs() < 1e-9)
+    }
+
+    #[test]
+    fn seven_ways_to_a_plane() {
+        let mut d = Document::new();
+        let up = run(&mut d, "model.plane", json!({"base": "xy", "distance": 15}));
+        let p = plane(&d, up);
+        assert!(near(p.origin, [0.0, 0.0, 15.0]) && near(p.normal(), [0.0, 0.0, 1.0]));
+        let id = |s: StepId| format!("d{}", s.0);
+        // From a construction plane, further up.
+        let higher = run(
+            &mut d,
+            "model.plane",
+            json!({"base": id(up), "distance": 5}),
+        );
+        assert!((plane(&d, higher).origin[2] - 20.0).abs() < 1e-9);
+        let three = run(
+            &mut d,
+            "model.plane",
+            json!({"how": "three_points", "points": [[0, 0, 0], [10, 0, 0], [0, 0, 10]]}),
+        );
+        assert!(near(plane(&d, three).normal(), [0.0, -1.0, 0.0]));
+        let pn = run(
+            &mut d,
+            "model.plane",
+            json!({"how": "point_normal", "origin": [1, 2, 3], "normal": [2, 0, 0]}),
+        );
+        assert!(near(plane(&d, pn).normal(), [1.0, 0.0, 0.0]));
+        // XY turned 90° round the X axis stands upright.
+        let tilted = run(
+            &mut d,
+            "model.plane",
+            json!({"how": "angle", "points": [[0, 0, 0], [1, 0, 0]], "degrees": 90}),
+        );
+        let n = plane(&d, tilted).normal();
+        assert!(n[2].abs() < 1e-9 && n[1].abs() > 0.999, "{n:?}");
+        let mid = run(
+            &mut d,
+            "model.plane",
+            json!({"how": "midplane", "base": "xy", "other": id(higher)}),
+        );
+        assert!((plane(&d, mid).origin[2] - 10.0).abs() < 1e-9);
+        assert!(
+            command(
+                &d,
+                "model.plane",
+                &json!({"how": "midplane", "base": "xy", "other": "xz"})
+            )
+            .is_err()
+        );
+        let across = run(
+            &mut d,
+            "model.plane",
+            json!({"how": "normal_to_line", "points": [[0, 0, 0], [0, 10, 0]], "origin": [0, 4, 0]}),
+        );
+        let p = plane(&d, across);
+        assert!(near(p.normal(), [0.0, 1.0, 0.0]) && near(p.origin, [0.0, 4.0, 0.0]));
+        let lp = run(
+            &mut d,
+            "model.plane",
+            json!({"how": "line_point", "points": [[0, 0, 0], [10, 0, 0]], "origin": [0, 0, 7]}),
+        );
+        assert!(plane(&d, lp).normal()[1].abs() > 0.999);
+        // A sketch lies on a construction plane.
+        let s = run(&mut d, "sketch.new", json!({"plane": id(up)}));
+        match &d.step(s).map(|s| &s.operation) {
+            Some(Operation::Sketch { sketch }) => {
+                assert!((sketch.plane.origin[2] - 15.0).abs() < 1e-9);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(command(&d, "sketch.new", &json!({"plane": "d99"})).is_err());
+        // The model rebuilds with no body and no error.
+        let mut model = crate::Model::new();
+        model.rebuild_all(&d);
+        assert!(model.errors().is_empty() && model.bodies().is_empty());
+    }
+
+    #[test]
+    fn five_ways_to_an_axis() {
+        let mut d = Document::new();
+        let a = run(
+            &mut d,
+            "model.axis",
+            json!({"how": "two_points", "points": [[0, 0, 0], [0, 0, 5]]}),
+        );
+        assert!(near(axis(&d, a).1, [0.0, 0.0, 1.0]));
+        let b = run(
+            &mut d,
+            "model.axis",
+            json!({"how": "point_direction", "origin": [1, 1, 1], "direction": [3, 0, 0]}),
+        );
+        assert!(near(axis(&d, b).1, [1.0, 0.0, 0.0]));
+        let c = run(
+            &mut d,
+            "model.axis",
+            json!({"how": "planes", "base": "xy", "other": "xz"}),
+        );
+        let (o, dir) = axis(&d, c);
+        assert!(dir[0].abs() > 0.999 && o[1].abs() < 1e-9 && o[2].abs() < 1e-9);
+        let n = run(
+            &mut d,
+            "model.axis",
+            json!({"how": "normal", "base": "xy", "origin": [3, 4, 9]}),
+        );
+        assert!(near(axis(&d, n).0, [3.0, 4.0, 0.0]));
+        let w = run(&mut d, "model.axis", json!({"how": "world", "axis": "y"}));
+        assert!(near(axis(&d, w).1, [0.0, 1.0, 0.0]));
+        // A plane at an angle round an axis step.
+        let t = run(
+            &mut d,
+            "model.plane",
+            json!({"how": "angle", "line": format!("d{}", b.0), "degrees": 45}),
+        );
+        let normal = plane(&d, t).normal();
+        assert!(
+            (normal[2] - 45f64.to_radians().cos()).abs() < 1e-9,
+            "{normal:?}"
+        );
+        assert!(
+            command(
+                &d,
+                "model.axis",
+                &json!({"how": "planes", "base": "xy", "other": "xy"})
+            )
+            .is_err()
+        );
+    }
+}

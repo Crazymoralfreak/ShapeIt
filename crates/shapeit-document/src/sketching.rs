@@ -262,7 +262,7 @@ pub fn plane_from(
     })
 }
 
-fn new_sketch(spec: &Spec, args: &Value) -> Result<Operation, CommandError> {
+fn new_sketch(document: &Document, spec: &Spec, args: &Value) -> Result<Operation, CommandError> {
     let plane = args.get("plane").and_then(Value::as_str).unwrap_or("xy");
     let origin = match args.get("origin") {
         None | Some(Value::Null) => [0.0; 3],
@@ -284,6 +284,13 @@ fn new_sketch(spec: &Spec, args: &Value) -> Result<Operation, CommandError> {
     }
     let mut chosen = match (plane, normal) {
         ("custom", None) => return Err(bad("plane custom needs `normal`")),
+        (name, None) if name.starts_with('d') => {
+            let mut p = crate::datums::plane(document, name)?;
+            p.source = PlaneSource::Datum {
+                datum: name.trim().to_owned(),
+            };
+            p
+        }
         (_, Some(normal)) => {
             plane_from(origin, normal, x_axis).ok_or_else(|| bad("`normal` must not be zero"))?
         }
@@ -297,7 +304,9 @@ fn new_sketch(spec: &Spec, args: &Value) -> Result<Operation, CommandError> {
             )));
         }
     };
-    if normal.is_none() {
+    // A named plane goes through `origin`; a construction plane keeps
+    // its own.
+    if normal.is_none() && !matches!(chosen.source, PlaneSource::Datum { .. }) {
         chosen.origin = origin;
     }
     if let Some(face) = face {
@@ -460,7 +469,7 @@ pub(crate) fn command(
     args: &Value,
 ) -> Result<Command, CommandError> {
     if spec.name == "sketch.new" {
-        let operation = new_sketch(spec, args)?;
+        let operation = new_sketch(document, spec, args)?;
         return Ok(Command {
             replaces: None,
             details: json!({ "status": "under", "degrees_of_freedom": 0 }),
@@ -816,7 +825,7 @@ const SKETCH: crate::commands::Arg = a("sketch", "sketch", "");
 pub(crate) const SPECS: &[Spec] = &[
     Spec {
         name: "sketch.new",
-        summary: "New sketch on plane xy, xz or yz (or `space` for a sketch in space), or on the plane through `origin` with `normal`; `face` records the face it lies on.",
+        summary: "New sketch on plane xy, xz or yz, on a construction plane d<n> (or `space` for a sketch in space), or on the plane through `origin` with `normal`; `face` records the face it lies on.",
         args: &[
             o("plane", "text", "", "xy"),
             o("origin", "vector", "mm", "[0,0,0]"),

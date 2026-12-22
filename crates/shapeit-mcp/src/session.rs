@@ -398,7 +398,9 @@ impl Session {
             | Operation::Pattern { body, .. } => vec![*body],
             Operation::Primitive { .. }
             | Operation::Sketch { .. }
-            | Operation::SpaceSketch { .. } => Vec::new(),
+            | Operation::SpaceSketch { .. }
+            | Operation::Plane { .. }
+            | Operation::Axis { .. } => Vec::new(),
         };
         if let Some(gone) = used.iter().find(|id| !bodies.contains_key(id)) {
             return Err((

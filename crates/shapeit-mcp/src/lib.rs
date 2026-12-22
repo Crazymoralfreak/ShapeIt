@@ -87,7 +87,7 @@ fn commands_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "group": { "type": "string", "enum": ["model", "feature", "sketch"], "description": "Default model: primitives and booleans, with the others by name. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands." }
+            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction"], "description": "Default model: primitives and booleans, with the others by name. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on." }
         },
         "additionalProperties": false
     })
@@ -506,17 +506,19 @@ impl Server {
     fn tool_commands(&mut self, arguments: &Value) -> ToolResult {
         let group = match arguments.get("group").and_then(Value::as_str) {
             None => "model",
-            Some(g @ ("model" | "sketch" | "feature")) => g,
+            Some(g @ ("model" | "sketch" | "feature" | "construction")) => g,
             Some(other) => {
                 return ToolResult::error(
                     "bad_argument",
-                    &format!("group is model, feature or sketch, not {other}"),
+                    &format!("group is model, feature, sketch or construction, not {other}"),
                 );
             }
         };
         let in_group = |s: &&shapeit_document::commands::Spec| {
             let of = if s.name.starts_with("sketch.") {
                 "sketch"
+            } else if s.name == "model.plane" || s.name == "model.axis" {
+                "construction"
             } else if shapeit_document::features::is_feature(s.name) {
                 "feature"
             } else {

@@ -39,6 +39,10 @@ At the bottom left you see whether the sketch is defined:
 
 Every change of the sketch is undone with one **Ctrl+Z**. In the history the whole sketch is one step. **Done** leaves sketch mode; reopen a sketch from the Sketches list on the left.
 
+## Construction planes and axes
+
+**Model ▸ Construction plane** makes a plane from XY, XZ, YZ, another construction plane or the flat face selected: moved by an offset and, unless it is a face, turned by an angle round its X axis. **Model ▸ Construction axis** makes an axis along X, Y or Z through the middle of what is selected (or the origin), or along the normal of the face selected. They show in the 3D view and in the Construction list on the left: **Sketch** opens a sketch on a plane and turns the view to it, **Delete** removes one as a step of the history. Through MCP every way is there: offset, three points, point and normal, at an angle round a line, midway between two planes, across a line, through a line and a point; an axis by two points, a point and a direction, where two planes cross, or across a plane.
+
 ## Extrude and revolve
 
 A click of **Select** inside a closed outline chooses that region (it is tinted stronger); Shift adds another. **Extrude** (E) pulls the chosen regions, or all of them when none is chosen. **Revolve** (R) turns them about the chosen line or a sketch axis.
