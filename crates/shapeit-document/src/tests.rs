@@ -924,3 +924,129 @@ mod fillets {
         assert_eq!(model.errors().len(), 1);
     }
 }
+
+mod body_features {
+    #![allow(clippy::panic)]
+    use serde_json::{Value, json};
+
+    use super::volume;
+    use crate::commands::{apply, command, effect};
+    use crate::{Document, Model, StepId};
+
+    fn run(d: &mut Document, name: &str, args: Value) -> StepId {
+        let c = command(d, name, &args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        apply(d, c)
+    }
+
+    fn rebuilt(d: &Document) -> Model {
+        let mut model = Model::new();
+        model.rebuild_all(d);
+        assert!(model.errors().is_empty(), "{:?}", model.errors());
+        model
+    }
+
+    fn near(a: f64, b: f64, within: f64) -> bool {
+        (a - b).abs() <= within * b.abs()
+    }
+
+    #[test]
+    fn a_box_is_hollowed_open_at_the_top() {
+        let mut d = Document::new();
+        let b = run(&mut d, "model.box", json!({"size": [20, 20, 10]}));
+        run(
+            &mut d,
+            "model.shell",
+            json!({"body": "b1", "thickness": "2", "open": [10, 10, 10]}),
+        );
+        let model = rebuilt(&d);
+        assert!(near(volume(&model, b), 4000.0 - 16.0 * 16.0 * 8.0, 0.005));
+        assert_eq!(crate::commands::label(&d.steps[1].operation), "shell");
+    }
+
+    #[test]
+    fn a_mirror_joins_or_makes_a_new_body() {
+        let mut d = Document::new();
+        let b = run(
+            &mut d,
+            "model.box",
+            json!({"size": [10, 10, 10], "at": [5, 0, 0]}),
+        );
+        let joined = command(
+            &d,
+            "model.mirror",
+            &json!({"body": "b1", "normal": [1, 0, 0]}),
+        )
+        .unwrap();
+        assert_eq!(effect(&joined.operation, StepId(9)).1, vec![b]);
+        let mut two = d.clone();
+        apply(&mut d, joined);
+        assert!(near(volume(&rebuilt(&d), b), 2000.0, 0.005));
+        let s = run(
+            &mut two,
+            "model.mirror",
+            json!({"body": "b1", "normal": [1, 0, 0], "separate": true}),
+        );
+        let model = rebuilt(&two);
+        assert_eq!(model.bodies().len(), 2);
+        assert!(near(volume(&model, s), 1000.0, 0.005));
+        assert!(model.bodies()[&s].bounding_box().1[0] < -4.0);
+    }
+
+    #[test]
+    fn copies_are_laid_out_in_a_row_and_round_an_axis() {
+        let mut d = Document::new();
+        let b = run(&mut d, "model.cylinder", json!({"radius": 2, "height": 5}));
+        run(
+            &mut d,
+            "model.pattern_linear",
+            json!({"body": "b1", "direction": [1, 0, 0], "count": 4, "spacing": 10}),
+        );
+        let one = std::f64::consts::PI * 4.0 * 5.0;
+        let model = rebuilt(&d);
+        assert!(near(volume(&model, b), 4.0 * one, 0.01));
+        let (lo, hi) = model.bodies()[&b].bounding_box();
+        assert!(hi[0] - lo[0] > 33.0, "{lo:?} {hi:?}");
+
+        let mut d = Document::new();
+        let b = run(
+            &mut d,
+            "model.box",
+            json!({"size": [2, 2, 2], "at": [10, -1, 0]}),
+        );
+        run(
+            &mut d,
+            "model.pattern_circular",
+            json!({"body": "b1", "axis": [0, 0, 1], "count": 6}),
+        );
+        assert!(near(volume(&rebuilt(&d), b), 48.0, 0.01));
+    }
+
+    #[test]
+    fn bad_layouts_are_refused() {
+        let mut d = Document::new();
+        run(&mut d, "model.box", json!({"size": [2, 2, 2]}));
+        let code = |name: &str, args: Value| command(&d, name, &args).unwrap_err().code;
+        assert_eq!(
+            code(
+                "model.pattern_linear",
+                json!({"body": "b1", "direction": [1, 0, 0], "count": 1, "spacing": 3})
+            ),
+            "bad_argument"
+        );
+        assert_eq!(
+            code(
+                "model.pattern_linear",
+                json!({"body": "b1", "direction": [0, 0, 0], "count": 3, "spacing": 3})
+            ),
+            "bad_argument"
+        );
+        assert_eq!(
+            code("model.mirror", json!({"body": "b1"})),
+            "missing_argument"
+        );
+        assert_eq!(
+            code("model.shell", json!({"body": "b1", "thickness": -1})),
+            "bad_argument"
+        );
+    }
+}

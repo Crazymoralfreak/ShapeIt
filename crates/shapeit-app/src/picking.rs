@@ -259,6 +259,19 @@ pub fn in_box(
 }
 
 /// The length of edge `index` of `mesh`, in millimetres.
+/// A point on face `index`: the middle of its largest triangle.
+pub fn face_point(mesh: &Mesh, index: usize) -> Option<[f64; 3]> {
+    let &(start, end) = mesh.faces.get(index)?;
+    (start..end)
+        .filter_map(|t| {
+            let corners = mesh.indices.get(3 * t as usize..3 * t as usize + 3)?;
+            let [a, b, c] = [0, 1, 2].map(|k| point(mesh.positions[corners[k] as usize]));
+            Some(((b - a).cross(c - a).length(), (a + b + c) / 3.0))
+        })
+        .max_by(|x, y| x.0.total_cmp(&y.0))
+        .map(|(_, p)| [p.x, p.y, p.z])
+}
+
 /// The point halfway along edge `index`, by length.
 pub fn edge_middle(mesh: &Mesh, index: usize) -> Option<[f64; 3]> {
     let line = mesh.edges.get(index)?;

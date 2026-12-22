@@ -87,6 +87,27 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         chamfer: bool,
     },
+    /// A body hollowed to walls of `thickness`, open at the faces nearest
+    /// the points of `open`.
+    Shell {
+        body: StepId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        open: Vec<[f64; 3]>,
+        thickness: f64,
+    },
+    /// A body reflected in a plane: joined to the body, or a new body.
+    Mirror {
+        body: StepId,
+        origin: [f64; 3],
+        normal: [f64; 3],
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        separate: bool,
+    },
+    /// Copies of a body joined into it.
+    Pattern {
+        body: StepId,
+        pattern: crate::features::Pattern,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

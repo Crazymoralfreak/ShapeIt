@@ -185,6 +185,16 @@ fn apply(
         }
         // A sketch is solved when it is changed; it makes no body.
         Operation::Sketch { .. } | Operation::SpaceSketch { .. } => {}
+        Operation::Shell { .. } | Operation::Mirror { .. } | Operation::Pattern { .. } => {
+            crate::features::apply_body(
+                step.id,
+                &step.operation,
+                before,
+                &mut after,
+                limit,
+                cancel,
+            )?;
+        }
         Operation::Fillet { .. } => {
             crate::features::apply_fillet(&step.operation, before, &mut after, limit, cancel)?;
         }

@@ -1385,3 +1385,47 @@ fn a_picked_edge_is_rounded_from_the_card() {
     settle(&mut h);
     assert_eq!(h.state().workspace.document().steps.len(), 1);
 }
+
+#[test]
+fn a_body_is_shelled_and_patterned_from_the_card() {
+    use shapeit_document::commands::Part;
+
+    let (mut h, _dir, _camera) = picking_scene();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Shell);
+    assert!(h.state().feature.is_none(), "nothing picked: no card");
+    let workspace = &h.state().workspace;
+    let (&body, mesh) = workspace.built.meshes.iter().next().unwrap();
+    // The top face: the one whose point is at z = 10.
+    let top = (0..mesh.faces.len())
+        .find(|&k| (crate::picking::face_point(mesh, k).unwrap()[2] - 10.0).abs() < 1e-6)
+        .unwrap();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((body, Part::Face(top))), false);
+    h.state_mut().run_command(&ctx, CommandId::Shell);
+    settle(&mut h);
+    let volume = |h: &Harness<'static, ShapeItApp>| h.state().workspace.built.mass[&body].volume;
+    let walls = 40.0 * 30.0 * 10.0 - 36.0 * 26.0 * 8.0;
+    assert!((volume(&h) - walls).abs() < 0.02 * walls, "{}", volume(&h));
+    h.get_by_label("Done").click();
+    settle(&mut h);
+
+    h.state_mut().run_command(&ctx, CommandId::Pattern);
+    settle(&mut h);
+    {
+        let card = h.state_mut().feature.as_mut().unwrap();
+        card.distance = "50".into();
+    }
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    assert!(
+        (volume(&h) - 3.0 * walls).abs() < 0.03 * walls,
+        "{}",
+        volume(&h)
+    );
+    h.get_by_label("Done").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 3);
+}

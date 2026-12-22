@@ -689,3 +689,79 @@ mod fillets {
         assert!(b.fillet(&[], 1.0, EdgeProfile::Round, 0.5).is_err());
     }
 }
+
+mod shells {
+    use super::*;
+
+    fn block() -> Body {
+        Primitive::Box {
+            size: [20.0, 20.0, 10.0],
+        }
+        .build([0.0; 3])
+        .unwrap()
+    }
+
+    #[test]
+    fn a_box_open_at_the_top_keeps_walls_of_the_thickness() {
+        let body = block().shell(&[[10.0, 10.0, 10.0]], 2.0, 0.5).unwrap();
+        // Cavity 16 × 16 × 8 out of 20 × 20 × 10.
+        let volume = body.mass_properties(0.01).volume;
+        assert!(
+            (volume - (4000.0 - 16.0 * 16.0 * 8.0)).abs() < 1.0,
+            "{volume}"
+        );
+    }
+
+    #[test]
+    fn a_closed_shell_is_a_hollow_box() {
+        let body = block().shell(&[], 1.0, 0.5).unwrap();
+        let volume = body.mass_properties(0.01).volume;
+        assert!(
+            (volume - (4000.0 - 18.0 * 18.0 * 8.0)).abs() < 1.0,
+            "{volume}"
+        );
+    }
+
+    #[test]
+    fn a_cylinder_open_at_both_ends_is_a_tube() {
+        let tube = Primitive::Cylinder {
+            radius: 10.0,
+            height: 20.0,
+        }
+        .build([0.0; 3])
+        .unwrap()
+        .shell(&[[0.0, 0.0, 0.0], [0.0, 0.0, 20.0]], 2.0, 0.5)
+        .unwrap();
+        let expected = std::f64::consts::PI * (100.0 - 64.0) * 20.0;
+        let volume = tube.mass_properties(0.01).volume;
+        assert!(
+            (volume - expected).abs() < 0.01 * expected,
+            "{volume} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn a_wall_too_thick_or_no_face_is_refused() {
+        assert!(block().shell(&[], 6.0, 0.5).is_err());
+        assert!(block().shell(&[[50.0, 50.0, 50.0]], 1.0, 0.5).is_err());
+        assert!(block().shell(&[], 0.0, 0.5).is_err());
+    }
+
+    #[test]
+    fn a_mirrored_body_lands_on_the_other_side_with_its_volume() {
+        let body = block().mirrored([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]).unwrap();
+        assert!(body.is_exact());
+        let (lo, hi) = body.bounding_box();
+        assert!(
+            (lo[0] + 20.0).abs() < 0.2 && hi[0].abs() < 0.2,
+            "{lo:?} {hi:?}"
+        );
+        assert!((body.mass_properties(0.01).volume - 4000.0).abs() < 1.0);
+        let mesh = block()
+            .shell(&[], 1.0, 0.5)
+            .unwrap()
+            .mirrored([0.0, 0.0, 5.0], [0.0, 0.0, 1.0])
+            .unwrap();
+        assert!(mesh.mass_properties(0.01).volume > 0.0);
+    }
+}

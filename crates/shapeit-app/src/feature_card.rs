@@ -1,4 +1,5 @@
-//! The card of an extrusion or revolution while it is being set: the
+//! The card of a feature (extrusion, revolution, fillet, shell, mirror,
+//! pattern) while it is being set: the
 //! result is in the model at once, every change of a value replaces the
 //! same step, Done keeps it as one undo step and Cancel takes it back.
 
@@ -32,6 +33,17 @@ pub enum Kind {
         body: StepId,
         edges: Vec<[f64; 3]>,
     },
+    /// A body hollowed, open at faces each given by a point on it.
+    Shell {
+        body: StepId,
+        faces: Vec<[f64; 3]>,
+    },
+    Mirror {
+        body: StepId,
+    },
+    Pattern {
+        body: StepId,
+    },
 }
 
 impl Kind {
@@ -41,6 +53,9 @@ impl Kind {
             Kind::Revolve => "cmd-revolve",
             Kind::Fillet { .. } => "cmd-fillet",
             Kind::Chamfer { .. } => "cmd-chamfer",
+            Kind::Shell { .. } => "cmd-shell",
+            Kind::Mirror { .. } => "cmd-mirror",
+            Kind::Pattern { .. } => "cmd-pattern",
         }
     }
 }
@@ -57,6 +72,14 @@ pub struct FeatureCard {
     /// `x`, `y` or the id of a sketch line.
     pub axis: String,
     pub degrees: String,
+    /// The world axis of a mirror's normal or a pattern's direction:
+    /// 0 x, 1 y, 2 z.
+    pub world_axis: usize,
+    /// A mirror as a new body rather than joined.
+    pub separate: bool,
+    /// A pattern round an axis rather than in a row.
+    pub circular: bool,
+    pub count: String,
     /// Why the values give no body.
     pub error: Option<String>,
 }
@@ -82,11 +105,17 @@ fn combine_name(tr: &Localizer, combine: Combine) -> String {
 impl FeatureCard {
     pub fn new(kind: Kind, sketch: StepId, regions: Vec<[f64; 2]>, axis: Option<String>) -> Self {
         Self {
-            distance: if matches!(kind, Kind::Fillet { .. } | Kind::Chamfer { .. }) {
-                "1".into()
-            } else {
-                "10".into()
-            },
+            distance: match kind {
+                Kind::Fillet { .. } | Kind::Chamfer { .. } => "1",
+                Kind::Shell { .. } => "2",
+                Kind::Pattern { .. } => "20",
+                _ => "10",
+            }
+            .into(),
+            world_axis: 0,
+            separate: false,
+            circular: false,
+            count: "3".into(),
             kind,
             sketch,
             step: None,
@@ -113,9 +142,40 @@ impl FeatureCard {
             args[key] = json!(self.distance.trim());
             (name, args)
         };
+        let mut unit = [0.0; 3];
+        unit[self.world_axis.min(2)] = 1.0;
         match &self.kind {
             Kind::Fillet { body, edges: e } => return edges("model.fillet", body, e, "radius"),
             Kind::Chamfer { body, edges: e } => return edges("model.chamfer", body, e, "distance"),
+            Kind::Shell { body, faces } => {
+                let mut args =
+                    json!({ "body": format!("b{}", body.0), "thickness": self.distance.trim() });
+                if !faces.is_empty() {
+                    args["open"] = json!(faces);
+                }
+                return ("model.shell", args);
+            }
+            Kind::Mirror { body } => {
+                let mut args = json!({ "body": format!("b{}", body.0), "normal": unit });
+                if self.separate {
+                    args["separate"] = json!(true);
+                }
+                return ("model.mirror", args);
+            }
+            Kind::Pattern { body } => {
+                let body = format!("b{}", body.0);
+                return if self.circular {
+                    (
+                        "model.pattern_circular",
+                        json!({ "body": body, "axis": unit, "count": self.count.trim(), "degrees": self.degrees.trim() }),
+                    )
+                } else {
+                    (
+                        "model.pattern_linear",
+                        json!({ "body": body, "direction": unit, "count": self.count.trim(), "spacing": self.distance.trim() }),
+                    )
+                };
+            }
             Kind::Extrude | Kind::Revolve => {}
         }
         let sketch = format!("s{}", self.sketch.0);
@@ -167,6 +227,13 @@ impl FeatureCard {
                                 &tr.tr("feature-setback"),
                                 &mut self.distance,
                             ),
+                            Kind::Shell { .. } => Self::number_field(
+                                ui,
+                                &tr.tr("feature-thickness"),
+                                &mut self.distance,
+                            ),
+                            Kind::Mirror { .. } => self.mirror_fields(ui, tr),
+                            Kind::Pattern { .. } => self.pattern_fields(ui, tr),
                         };
                         if changed {
                             action = Some(CardAction::Changed);
@@ -222,6 +289,70 @@ impl FeatureCard {
         ui.add(egui::TextEdit::singleline(text).desired_width(120.0))
             .labelled_by(label.id);
         *text != before && shapeit_numbers::evaluate_plain(text).is_ok()
+    }
+
+    /// A choice of the world axis, labelled `label`.
+    fn axis_field(&mut self, ui: &mut egui::Ui, label: &str, tr: &Localizer) -> bool {
+        let label = ui.label(label);
+        let before = self.world_axis;
+        let name = |i: usize| match i {
+            0 => tr.tr("feature-world-x"),
+            1 => tr.tr("feature-world-y"),
+            _ => tr.tr("feature-world-z"),
+        };
+        egui::ComboBox::from_id_salt("feature-world-axis")
+            .selected_text(name(self.world_axis))
+            .show_ui(ui, |ui| {
+                for i in 0..3 {
+                    ui.selectable_value(&mut self.world_axis, i, name(i));
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        self.world_axis != before
+    }
+
+    fn mirror_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
+        let mut changed = self.axis_field(ui, &tr.tr("feature-mirror-plane"), tr);
+        if ui
+            .checkbox(&mut self.separate, tr.tr("feature-separate"))
+            .changed()
+        {
+            changed = true;
+        }
+        changed
+    }
+
+    fn pattern_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            changed |= ui
+                .selectable_value(&mut self.circular, false, tr.tr("feature-pattern-row"))
+                .changed();
+            if ui
+                .selectable_value(&mut self.circular, true, tr.tr("feature-pattern-round"))
+                .changed()
+            {
+                // Round the vertical axis unless one was chosen.
+                if self.world_axis == 0 {
+                    self.world_axis = 2;
+                }
+                changed = true;
+            }
+        });
+        let label = if self.circular {
+            tr.tr("feature-pattern-axis")
+        } else {
+            tr.tr("feature-pattern-direction")
+        };
+        changed |= self.axis_field(ui, &label, tr);
+        changed |= Self::number_field(ui, &tr.tr("feature-count"), &mut self.count);
+        changed |= if self.circular {
+            Self::number_field(ui, &tr.tr("feature-degrees"), &mut self.degrees)
+        } else {
+            Self::number_field(ui, &tr.tr("feature-spacing"), &mut self.distance)
+        };
+        changed
     }
 
     fn extrude_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
@@ -299,6 +430,23 @@ mod tests {
         assert_eq!(
             args,
             json!({"body": "b3", "edges": [[1.0, 0.0, 2.0]], "distance": "1"})
+        );
+        let mut card = FeatureCard::new(Kind::Pattern { body: StepId(1) }, StepId(0), vec![], None);
+        card.circular = true;
+        card.world_axis = 2;
+        card.count = "6".into();
+        assert_eq!(
+            card.command(),
+            (
+                "model.pattern_circular",
+                json!({"body": "b1", "axis": [0.0, 0.0, 1.0], "count": "6", "degrees": "360"})
+            )
+        );
+        let mut card = FeatureCard::new(Kind::Mirror { body: StepId(1) }, StepId(0), vec![], None);
+        card.separate = true;
+        assert_eq!(
+            card.command().1,
+            json!({"body": "b1", "normal": [1.0, 0.0, 0.0], "separate": true})
         );
     }
 }

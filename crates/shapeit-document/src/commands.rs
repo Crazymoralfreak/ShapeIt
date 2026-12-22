@@ -299,7 +299,7 @@ fn number(spec: &Spec, args: &Value, name: &str, default: f64) -> Result<f64, Co
     }
 }
 
-fn vector(
+pub(crate) fn vector(
     spec: &Spec,
     args: &Value,
     name: &str,
@@ -472,7 +472,15 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
             Some(target) => (vec![], vec![target], vec![]),
             None => (vec![step], vec![], vec![]),
         },
-        Operation::Fillet { body, .. } => (vec![], vec![*body], vec![]),
+        Operation::Fillet { body, .. }
+        | Operation::Shell { body, .. }
+        | Operation::Pattern { body, .. }
+        | Operation::Mirror {
+            body,
+            separate: false,
+            ..
+        } => (vec![], vec![*body], vec![]),
+        Operation::Mirror { separate: true, .. } => (vec![step], vec![], vec![]),
     }
 }
 
@@ -501,5 +509,8 @@ pub fn label(operation: &Operation) -> String {
         Operation::Revolve { .. } => "revolve".to_owned(),
         Operation::Fillet { chamfer: false, .. } => "fillet".to_owned(),
         Operation::Fillet { chamfer: true, .. } => "chamfer".to_owned(),
+        Operation::Shell { .. } => "shell".to_owned(),
+        Operation::Mirror { .. } => "mirror".to_owned(),
+        Operation::Pattern { .. } => "pattern".to_owned(),
     }
 }

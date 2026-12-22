@@ -11,6 +11,7 @@ pub mod fillet;
 pub mod isolate;
 pub mod mesh;
 pub mod profile;
+pub mod shell;
 
 pub use body::{Body, Boolean, Primitive};
 pub use error::{CoreError, ErrorKind, Result};

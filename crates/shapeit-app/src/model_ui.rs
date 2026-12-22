@@ -98,6 +98,8 @@ impl ShapeItApp {
             CommandId::NewSketch => self.start_sketch(),
             CommandId::Extrude | CommandId::Revolve => self.start_sweep(id == CommandId::Revolve),
             CommandId::Fillet | CommandId::Chamfer => self.start_fillet(id == CommandId::Chamfer),
+            CommandId::Shell => self.start_shell(),
+            CommandId::Mirror | CommandId::Pattern => self.start_copies(id == CommandId::Pattern),
             CommandId::Delete => self.delete_selected(),
             CommandId::Cancel => {
                 if self.workspace.busy() {
@@ -1295,5 +1297,73 @@ impl ShapeItApp {
             None,
         ));
         self.feature_action(crate::feature_card::CardAction::Changed);
+    }
+}
+
+/// Shells, mirrors and patterns of the selected body.
+impl ShapeItApp {
+    fn open_body_card(&mut self, kind: crate::feature_card::Kind) {
+        self.feature = Some(crate::feature_card::FeatureCard::new(
+            kind,
+            shapeit_document::StepId(0),
+            Vec::new(),
+            None,
+        ));
+        self.feature_action(crate::feature_card::CardAction::Changed);
+    }
+
+    /// The one body selected, or a notice.
+    fn one_body(&mut self) -> Option<shapeit_document::StepId> {
+        let picked = self.workspace.selection.to_vec();
+        match picked.as_slice() {
+            [one] => Some(*one),
+            _ => {
+                self.notices.push(self.tr.tr("feature-needs-body"));
+                None
+            }
+        }
+    }
+
+    pub(crate) fn start_shell(&mut self) {
+        if self.refuse_read_only() || self.feature.is_some() {
+            return;
+        }
+        let Some(body) = self.one_body() else {
+            return;
+        };
+        let faces = self
+            .workspace
+            .built
+            .meshes
+            .get(&body)
+            .map(|mesh| {
+                self.workspace
+                    .parts
+                    .iter()
+                    .filter(|(b, _)| *b == body)
+                    .filter_map(|(_, p)| match p {
+                        shapeit_document::commands::Part::Face(k) => {
+                            crate::picking::face_point(mesh, *k)
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.open_body_card(crate::feature_card::Kind::Shell { body, faces });
+    }
+
+    pub(crate) fn start_copies(&mut self, pattern: bool) {
+        if self.refuse_read_only() || self.feature.is_some() {
+            return;
+        }
+        let Some(body) = self.one_body() else {
+            return;
+        };
+        self.open_body_card(if pattern {
+            crate::feature_card::Kind::Pattern { body }
+        } else {
+            crate::feature_card::Kind::Mirror { body }
+        });
     }
 }

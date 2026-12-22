@@ -49,6 +49,14 @@ Turn on the **Edges** filter, click an edge (Shift for another), then **Model �
 
 When the kernel cannot round the edges exactly — two edges meeting at a corner, say — ShapeIt cuts the corner away by its profile. The shape is right, but the body becomes a mesh, and another fillet on it is not possible. Round such edges in one step.
 
+## Shell, mirror and pattern
+
+**Shell** hollows a body. Select the body or, with the **Faces** filter, the faces to leave open (Shift for another), then **Model ▸ Shell** and set the wall thickness. The wall is measured inward. A shelled body is a mesh.
+
+**Mirror** reflects the selected body in the plane across the chosen axis through the origin. The reflection joins the body; with **As a new body** it becomes a body of its own.
+
+**Pattern** repeats the body in a row at a spacing, or round an axis through the origin. The count includes the body itself; round a full turn the copies are spaced evenly. Copies that only touch along an edge make no closed body, and the card says so. Ask the chat for another centre.
+
 ## Software rendering
 
 When the graphics card cannot be used — in a virtual machine, over remote desktop, or with an old driver — ShapeIt draws with the processor instead and says so at the top of the view. Everything works, but large models turn more slowly. You can turn software rendering on yourself in **Settings → Graphics**.

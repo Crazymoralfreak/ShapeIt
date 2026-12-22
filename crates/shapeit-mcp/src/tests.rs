@@ -602,3 +602,23 @@ fn sketches_are_drawn_on_faces_through_run() {
     assert_eq!(r["isError"], true);
     assert!(text(&r).contains("no closed region"), "{r}");
 }
+
+#[test]
+fn the_feature_group_describes_the_features() {
+    let mut s = Server::new();
+    let r = call(
+        &mut s,
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"commands","arguments":{"group":"feature"},"_meta": meta()}}),
+    );
+    let run = r["result"]["structuredContent"]["run"].as_array().unwrap();
+    for name in [
+        "model.extrude",
+        "model.fillet",
+        "model.shell",
+        "model.mirror",
+        "model.pattern_circular",
+    ] {
+        assert!(run.iter().any(|c| c["name"] == name), "{name}");
+    }
+    assert!(!run.iter().any(|c| c["name"] == "model.box"));
+}

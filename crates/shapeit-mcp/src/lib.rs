@@ -87,7 +87,7 @@ fn commands_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "group": { "type": "string", "enum": ["model", "sketch"], "description": "Default model: the commands on bodies, with the sketch commands by name. sketch describes the sketch commands." }
+            "group": { "type": "string", "enum": ["model", "feature", "sketch"], "description": "Default model: primitives and booleans, with the others by name. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands." }
         },
         "additionalProperties": false
     })
@@ -102,7 +102,7 @@ const TOOLS: &[Tool] = &[
         name: "commands",
         title: "Commands",
         description: "Lists the commands: those `run` takes, with their arguments, and \
-                      those of the window; `group` sketch describes the sketch commands. \
+                      those of the window; `group` feature or sketch describes those commands. \
                       Nothing is run.",
         input_schema: commands_schema,
         call: Server::tool_commands,
@@ -502,18 +502,26 @@ impl Server {
     }
 
     fn tool_commands(&mut self, arguments: &Value) -> ToolResult {
-        let sketch = match arguments.get("group").and_then(Value::as_str) {
-            None | Some("model") => false,
-            Some("sketch") => true,
+        let group = match arguments.get("group").and_then(Value::as_str) {
+            None => "model",
+            Some(g @ ("model" | "sketch" | "feature")) => g,
             Some(other) => {
                 return ToolResult::error(
                     "bad_argument",
-                    &format!("group is model or sketch, not {other}"),
+                    &format!("group is model, feature or sketch, not {other}"),
                 );
             }
         };
-        let in_group =
-            |s: &&shapeit_document::commands::Spec| s.name.starts_with("sketch.") == sketch;
+        let in_group = |s: &&shapeit_document::commands::Spec| {
+            let of = if s.name.starts_with("sketch.") {
+                "sketch"
+            } else if shapeit_document::features::is_feature(s.name) {
+                "feature"
+            } else {
+                "model"
+            };
+            of == group
+        };
         // Short on purpose: argument as "name type unit = default".
         let run: Vec<Value> = shapeit_document::commands::specs()
             .filter(in_group)
@@ -562,11 +570,7 @@ impl Server {
             format!(
                 "run takes: {run_text}. Arguments with ? may be left out; structuredContent.run has types and units. Also: {}{}. The window has {} more commands (structuredContent.window), not for run.",
                 others.join(" "),
-                if sketch {
-                    ""
-                } else {
-                    " (`commands` with group sketch describes them)"
-                },
+                " (`commands` with group feature or sketch describes them)",
                 window.len()
             ),
             json!({ "run": run, "window": window, "other_group": others }),

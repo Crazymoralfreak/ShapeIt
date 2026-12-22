@@ -96,10 +96,16 @@ const REGIONS: Arg = optional("regions", "points", "mm", "all");
 const COMBINE: Arg = optional("combine", "auto|new|join|cut|intersect", "", "auto");
 const TARGET: Arg = optional("target", "body", "", "the face's body");
 
+/// Whether command `name` is a feature (made from a sketch or an existing
+/// body's edges and faces) rather than a primitive or a boolean.
+pub fn is_feature(name: &str) -> bool {
+    SPECS.iter().any(|s| s.name == name)
+}
+
 pub(crate) const SPECS: &[Spec] = &[
     Spec {
         name: "model.extrude",
-        summary: "Pulls regions of a sketch along its normal into a body. Regions by a point inside each, in sketch coordinates. Negative distance goes the other way.",
+        summary: "Pulls sketch regions (a point inside each, sketch coordinates) along the normal into a body.",
         args: &[
             arg("sketch", "sketch", ""),
             arg("distance", "number", "mm"),
@@ -112,7 +118,7 @@ pub(crate) const SPECS: &[Spec] = &[
     },
     Spec {
         name: "model.revolve",
-        summary: "Turns regions of a sketch about an axis in it: x, y or a sketch line id.",
+        summary: "Turns sketch regions about x, y or a sketch line.",
         args: &[
             arg("sketch", "sketch", ""),
             arg("axis", "x|y|line", ""),
@@ -124,7 +130,7 @@ pub(crate) const SPECS: &[Spec] = &[
     },
     Spec {
         name: "model.fillet",
-        summary: "Rounds edges of a body. Edges by a point on each (the nearest edge within 1% of the body's size).",
+        summary: "Rounds edges, each named by a point on it.",
         args: &[
             arg("body", "body", ""),
             arg("edges", "points3", "mm"),
@@ -132,8 +138,48 @@ pub(crate) const SPECS: &[Spec] = &[
         ],
     },
     Spec {
+        name: "model.shell",
+        summary: "Hollows a body inward; faces at the `open` points are removed. Gives a mesh.",
+        args: &[
+            arg("body", "body", ""),
+            arg("thickness", "number", "mm"),
+            optional("open", "points3", "mm", "none"),
+        ],
+    },
+    Spec {
+        name: "model.mirror",
+        summary: "Reflects a body in a plane; joined, or new with `separate`.",
+        args: &[
+            arg("body", "body", ""),
+            arg("normal", "vector", ""),
+            optional("origin", "vector", "mm", "[0, 0, 0]"),
+            optional("separate", "bool", "", "false"),
+        ],
+    },
+    Spec {
+        name: "model.pattern_linear",
+        summary: "`count` copies (body included), `spacing` apart, joined.",
+        args: &[
+            arg("body", "body", ""),
+            arg("direction", "vector", ""),
+            arg("count", "integer", ""),
+            arg("spacing", "number", "mm"),
+        ],
+    },
+    Spec {
+        name: "model.pattern_circular",
+        summary: "`count` copies (body included) over `degrees` about an axis, joined.",
+        args: &[
+            arg("body", "body", ""),
+            arg("axis", "vector", ""),
+            arg("count", "integer", ""),
+            optional("origin", "vector", "mm", "[0, 0, 0]"),
+            optional("degrees", "number", "deg", "360"),
+        ],
+    },
+    Spec {
         name: "model.chamfer",
-        summary: "Bevels edges of a body: `distance` back along each face. Edges by a point on each.",
+        summary: "Bevels edges by `distance` along each face.",
         args: &[
             arg("body", "body", ""),
             arg("edges", "points3", "mm"),
@@ -305,6 +351,12 @@ pub(crate) fn operation(
     if matches!(spec.name, "model.fillet" | "model.chamfer") {
         return edge_operation(document, spec, args);
     }
+    if matches!(
+        spec.name,
+        "model.shell" | "model.mirror" | "model.pattern_linear" | "model.pattern_circular"
+    ) {
+        return body_operation(document, spec, args);
+    }
     let (sketch_step, sketch) = sketch_of(document, spec, args)?;
     let regions = region_points(args, sketch)?;
     if regions.is_empty() && regions::regions(sketch).is_empty() {
@@ -372,34 +424,69 @@ pub(crate) fn operation(
     }
 }
 
-/// A fillet or chamfer command as its step.
-fn edge_operation(
+/// How copies of a body are laid out.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Pattern {
+    /// `count` copies in all, `spacing` apart along `direction`.
+    Linear {
+        direction: [f64; 3],
+        count: u32,
+        spacing: f64,
+    },
+    /// `count` copies in all over `degrees` about an axis; 360 spaces
+    /// them evenly round the full turn.
+    Circular {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        count: u32,
+        degrees: f64,
+    },
+}
+
+/// The most copies a pattern makes.
+const MAX_COPIES: u64 = 500;
+
+/// The live body named by argument `name`.
+fn live_body(
     document: &Document,
     spec: &Spec,
     args: &Value,
-) -> Result<Operation, CommandError> {
-    let chamfer = spec.name == "model.chamfer";
-    let body = match args.get("body").filter(|v| !v.is_null()) {
-        None => return Err(missing(spec, "body")),
+    name: &str,
+) -> Result<StepId, CommandError> {
+    let body = match args.get(name).filter(|v| !v.is_null()) {
+        None => return Err(missing(spec, name)),
         Some(Value::String(s)) => parse_id(s).filter(|(_, f)| f.is_none()).map(|(id, _)| id),
         Some(Value::Number(n)) => n.as_u64().map(StepId),
         Some(_) => None,
     }
-    .ok_or_else(|| bad("`body` must be a body id such as b1"))?;
+    .ok_or_else(|| bad(format!("`{name}` must be a body id such as b1")))?;
     if !crate::proposal::alive(document).contains(&body) {
         return Err(CommandError::new(
             "unknown_body",
             format!("there is no body {}", body_id(body)),
         ));
     }
-    let list = match args.get("edges").filter(|v| !v.is_null()) {
-        None => return Err(missing(spec, "edges")),
+    Ok(body)
+}
+
+/// A list of points in space, `[]` when absent and not `required`.
+fn points3(
+    spec: &Spec,
+    args: &Value,
+    name: &str,
+    required: bool,
+) -> Result<Vec<[f64; 3]>, CommandError> {
+    let shape = || {
+        bad(format!(
+            "`{name}` must be a list of points such as [[10, 0, 10]]"
+        ))
+    };
+    let list = match args.get(name).filter(|v| !v.is_null()) {
+        None if required => return Err(missing(spec, name)),
+        None => return Ok(Vec::new()),
         Some(Value::Array(items)) => items.clone(),
-        Some(_) => {
-            return Err(bad(
-                "`edges` must be a list of points such as [[10, 0, 10]]",
-            ));
-        }
+        Some(_) => return Err(shape()),
     };
     // One point given as [x, y, z] rather than [[x, y, z]].
     let list = if list.len() == 3 && list.iter().all(|v| v.is_number()) {
@@ -407,15 +494,211 @@ fn edge_operation(
     } else {
         list
     };
-    let edges = list
-        .iter()
+    list.iter()
         .map(|item| {
             item.as_array()
                 .filter(|a| a.len() == 3)
                 .and_then(|a| Some([number_of(&a[0])?, number_of(&a[1])?, number_of(&a[2])?]))
-                .ok_or_else(|| bad("`edges` must be a list of points such as [[10, 0, 10]]"))
+                .ok_or_else(shape)
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect()
+}
+
+fn direction(spec: &Spec, args: &Value, name: &str) -> Result<[f64; 3], CommandError> {
+    if args.get(name).is_none_or(Value::is_null) {
+        return Err(missing(spec, name));
+    }
+    let v = crate::commands::vector(spec, args, name, [0.0; 3])?;
+    if v.iter().map(|x| x * x).sum::<f64>().sqrt() <= 1e-12 {
+        return Err(bad(format!("`{name}` must not be zero")));
+    }
+    Ok(v)
+}
+
+fn count(spec: &Spec, args: &Value) -> Result<u32, CommandError> {
+    let n = match args.get("count").filter(|v| !v.is_null()) {
+        None => return Err(missing(spec, "count")),
+        Some(v) => v.as_u64().or_else(|| {
+            number_of(v)
+                .filter(|x| x.fract() == 0.0 && *x >= 0.0)
+                .map(|x| x as u64)
+        }),
+    }
+    .ok_or_else(|| bad("`count` must be a whole number"))?;
+    if !(2..=MAX_COPIES).contains(&n) {
+        return Err(bad(format!(
+            "`count` is from 2 to {MAX_COPIES}, the body included"
+        )));
+    }
+    Ok(n as u32)
+}
+
+/// A shell, mirror or pattern command as its step.
+fn body_operation(
+    document: &Document,
+    spec: &Spec,
+    args: &Value,
+) -> Result<Operation, CommandError> {
+    let body = live_body(document, spec, args, "body")?;
+    match spec.name {
+        "model.shell" => {
+            let thickness = number(spec, args, "thickness", None)?;
+            if thickness <= 0.0 {
+                return Err(bad("`thickness` must be more than 0"));
+            }
+            Ok(Operation::Shell {
+                body,
+                open: points3(spec, args, "open", false)?,
+                thickness,
+            })
+        }
+        "model.mirror" => Ok(Operation::Mirror {
+            body,
+            origin: crate::commands::vector(spec, args, "origin", [0.0; 3])?,
+            normal: direction(spec, args, "normal")?,
+            separate: match args.get("separate").filter(|v| !v.is_null()) {
+                None => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return Err(bad("`separate` is true or false")),
+            },
+        }),
+        "model.pattern_linear" => {
+            let spacing = number(spec, args, "spacing", None)?;
+            if spacing == 0.0 {
+                return Err(bad("`spacing` must not be 0"));
+            }
+            Ok(Operation::Pattern {
+                body,
+                pattern: Pattern::Linear {
+                    direction: direction(spec, args, "direction")?,
+                    count: count(spec, args)?,
+                    spacing,
+                },
+            })
+        }
+        "model.pattern_circular" => {
+            let degrees = number(spec, args, "degrees", Some(360.0))?;
+            if degrees == 0.0 || degrees.abs() > 360.0 {
+                return Err(bad("`degrees` is from -360 to 360, not 0"));
+            }
+            Ok(Operation::Pattern {
+                body,
+                pattern: Pattern::Circular {
+                    origin: crate::commands::vector(spec, args, "origin", [0.0; 3])?,
+                    axis: direction(spec, args, "axis")?,
+                    count: count(spec, args)?,
+                    degrees,
+                },
+            })
+        }
+        other => Err(CommandError::new("unknown_command", other)),
+    }
+}
+
+/// `solid` with its copies laid out by `pattern`, joined.
+fn patterned(solid: &Body, pattern: &Pattern) -> Result<Body, CoreError> {
+    let mut out = solid.clone();
+    match pattern {
+        Pattern::Linear {
+            direction,
+            count,
+            spacing,
+        } => {
+            let l = direction.iter().map(|x| x * x).sum::<f64>().sqrt();
+            for i in 1..*count {
+                let s = spacing * f64::from(i) / l;
+                let copy = solid.translated(direction.map(|d| d * s));
+                out = out.boolean(Boolean::Union, &copy)?;
+            }
+        }
+        Pattern::Circular {
+            origin,
+            axis,
+            count,
+            degrees,
+        } => {
+            // Round a full turn the last copy would sit on the first, so
+            // the step is 360 / count.
+            let full = (degrees.abs() - 360.0).abs() < 1e-9;
+            let step = if full {
+                degrees / f64::from(*count)
+            } else {
+                degrees / f64::from(count - 1)
+            };
+            for i in 1..*count {
+                let copy = solid.rotated(*origin, *axis, step * f64::from(i))?;
+                out = out.boolean(Boolean::Union, &copy)?;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Applies a shell, mirror or pattern to its body.
+pub(crate) fn apply_body(
+    step: StepId,
+    operation: &Operation,
+    before: &Bodies,
+    after: &mut Bodies,
+    limit: std::time::Duration,
+    cancel: &Cancel,
+) -> Result<(), CoreError> {
+    let id = match operation {
+        Operation::Shell { body, .. }
+        | Operation::Mirror { body, .. }
+        | Operation::Pattern { body, .. } => *body,
+        _ => return Ok(()),
+    };
+    let solid = before.get(&id).cloned().ok_or_else(|| {
+        CoreError::new(
+            ErrorKind::MissingBody,
+            format!("body {} does not exist at this step", body_id(id)),
+        )
+    })?;
+    let (min, max) = solid.bounding_box();
+    let size = (0..3).map(|i| max[i] - min[i]).fold(0.0, f64::max);
+    let reach = (size * 0.01).max(0.05);
+    let operation = operation.clone();
+    let separate = matches!(operation, Operation::Mirror { separate: true, .. });
+    let made = isolate::run(limit, cancel, move || -> Result<Body, CoreError> {
+        match &operation {
+            Operation::Shell {
+                open, thickness, ..
+            } => solid.shell(open, *thickness, reach),
+            Operation::Mirror {
+                origin,
+                normal,
+                separate,
+                ..
+            } => {
+                let copy = solid.mirrored(*origin, *normal)?;
+                if *separate {
+                    Ok(copy)
+                } else {
+                    solid.boolean(Boolean::Union, &copy)
+                }
+            }
+            Operation::Pattern { pattern, .. } => patterned(&solid, pattern),
+            _ => Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                "not a body operation",
+            )),
+        }
+    })?;
+    made.check_extent()?;
+    after.insert(if separate { step } else { id }, made);
+    Ok(())
+}
+
+/// A fillet or chamfer command as its step.
+fn edge_operation(
+    document: &Document,
+    spec: &Spec,
+    args: &Value,
+) -> Result<Operation, CommandError> {
+    let chamfer = spec.name == "model.chamfer";
+    let body = live_body(document, spec, args, "body")?;
+    let edges = points3(spec, args, "edges", true)?;
     if edges.is_empty() {
         return Err(bad("`edges` names no edge"));
     }
