@@ -1295,3 +1295,121 @@ mod splits {
         assert!(cube().scaled([0.0; 3], 0.0).is_err());
     }
 }
+
+mod face_tools {
+    use std::f64::consts::PI;
+
+    use super::*;
+    use crate::hole::Hole;
+
+    fn ok<T>(r: std::result::Result<T, crate::CoreError>) -> T {
+        r.unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    fn volume(b: &Body) -> f64 {
+        b.mass_properties(0.02).volume
+    }
+
+    fn plate() -> Body {
+        ok(Primitive::Box {
+            size: [40.0, 40.0, 10.0],
+        }
+        .build([0.0; 3]))
+    }
+
+    fn holed() -> Body {
+        let hole = Hole {
+            diameter: 10.0,
+            depth: None,
+            flat: false,
+            head: None,
+        };
+        ok(plate().hole([20.0, 20.0, 10.0], &hole, 0.5))
+    }
+
+    #[test]
+    fn flat_faces_move_and_a_hole_grows_or_shrinks() {
+        // Two opposite flat faces out by 5 mm.
+        let grown = ok(plate().offset_faces(&[[40.0, 20.0, 5.0], [0.0, 20.0, 5.0]], 5.0, 0.5));
+        let want = 50.0 * 40.0 * 10.0;
+        assert!((volume(&grown) - want).abs() < 1.0, "{}", volume(&grown));
+        let base = 16_000.0 - PI * 25.0 * 10.0;
+        assert!(
+            (volume(&holed()) - base).abs() < 2.0,
+            "{}",
+            volume(&holed())
+        );
+        // The hole's wall 1 mm out (into the hole): radius 4.
+        let shrunk = ok(holed().offset_faces(&[[25.0, 20.0, 5.0]], 1.0, 0.5));
+        let want = 16_000.0 - PI * 16.0 * 10.0;
+        assert!((volume(&shrunk) - want).abs() < 2.0, "{}", volume(&shrunk));
+        // 2 mm into the plate: radius 7.
+        let wider = ok(holed().offset_faces(&[[25.0, 20.0, 5.0]], -2.0, 0.5));
+        let want = 16_000.0 - PI * 49.0 * 10.0;
+        assert!((volume(&wider) - want).abs() < 2.0, "{}", volume(&wider));
+        // A boss: a cylinder 2 mm fatter.
+        let boss = ok(Primitive::Cylinder {
+            radius: 5.0,
+            height: 10.0,
+        }
+        .build([0.0; 3]));
+        let fat = ok(boss.offset_faces(&[[5.0, 0.0, 5.0]], 2.0, 0.5));
+        assert!(
+            (volume(&fat) - PI * 49.0 * 10.0).abs() < 2.0,
+            "{}",
+            volume(&fat)
+        );
+        assert!(
+            holed()
+                .offset_faces(&[[25.0, 20.0, 5.0]], 6.0, 0.5)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_hole_is_deleted() {
+        let filled = ok(holed().delete_faces(&[[25.0, 20.0, 5.0]], 0.5));
+        assert!(
+            (volume(&filled) - 16_000.0).abs() < 2.0,
+            "{}",
+            volume(&filled)
+        );
+        // A flat face is not a hole.
+        assert!(plate().delete_faces(&[[20.0, 20.0, 10.0]], 0.5).is_err());
+    }
+
+    #[test]
+    fn a_side_face_is_drafted() {
+        let block = ok(Primitive::Box {
+            size: [20.0, 20.0, 10.0],
+        }
+        .build([0.0; 3]));
+        // The +x side tilted 10° in towards the top: a wedge goes.
+        let drafted = ok(block.draft(&[[20.0, 10.0, 5.0]], 10.0, [0.0, 0.0, 1.0], false, 0.5));
+        let wedge = 0.5 * 10.0 * (10.0 * 10f64.to_radians().tan()) * 20.0;
+        assert!(
+            (volume(&drafted) - (4000.0 - wedge)).abs() < 1.0,
+            "{} {}",
+            volume(&drafted),
+            4000.0 - wedge
+        );
+        // The top cannot be drafted along z, nor by 60°.
+        assert!(
+            block
+                .draft(&[[10.0, 10.0, 10.0]], 10.0, [0.0, 0.0, 1.0], false, 0.5)
+                .is_err()
+        );
+        assert!(
+            block
+                .draft(&[[20.0, 10.0, 5.0]], 60.0, [0.0, 0.0, 1.0], false, 0.5)
+                .is_err()
+        );
+        // From the top hinge the wedge is at the bottom, the same size.
+        let up = ok(block.draft(&[[20.0, 10.0, 5.0]], 10.0, [0.0, 0.0, 1.0], true, 0.5));
+        assert!(
+            (volume(&up) - (4000.0 - wedge)).abs() < 1.0,
+            "{}",
+            volume(&up)
+        );
+    }
+}

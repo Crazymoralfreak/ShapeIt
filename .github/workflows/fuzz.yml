@@ -59,6 +59,10 @@ jobs:
           - target: shapeit_rebuild
             corpus: tests/corpus/shapeit-json
             limit: time
+          # Batches of commands with wrong input (plan phase 4).
+          - target: commands
+            corpus: tests/corpus/commands
+            limit: time
     steps:
       - uses: actions/checkout@v7
 

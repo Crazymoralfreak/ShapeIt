@@ -109,6 +109,14 @@ impl ShapeItApp {
             CommandId::Scale | CommandId::Copy | CommandId::Split | CommandId::RotateBody => {
                 self.start_body_tool(id)
             }
+            CommandId::PushPull => self.start_push_pull(),
+            CommandId::MoveBody => self.start_move(),
+            CommandId::NextFace | CommandId::PreviousFace => {
+                self.step_face(id == CommandId::PreviousFace)
+            }
+            CommandId::OffsetFaces | CommandId::DeleteFaces | CommandId::Draft => {
+                self.start_faces(id)
+            }
             CommandId::ConstructionPlane | CommandId::ConstructionAxis => {
                 self.start_datum(id == CommandId::ConstructionAxis)
             }
@@ -1567,6 +1575,126 @@ impl ShapeItApp {
         }
     }
 
+    /// Selects the next face (or with `back` the one before) of the body
+    /// selected or whose part is selected; the first face if none is.
+    pub(crate) fn step_face(&mut self, back: bool) {
+        use shapeit_document::commands::Part;
+        let body = self.workspace.parts.first().map(|(b, _)| *b).or(
+            match self.workspace.selection.as_slice() {
+                [one] => Some(*one),
+                _ => None,
+            },
+        );
+        let Some(body) = body else { return };
+        let Some(count) = self
+            .workspace
+            .built
+            .meshes
+            .get(&body)
+            .map(|m| m.faces.len())
+        else {
+            return;
+        };
+        if count == 0 {
+            return;
+        }
+        let now = self.workspace.parts.iter().find_map(|(b, p)| match p {
+            Part::Face(k) if *b == body => Some(*k),
+            _ => None,
+        });
+        let next = match (now, back) {
+            (None, false) => 0,
+            (None, true) => count - 1,
+            (Some(k), false) => (k + 1) % count,
+            (Some(k), true) => (k + count - 1) % count,
+        };
+        self.workspace
+            .pick_part(Some((body, Part::Face(next))), false);
+    }
+
+    /// The one body selected moved along X, 10 mm to start.
+    pub(crate) fn start_move(&mut self) {
+        if self.refuse_read_only() || self.feature.is_some() {
+            return;
+        }
+        let Some(body) = self.one_body() else { return };
+        self.open_body_card(crate::feature_card::Kind::Move { body, axis: 0 });
+        if let Some(card) = &mut self.feature {
+            let units = self.workspace.document().units;
+            card.distance = crate::units::length_text(10.0, units);
+        }
+        self.feature_action(crate::feature_card::CardAction::Changed);
+    }
+
+    /// A push or pull of the one flat face selected, 5 mm out to start.
+    pub(crate) fn start_push_pull(&mut self) {
+        use shapeit_core::measure::{FaceShape, Measure};
+        if self.refuse_read_only() || self.feature.is_some() {
+            return;
+        }
+        let face = self.workspace.parts.iter().find_map(|&(body, part)| {
+            match self.workspace.measure(body, part)?.measure {
+                Measure::Face {
+                    shape: FaceShape::Plane { .. },
+                    at,
+                    ..
+                } => Some((body, at)),
+                _ => None,
+            }
+        });
+        let Some((body, at)) = face else {
+            self.notices.push(self.tr.tr("feature-needs-flat-face"));
+            return;
+        };
+        self.open_body_card(crate::feature_card::Kind::PushPull { body, at });
+        if let Some(card) = &mut self.feature {
+            let units = self.workspace.document().units;
+            card.distance = crate::units::length_text(5.0, units);
+        }
+        self.feature_action(crate::feature_card::CardAction::Changed);
+    }
+
+    /// Offset, delete or draft of the faces selected on one body.
+    pub(crate) fn start_faces(&mut self, id: CommandId) {
+        use crate::feature_card::Kind;
+        if self.refuse_read_only() || self.feature.is_some() {
+            return;
+        }
+        let picked: Vec<(StepId, [f64; 3])> = self
+            .workspace
+            .parts
+            .iter()
+            .filter_map(|&(b, p)| match p {
+                shapeit_document::commands::Part::Face(k) => {
+                    let mesh = self.workspace.built.meshes.get(&b)?;
+                    Some((b, crate::picking::face_point(mesh, k)?))
+                }
+                _ => None,
+            })
+            .collect();
+        let Some(&(body, _)) = picked.first() else {
+            self.notices.push(self.tr.tr("feature-needs-face"));
+            return;
+        };
+        let faces: Vec<[f64; 3]> = picked
+            .iter()
+            .filter(|(b, _)| *b == body)
+            .map(|(_, p)| *p)
+            .collect();
+        let kind = match id {
+            CommandId::OffsetFaces => Kind::OffsetFaces { body, faces },
+            CommandId::DeleteFaces => Kind::DeleteFaces { body, faces },
+            _ => Kind::Draft { body, faces },
+        };
+        self.open_body_card(kind);
+        if let Some(card) = &mut self.feature
+            && matches!(card.kind, Kind::Draft { .. })
+        {
+            card.world_axis = 2;
+            self.feature_action(crate::feature_card::CardAction::Changed);
+        }
+    }
+
     pub(crate) fn start_shell(&mut self) {
         if self.refuse_read_only() || self.feature.is_some() {
             return;
@@ -1717,7 +1845,10 @@ impl ShapeItApp {
                 let value = grip.least().map_or(moved, |least| moved.max(least));
                 let units = self.workspace.document().units;
                 let turns = grip.turns();
-                let text = if turns {
+                let factor = grip.factor(value);
+                let text = if let Some(f) = factor {
+                    shapeit_numbers::format(f, 3, false)
+                } else if turns {
                     shapeit_numbers::format(value, 3, false)
                 } else {
                     crate::units::length_text(value, units)
@@ -1725,7 +1856,9 @@ impl ShapeItApp {
                 let Some(card) = &mut self.feature else {
                     return;
                 };
-                let field = if turns {
+                let field = if factor.is_some() {
+                    &mut card.factor
+                } else if turns {
                     &mut card.degrees
                 } else {
                     &mut card.distance

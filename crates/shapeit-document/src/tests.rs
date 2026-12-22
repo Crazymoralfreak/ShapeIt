@@ -1381,3 +1381,91 @@ mod datums {
         );
     }
 }
+
+mod face_steps {
+    #![allow(clippy::panic)]
+    use serde_json::{Value, json};
+
+    use crate::commands::{apply, command};
+    use crate::{Document, Model, StepId};
+
+    fn run(d: &mut Document, name: &str, args: Value) -> StepId {
+        let c = command(d, name, &args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        apply(d, c)
+    }
+
+    fn volume(d: &Document) -> f64 {
+        let mut model = Model::new();
+        model.rebuild_all(d);
+        assert!(model.errors().is_empty(), "{:?}", model.errors());
+        model
+            .bodies()
+            .values()
+            .map(|b| b.mass_properties(0.01).volume)
+            .sum()
+    }
+
+    #[test]
+    fn offset_delete_and_draft_are_steps() {
+        let mut d = Document::new();
+        let b = run(&mut d, "model.box", json!({"size": [40, 40, 10]}));
+        let id = format!("b{}", b.0);
+        run(
+            &mut d,
+            "model.hole",
+            json!({"body": id, "at": [20, 20, 10], "diameter": 10}),
+        );
+        let holed = volume(&d);
+        // Hole 2 mm narrower in radius, then filled.
+        let narrow = run(
+            &mut d,
+            "model.offset_faces",
+            json!({"body": id, "faces": [[25, 20, 5]], "distance": 2}),
+        );
+        assert!(volume(&d) > holed + 100.0);
+        d.replace(
+            narrow,
+            command(
+                &d,
+                "model.delete_faces",
+                &json!({"body": id, "faces": [[25, 20, 5]]}),
+            )
+            .unwrap()
+            .operation,
+        );
+        assert!((volume(&d) - 16_000.0).abs() < 3.0, "{}", volume(&d));
+        // A side drafted 5°.
+        run(
+            &mut d,
+            "model.draft",
+            json!({"body": id, "faces": [[40, 20, 5]], "degrees": 5}),
+        );
+        let wedge = 0.5 * 10.0 * 10.0 * 5f64.to_radians().tan() * 40.0;
+        assert!(
+            (volume(&d) - (16_000.0 - wedge)).abs() < 3.0,
+            "{}",
+            volume(&d)
+        );
+        // Wrong input is refused before a step is made.
+        for (name, args) in [
+            (
+                "model.draft",
+                json!({"body": id, "faces": [[40, 20, 5]], "degrees": 60}),
+            ),
+            (
+                "model.draft",
+                json!({"body": id, "faces": [], "degrees": 5}),
+            ),
+            (
+                "model.offset_faces",
+                json!({"body": id, "faces": [[0, 0, 10]], "distance": 0}),
+            ),
+            (
+                "model.delete_faces",
+                json!({"body": "b99", "faces": [[0, 0, 10]]}),
+            ),
+        ] {
+            assert!(command(&d, name, &args).is_err(), "{name} {args}");
+        }
+    }
+}

@@ -1,0 +1,18 @@
+{
+  "about": "Fillets, shells, holes and patterns that cannot be made.",
+  "steps": [
+    { "command": "model.box", "args": { "size": [20, 20, 10] }, "expect": "ok" },
+    { "command": "model.fillet", "args": { "body": "b1", "edges": [[10, 0, 10]], "radius": 50 }, "expect": "fails" },
+    { "command": "model.fillet", "args": { "body": "b1", "edges": [], "radius": 1 }, "expect": "refused" },
+    { "command": "model.fillet", "args": { "body": "b1", "edges": [[10, 0, 10]], "radius": -1 }, "expect": "refused" },
+    { "command": "model.shell", "args": { "body": "b1", "thickness": 0 }, "expect": "refused" },
+    { "command": "model.shell", "args": { "body": "b1", "thickness": 30 }, "expect": "fails" },
+    { "command": "model.hole", "args": { "body": "b1", "at": [100, 100, 100], "diameter": 5 }, "expect": "fails" },
+    { "command": "model.hole", "args": { "body": "b1", "at": [10, 10, 10], "diameter": 0 }, "expect": "fails" },
+    { "command": "model.push_pull", "args": { "body": "b1", "at": [10, 10, 10], "distance": 0 }, "expect": "refused" },
+    { "command": "model.pattern_linear", "args": { "body": "b1", "direction": [1, 0, 0], "spacing": 30, "count": 100000 }, "expect": "refused" },
+    { "command": "model.mirror", "args": { "body": "b1", "normal": [0, 0, 0] }, "expect": "refused" },
+    { "command": "model.scale", "args": { "bodies": ["b1"], "factor": 0 }, "expect": "fails" },
+    { "command": "model.split", "args": { "body": "b1", "origin": [0, 0, 500] }, "expect": "fails" }
+  ]
+}

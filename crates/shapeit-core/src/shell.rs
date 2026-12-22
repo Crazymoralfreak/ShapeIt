@@ -106,6 +106,18 @@ impl Body {
         }
         let size = self.size();
         let tolerance = (size * RELATIVE_TOLERANCE).max(MIN_TOLERANCE);
+        // Walls from two sides meet in the middle of the thinnest extent.
+        let (min, max) = self.bounding_box();
+        let thinnest = (0..3)
+            .map(|i| max[i] - min[i])
+            .fold(f64::INFINITY, f64::min);
+        if 2.0 * thickness >= thinnest {
+            return Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                format!("a wall of {thickness} mm does not fit inside the body"),
+            ));
+        }
+        let before = self.mass_properties(tolerance).volume;
         let facets = self.facets(tolerance)?;
         let points = &facets.positions;
         // The faces to open.
@@ -212,10 +224,17 @@ impl Body {
             shape: Shape::Faceted(facets),
         }
         .boolean(Boolean::Difference, &cavity)?;
-        if shelled.mass_properties(tolerance).volume <= 0.0 {
+        let left = shelled.mass_properties(tolerance).volume;
+        if left <= 0.0 {
             return Err(CoreError::new(
                 ErrorKind::InvalidResult,
                 "the shell came out empty",
+            ));
+        }
+        if left >= before {
+            return Err(CoreError::new(
+                ErrorKind::InvalidResult,
+                "the shell came out larger than the body",
             ));
         }
         Ok(shelled)

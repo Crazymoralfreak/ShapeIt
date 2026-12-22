@@ -183,6 +183,31 @@ pub(crate) const SPECS: &[Spec] = &[
         ],
     },
     Spec {
+        name: "model.offset_faces",
+        summary: "Moves faces (points on them) along their normals; a round face changes radius.",
+        args: &[
+            arg("body", "body", ""),
+            arg("faces", "points3", "mm"),
+            arg("distance", "number", "mm"),
+        ],
+    },
+    Spec {
+        name: "model.delete_faces",
+        summary: "Fills round holes, each by a point on its wall.",
+        args: &[arg("body", "body", ""), arg("faces", "points3", "mm")],
+    },
+    Spec {
+        name: "model.draft",
+        summary: "Tilts flat faces standing along `pull` inwards by `degrees` about their lowest edge (`top`: highest).",
+        args: &[
+            arg("body", "body", ""),
+            arg("faces", "points3", "mm"),
+            arg("degrees", "number", "deg"),
+            optional("pull", "vector", "", "[0,0,1]"),
+            optional("top", "bool", "", "false"),
+        ],
+    },
+    Spec {
         name: "model.hole",
         summary: "Drills square into the flat face at `at`: through unless `depth`; a blind hole ends in a 118° drill point unless `flat`; optional counterbore or countersink.",
         args: &[
@@ -437,6 +462,9 @@ pub(crate) fn operation(
         spec.name,
         "model.shell"
             | "model.push_pull"
+            | "model.offset_faces"
+            | "model.delete_faces"
+            | "model.draft"
             | "model.hole"
             | "model.mirror"
             | "model.pattern_linear"
@@ -665,6 +693,15 @@ fn count(spec: &Spec, args: &Value) -> Result<u32, CommandError> {
     Ok(n as u32)
 }
 
+/// The `faces` a command names: at least one point.
+fn needed_points(spec: &Spec, args: &Value) -> Result<Vec<[f64; 3]>, CommandError> {
+    let list = points3(spec, args, "faces", false)?;
+    if list.is_empty() {
+        return Err(bad("`faces` needs at least one point on a face"));
+    }
+    Ok(list)
+}
+
 /// A shell, mirror or pattern command as its step.
 fn body_operation(
     document: &Document,
@@ -693,6 +730,38 @@ fn body_operation(
                 body,
                 at: crate::commands::vector(spec, args, "at", [0.0; 3])?,
                 distance,
+            })
+        }
+        "model.offset_faces" => {
+            let distance = number(spec, args, "distance", None)?;
+            if distance == 0.0 {
+                return Err(bad("`distance` must not be 0"));
+            }
+            Ok(Operation::OffsetFaces {
+                body,
+                faces: needed_points(spec, args)?,
+                distance,
+            })
+        }
+        "model.delete_faces" => Ok(Operation::DeleteFaces {
+            body,
+            faces: needed_points(spec, args)?,
+        }),
+        "model.draft" => {
+            let degrees = number(spec, args, "degrees", None)?;
+            if !(degrees > 0.0 && degrees <= 45.0) {
+                return Err(bad("`degrees` is above 0 and at most 45"));
+            }
+            let top = match args.get("top") {
+                None | Some(Value::Null) => false,
+                Some(v) => v.as_bool().ok_or_else(|| bad("`top` is true or false"))?,
+            };
+            Ok(Operation::Draft {
+                body,
+                faces: needed_points(spec, args)?,
+                degrees,
+                pull: crate::commands::vector(spec, args, "pull", [0.0, 0.0, 1.0])?,
+                top,
             })
         }
         "model.hole" => {
@@ -829,6 +898,9 @@ pub(crate) fn apply_body(
     let id = match operation {
         Operation::Shell { body, .. }
         | Operation::PushPull { body, .. }
+        | Operation::OffsetFaces { body, .. }
+        | Operation::DeleteFaces { body, .. }
+        | Operation::Draft { body, .. }
         | Operation::Hole { body, .. }
         | Operation::Mirror { body, .. }
         | Operation::Pattern { body, .. } => *body,
@@ -851,6 +923,17 @@ pub(crate) fn apply_body(
                 open, thickness, ..
             } => solid.shell(open, *thickness, reach),
             Operation::PushPull { at, distance, .. } => solid.push_pull(*at, *distance, reach),
+            Operation::OffsetFaces {
+                faces, distance, ..
+            } => solid.offset_faces(faces, *distance, reach),
+            Operation::DeleteFaces { faces, .. } => solid.delete_faces(faces, reach),
+            Operation::Draft {
+                faces,
+                degrees,
+                pull,
+                top,
+                ..
+            } => solid.draft(faces, *degrees, *pull, *top, reach),
             Operation::Hole { at, hole, .. } => solid.hole(*at, hole, reach),
             Operation::Mirror {
                 origin,

@@ -574,10 +574,10 @@ impl Server {
             format!(
                 "run takes: {run_text}. Arguments with ? may be left out; structuredContent.run has types and units. Also: {}{}. The window has {} more commands (structuredContent.window), not for run.",
                 others.join(" "),
-                " (`commands` with group feature or sketch describes them)",
+                " (`commands` with group feature, sketch or construction describes them)",
                 window.len()
             ),
-            json!({ "run": run, "window": window, "other_group": others }),
+            json!({ "run": run, "window": window }),
         )
     }
 }

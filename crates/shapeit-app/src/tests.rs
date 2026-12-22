@@ -2043,7 +2043,11 @@ fn a_ring_dragged_a_quarter_turn_rotates_the_body_like_the_command() {
     settle(&mut h);
     let steps = h.state().workspace.document().steps.len();
     let handles = crate::handles::of_selection(&h.state().workspace);
-    assert_eq!(handles.len(), 6, "three arrows and three rings");
+    assert_eq!(
+        handles.len(),
+        7,
+        "three arrows, three rings and a scale grip"
+    );
     let ring = handles
         .iter()
         .find(|x| x.ring && x.direction.z > 0.9)
@@ -2227,4 +2231,352 @@ fn a_construction_plane_from_the_menu_takes_a_sketch_and_can_be_deleted() {
     let left = shapeit_document::datums::live(h.state().workspace.document());
     assert_eq!(left.len(), 1);
     assert!(matches!(left[0].1, Operation::Axis { .. }));
+}
+
+#[test]
+fn faces_are_offset_drafted_and_a_hole_deleted_from_the_model_menu() {
+    use serde_json::json;
+    use shapeit_commands::CommandId;
+    use shapeit_document::commands::Part;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let run = |h: &mut Harness<'static, ShapeItApp>, name: &str, args: serde_json::Value| {
+        let c = shapeit_document::commands::command(h.state().workspace.document(), name, &args)
+            .unwrap();
+        h.state_mut()
+            .workspace
+            .change(name, |d| shapeit_document::commands::apply(d, c));
+    };
+    run(&mut h, "model.box", json!({"size": [40, 40, 10]}));
+    let block = h.state().workspace.document().steps[0].id;
+    let id = format!("b{}", block.0);
+    run(
+        &mut h,
+        "model.hole",
+        json!({"body": id, "at": [20, 20, 10], "diameter": 10}),
+    );
+    settle(&mut h);
+    let volume = |h: &Harness<'static, ShapeItApp>| h.state().workspace.built.mass[&block].volume;
+    let face_at = |h: &Harness<'static, ShapeItApp>, at: [f64; 3]| {
+        let body = &h.state().workspace.built.bodies[&block];
+        body.face_near(at).unwrap().0
+    };
+    let apply = |h: &mut Harness<'static, ShapeItApp>| {
+        h.state_mut()
+            .feature_action(crate::feature_card::CardAction::Apply);
+        settle(h);
+        assert!(
+            h.state().workspace.built.errors.is_empty(),
+            "{:?} {:?}",
+            h.state().workspace.built.errors,
+            h.state().feature.as_ref().map(|c| c.command())
+        );
+    };
+    let holed = volume(&h);
+
+    // Nothing selected: a notice, no card.
+    h.state_mut().run_command(&ctx, CommandId::OffsetFaces);
+    assert!(h.state().feature.is_none());
+
+    // The hole's wall 1 mm in: a narrower hole.
+    let wall = face_at(&h, [25.0, 20.0, 5.0]);
+    h.state_mut()
+        .workspace
+        .pick_part(Some((block, Part::Face(wall))), false);
+    h.state_mut().run_command(&ctx, CommandId::OffsetFaces);
+    settle(&mut h);
+    h.get_by_label("Offset faces");
+    apply(&mut h);
+    assert!(volume(&h) > holed + 50.0, "{}", volume(&h));
+
+    // Undone; then the hole deleted. (After a boolean the body may be a
+    // mesh, whose round faces are no longer known as round.)
+    h.state_mut().workspace.undo();
+    settle(&mut h);
+    let wall = face_at(&h, [25.0, 20.0, 5.0]);
+    h.state_mut()
+        .workspace
+        .pick_part(Some((block, Part::Face(wall))), false);
+    h.state_mut().run_command(&ctx, CommandId::DeleteFaces);
+    settle(&mut h);
+    apply(&mut h);
+    assert!((volume(&h) - 16_000.0).abs() < 3.0, "{}", volume(&h));
+
+    // A side drafted 3° about its bottom edge.
+    let side = face_at(&h, [40.0, 20.0, 5.0]);
+    h.state_mut()
+        .workspace
+        .pick_part(Some((block, Part::Face(side))), false);
+    h.state_mut().run_command(&ctx, CommandId::Draft);
+    settle(&mut h);
+    apply(&mut h);
+    let wedge = 0.5 * 10.0 * 10.0 * 3f64.to_radians().tan() * 40.0;
+    assert!(
+        (volume(&h) - (16_000.0 - wedge)).abs() < 3.0,
+        "{}",
+        volume(&h)
+    );
+}
+
+#[test]
+fn a_scale_grip_and_a_hole_radius_grip_drive_their_cards() {
+    use crate::handles::Grip;
+    use crate::viewport::HandleEvent;
+    use serde_json::json;
+    use shapeit_document::commands::Part;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let run = |h: &mut Harness<'static, ShapeItApp>, name: &str, args: serde_json::Value| {
+        let c = shapeit_document::commands::command(h.state().workspace.document(), name, &args)
+            .unwrap();
+        h.state_mut()
+            .workspace
+            .change(name, |d| shapeit_document::commands::apply(d, c));
+    };
+    run(&mut h, "model.box", json!({"size": [40, 40, 10]}));
+    let block = h.state().workspace.document().steps[0].id;
+    run(
+        &mut h,
+        "model.hole",
+        json!({"body": format!("b{}", block.0), "at": [20, 20, 10], "diameter": 10}),
+    );
+    settle(&mut h);
+    let volume = |h: &Harness<'static, ShapeItApp>| h.state().workspace.built.mass[&block].volume;
+    let drag = |h: &mut Harness<'static, ShapeItApp>, grip: Grip, by: f64| {
+        h.state_mut().handle_event(HandleEvent::Start(grip));
+        h.state_mut().handle_event(HandleEvent::Drag(by));
+        settle(h);
+        h.state_mut().handle_event(HandleEvent::End);
+        settle(h);
+        h.step();
+        settle(h);
+        assert!(h.state().feature.is_none(), "the card closes on release");
+        assert!(h.state().workspace.built.errors.is_empty());
+    };
+    let holed = volume(&h);
+
+    // The hole's wall: one arrow, into the hole.
+    let wall = h.state().workspace.built.bodies[&block]
+        .face_near([25.0, 20.0, 5.0])
+        .unwrap()
+        .0;
+    h.state_mut()
+        .workspace
+        .pick_part(Some((block, Part::Face(wall))), false);
+    let handles = crate::handles::of_selection(&h.state().workspace);
+    assert_eq!(handles.len(), 1);
+    let handle = handles[0].clone();
+    let towards_axis =
+        shapeit_render::glam::DVec3::new(20.0, 20.0, handle.origin.z) - handle.origin;
+    assert!(handle.direction.dot(towards_axis) > 0.0);
+    // 1 mm in: radius 4.
+    drag(&mut h, handle.grip, 1.0);
+    let want = 16_000.0 - std::f64::consts::PI * 16.0 * 10.0;
+    assert!((volume(&h) - want).abs() < 3.0, "{} {holed}", volume(&h));
+
+    // The scale grip at the box's top corner: dragged its own reach, the
+    // body is twice as large.
+    h.state_mut().workspace.select(Some(block), false);
+    let handles = crate::handles::of_selection(&h.state().workspace);
+    let scale = handles
+        .iter()
+        .find(|x| matches!(x.grip, Grip::Scale { .. }))
+        .unwrap()
+        .clone();
+    let Grip::Scale { reach, .. } = scale.grip else {
+        unreachable!()
+    };
+    let before = volume(&h);
+    drag(&mut h, scale.grip, reach);
+    assert!(
+        (volume(&h) - before * 8.0).abs() < before * 0.01,
+        "{}",
+        volume(&h)
+    );
+}
+
+#[test]
+fn brackets_walk_the_faces_of_the_selected_body() {
+    use shapeit_document::commands::Part;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [10, 10, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.select(Some(block), false);
+    h.step();
+    let face = |h: &Harness<'static, ShapeItApp>| match h.state().workspace.parts.as_slice() {
+        [(_, Part::Face(k))] => Some(*k),
+        _ => None,
+    };
+    h.key_press(egui::Key::CloseBracket);
+    h.step();
+    assert_eq!(face(&h), Some(0));
+    h.key_press(egui::Key::CloseBracket);
+    h.step();
+    assert_eq!(face(&h), Some(1));
+    h.key_press(egui::Key::OpenBracket);
+    h.step();
+    assert_eq!(face(&h), Some(0));
+    // Back from the first face to the last of six.
+    h.key_press(egui::Key::OpenBracket);
+    h.step();
+    assert_eq!(face(&h), Some(5));
+}
+
+#[test]
+fn an_edge_has_a_chamfer_grip_and_push_pull_and_move_are_in_the_menu() {
+    use crate::handles::Grip;
+    use crate::viewport::HandleEvent;
+    use shapeit_commands::CommandId;
+    use shapeit_document::commands::Part;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [20, 20, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    let volume = |h: &Harness<'static, ShapeItApp>| h.state().workspace.built.mass[&block].volume;
+    let apply = |h: &mut Harness<'static, ShapeItApp>| {
+        h.state_mut()
+            .feature_action(crate::feature_card::CardAction::Apply);
+        settle(h);
+        assert!(h.state().workspace.built.errors.is_empty());
+    };
+
+    // An edge: a round grip and a chamfer grip; the chamfer grip cuts a
+    // 2 mm chamfer along the 20 mm edge.
+    let edge = (0..12)
+        .find(|&k| {
+            let m = h.state().workspace.measure(block, Part::Edge(k));
+            matches!(m.map(|m| m.measure), Some(shapeit_core::measure::Measure::Edge { length, .. }) if (length - 20.0).abs() < 1e-6)
+        })
+        .unwrap();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((block, Part::Edge(edge))), false);
+    let handles = crate::handles::of_selection(&h.state().workspace);
+    assert_eq!(handles.len(), 2);
+    let chamfer = handles
+        .iter()
+        .find(|x| matches!(x.grip, Grip::Chamfer { .. }))
+        .unwrap()
+        .clone();
+    let before = volume(&h);
+    h.state_mut().handle_event(HandleEvent::Start(chamfer.grip));
+    h.state_mut().handle_event(HandleEvent::Drag(2.0));
+    settle(&mut h);
+    h.state_mut().handle_event(HandleEvent::End);
+    settle(&mut h);
+    h.step();
+    settle(&mut h);
+    assert!(
+        h.state().feature.is_none(),
+        "{:?} {}",
+        h.state().workspace.built.errors,
+        h.state().workspace.built.faceted.contains(&block)
+    );
+    assert!(
+        (before - volume(&h) - 0.5 * 2.0 * 2.0 * 20.0).abs() < 0.5,
+        "{}",
+        volume(&h)
+    );
+    let before_menu = volume(&h);
+    // The top face pulled 5 mm from the menu.
+    let top = h.state().workspace.built.bodies[&block]
+        .face_near([10.0, 10.0, 10.0])
+        .unwrap()
+        .0;
+    h.state_mut()
+        .workspace
+        .pick_part(Some((block, Part::Face(top))), false);
+    h.state_mut().run_command(&ctx, CommandId::PushPull);
+    settle(&mut h);
+    apply(&mut h);
+    assert!(
+        (volume(&h) - (before_menu + 2000.0)).abs() < 1.0,
+        "{}",
+        volume(&h)
+    );
+
+    // Moved 10 mm along Y from the menu.
+    h.state_mut().workspace.select(Some(block), false);
+    h.state_mut().run_command(&ctx, CommandId::MoveBody);
+    settle(&mut h);
+    h.state_mut().feature.as_mut().unwrap().world_axis = 1;
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    apply(&mut h);
+    let min = h.state().workspace.built.mass[&block].min;
+    assert!((min[1] - 10.0).abs() < 0.2, "{min:?}");
+}
+
+#[test]
+fn a_moved_body_lines_up_with_the_sides_of_another() {
+    use crate::handles::{Grip, snap_offsets};
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    for args in [
+        json!({"size": [10, 10, 10]}),
+        json!({"size": [10, 10, 10], "at": [30, 0, 0]}),
+    ] {
+        let c =
+            shapeit_document::commands::command(h.state().workspace.document(), "model.box", &args)
+                .unwrap();
+        h.state_mut()
+            .workspace
+            .change("box", |d| shapeit_document::commands::apply(d, c));
+    }
+    settle(&mut h);
+    let first = h.state().workspace.document().steps[0].id;
+    let offsets = snap_offsets(
+        &h.state().workspace,
+        &Grip::Move {
+            body: first,
+            axis: 0,
+        },
+    );
+    // Touching it (20), level with it (30), and the two far lines up.
+    for want in [20.0, 30.0, 40.0] {
+        assert!(
+            offsets.iter().any(|d| (d - want).abs() < 0.2),
+            "{offsets:?}"
+        );
+    }
+    assert!(
+        snap_offsets(
+            &h.state().workspace,
+            &Grip::PushPull {
+                body: first,
+                at: [0.0; 3]
+            }
+        )
+        .is_empty()
+    );
 }

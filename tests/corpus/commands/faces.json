@@ -1,0 +1,15 @@
+{
+  "about": "Face changes on faces that are not there or not the right kind.",
+  "steps": [
+    { "command": "model.box", "args": { "size": [20, 20, 10] }, "expect": "ok" },
+    { "command": "model.offset_faces", "args": { "body": "b1", "faces": [[10, 10, 10]], "distance": 0 }, "expect": "refused" },
+    { "command": "model.offset_faces", "args": { "body": "b1", "faces": [], "distance": 1 }, "expect": "refused" },
+    { "command": "model.offset_faces", "args": { "body": "b1", "faces": [[500, 500, 500]], "distance": 1 }, "expect": "fails" },
+    { "command": "model.delete_faces", "args": { "body": "b1", "faces": [[10, 10, 10]] }, "expect": "fails" },
+    { "command": "model.draft", "args": { "body": "b1", "faces": [[10, 10, 10]], "degrees": 5 }, "expect": "fails" },
+    { "command": "model.draft", "args": { "body": "b1", "faces": [[20, 10, 5]], "degrees": 0 }, "expect": "refused" },
+    { "command": "model.draft", "args": { "body": "b1", "faces": [[20, 10, 5]], "degrees": 5, "pull": [0, 0, 0] }, "expect": "fails" },
+    { "command": "model.draft", "args": { "body": "b1", "faces": [[20, 10, 5]], "degrees": 5, "top": "yes" }, "expect": "refused" },
+    { "command": "model.draft", "args": { "body": "b1", "faces": [[20, 10, 5]], "degrees": 5 }, "expect": "ok" }
+  ]
+}

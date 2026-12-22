@@ -39,10 +39,26 @@ pub enum Grip {
         body: StepId,
         edges: Vec<[f64; 3]>,
     },
+    Chamfer {
+        body: StepId,
+        edges: Vec<[f64; 3]>,
+    },
     Rotate {
         body: StepId,
         axis: usize,
         centre: [f64; 3],
+    },
+    /// A round face's wall moved along its normal: its radius changes.
+    Radius {
+        body: StepId,
+        at: [f64; 3],
+    },
+    /// The body made larger about its centre; `reach` is how far the grip
+    /// starts from the centre, so a drag of `reach` doubles it.
+    Scale {
+        body: StepId,
+        centre: [f64; 3],
+        reach: f64,
     },
 }
 
@@ -62,10 +78,30 @@ impl Grip {
                 body: *body,
                 edges: edges.clone(),
             },
+            Grip::Chamfer { body, edges } => Kind::Chamfer {
+                body: *body,
+                edges: edges.clone(),
+            },
             Grip::Rotate { body, centre, .. } => Kind::Rotate {
                 body: *body,
                 centre: *centre,
             },
+            Grip::Radius { body, at } => Kind::OffsetFaces {
+                body: *body,
+                faces: vec![*at],
+            },
+            Grip::Scale { body, centre, .. } => Kind::Scale {
+                body: *body,
+                centre: *centre,
+            },
+        }
+    }
+
+    /// The scale a drag of `moved` gives, for a scale grip.
+    pub fn factor(&self, moved: f64) -> Option<f64> {
+        match self {
+            Grip::Scale { reach, .. } if *reach > 0.0 => Some(((reach + moved) / reach).max(0.05)),
+            _ => None,
         }
     }
 
@@ -76,13 +112,14 @@ impl Grip {
 
     /// A rounding cannot go below zero; the others go both ways.
     pub fn least(&self) -> Option<f64> {
-        matches!(self, Grip::Fillet { .. }).then_some(0.0)
+        matches!(self, Grip::Fillet { .. } | Grip::Chamfer { .. }).then_some(0.0)
     }
 
     /// "R " before a radius.
     pub fn prefix(&self) -> &'static str {
         match self {
             Grip::Fillet { .. } => "R ",
+            Grip::Chamfer { .. } => "C ",
             _ => "",
         }
     }
@@ -116,9 +153,12 @@ pub fn of_selection(workspace: &Workspace) -> Vec<Handle> {
         return Vec::new();
     }
     match parts.as_slice() {
-        [(_, part @ Part::Face(_))] => face_handle(workspace, body, *part).into_iter().collect(),
+        [(_, part @ Part::Face(_))] => face_handle(workspace, body, *part)
+            .or_else(|| radius_handle(workspace, body, *part))
+            .into_iter()
+            .collect(),
         _ if parts.iter().all(|(_, p)| matches!(p, Part::Edge(_))) => {
-            fillet_handle(workspace, body).into_iter().collect()
+            fillet_handles(workspace, body)
         }
         _ => Vec::new(),
     }
@@ -142,6 +182,74 @@ fn face_handle(workspace: &Workspace, body: StepId, part: Part) -> Option<Handle
         ring: false,
         turned: 0.0,
     })
+}
+
+/// An arrow on a round face, across its wall along its outward normal:
+/// out of a boss, into a hole.
+fn radius_handle(workspace: &Workspace, body: StepId, part: Part) -> Option<Handle> {
+    let Part::Face(k) = part else { return None };
+    let measured = workspace.measure(body, part)?;
+    let Measure::Face {
+        shape: FaceShape::Cylinder { base, axis, .. },
+        ..
+    } = measured.measure
+    else {
+        return None;
+    };
+    let mesh = workspace.built.meshes.get(&body)?;
+    let at = DVec3::from(crate::picking::face_point(mesh, k)?);
+    let (base, axis) = (DVec3::from(base), DVec3::from(axis).normalize_or_zero());
+    let off = at - base;
+    let radial = (off - axis * off.dot(axis)).normalize_or_zero();
+    // Outward: the way the face's triangles look.
+    let &(start, end) = mesh.faces.get(k)?;
+    let looks: f64 = (start..end)
+        .filter_map(|t| {
+            let c = mesh.indices.get(3 * t as usize..3 * t as usize + 3)?;
+            let p = [0, 1, 2].map(|i| DVec3::from(mesh.positions[c[i] as usize].map(f64::from)));
+            Some(
+                (p[1] - p[0])
+                    .cross(p[2] - p[0])
+                    .dot((p[0] - base) - axis * (p[0] - base).dot(axis)),
+            )
+        })
+        .sum();
+    let direction = if looks >= 0.0 { radial } else { -radial };
+    (direction != DVec3::ZERO).then_some(Handle {
+        grip: Grip::Radius {
+            body,
+            at: at.to_array(),
+        },
+        origin: at,
+        direction,
+        tint: 3,
+        ring: false,
+        turned: 0.0,
+    })
+}
+
+/// For a move along an axis: each offset that brings a side of the body's
+/// box level with a side of another body's box along that axis.
+pub fn snap_offsets(workspace: &Workspace, grip: &Grip) -> Vec<f64> {
+    let Grip::Move { body, axis } = grip else {
+        return Vec::new();
+    };
+    let Some(own) = workspace.built.mass.get(body) else {
+        return Vec::new();
+    };
+    let i = (*axis).min(2);
+    let mut list = Vec::new();
+    for (other, m) in &workspace.built.mass {
+        if other == body {
+            continue;
+        }
+        for to in [m.min[i], m.max[i]] {
+            for from in [own.min[i], own.max[i]] {
+                list.push(to - from);
+            }
+        }
+    }
+    list
 }
 
 /// The middle of the body's box.
@@ -181,11 +289,84 @@ fn body_handles(workspace: &Workspace, body: StepId) -> Vec<Handle> {
         ring: true,
         turned: 0.0,
     });
-    arrows.chain(rings).collect()
+    // A grip at the top corner of the box, out along its diagonal.
+    let corner = workspace.built.meshes.get(&body).and_then(|mesh| {
+        let hi = mesh
+            .positions
+            .iter()
+            .map(|p| DVec3::from(p.map(f64::from)))
+            .fold(DVec3::splat(f64::NEG_INFINITY), DVec3::max);
+        hi.is_finite().then_some(hi)
+    });
+    let scale = corner.and_then(|hi| {
+        let out = hi - origin;
+        (out.length() > 1e-6).then_some(Handle {
+            grip: Grip::Scale {
+                body,
+                centre: origin.to_array(),
+                reach: out.length(),
+            },
+            origin: hi,
+            direction: out.normalize(),
+            tint: 3,
+            ring: false,
+            turned: 0.0,
+        })
+    });
+    arrows.chain(rings).chain(scale).collect()
 }
 
-/// One grip for all the selected edges, on the first, pointing into the
-/// body across the edge: dragging it in makes the radius larger.
+/// Two grips for all the selected edges, on the first, pointing into the
+/// body across the edge: in the middle one rounds (dragging it in makes
+/// the radius larger), a quarter along one chamfers.
+fn fillet_handles(workspace: &Workspace, body: StepId) -> Vec<Handle> {
+    let Some(round) = fillet_handle(workspace, body) else {
+        return Vec::new();
+    };
+    let Grip::Fillet { edges, .. } = &round.grip else {
+        return vec![round];
+    };
+    let first = workspace.parts.first().map(|(_, p)| *p);
+    let quarter = first
+        .and_then(|p| workspace.measure(body, p))
+        .and_then(|m| match m.measure {
+            Measure::Edge {
+                shape: EdgeShape::Line { start, end },
+                ..
+            } => Some(DVec3::from(start).lerp(DVec3::from(end), 0.25)),
+            Measure::Edge {
+                shape:
+                    EdgeShape::Circle {
+                        centre,
+                        axis,
+                        radius,
+                        ..
+                    },
+                at,
+                ..
+            } => {
+                // A quarter turn round the circle from the label point.
+                let (c, a) = (DVec3::from(centre), DVec3::from(axis).normalize_or_zero());
+                let out = (DVec3::from(at) - c).normalize_or_zero();
+                Some(c + a.cross(out).normalize_or_zero() * radius)
+            }
+            _ => None,
+        });
+    let mut list = Vec::new();
+    if let Some(origin) = quarter {
+        list.push(Handle {
+            grip: Grip::Chamfer {
+                body,
+                edges: edges.clone(),
+            },
+            origin,
+            ..round.clone()
+        });
+    }
+    list.insert(0, round);
+    list
+}
+
 fn fillet_handle(workspace: &Workspace, body: StepId) -> Option<Handle> {
     let mesh = workspace.built.meshes.get(&body)?;
     let edges: Vec<[f64; 3]> = workspace

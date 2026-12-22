@@ -91,6 +91,22 @@ pub enum Kind {
         body: StepId,
         centre: [f64; 3],
     },
+    /// Faces of a body, each by a point on it, moved along their normals.
+    OffsetFaces {
+        body: StepId,
+        faces: Vec<[f64; 3]>,
+    },
+    /// Round holes of a body filled.
+    DeleteFaces {
+        body: StepId,
+        faces: Vec<[f64; 3]>,
+    },
+    /// Flat faces tilted inwards about their lowest (or, with the card's
+    /// `flip`, highest) edge along the card's world axis.
+    Draft {
+        body: StepId,
+        faces: Vec<[f64; 3]>,
+    },
     /// A construction plane from a named plane (`xy`, `xz`, `yz`, `d<n>`,
     /// listed in `bases`) or from a flat `face` (centre, normal), moved by
     /// the card's distance and turned by its degrees.
@@ -126,6 +142,9 @@ impl Kind {
             Kind::Rotate { .. } => "cmd-rotate-body",
             Kind::Split { .. } => "cmd-split",
             Kind::Plane { .. } => "cmd-plane",
+            Kind::OffsetFaces { .. } => "cmd-offset-faces",
+            Kind::DeleteFaces { .. } => "cmd-delete-faces",
+            Kind::Draft { .. } => "cmd-draft",
             Kind::Axis { .. } => "cmd-axis",
         }
     }
@@ -200,10 +219,14 @@ impl FeatureCard {
                 Kind::Pattern { .. } => "20",
                 Kind::Hole { .. } => "6",
                 Kind::Split { .. } | Kind::Plane { .. } => "0",
+                Kind::OffsetFaces { .. } => "1",
                 _ => "10",
             }
             .into(),
-            world_axis: 0,
+            world_axis: match &kind {
+                Kind::Move { axis, .. } => *axis,
+                _ => 0,
+            },
             separate: false,
             circular: false,
             count: "3".into(),
@@ -217,6 +240,7 @@ impl FeatureCard {
             },
             degrees: match kind {
                 Kind::Plane { .. } => "0",
+                Kind::Draft { .. } => "3",
                 _ => "360",
             }
             .into(),
@@ -272,6 +296,30 @@ impl FeatureCard {
                 }
                 return ("model.shell", args);
             }
+            Kind::OffsetFaces { body, faces } => {
+                return (
+                    "model.offset_faces",
+                    json!({ "body": format!("b{}", body.0), "faces": faces, "distance": length }),
+                );
+            }
+            Kind::DeleteFaces { body, faces } => {
+                return (
+                    "model.delete_faces",
+                    json!({ "body": format!("b{}", body.0), "faces": faces }),
+                );
+            }
+            Kind::Draft { body, faces } => {
+                return (
+                    "model.draft",
+                    json!({
+                        "body": format!("b{}", body.0),
+                        "faces": faces,
+                        "degrees": self.degrees.trim(),
+                        "pull": unit,
+                        "top": self.flip,
+                    }),
+                );
+            }
             Kind::Mirror { body } => {
                 let mut args = json!({ "body": format!("b{}", body.0), "normal": unit });
                 if self.separate {
@@ -325,9 +373,9 @@ impl FeatureCard {
                 }
                 return ("model.hole", args);
             }
-            Kind::Move { body, axis } => {
+            Kind::Move { body, .. } => {
                 let mut offset = json!([0.0, 0.0, 0.0]);
-                offset[(*axis).min(2)] = length;
+                offset[self.world_axis.min(2)] = length;
                 return (
                     "model.move",
                     json!({ "bodies": [format!("b{}", body.0)], "offset": offset }),
@@ -529,7 +577,17 @@ impl FeatureCard {
                                         &crate::units::unit_name(tr, self.units),
                                     )
                             }
-                            Kind::PushPull { .. } | Kind::Move { .. } => Self::length_field(
+                            Kind::Move { .. } => {
+                                let label = tr.tr("feature-copy-direction");
+                                self.axis_field(ui, &label, tr)
+                                    | Self::length_field(
+                                        ui,
+                                        &tr.tr("feature-distance"),
+                                        &mut self.distance,
+                                        &crate::units::unit_name(tr, self.units),
+                                    )
+                            }
+                            Kind::PushPull { .. } => Self::length_field(
                                 ui,
                                 &tr.tr("feature-distance"),
                                 &mut self.distance,
@@ -537,6 +595,27 @@ impl FeatureCard {
                             ),
                             Kind::Pattern { .. } => self.pattern_fields(ui, tr),
                             Kind::Plane { .. } => self.plane_fields(ui, tr),
+                            Kind::OffsetFaces { .. } => Self::length_field(
+                                ui,
+                                &tr.tr("feature-distance"),
+                                &mut self.distance,
+                                &crate::units::unit_name(tr, self.units),
+                            ),
+                            Kind::DeleteFaces { .. } => {
+                                ui.label(tr.tr("feature-delete-faces-hint"));
+                                false
+                            }
+                            Kind::Draft { .. } => {
+                                let label = tr.tr("feature-draft-pull");
+                                self.axis_field(ui, &label, tr)
+                                    | Self::number_field(
+                                        ui,
+                                        &tr.tr("feature-degrees"),
+                                        &mut self.degrees,
+                                    )
+                                    | ui.checkbox(&mut self.flip, tr.tr("feature-draft-top"))
+                                        .changed()
+                            }
                             Kind::Axis { .. } => self.axis_kind_fields(ui, tr),
                             Kind::Hole { .. } => self.hole_fields(ui, tr),
                         };

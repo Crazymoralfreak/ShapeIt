@@ -51,6 +51,9 @@ pub struct ViewportPanel {
     /// A handle being dragged: the handle as it was when the drag began,
     /// where along it the pointer took it, and the value so far (mm).
     grip: Option<(crate::handles::Handle, f64, f64)>,
+    /// Moves along the dragged axis that would line the body up with
+    /// another, found when the drag began.
+    snap_to: Vec<f64>,
     /// The view's area and its response in the last frame, for sketch
     /// mode, which draws over it.
     pub last: Option<(egui::Rect, egui::Response)>,
@@ -105,6 +108,10 @@ pub enum HandleEvent {
     End,
     Cancel,
 }
+
+/// How near, in millimetres, a dragged body's face comes to another's
+/// before it lines up with it.
+const SNAP: f64 = 2.0;
 
 /// The size of the scene shown when there is nothing to frame.
 const EMPTY_RADIUS: f64 = 100.0;
@@ -361,6 +368,7 @@ impl ViewportPanel {
                 actions.push(ViewportAction::Handle(HandleEvent::Start(
                     handle.grip.clone(),
                 )));
+                self.snap_to = crate::handles::snap_offsets(workspace, &handle.grip);
                 self.grip = Some((handle.clone(), t, 0.0));
             }
         }
@@ -385,6 +393,18 @@ impl ViewportPanel {
                     } else if let Some(t) = crate::handles::along(handle, o, d) {
                         let step = crate::handles::step(workspace.document().units);
                         *value = crate::handles::snapped(t - *start, step, fine, free);
+                        // A face lined up with another body's wins within
+                        // 2 mm, unless Ctrl is held.
+                        let raw = t - *start;
+                        if !free
+                            && let Some(&d) = self
+                                .snap_to
+                                .iter()
+                                .filter(|d| (**d - raw).abs() < SNAP)
+                                .min_by(|a, b| (**a - raw).abs().total_cmp(&(**b - raw).abs()))
+                        {
+                            *value = d;
+                        }
                     }
                 }
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -533,6 +553,8 @@ impl ViewportPanel {
                 if let (Some(at), Some(sizes)) = (pointer, sizes) {
                     let text = if handle.ring {
                         sizes.angle(*value)
+                    } else if let Some(f) = handle.grip.factor(*value) {
+                        format!("×{}", shapeit_numbers::format(f, 2, false))
                     } else {
                         format!("{}{}", handle.grip.prefix(), sizes.length(*value))
                     };

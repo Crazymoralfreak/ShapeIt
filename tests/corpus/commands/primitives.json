@@ -1,0 +1,18 @@
+{
+  "about": "Primitives with sizes that are not sizes.",
+  "steps": [
+    { "command": "model.box", "args": { "size": [10, 10, 10] }, "expect": "ok" },
+    { "command": "model.box", "args": { "size": [0, 10, 10] }, "expect": "refused" },
+    { "command": "model.box", "args": { "size": [-5, 10, 10] }, "expect": "refused" },
+    { "command": "model.box", "args": { "size": [10, 10] }, "expect": "refused" },
+    { "command": "model.box", "args": { "size": "big" }, "expect": "refused" },
+    { "command": "model.box", "args": { "size": [1e300, 10, 10] }, "expect": "refused" },
+    { "command": "model.cylinder", "args": { "radius": "5,5", "height": 10 }, "expect": "ok" },
+    { "command": "model.cylinder", "args": { "radius": 5 }, "expect": "refused" },
+    { "command": "model.sphere", "args": { "radius": null }, "expect": "refused" },
+    { "command": "model.torus", "args": { "major": 2, "minor": 5 }, "expect": "refused" },
+    { "command": "model.box", "args": { "size": [10, 10, 10], "at": [1e9, 0, 0] }, "expect": "fails" },
+    { "command": "model.nothing", "args": {}, "expect": "refused" },
+    { "command": "model.box", "args": { "size": [10, 10, 10], "colour": "red" }, "expect": "refused" }
+  ]
+}

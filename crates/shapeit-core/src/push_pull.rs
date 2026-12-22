@@ -68,6 +68,13 @@ impl Body {
     /// Moves the flat face nearest `at` along its outward normal by
     /// `distance` (negative: into the body).
     pub fn push_pull(&self, at: [f64; 3], distance: f64, reach: f64) -> Result<Body> {
+        let (slab, operation) = self.slab(at, distance, reach)?;
+        self.boolean(operation, &slab)
+    }
+
+    /// The slab a push or pull of the flat face at `at` adds or takes away,
+    /// and which of the two.
+    pub(crate) fn slab(&self, at: [f64; 3], distance: f64, reach: f64) -> Result<(Body, Boolean)> {
         let Shape::Exact(solid) = &self.shape else {
             return Err(CoreError::new(
                 ErrorKind::Unsupported,
@@ -97,7 +104,7 @@ impl Body {
         } else {
             Boolean::Difference
         };
-        self.boolean(operation, &slab)
+        Ok((slab, operation))
     }
 }
 

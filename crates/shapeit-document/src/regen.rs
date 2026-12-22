@@ -225,6 +225,9 @@ fn apply(
         | Operation::Axis { .. } => {}
         Operation::Shell { .. }
         | Operation::PushPull { .. }
+        | Operation::OffsetFaces { .. }
+        | Operation::DeleteFaces { .. }
+        | Operation::Draft { .. }
         | Operation::Hole { .. }
         | Operation::Mirror { .. }
         | Operation::Pattern { .. } => {

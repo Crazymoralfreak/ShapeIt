@@ -149,6 +149,25 @@ pub enum Operation {
         at: [f64; 3],
         distance: f64,
     },
+    /// Faces of `body`, each by a point on it, moved along their outward
+    /// normals by `distance`; a round face changes its radius.
+    OffsetFaces {
+        body: StepId,
+        faces: Vec<[f64; 3]>,
+        distance: f64,
+    },
+    /// Round holes of `body`, each by a point on its wall, filled.
+    DeleteFaces { body: StepId, faces: Vec<[f64; 3]> },
+    /// Flat faces of `body` standing along `pull`, tilted inwards by
+    /// `degrees` about their lowest edge (or highest, with `top`).
+    Draft {
+        body: StepId,
+        faces: Vec<[f64; 3]>,
+        degrees: f64,
+        pull: [f64; 3],
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        top: bool,
+    },
     /// A hole drilled square into the flat face of `body` at `at`.
     Hole {
         body: StepId,

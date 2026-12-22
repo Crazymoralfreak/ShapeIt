@@ -148,6 +148,15 @@ impl Body {
             let cutter = frame.cutter(radius, profile, size)?;
             body = body.boolean(Boolean::Difference, &cutter)?;
         }
+        // A radius too large for the faces beside the edge cuts nothing:
+        // say so rather than keep a body unchanged.
+        let removed = before - body.mass_properties(tolerance).volume;
+        if removed <= tolerance * size * size {
+            return Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                format!("a radius of {radius} mm does not fit the faces beside the edge"),
+            ));
+        }
         Ok(body)
     }
 

@@ -14,6 +14,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+serde_json = "1"
 shapeit-document = { path = "../crates/shapeit-document" }
 shapeit-core = { path = "../crates/shapeit-core" }
 shapeit-mcp = { path = "../crates/shapeit-mcp" }
@@ -64,6 +65,13 @@ bench = false
 [[bin]]
 name = "serve"
 path = "fuzz_targets/serve.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "commands"
+path = "fuzz_targets/commands.rs"
 test = false
 doc = false
 bench = false

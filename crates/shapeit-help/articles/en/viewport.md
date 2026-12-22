@@ -47,6 +47,8 @@ On macOS use ⌘ instead of Ctrl. Keys work by their place on the keyboard, what
 
 Click to pick what is under the pointer. With **Auto** a vertex or an edge near the pointer wins, otherwise the face under it; the buttons along the bottom of the view, or **Pick** in the right-click menu, limit a click to bodies, faces, edges or vertices. An edge or a vertex behind the model cannot be picked through it.
 
+Without a mouse: pick a body in the list on the left, then **]** picks its next face and **[** the one before (keys by their place on the keyboard, whatever the layout). Each handle has a menu item with a card, where the value is typed.
+
 | Action | How |
 |---|---|
 | Pick | Click |
@@ -68,8 +70,11 @@ A selected edge, face or vertex gets a label beside it: an edge's length; the ra
 What is selected gets handles — a circle at the end of an arrow:
 
 - a flat face: an arrow along its normal; drag out to pull the face, in to push it;
-- edges: a rounding grip; drag into the body and the radius grows; one grip rounds all the selected edges;
+- a round face (a hole, a boss): an arrow across its wall; the radius changes and the axis stays;
+- edges: a rounding grip in the middle of the first edge and a chamfer grip a quarter along it; drag into the body and the size grows; either grip works on all the selected edges;
 - a body: three arrows along X, Y and Z (to move it along an axis) and three rings of the same colours round them: drag a ring to turn the body about its centre. The angle goes in 5° steps, 0.5° with Shift, freely with Ctrl. **Model ▸ Rotate body** does the same.
+
+A body also has a scale grip at the top corner of its box: drag it out and the body grows about its centre, with "×factor" by the pointer. A move by an arrow lines up with other bodies: when a side of the box comes within 2 mm of the level of a side of another body, it goes exactly there; with Ctrl it does not.
 
 While you drag, the value (an angle for a ring) is shown by the pointer and in the operation's card, where an exact number can be typed. The step is 1 mm, 0.1 mm with Shift, free with Ctrl. Esc cancels; letting go makes one step of the history, which Ctrl+Z takes back. If the operation fails, the card stays open with the reason.
 
@@ -100,6 +105,18 @@ When the kernel cannot round the edges exactly — two edges meeting at a corner
 **Mirror** reflects the selected body in the plane across the chosen axis through the origin. The reflection joins the body; with **As a new body** it becomes a body of its own.
 
 **Pattern** repeats the body in a row at a spacing, or round an axis through the origin. The count includes the body itself; round a full turn the copies are spaced evenly. Copies that only touch along an edge make no closed body, and the card says so. Ask the chat for another centre.
+
+## Faces: offset, delete a hole, draft
+
+Pick faces (the **Faces** filter) and an item in the **Model** menu:
+
+- **Push/pull face** — a flat face along its normal, as with its arrow.
+- **Offset faces** — each picked face moves along its own normal by the distance: a flat one like a push or pull, a round one changes its radius (a hole narrows or widens, a boss grows or thins).
+- **Delete hole** — fills a round hole for the height of its wall. The drill point at the bottom of a blind hole stays for now.
+- **Draft** — flat side faces lean in by up to 45° about their lowest edge (or highest, with "Hinge at the top") against the pull direction X, Y or Z: the taper for moulding and for printing without supports.
+- **Move along axis** — a move along X, Y or Z, as with an arrow.
+
+A limit of the kernel: after a boolean a body may be a mesh, whose round faces are no longer known as round — offset or delete a hole before other operations on the body, or undo them.
 
 ## Copy, scale and split
 
