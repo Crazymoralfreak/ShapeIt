@@ -59,7 +59,7 @@ else
   git clone -q --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp "$work/src"
   [ "$(git -C "$work/src" rev-parse HEAD)" = "$LLAMA_COMMIT" ] || { echo "llama.cpp tag moved" >&2; exit 1; }
   cmake -S "$work/src" -B "$work/src/out" -DCMAKE_BUILD_TYPE=Release \
-    -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
+    -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
     -DGGML_METAL=OFF -DGGML_NATIVE=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_OSX_ARCHITECTURES=x86_64
   cmake --build "$work/src/out" --config Release --target llama-server -j 4
   mkdir -p "$work/build"
