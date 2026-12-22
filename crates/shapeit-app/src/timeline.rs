@@ -1,0 +1,356 @@
+//! Plan phase 5: the history timeline along the bottom of the view. Each
+//! step is a chip with the icon of its command and its number; a failed
+//! step has a red badge, a suppressed one is faded, and the steps after the
+//! rollback marker are dimmed. Right click: edit, suppress, roll back here,
+//! delete.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use eframe::egui::{self, RichText};
+use shapeit_commands::CommandId;
+use shapeit_core::Primitive;
+use shapeit_document::{Operation, StepId};
+use shapeit_ui_kit::Palette;
+
+use crate::{ShapeItApp, toolbar};
+
+/// The command whose icon and name a step shows.
+pub fn command_of(operation: &Operation) -> CommandId {
+    use shapeit_core::Boolean;
+    match operation {
+        Operation::Primitive { primitive, .. } => match primitive {
+            Primitive::Box { .. } => CommandId::AddBox,
+            Primitive::Cylinder { .. } => CommandId::AddCylinder,
+            Primitive::Sphere { .. } => CommandId::AddSphere,
+            Primitive::Cone { .. } => CommandId::AddCone,
+            Primitive::Torus { .. } => CommandId::AddTorus,
+        },
+        Operation::Boolean { operation, .. } => match operation {
+            Boolean::Union => CommandId::Union,
+            Boolean::Difference => CommandId::Subtract,
+            Boolean::Intersection => CommandId::Intersect,
+        },
+        Operation::Move { .. } => CommandId::MoveBody,
+        Operation::Rotate { .. } => CommandId::RotateBody,
+        Operation::Scale { .. } => CommandId::Scale,
+        Operation::Copy { .. } => CommandId::Copy,
+        Operation::Split { .. } => CommandId::Split,
+        Operation::Delete { .. } => CommandId::Delete,
+        Operation::Sketch { .. } | Operation::SpaceSketch { .. } => CommandId::NewSketch,
+        Operation::Plane { .. } => CommandId::ConstructionPlane,
+        Operation::Axis { .. } => CommandId::ConstructionAxis,
+        Operation::Extrude { .. } => CommandId::Extrude,
+        Operation::Revolve { .. } => CommandId::Revolve,
+        Operation::Sweep { .. } => CommandId::Sweep,
+        Operation::Loft { .. } => CommandId::Loft,
+        Operation::Fillet { chamfer: false, .. } => CommandId::Fillet,
+        Operation::Fillet { chamfer: true, .. } => CommandId::Chamfer,
+        Operation::Shell { .. } => CommandId::Shell,
+        Operation::PushPull { .. } => CommandId::PushPull,
+        Operation::OffsetFaces { .. } => CommandId::OffsetFaces,
+        Operation::DeleteFaces { .. } => CommandId::DeleteFaces,
+        Operation::Draft { .. } => CommandId::Draft,
+        Operation::Hole { .. } => CommandId::Hole,
+        Operation::Mirror { .. } => CommandId::Mirror,
+        Operation::Pattern { .. } => CommandId::Pattern,
+    }
+}
+
+/// What the user asked of the timeline this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TimelineAction {
+    Select(StepId),
+    Edit(StepId),
+    Suppress(StepId, bool),
+    RollBack(Option<StepId>),
+    Delete(StepId),
+}
+
+/// How long a step took, as people say it.
+pub fn duration_text(time: Duration) -> String {
+    let ms = time.as_secs_f64() * 1000.0;
+    if ms < 1.0 {
+        "<1 ms".to_owned()
+    } else if ms < 1000.0 {
+        format!("{ms:.0} ms")
+    } else {
+        format!("{:.1} s", ms / 1000.0)
+    }
+}
+
+impl ShapeItApp {
+    /// The timeline strip; drawn in a bottom panel above the status line.
+    pub(crate) fn timeline(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        let document = self.workspace.document();
+        let steps: Vec<_> = document.steps.clone();
+        let built_until = document.built_until().unwrap_or(steps.len());
+        let rollback = document.rollback;
+        let errors: BTreeMap<StepId, String> = self
+            .workspace
+            .built
+            .errors
+            .iter()
+            .map(|(id, e)| {
+                (
+                    *id,
+                    format!(
+                        "{} {}",
+                        self.tr.tr(e.kind.message_key()),
+                        self.tr.tr(e.kind.hint_key())
+                    ),
+                )
+            })
+            .collect();
+        let times: BTreeMap<StepId, Duration> = self
+            .workspace
+            .built
+            .states
+            .iter()
+            .map(|s| (s.step, s.time))
+            .collect();
+        let selected: Vec<StepId> = self.workspace.selection.to_vec();
+        let mut action = None;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(self.tr.tr("timeline-heading"))
+                    .small()
+                    .strong()
+                    .color(palette.text_muted),
+            );
+            ui.add_space(4.0);
+            if steps.is_empty() {
+                ui.label(
+                    RichText::new(self.tr.tr("timeline-empty"))
+                        .small()
+                        .color(palette.text_muted),
+                );
+                return;
+            }
+            egui::ScrollArea::horizontal()
+                .id_salt("timeline")
+                .auto_shrink([false, true])
+                .stick_to_right(true)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        for (i, step) in steps.iter().enumerate() {
+                            let id = command_of(&step.operation);
+                            let name = shapeit_commands::find(id)
+                                .map(|c| self.tr.tr(c.label_key))
+                                .unwrap_or_default();
+                            let after = i >= built_until;
+                            let error = errors.get(&step.id);
+                            let mut tip = format!("{} · #{}", name, i + 1);
+                            if let Some(t) = times.get(&step.id) {
+                                tip.push_str(&format!(" · {}", duration_text(*t)));
+                            }
+                            if step.suppressed {
+                                tip.push('\n');
+                                tip.push_str(&self.tr.tr("timeline-suppressed"));
+                            }
+                            if after {
+                                tip.push('\n');
+                                tip.push_str(&self.tr.tr("timeline-after-rollback"));
+                            }
+                            if let Some(e) = error {
+                                tip.push('\n');
+                                tip.push_str(e);
+                            }
+                            let lit = selected.contains(&step.id);
+                            let response = chip(
+                                ui,
+                                palette,
+                                id,
+                                i + 1,
+                                &name,
+                                lit,
+                                step.suppressed || after,
+                                error.is_some(),
+                            )
+                            .on_hover_text(tip);
+                            if response.clicked() {
+                                action = Some(TimelineAction::Select(step.id));
+                            }
+                            if response.double_clicked() {
+                                action = Some(TimelineAction::Edit(step.id));
+                            }
+                            response.context_menu(|ui| {
+                                if matches!(step.operation, Operation::Sketch { .. })
+                                    && ui.button(self.tr.tr("timeline-edit")).clicked()
+                                {
+                                    action = Some(TimelineAction::Edit(step.id));
+                                }
+                                let text = if step.suppressed {
+                                    self.tr.tr("timeline-unsuppress")
+                                } else {
+                                    self.tr.tr("timeline-suppress")
+                                };
+                                if ui.button(text).clicked() {
+                                    action =
+                                        Some(TimelineAction::Suppress(step.id, !step.suppressed));
+                                }
+                                if ui.button(self.tr.tr("timeline-roll-back-here")).clicked() {
+                                    action = Some(TimelineAction::RollBack(Some(step.id)));
+                                }
+                                ui.separator();
+                                if ui.button(self.tr.tr("timeline-delete")).clicked() {
+                                    action = Some(TimelineAction::Delete(step.id));
+                                }
+                            });
+                            if rollback == Some(step.id) {
+                                marker(ui, palette, &self.tr.tr("timeline-marker"));
+                            }
+                        }
+                    });
+                });
+        });
+        if rollback.is_some()
+            && ui
+                .horizontal(|ui| {
+                    ui.label(
+                        RichText::new(self.tr.tr("timeline-rolled-back"))
+                            .small()
+                            .color(palette.warning),
+                    );
+                    ui.small_button(self.tr.tr("timeline-roll-to-end"))
+                        .clicked()
+                })
+                .inner
+        {
+            action = Some(TimelineAction::RollBack(None));
+        }
+        if let Some(action) = action {
+            self.timeline_action(action);
+        }
+    }
+
+    pub(crate) fn timeline_action(&mut self, action: TimelineAction) {
+        let editing = !matches!(action, TimelineAction::Select(_) | TimelineAction::Edit(_));
+        if editing && self.refuse_read_only() {
+            return;
+        }
+        match action {
+            TimelineAction::Select(id) => {
+                if self.workspace.built.meshes.contains_key(&id) {
+                    self.workspace.select(Some(id), false);
+                } else {
+                    self.workspace.select(None, false);
+                }
+            }
+            TimelineAction::Edit(id) => {
+                if matches!(
+                    self.workspace.document().step(id).map(|s| &s.operation),
+                    Some(Operation::Sketch { .. })
+                ) {
+                    self.edit_sketch(id);
+                }
+            }
+            TimelineAction::Suppress(id, on) => {
+                let text = if on {
+                    self.tr.tr("timeline-suppress")
+                } else {
+                    self.tr.tr("timeline-unsuppress")
+                };
+                let label = text;
+                self.workspace.change(&label, |d| d.set_suppressed(id, on));
+            }
+            TimelineAction::RollBack(to) => {
+                let label = self.tr.tr("timeline-roll-back-here");
+                self.workspace.change(&label, |d| d.roll_back_to(to));
+            }
+            TimelineAction::Delete(id) => {
+                let label = self.tr.tr("timeline-delete");
+                self.workspace.change(&label, |d| d.delete_step(id));
+                self.workspace.select(None, false);
+            }
+        }
+    }
+}
+
+/// One step: a rounded chip with the command's icon and its number.
+#[allow(clippy::too_many_arguments)]
+fn chip(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: CommandId,
+    number: usize,
+    name: &str,
+    lit: bool,
+    faded: bool,
+    failed: bool,
+) -> egui::Response {
+    let size = egui::vec2(44.0, 30.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, lit, format!("{number}. {name}"))
+    });
+    let p = ui.painter();
+    let fill = if lit {
+        palette.accent.gamma_multiply(0.25)
+    } else if response.hovered() {
+        palette.surface_raised
+    } else {
+        palette.surface_sunken
+    };
+    let edge = if lit { palette.accent } else { palette.border };
+    p.rect_filled(rect, 6.0, fill);
+    p.rect_stroke(
+        rect,
+        6.0,
+        egui::Stroke::new(1.0, edge),
+        egui::StrokeKind::Inside,
+    );
+    let ink = if faded {
+        palette.text_muted.gamma_multiply(0.6)
+    } else {
+        palette.text
+    };
+    let icon = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 5.0), egui::vec2(20.0, 20.0));
+    let accent = if faded {
+        palette.accent.gamma_multiply(0.3)
+    } else {
+        palette.accent.gamma_multiply(0.6)
+    };
+    toolbar::paint(p, id, icon, ink, accent, fill);
+    p.text(
+        egui::pos2(rect.right() - 5.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        number.to_string(),
+        egui::FontId::monospace(10.0),
+        palette.text_muted,
+    );
+    if faded {
+        // A slash across a suppressed or rolled-back step.
+        p.line_segment(
+            [
+                rect.left_bottom() + egui::vec2(6.0, -6.0),
+                rect.right_top() + egui::vec2(-6.0, 6.0),
+            ],
+            egui::Stroke::new(1.0, palette.text_muted.gamma_multiply(0.5)),
+        );
+    }
+    if failed {
+        let dot = rect.right_top() + egui::vec2(-4.0, 4.0);
+        p.circle_filled(dot, 4.5, palette.danger);
+        p.circle_stroke(dot, 4.5, egui::Stroke::new(1.0, fill));
+    }
+    response
+}
+
+/// The rollback marker: a bar in the accent colour between two chips.
+fn marker(ui: &mut egui::Ui, palette: &Palette, tip: &str) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(8.0, 30.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(
+        egui::Rect::from_center_size(rect.center(), egui::vec2(3.0, 30.0)),
+        1.5,
+        palette.warning,
+    );
+    p.circle_filled(
+        rect.center_top() + egui::vec2(0.0, 3.0),
+        3.5,
+        palette.warning,
+    );
+    response.on_hover_text(tip);
+}

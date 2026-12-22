@@ -2696,3 +2696,50 @@ fn a_variable_is_added_in_the_sidebar_and_the_model_follows_it() {
     settle(&mut h);
     assert!((h.state().workspace.built.mass[&block].volume - 1000.0).abs() < 1e-3);
 }
+
+#[test]
+fn the_timeline_shows_steps_and_suppresses_one_from_its_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    for (name, args) in [
+        ("model.box", serde_json::json!({"size": [10, 10, 10]})),
+        (
+            "model.sphere",
+            serde_json::json!({"radius": 3, "at": [30, 0, 0]}),
+        ),
+    ] {
+        let c = shapeit_document::commands::command(h.state().workspace.document(), name, &args)
+            .unwrap();
+        h.state_mut()
+            .workspace
+            .change(name, |d| shapeit_document::commands::apply(d, c));
+    }
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.states.len(), 2);
+    let chip = h.get_by_label("2. Sphere");
+    chip.click();
+    settle(&mut h);
+    let sphere = h.state().workspace.document().steps[1].id;
+    assert!(h.state().workspace.selection.contains(&sphere));
+    h.state_mut()
+        .timeline_action(crate::timeline::TimelineAction::Suppress(sphere, true));
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    let first = h.state().workspace.document().steps[0].id;
+    h.state_mut()
+        .timeline_action(crate::timeline::TimelineAction::RollBack(Some(first)));
+    settle(&mut h);
+    assert!(h.query_by_label("Roll to the end").is_some());
+    h.get_by_label("Roll to the end").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().rollback, None);
+    // Three undos: the roll to the end, the rollback, the suppression.
+    for _ in 0..3 {
+        h.state_mut().workspace.undo();
+    }
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 2);
+}

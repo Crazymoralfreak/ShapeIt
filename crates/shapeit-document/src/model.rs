@@ -244,6 +244,10 @@ pub struct Document {
     /// Sizes pinned to the model; like looks, not steps of the history.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<Pin>,
+    /// The history is rolled back to just after this step: the steps after
+    /// it are kept but not built, and new steps go in after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback: Option<StepId>,
     /// Named values steps can use (plan phase 5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<crate::variables::Variable>,
@@ -324,6 +328,7 @@ impl Default for Document {
             units: Units::Mm,
             pins: Vec::new(),
             variables: Vec::new(),
+            rollback: None,
             next_id: 1,
         }
     }
@@ -347,14 +352,68 @@ impl Document {
     ) -> StepId {
         let id = StepId(self.next_id.max(1));
         self.next_id = id.0 + 1;
-        self.steps.push(Step {
+        let step = Step {
             id,
             operation,
             suppressed: false,
             source,
             binding_error: None,
-        });
+        };
+        match self.built_until() {
+            Some(at) if at < self.steps.len() => {
+                self.steps.insert(at, step);
+                self.rollback = Some(id);
+            }
+            _ => {
+                self.steps.push(step);
+                self.rollback = None;
+            }
+        }
         id
+    }
+
+    /// How many steps from the start are built: all, unless rolled back.
+    pub fn built_until(&self) -> Option<usize> {
+        let marker = self.rollback?;
+        self.steps
+            .iter()
+            .position(|s| s.id == marker)
+            .map(|i| i + 1)
+    }
+
+    /// Rolls the history back to just after step `id`; `None` or the last
+    /// step: all steps are built.
+    pub fn roll_back_to(&mut self, id: Option<StepId>) {
+        self.rollback = id
+            .filter(|id| self.steps.last().map(|s| s.id) != Some(*id) && self.step(*id).is_some());
+    }
+
+    /// Removes step `id`. Later steps that used what it made fail until it
+    /// is back; returns false if there is no such step.
+    pub fn delete_step(&mut self, id: StepId) -> bool {
+        let Some(at) = self.steps.iter().position(|s| s.id == id) else {
+            return false;
+        };
+        self.steps.remove(at);
+        if self.rollback == Some(id) {
+            let before = at
+                .checked_sub(1)
+                .and_then(|i| self.steps.get(i))
+                .map(|s| s.id);
+            self.roll_back_to(before);
+        }
+        true
+    }
+
+    /// Suppresses or brings back step `id`.
+    pub fn set_suppressed(&mut self, id: StepId, suppressed: bool) -> bool {
+        match self.steps.iter_mut().find(|s| s.id == id) {
+            Some(step) => {
+                step.suppressed = suppressed;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Puts `operation` in place of step `id`'s; false if there is none.

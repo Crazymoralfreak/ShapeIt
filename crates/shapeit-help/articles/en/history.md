@@ -16,3 +16,14 @@ If you delete a variable a step uses, the step shows an error and the model stay
 ## Variables from the chat and MCP
 
 The chat and outside agents set variables with `var.set`, `var.rename` and `var.delete`, and write expressions in the numbers of other commands: `{"size": ["2*wall", 40, "wall"]}`.
+
+## History timeline
+
+Along the bottom of the view is the timeline: each step of the model with its icon and number. A click selects the step's body; a double click on a sketch opens it. Hover to see how long the step took to build and its error, if any (a red dot).
+
+Right-click a step:
+- **Suppress** — the model is built without the step; the step stays, crossed out.
+- **Roll back to here** — the steps after it are kept but not built; new steps go right after the marker. **Roll to the end** undoes the rollback.
+- **Delete step** — removes the step; steps that used its body show an error.
+
+All of this undoes with Ctrl+Z. Hide the timeline with **View → History timeline**.

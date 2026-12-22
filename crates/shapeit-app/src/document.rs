@@ -23,6 +23,8 @@ pub struct Built {
     pub meshes: BTreeMap<StepId, Mesh>,
     pub mass: BTreeMap<StepId, MassProperties>,
     pub errors: Vec<(StepId, CoreError)>,
+    /// Each built step, with its error and how long it took.
+    pub states: Vec<shapeit_document::regen::StepState>,
     /// Bodies that are meshes, not exact surfaces.
     pub faceted: std::collections::BTreeSet<StepId>,
     /// The rebuild was stopped; the model is behind the document.
@@ -93,6 +95,7 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
     model.rebuild(document, isolate::DEFAULT_LIMIT, cancel);
     let mut built = Built {
         errors: model.errors(),
+        states: model.states(),
         cancelled: cancel.is_cancelled(),
         ..Built::default()
     };

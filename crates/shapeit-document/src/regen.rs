@@ -6,7 +6,7 @@
 //! step are cached with the step they came from.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use shapeit_core::{Body, Cancel, CoreError, ErrorKind, isolate};
 
@@ -21,12 +21,15 @@ pub struct StepState {
     pub step: StepId,
     /// `None`: done or suppressed.
     pub error: Option<CoreError>,
+    /// How long the step took when it was last built.
+    pub time: Duration,
 }
 
 struct Cached {
     step: Step,
     bodies: Bodies,
     error: Option<CoreError>,
+    time: Duration,
 }
 
 /// The model of a document, rebuilt as its steps change.
@@ -44,14 +47,19 @@ impl Model {
     /// `limit` and stops on `cancel`; on cancel the rest is left undone and
     /// rebuilt next time.
     pub fn rebuild(&mut self, document: &Document, limit: Duration, cancel: &Cancel) {
+        let built = document
+            .built_until()
+            .unwrap_or(document.steps.len())
+            .min(document.steps.len());
+        let steps = &document.steps[..built];
         let same = self
             .cache
             .iter()
-            .zip(&document.steps)
+            .zip(steps)
             .take_while(|(cached, step)| cached.step == **step)
             .count();
         self.cache.truncate(same);
-        for step in &document.steps[same..] {
+        for step in &steps[same..] {
             if cancel.is_cancelled() {
                 return;
             }
@@ -60,6 +68,7 @@ impl Model {
                 .last()
                 .map(|c| c.bodies.clone())
                 .unwrap_or_default();
+            let started = Instant::now();
             let (bodies, error) = if step.suppressed {
                 (before, None)
             } else if let Some(why) = &step.binding_error {
@@ -78,6 +87,7 @@ impl Model {
                 step: step.clone(),
                 bodies,
                 error,
+                time: started.elapsed(),
             });
         }
     }
@@ -101,6 +111,7 @@ impl Model {
             .map(|c| StepState {
                 step: c.step.id,
                 error: c.error.clone(),
+                time: c.time,
             })
             .collect()
     }

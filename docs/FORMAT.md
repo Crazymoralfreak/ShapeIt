@@ -72,6 +72,12 @@ them so they read back to the same `f64`.
 | `suppressed` | boolean, optional | Skipped when rebuilding; default false |
 | `source` | object, optional | `{ "command": "model.box", "args": { … } }`: the command the step came from, when some of its numbers are expressions of variables. After any change of a variable, and on reading the file, the command runs again on those arguments and its result replaces `operation`. If it fails (a variable gone), the step fails with the reason and the stored `operation` is kept |
 
+### Rollback
+
+`"rollback": <step id>`, optional: the history is rolled back to just after
+that step. Later steps are kept but not built; a new step is inserted after
+the marker and becomes the marker. Absent: every step is built.
+
 ### Variables
 
 `"variables": [ { "name": "wall", "expression": "2", "comment": "…" }, … ]`,

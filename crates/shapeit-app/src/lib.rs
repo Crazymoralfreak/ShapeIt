@@ -29,6 +29,7 @@ mod size_edit;
 mod size_labels;
 mod sketch_mode;
 mod theme_editor;
+mod timeline;
 mod toolbar;
 mod transfer;
 mod units;
@@ -1285,6 +1286,15 @@ impl ShapeItApp {
             self.proposal_bar(ui, &palette);
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_line(ui));
+        if self.settings.timeline && self.sketch.is_none() {
+            egui::Panel::bottom("timeline")
+                .frame(
+                    egui::Frame::new()
+                        .fill(palette.surface)
+                        .inner_margin(egui::Margin::symmetric(8, 5)),
+                )
+                .show(ui, |ui| self.timeline(ui, &palette));
+        }
         egui::Panel::left("bodies")
             .resizable(true)
             .default_size(290.0)
@@ -1363,6 +1373,12 @@ impl ShapeItApp {
                     self.tr.tr("menu-toolbar-labels"),
                 ),
             )
+            .changed();
+        changed |= ui
+            .add(egui::Checkbox::new(
+                &mut self.settings.timeline,
+                self.tr.tr("menu-timeline"),
+            ))
             .changed();
         if changed {
             self.save_settings();

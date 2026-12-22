@@ -1571,3 +1571,61 @@ mod variable_commands {
         );
     }
 }
+
+mod timeline {
+    #![allow(clippy::unwrap_used)]
+    use serde_json::json;
+
+    use crate::commands::{apply, command};
+    use crate::{Document, Model};
+
+    fn add(d: &mut Document, name: &str, args: serde_json::Value) -> crate::StepId {
+        let c = command(d, name, &args).unwrap();
+        apply(d, c)
+    }
+
+    #[test]
+    fn rolling_back_keeps_later_steps_unbuilt_and_new_steps_go_at_the_marker() {
+        let mut d = Document::new();
+        let a = add(&mut d, "model.box", json!({"size": [10, 10, 10]}));
+        let b = add(
+            &mut d,
+            "model.sphere",
+            json!({"radius": 3, "at": [30, 0, 0]}),
+        );
+        d.roll_back_to(Some(a));
+        let mut m = Model::new();
+        m.rebuild_all(&d);
+        assert_eq!(m.bodies().len(), 1);
+        assert_eq!(m.states().len(), 1);
+        // A new step goes after the marker, and the marker follows it.
+        let c = add(
+            &mut d,
+            "model.cylinder",
+            json!({"radius": 2, "height": 4, "at": [-20, 0, 0]}),
+        );
+        assert_eq!(
+            d.steps.iter().map(|s| s.id).collect::<Vec<_>>(),
+            vec![a, c, b]
+        );
+        assert_eq!(d.rollback, Some(c));
+        m.rebuild_all(&d);
+        assert_eq!(m.bodies().len(), 2);
+        // Back to the end: everything built; saved and read back the same.
+        d.roll_back_to(None);
+        m.rebuild_all(&d);
+        assert_eq!(m.bodies().len(), 3);
+        d.roll_back_to(Some(b));
+        assert_eq!(d.rollback, None, "the last step is the end");
+        // Suppress and delete.
+        assert!(d.set_suppressed(c, true));
+        m.rebuild_all(&d);
+        assert_eq!(m.bodies().len(), 2);
+        d.roll_back_to(Some(c));
+        assert!(d.delete_step(c));
+        assert_eq!(d.rollback, Some(a));
+        let text = serde_json::to_string(&d).unwrap();
+        let back: Document = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.rollback, Some(a));
+    }
+}
