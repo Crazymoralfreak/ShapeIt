@@ -71,6 +71,21 @@ pub enum Kind {
         body: StepId,
         axis: usize,
     },
+    /// A body made larger or smaller about its centre.
+    Scale {
+        body: StepId,
+        centre: [f64; 3],
+    },
+    /// A copy of a body moved along a world axis.
+    Copy {
+        body: StepId,
+    },
+    /// A body cut in two by a plane across a world axis, through its
+    /// centre moved by the card's distance.
+    Split {
+        body: StepId,
+        centre: [f64; 3],
+    },
 }
 
 impl Kind {
@@ -88,6 +103,9 @@ impl Kind {
             Kind::Hole { .. } => "cmd-hole",
             Kind::Sweep { .. } => "cmd-sweep",
             Kind::Loft { .. } => "cmd-loft",
+            Kind::Scale { .. } => "cmd-scale",
+            Kind::Copy { .. } => "cmd-copy",
+            Kind::Split { .. } => "cmd-split",
         }
     }
 }
@@ -100,6 +118,12 @@ pub struct FeatureCard {
     pub regions: Vec<[f64; 2]>,
     pub distance: String,
     pub symmetric: bool,
+    /// An extrusion through every body, against the sketch's normal or
+    /// along it when `flip`.
+    pub through: bool,
+    pub flip: bool,
+    /// How many times larger a scale makes the body.
+    pub factor: String,
     pub combine: Combine,
     /// `x`, `y` or the id of a sketch line.
     pub axis: String,
@@ -151,6 +175,7 @@ impl FeatureCard {
                 Kind::Shell { .. } => "2",
                 Kind::Pattern { .. } => "20",
                 Kind::Hole { .. } => "6",
+                Kind::Split { .. } => "0",
                 _ => "10",
             }
             .into(),
@@ -167,6 +192,9 @@ impl FeatureCard {
             step: None,
             regions,
             symmetric: false,
+            through: false,
+            flip: false,
+            factor: "1.5".into(),
             combine: Combine::Auto,
             axis: axis.unwrap_or_else(|| "y".into()),
             degrees: "360".into(),
@@ -273,6 +301,35 @@ impl FeatureCard {
                     json!({ "bodies": [format!("b{}", body.0)], "offset": offset }),
                 );
             }
+            Kind::Scale { body, centre } => {
+                return (
+                    "model.scale",
+                    json!({
+                        "bodies": [format!("b{}", body.0)],
+                        "factor": self.factor.trim(),
+                        "about": centre,
+                    }),
+                );
+            }
+            Kind::Copy { body } => {
+                let mut offset = json!([0.0, 0.0, 0.0]);
+                offset[self.world_axis.min(2)] = length;
+                return (
+                    "model.copy",
+                    json!({ "body": format!("b{}", body.0), "offset": offset }),
+                );
+            }
+            Kind::Split { body, centre } => {
+                let mm = shapeit_numbers::evaluate_plain(&self.distance)
+                    .map(|v| v * self.units.millimetres())
+                    .unwrap_or(0.0);
+                let mut origin = *centre;
+                origin[self.world_axis.min(2)] += mm;
+                return (
+                    "model.split",
+                    json!({ "body": format!("b{}", body.0), "origin": origin, "normal": unit }),
+                );
+            }
             Kind::Extrude | Kind::Revolve | Kind::Sweep { .. } | Kind::Loft { .. } => {}
         }
         let sketch = format!("s{}", self.sketch.0);
@@ -298,6 +355,14 @@ impl FeatureCard {
             args["degrees"] = json!(self.degrees.trim());
             ("model.revolve", args)
         } else {
+            if self.through {
+                args["direction"] = json!(if self.flip {
+                    "through_all_forward"
+                } else {
+                    "through_all"
+                });
+                return ("model.extrude", args);
+            }
             args["distance"] = length;
             if self.symmetric {
                 args["direction"] = json!("symmetric");
@@ -350,6 +415,29 @@ impl FeatureCard {
                                 &crate::units::unit_name(tr, self.units),
                             ),
                             Kind::Mirror { .. } => self.mirror_fields(ui, tr),
+                            Kind::Scale { .. } => {
+                                Self::number_field(ui, &tr.tr("feature-factor"), &mut self.factor)
+                            }
+                            Kind::Copy { .. } => {
+                                let label = tr.tr("feature-copy-direction");
+                                self.axis_field(ui, &label, tr)
+                                    | Self::length_field(
+                                        ui,
+                                        &tr.tr("feature-distance"),
+                                        &mut self.distance,
+                                        &crate::units::unit_name(tr, self.units),
+                                    )
+                            }
+                            Kind::Split { .. } => {
+                                let label = tr.tr("feature-split-plane");
+                                self.axis_field(ui, &label, tr)
+                                    | Self::length_field(
+                                        ui,
+                                        &tr.tr("feature-offset"),
+                                        &mut self.distance,
+                                        &crate::units::unit_name(tr, self.units),
+                                    )
+                            }
                             Kind::PushPull { .. } | Kind::Move { .. } => Self::length_field(
                                 ui,
                                 &tr.tr("feature-distance"),
@@ -557,17 +645,24 @@ impl FeatureCard {
     }
 
     fn extrude_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
-        let mut changed = Self::length_field(
-            ui,
-            &tr.tr("feature-distance"),
-            &mut self.distance,
-            &crate::units::unit_name(tr, self.units),
-        );
-        if ui
-            .checkbox(&mut self.symmetric, tr.tr("feature-symmetric"))
-            .changed()
-        {
-            changed = true;
+        let mut changed = false;
+        if !self.through {
+            changed |= Self::length_field(
+                ui,
+                &tr.tr("feature-distance"),
+                &mut self.distance,
+                &crate::units::unit_name(tr, self.units),
+            );
+            changed |= ui
+                .checkbox(&mut self.symmetric, tr.tr("feature-symmetric"))
+                .changed();
+        }
+        changed |= ui
+            .checkbox(&mut self.through, tr.tr("feature-through-all"))
+            .on_hover_text(tr.tr("feature-through-all-hint"))
+            .changed();
+        if self.through {
+            changed |= ui.checkbox(&mut self.flip, tr.tr("feature-flip")).changed();
         }
         changed
     }

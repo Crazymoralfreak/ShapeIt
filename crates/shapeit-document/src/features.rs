@@ -105,12 +105,17 @@ pub fn is_feature(name: &str) -> bool {
 pub(crate) const SPECS: &[Spec] = &[
     Spec {
         name: "model.extrude",
-        summary: "Pulls sketch regions (a point inside each, sketch coordinates) along the normal into a body.",
+        summary: "Pulls sketch regions (a point inside each, sketch coordinates) along the normal into a body; `through_all` goes through every body against the normal (`through_all_forward` along it) and needs no distance.",
         args: &[
             arg("sketch", "sketch", ""),
             arg("distance", "number", "mm"),
             REGIONS,
-            optional("direction", "one|symmetric|two_sides", "", "one"),
+            optional(
+                "direction",
+                "one|symmetric|two_sides|through_all|through_all_forward",
+                "",
+                "one",
+            ),
             optional("backward", "number", "mm", "0"),
             COMBINE,
             TARGET,
@@ -450,15 +455,23 @@ pub(crate) fn operation(
     let (combine, target) = combine_and_target(document, args, sketch)?;
     match spec.name {
         "model.extrude" => {
-            let distance = number(spec, args, "distance", None)?;
-            let extent = match text(args, "direction")?.unwrap_or("one") {
+            let direction = text(args, "direction")?.unwrap_or("one");
+            let through = direction.starts_with("through_all");
+            let distance = number(spec, args, "distance", through.then_some(0.0))?;
+            let extent = match direction {
                 "one" => Extent::Distance { distance },
                 "symmetric" => Extent::Symmetric { distance },
+                "through_all" => Extent::ThroughAll { forward: false },
+                "through_all_forward" => Extent::ThroughAll { forward: true },
                 "two_sides" => Extent::TwoSides {
                     forward: distance,
                     backward: number(spec, args, "backward", Some(0.0))?,
                 },
-                _ => return Err(bad("`direction` is one, symmetric or two_sides")),
+                _ => {
+                    return Err(bad(
+                        "`direction` is one, symmetric, two_sides, through_all or through_all_forward",
+                    ));
+                }
             };
             Ok(Operation::Extrude {
                 sketch: sketch_step,
@@ -1194,7 +1207,10 @@ fn resolved(operation: &Operation) -> Combine {
             combine, extent, ..
         } => (
             *combine,
-            !matches!(extent, Extent::Distance { distance } if *distance < 0.0),
+            !matches!(
+                extent,
+                Extent::Distance { distance } if *distance < 0.0
+            ) && !matches!(extent, Extent::ThroughAll { forward: false }),
         ),
         Operation::Revolve { combine, .. }
         | Operation::Sweep { combine, .. }
@@ -1278,6 +1294,36 @@ pub(crate) fn apply(
         _ => Vec::new(),
     };
     let mut operation_copy = operation.clone();
+    // Through all: as far as the farthest body before the step reaches
+    // from the sketch plane, and a little more.
+    if let Operation::Extrude { extent, .. } = &mut operation_copy
+        && let Extent::ThroughAll { forward } = *extent
+    {
+        let (o, n) = (sketch.plane.to_world([0.0, 0.0]), sketch.plane.normal());
+        let reach = before
+            .values()
+            .map(|body| {
+                let (min, max) = body.bounding_box();
+                (0..8)
+                    .map(|k| {
+                        let c = [0, 1, 2].map(|i| if k >> i & 1 == 1 { max[i] } else { min[i] });
+                        let d: f64 = (0..3).map(|i| (c[i] - o[i]) * n[i]).sum();
+                        if forward { d } else { -d }
+                    })
+                    .fold(0.0, f64::max)
+            })
+            .fold(0.0, f64::max);
+        if reach <= 0.0 {
+            return Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                "there is no body on that side of the sketch to go through",
+            ));
+        }
+        let distance = reach * 1.02 + 0.5;
+        *extent = Extent::Distance {
+            distance: if forward { distance } else { -distance },
+        };
+    }
     // On a face of the target, a sweep that starts on the face shares it
     // with the target, which the kernel cannot join exactly. It starts a
     // hair inside the target instead (or ends a hair outside it for a cut):

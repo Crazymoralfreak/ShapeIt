@@ -103,6 +103,7 @@ impl ShapeItApp {
             CommandId::Sweep => self.start_along(false),
             CommandId::Loft => self.start_along(true),
             CommandId::Mirror | CommandId::Pattern => self.start_copies(id == CommandId::Pattern),
+            CommandId::Scale | CommandId::Copy | CommandId::Split => self.start_body_tool(id),
             CommandId::Delete => self.delete_selected(),
             CommandId::Cancel => {
                 if self.workspace.busy() {
@@ -1493,6 +1494,48 @@ impl ShapeItApp {
         } else {
             crate::feature_card::Kind::Mirror { body }
         });
+    }
+
+    /// Scale, copy or split of the one body selected.
+    pub(crate) fn start_body_tool(&mut self, id: CommandId) {
+        use crate::feature_card::Kind;
+        if self.refuse_read_only() || self.feature.is_some() {
+            return;
+        }
+        let Some(body) = self.one_body() else {
+            return;
+        };
+        let (min, max) = self
+            .workspace
+            .built
+            .mass
+            .get(&body)
+            .map_or(([0.0; 3], [0.0; 3]), |m| (m.min, m.max));
+        let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
+        let units = self.workspace.document().units;
+        let mut card = crate::feature_card::FeatureCard::new(
+            match id {
+                CommandId::Scale => Kind::Scale { body, centre },
+                CommandId::Copy => Kind::Copy { body },
+                _ => Kind::Split { body, centre },
+            },
+            shapeit_document::StepId(0),
+            Vec::new(),
+            None,
+        )
+        .with_units(units);
+        match id {
+            // Beside the body, with a gap.
+            CommandId::Copy => {
+                let width = max[0] - min[0];
+                card.distance = crate::units::length_text((width * 1.2).max(10.0), units);
+            }
+            // Across the height.
+            CommandId::Split => card.world_axis = 2,
+            _ => {}
+        }
+        self.feature = Some(card);
+        self.feature_action(crate::feature_card::CardAction::Changed);
     }
 }
 

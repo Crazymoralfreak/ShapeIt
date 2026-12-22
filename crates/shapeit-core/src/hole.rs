@@ -151,16 +151,21 @@ impl Body {
         let margin = (extent * 0.05).max(0.5);
         let cutter = hole.cutter(margin, through + margin)?;
         // Turn +Z onto the face's outward normal, then move to `at`.
+        let cutter = cutter.z_onto(n)?;
+        self.boolean(Boolean::Difference, &cutter.translated(at))
+    }
+
+    /// The body turned about the origin so that +Z points along `n` (unit).
+    pub(crate) fn z_onto(&self, n: Vector3) -> Result<Body> {
         let z = Vector3::unit_z();
         let cos = z.dot(n).clamp(-1.0, 1.0);
-        let cutter = if cos > 1.0 - 1e-12 {
-            cutter
+        if cos > 1.0 - 1e-12 {
+            Ok(self.clone())
         } else if cos < -1.0 + 1e-12 {
-            cutter.rotated([0.0; 3], [1.0, 0.0, 0.0], 180.0)?
+            self.rotated([0.0; 3], [1.0, 0.0, 0.0], 180.0)
         } else {
             let axis = z.cross(n);
-            cutter.rotated([0.0; 3], [axis.x, axis.y, axis.z], cos.acos() * 180.0 / PI)?
-        };
-        self.boolean(Boolean::Difference, &cutter.translated(at))
+            self.rotated([0.0; 3], [axis.x, axis.y, axis.z], cos.acos() * 180.0 / PI)
+        }
     }
 }

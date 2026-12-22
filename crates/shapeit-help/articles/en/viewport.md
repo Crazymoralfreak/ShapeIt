@@ -97,6 +97,16 @@ When the kernel cannot round the edges exactly — two edges meeting at a corner
 
 **Pattern** repeats the body in a row at a spacing, or round an axis through the origin. The count includes the body itself; round a full turn the copies are spaced evenly. Copies that only touch along an edge make no closed body, and the card says so. Ask the chat for another centre.
 
+## Copy, scale and split
+
+Select a body, then in the **Model** menu:
+
+- **Copy** — a new body beside it; the axis and distance are on the card.
+- **Scale** — the body that many times larger (0.5 halves it) about its centre.
+- **Split body** — a plane across the chosen axis through the body's centre, moved by the offset. The body keeps the part towards the axis; the other part becomes a new body.
+
+The result shows at once; **Done** (Enter) keeps it as one step, **Cancel** (Esc) takes it back.
+
 ## Software rendering
 
 When the graphics card cannot be used — in a virtual machine, over remote desktop, or with an old driver — ShapeIt draws with the processor instead and says so at the top of the view. Everything works, but large models turn more slowly. You can turn software rendering on yourself in **Settings → Graphics**.

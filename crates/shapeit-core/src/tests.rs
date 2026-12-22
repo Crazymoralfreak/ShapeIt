@@ -1249,3 +1249,49 @@ mod lofts {
         assert!(section.sweep(&[[0.0; 3], [30.0, 0.0, 0.0]]).is_err());
     }
 }
+
+mod splits {
+    use super::*;
+
+    fn cube() -> Body {
+        Primitive::Box {
+            size: [20.0, 20.0, 20.0],
+        }
+        .build([0.0; 3])
+        .unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    fn volume(b: &Body) -> f64 {
+        b.mass_properties(0.05).volume
+    }
+
+    #[test]
+    fn a_plane_splits_a_body_in_two() {
+        let (above, below) = cube()
+            .split([0.0, 0.0, 5.0], [0.0, 0.0, 1.0])
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!((volume(&above) - 6000.0).abs() < 1.0, "{}", volume(&above));
+        assert!((volume(&below) - 2000.0).abs() < 1.0, "{}", volume(&below));
+        // A slanted plane through the middle halves it.
+        let (a, b) = cube()
+            .split([10.0, 10.0, 10.0], [1.0, 1.0, 0.0])
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!((volume(&a) - 4000.0).abs() < 1.0 && (volume(&b) - 4000.0).abs() < 1.0);
+        assert!(cube().split([0.0, 0.0, 50.0], [0.0, 0.0, 1.0]).is_err());
+        assert!(cube().split([0.0; 3], [0.0; 3]).is_err());
+    }
+
+    #[test]
+    fn a_body_is_scaled_about_a_point() {
+        let big = cube()
+            .scaled([0.0; 3], 2.0)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!((volume(&big) - 64_000.0).abs() < 1.0);
+        let (min, _) = cube()
+            .scaled([10.0, 10.0, 10.0], 0.5)
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .bounding_box();
+        assert!((min[0] - 5.0).abs() < 0.2, "{min:?}");
+        assert!(cube().scaled([0.0; 3], 0.0).is_err());
+    }
+}

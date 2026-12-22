@@ -126,6 +126,32 @@ const BODY_SPECS: &[Spec] = &[
         ],
     },
     Spec {
+        name: "model.scale",
+        summary: "Makes bodies `factor` times larger (0.5 halves them) about the point `about`.",
+        args: &[
+            arg("bodies", "bodies", ""),
+            arg("factor", "number", ""),
+            optional("about", "vector", "mm", "[0,0,0]"),
+        ],
+    },
+    Spec {
+        name: "model.copy",
+        summary: "A copy of a body moved by `offset`, as a new body.",
+        args: &[
+            arg("body", "body", ""),
+            optional("offset", "vector", "mm", "[0,0,0]"),
+        ],
+    },
+    Spec {
+        name: "model.split",
+        summary: "Cuts a body by the plane through `origin` with `normal`; the body keeps the side the normal points to, the other side becomes a new body.",
+        args: &[
+            arg("body", "body", ""),
+            optional("origin", "vector", "mm", "[0,0,0]"),
+            optional("normal", "vector", "", "[0,0,1]"),
+        ],
+    },
+    Spec {
         name: "edit.delete",
         summary: "Removes bodies.",
         args: &[arg("bodies", "bodies", "")],
@@ -437,6 +463,20 @@ pub fn operation(document: &Document, name: &str, args: &Value) -> Result<Operat
             axis: vector(spec, args, "axis", [0.0, 0.0, 1.0])?,
             about: vector(spec, args, "about", [0.0; 3])?,
         }),
+        "model.scale" => Ok(Operation::Scale {
+            bodies: bodies(document, spec, args, "bodies")?,
+            factor: n("factor")?,
+            about: vector(spec, args, "about", [0.0; 3])?,
+        }),
+        "model.copy" => Ok(Operation::Copy {
+            body: body(document, args.get("body").unwrap_or(&Value::Null), "body")?,
+            offset: vector(spec, args, "offset", [0.0; 3])?,
+        }),
+        "model.split" => Ok(Operation::Split {
+            body: body(document, args.get("body").unwrap_or(&Value::Null), "body")?,
+            origin: vector(spec, args, "origin", [0.0; 3])?,
+            normal: vector(spec, args, "normal", [0.0, 0.0, 1.0])?,
+        }),
         "edit.delete" => Ok(Operation::Delete {
             bodies: bodies(document, spec, args, "bodies")?,
         }),
@@ -458,9 +498,11 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
             vec![*target],
             if *keep_tools { vec![] } else { tools.clone() },
         ),
-        Operation::Move { bodies, .. } | Operation::Rotate { bodies, .. } => {
-            (vec![], bodies.clone(), vec![])
-        }
+        Operation::Move { bodies, .. }
+        | Operation::Rotate { bodies, .. }
+        | Operation::Scale { bodies, .. } => (vec![], bodies.clone(), vec![]),
+        Operation::Copy { .. } => (vec![step], vec![], vec![]),
+        Operation::Split { body, .. } => (vec![step], vec![*body], vec![]),
         Operation::Delete { bodies } => (vec![], vec![], bodies.clone()),
         Operation::Sketch { .. } | Operation::SpaceSketch { .. } => (vec![], vec![], vec![]),
         Operation::Extrude {
@@ -511,6 +553,9 @@ pub fn label(operation: &Operation) -> String {
         .to_owned(),
         Operation::Move { .. } => "move".to_owned(),
         Operation::Rotate { .. } => "rotate".to_owned(),
+        Operation::Scale { factor, .. } => format!("scale ×{factor}"),
+        Operation::Copy { .. } => "copy".to_owned(),
+        Operation::Split { .. } => "split".to_owned(),
         Operation::Delete { .. } => "delete".to_owned(),
         Operation::Sketch { .. } | Operation::SpaceSketch { .. } => "sketch".to_owned(),
         Operation::Extrude { .. } => "extrude".to_owned(),

@@ -16,6 +16,7 @@ pub mod mesh;
 pub mod profile;
 pub mod push_pull;
 pub mod shell;
+pub mod split;
 
 pub use body::{Body, Boolean, Primitive};
 pub use error::{CoreError, ErrorKind, Result};

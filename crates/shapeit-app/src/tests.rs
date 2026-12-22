@@ -1929,3 +1929,89 @@ fn a_key_preset_moves_shortcuts_and_mouse_drags() {
     h.run();
     h.get_by_label_contains("Ctrl+5");
 }
+
+#[test]
+fn a_body_is_copied_scaled_split_and_cut_through_from_the_model_menu() {
+    use serde_json::json;
+    use shapeit_commands::CommandId;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let run = |h: &mut Harness<'static, ShapeItApp>, name: &str, args: serde_json::Value| {
+        let c = shapeit_document::commands::command(h.state().workspace.document(), name, &args)
+            .unwrap();
+        h.state_mut()
+            .workspace
+            .change(name, |d| shapeit_document::commands::apply(d, c));
+    };
+    run(&mut h, "model.box", json!({"size": [20, 20, 10]}));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    let volume = |h: &Harness<'static, ShapeItApp>, id| h.state().workspace.built.mass[&id].volume;
+    let apply = |h: &mut Harness<'static, ShapeItApp>| {
+        h.state_mut()
+            .feature_action(crate::feature_card::CardAction::Apply);
+        settle(h);
+        assert!(h.state().workspace.built.errors.is_empty());
+        h.state().workspace.document().steps.last().unwrap().id
+    };
+
+    // A copy beside it.
+    h.state_mut().workspace.select(Some(block), false);
+    h.state_mut().run_command(&ctx, CommandId::Copy);
+    settle(&mut h);
+    let copy = apply(&mut h);
+    assert_eq!(h.state().workspace.built.mass.len(), 2);
+    let (min, _) = {
+        let m = &h.state().workspace.built.mass[&copy];
+        (m.min, m.max)
+    };
+    assert!(min[0] > 20.0, "{min:?}");
+
+    // The copy twice as large.
+    h.state_mut().workspace.select(Some(copy), false);
+    h.state_mut().run_command(&ctx, CommandId::Scale);
+    settle(&mut h);
+    h.state_mut().feature.as_mut().unwrap().factor = "2".into();
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    apply(&mut h);
+    assert!((volume(&h, copy) - 32_000.0).abs() < 5.0);
+
+    // The block cut across its height: two halves.
+    h.state_mut().workspace.select(Some(block), false);
+    h.state_mut().run_command(&ctx, CommandId::Split);
+    settle(&mut h);
+    let half = apply(&mut h);
+    assert!((volume(&h, block) - 2000.0).abs() < 5.0);
+    assert!((volume(&h, half) - 2000.0).abs() < 5.0);
+
+    // A round hole right through the lower half.
+    run(
+        &mut h,
+        "sketch.new",
+        json!({"origin": [0, 0, 5], "normal": [0, 0, 1], "face": format!("b{}.f1", half.0)}),
+    );
+    let sketch = h.state().workspace.document().steps.last().unwrap().id.0;
+    run(
+        &mut h,
+        "sketch.circle",
+        json!({"sketch": format!("s{sketch}"), "center": [10, 10], "radius": 3}),
+    );
+    settle(&mut h);
+    h.state_mut().run_command(&ctx, CommandId::Extrude);
+    settle(&mut h);
+    let card = h.state_mut().feature.as_mut().unwrap();
+    card.through = true;
+    card.combine = shapeit_document::features::Combine::Cut;
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    apply(&mut h);
+    // The sketch is on the lower half's face: the cut is that body's.
+    let hole = 9.0 * std::f64::consts::PI * 5.0;
+    assert!((volume(&h, half) - (2000.0 - hole)).abs() < 10.0);
+    assert!((volume(&h, block) - 2000.0).abs() < 5.0);
+}

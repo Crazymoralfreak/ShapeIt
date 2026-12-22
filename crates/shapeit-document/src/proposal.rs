@@ -188,7 +188,9 @@ fn uses(operation: &Operation) -> Vec<StepId> {
             .collect(),
         Operation::Move { bodies, .. }
         | Operation::Rotate { bodies, .. }
+        | Operation::Scale { bodies, .. }
         | Operation::Delete { bodies } => bodies.clone(),
+        Operation::Copy { body, .. } | Operation::Split { body, .. } => vec![*body],
         Operation::Extrude { target, .. }
         | Operation::Revolve { target, .. }
         | Operation::Sweep { target, .. }

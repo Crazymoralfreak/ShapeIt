@@ -178,6 +178,35 @@ fn apply(
                 after.insert(*id, turned);
             }
         }
+        Operation::Scale {
+            bodies,
+            about,
+            factor,
+        } => {
+            for id in bodies {
+                let body = before.get(id).ok_or_else(|| missing(*id))?;
+                after.insert(*id, body.scaled(*about, *factor)?);
+            }
+        }
+        Operation::Copy { body, offset } => {
+            let copy = before
+                .get(body)
+                .ok_or_else(|| missing(*body))?
+                .translated(*offset);
+            copy.check_extent()?;
+            after.insert(step.id, copy);
+        }
+        Operation::Split {
+            body,
+            origin,
+            normal,
+        } => {
+            let whole = before.get(body).cloned().ok_or_else(|| missing(*body))?;
+            let (origin, normal) = (*origin, *normal);
+            let (kept, cut) = isolate::run(limit, cancel, move || whole.split(origin, normal))?;
+            after.insert(*body, kept);
+            after.insert(step.id, cut);
+        }
         Operation::Delete { bodies } => {
             for id in bodies {
                 after.remove(id).ok_or_else(|| missing(*id))?;

@@ -75,6 +75,12 @@ pub enum Extent {
     Symmetric { distance: f64 },
     /// `forward` along the normal and `backward` against it.
     TwoSides { forward: f64, backward: f64 },
+    /// Through every body in the way: against the normal, or along it when
+    /// `forward`. The document turns it into a distance before building.
+    ThroughAll {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forward: bool,
+    },
 }
 
 impl Extent {
@@ -84,6 +90,12 @@ impl Extent {
             Extent::Distance { distance } => (0.0_f64.min(distance), 0.0_f64.max(distance)),
             Extent::Symmetric { distance } => (-distance / 2.0, distance / 2.0),
             Extent::TwoSides { forward, backward } => (-backward, forward),
+            Extent::ThroughAll { .. } => {
+                return Err(CoreError::new(
+                    ErrorKind::InvalidInput,
+                    "through all needs the bodies it goes through",
+                ));
+            }
         };
         let length = to - from;
         if !length.is_finite() || length < MIN_SIZE || from.abs() > MAX_SIZE || to.abs() > MAX_SIZE

@@ -697,6 +697,52 @@ mod features {
     }
 
     #[test]
+    fn through_all_cuts_the_whole_block() {
+        let mut d = Document::new();
+        let (block, _) = run(&mut d, "model.box", json!({"size": [20, 20, 10]}));
+        run(
+            &mut d,
+            "sketch.new",
+            json!({"origin": [0, 0, 10], "normal": [0, 0, 1], "face": "b1.f1"}),
+        );
+        run(
+            &mut d,
+            "sketch.circle",
+            json!({"sketch": "s2", "center": [10, 10], "radius": 3}),
+        );
+        let (_, details) = run(
+            &mut d,
+            "model.extrude",
+            json!({"sketch": "s2", "direction": "through_all"}),
+        );
+        assert_eq!(details["combine"], "cut");
+        let model = rebuilt(&d);
+        let hole = 9.0 * PI * 10.0;
+        assert!(
+            near(volume(&model, block), 4000.0 - hole),
+            "{}",
+            volume(&model, block)
+        );
+        // Away from the block there is nothing to go through.
+        let mut d2 = Document::new();
+        run(&mut d2, "model.box", json!({"size": [20, 20, 10]}));
+        run(&mut d2, "sketch.new", json!({"origin": [0, 0, 50]}));
+        run(
+            &mut d2,
+            "sketch.circle",
+            json!({"sketch": "s2", "center": [10, 10], "radius": 3}),
+        );
+        run(
+            &mut d2,
+            "model.extrude",
+            json!({"sketch": "s2", "direction": "through_all_forward", "combine": "new"}),
+        );
+        let mut model = crate::Model::new();
+        model.rebuild_all(&d2);
+        assert_eq!(model.errors().len(), 1);
+    }
+
+    #[test]
     fn a_profile_revolves_about_a_sketch_line() {
         let mut d = Document::new();
         run(&mut d, "sketch.new", json!({"plane": "xz"}));
@@ -1115,5 +1161,65 @@ mod sweeps_and_lofts {
         let expected = 30.0 / 3.0 * (400.0 + 100.0 + 200.0);
         let v = volume(&d, lofted);
         assert!((v - expected).abs() < 5.0, "{v}");
+    }
+}
+
+mod split_scale_copy {
+    #![allow(clippy::panic)]
+    use serde_json::{Value, json};
+
+    use crate::commands::{apply, command};
+    use crate::{Document, Model, StepId};
+
+    fn run(d: &mut Document, name: &str, args: Value) -> StepId {
+        let c = command(d, name, &args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        apply(d, c)
+    }
+
+    fn volumes(d: &Document) -> Vec<(StepId, f64)> {
+        let mut model = Model::new();
+        model.rebuild_all(d);
+        assert!(model.errors().is_empty(), "{:?}", model.errors());
+        model
+            .bodies()
+            .iter()
+            .map(|(id, b)| (*id, b.mass_properties(0.01).volume))
+            .collect()
+    }
+
+    #[test]
+    fn a_box_is_split_copied_and_scaled_in_steps() {
+        let mut d = Document::new();
+        let b = run(&mut d, "model.box", json!({"size": [20, 20, 20]}));
+        let cut = run(
+            &mut d,
+            "model.split",
+            json!({"body": format!("b{}", b.0), "origin": [0, 0, 15]}),
+        );
+        let v = volumes(&d);
+        let of = |id: StepId, v: &[(StepId, f64)]| v.iter().find(|x| x.0 == id).map(|x| x.1);
+        assert!((of(b, &v).unwrap_or(0.0) - 2000.0).abs() < 1.0, "{v:?}");
+        assert!((of(cut, &v).unwrap_or(0.0) - 6000.0).abs() < 1.0, "{v:?}");
+        let copy = run(
+            &mut d,
+            "model.copy",
+            json!({"body": format!("b{}", cut.0), "offset": [50, 0, 0]}),
+        );
+        run(
+            &mut d,
+            "model.scale",
+            json!({"bodies": [format!("b{}", copy.0)], "factor": 0.5, "about": [50, 0, 0]}),
+        );
+        let v = volumes(&d);
+        assert_eq!(v.len(), 3);
+        assert!((of(copy, &v).unwrap_or(0.0) - 750.0).abs() < 1.0, "{v:?}");
+        assert!(
+            command(
+                &d,
+                "model.split",
+                &json!({"body": "b1", "origin": [0, 0, 99]})
+            )
+            .is_ok()
+        );
     }
 }

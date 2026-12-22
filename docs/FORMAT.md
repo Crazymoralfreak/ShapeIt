@@ -98,6 +98,9 @@ at that point fails; the file is still valid and the step is shown as failed.
 | `hole` | `body`; `at`: a point on a flat face; `hole`: `diameter`, `depth` (absent: through), `flat` (a blind hole without the 118° drill point), `head`: `{ "kind": "counterbore", "diameter", "depth" }` or `{ "kind": "countersink", "diameter", "angle" }` | Drills square into the face with its axis through `at`. Changes the body |
 | `sweep` | `sketch`, `regions`, `path` (a sketch on a plane or in space whose lines, arcs and curves make one open chain), `combine`, `target` | Carries each region along the path, mitred at corners. A new body, or joined to / cut from `target` |
 | `loft` | `sketch`, `regions`, `sections` (sketches on planes, one closed loop each), `combine`, `target` | Joins the region through the sections in order with ruled faces |
+| `scale` | `bodies`; `about`: a point; `factor` above zero | Makes the bodies that many times larger about the point |
+| `copy` | `body`; `offset` | A copy of the body moved by the offset: a new body |
+| `split` | `body`; `origin`, `normal` of the plane | The body keeps the side the normal points to; the other side becomes a new body |
 | `mirror` | `body`; `origin`, `normal` of the plane; `separate`: `true` for a new body | Joins the reflection to the body, or makes it a body of its own |
 | `pattern` | `body`; `pattern`: `{kind: linear, direction, count, spacing}` or `{kind: circular, origin, axis, count, degrees}` | Joins `count` copies (the body included) into the body; round a full turn they are spaced 360 / count |
 

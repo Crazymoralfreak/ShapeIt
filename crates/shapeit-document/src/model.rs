@@ -45,6 +45,21 @@ pub enum Operation {
         axis: [f64; 3],
         degrees: f64,
     },
+    /// Makes bodies `factor` times larger about the point `about`.
+    Scale {
+        bodies: Vec<StepId>,
+        about: [f64; 3],
+        factor: f64,
+    },
+    /// A copy of `body` moved by `offset`: a new body.
+    Copy { body: StepId, offset: [f64; 3] },
+    /// Cuts `body` by the plane through `origin` with `normal`: the body
+    /// keeps the side the normal points to, the other side is a new body.
+    Split {
+        body: StepId,
+        origin: [f64; 3],
+        normal: [f64; 3],
+    },
     /// Removes bodies.
     Delete { bodies: Vec<StepId> },
     /// A sketch on a plane; makes no body. Its sketch commands change this
