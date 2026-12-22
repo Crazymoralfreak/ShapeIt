@@ -10,6 +10,18 @@ The view shows the model on a grid lying in the XY plane, with Z pointing up. Th
 | Move the view | Drag with the middle button, or Shift + right button | Two fingers |
 | Zoom | Wheel, towards the pointer | Pinch |
 
+A layout like another CAD can be chosen in **Settings ▸ Keys and mouse** or on the start screen:
+
+| Layout | Turn | Slide | Keys that change |
+|---|---|---|---|
+| ShapeIt, like Shapr3D | right | middle, Shift + right | — |
+| Like Fusion | Shift + middle | middle, Shift + right | F fillet, H hole, F6 fit |
+| Like SolidWorks | middle | Ctrl + middle, Shift + right | Ctrl+1…7 front, back, left, right, top, bottom, isometric |
+| Like KOMPAS-3D | middle | Shift + middle or right | F9 fit all |
+| Like Blender | middle | Shift + middle or right | Home fit all |
+
+The wheel zooms to the pointer in every layout. Menus always show the keys of the chosen layout.
+
 The grid adapts as you zoom: its finest lines fade out before they get too dense, and every tenth line is stronger.
 
 ## Standard views

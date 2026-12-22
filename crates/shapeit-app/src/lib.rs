@@ -671,6 +671,33 @@ impl ShapeItApp {
         }
     }
 
+    /// Keys and mouse of the chosen preset.
+    pub(crate) fn preset(&self) -> shapeit_commands::Preset {
+        shapeit_commands::Preset::from_id(&self.settings.preset)
+    }
+
+    /// The choice of key preset, in the settings and on the start card.
+    fn preset_choice(&mut self, ui: &mut egui::Ui, label: egui::Id) -> bool {
+        let current = self.tr.tr(self.preset().label_key());
+        let mut changed = false;
+        egui::ComboBox::from_id_salt(("preset", label))
+            .selected_text(current)
+            .show_ui(ui, |ui| {
+                for preset in shapeit_commands::Preset::ALL {
+                    changed |= ui
+                        .selectable_value(
+                            &mut self.settings.preset,
+                            preset.id().to_owned(),
+                            self.tr.tr(preset.label_key()),
+                        )
+                        .changed();
+                }
+            })
+            .response
+            .labelled_by(label);
+        changed
+    }
+
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let mac = cfg!(target_os = "macos");
         let mut chosen = None;
@@ -682,7 +709,7 @@ impl ShapeItApp {
                 let response = ui.menu_button(self.tr.tr(menu.label_key()), |ui| {
                     for command in COMMANDS.iter().filter(|c| c.menu == menu) {
                         let mut button = egui::Button::new(self.tr.tr(command.label_key));
-                        if let Some(s) = command.shortcut {
+                        if let Some(s) = self.preset().shortcut(command.id) {
                             button = button.shortcut_text(s.label_in(mac, &self.layout));
                         }
                         let item = ui.add(button);
@@ -868,6 +895,13 @@ impl ShapeItApp {
                         });
                         ui.end_row();
 
+                        let label = ui
+                            .label(self.tr.tr("settings-preset"))
+                            .on_hover_text(self.tr.tr("settings-preset-hint"))
+                            .id;
+                        changed_updates |= self.preset_choice(ui, label);
+                        ui.end_row();
+
                         let label = ui.label(self.tr.tr("settings-decimals"));
                         changed_updates |= ui
                             .add(egui::Slider::new(&mut self.settings.decimals, 0..=6))
@@ -1029,6 +1063,15 @@ impl ShapeItApp {
                 self.run_command(&ctx, CommandId::Open);
             }
         });
+        ui.horizontal(|ui| {
+            let label = ui
+                .label(self.tr.tr("settings-preset"))
+                .on_hover_text(self.tr.tr("settings-preset-hint"))
+                .id;
+            if self.preset_choice(ui, label) {
+                self.save_settings();
+            }
+        });
         ui.add_space(12.0);
         ui.strong(self.tr.tr("start-recent"));
         if self.settings.recent.is_empty() {
@@ -1153,7 +1196,9 @@ impl ShapeItApp {
                 .sketch
                 .as_ref()
                 .is_some_and(sketch_mode::SketchMode::wants_keys);
-        for id in ctx.input(|i| shapeit_commands::triggered(i, typing)) {
+        let preset = self.preset();
+        self.viewport.navigation = preset.navigation();
+        for id in ctx.input(|i| shapeit_commands::triggered_in(i, typing, preset)) {
             self.run_command(&ctx, id);
         }
         let palette = self.palette(&ctx);

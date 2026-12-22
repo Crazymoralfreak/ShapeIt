@@ -1899,3 +1899,33 @@ fn a_lesson_moves_on_as_its_steps_are_done_and_remembers_where_it_was() {
     settle(&mut h);
     h.get_by_label("Lesson passed. Well done!");
 }
+
+#[test]
+fn a_key_preset_moves_shortcuts_and_mouse_drags() {
+    use shapeit_render::camera::{Camera, StandardView};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.get_by_label("Close").click();
+    h.run();
+    h.state_mut().settings.preset = "solidworks".into();
+    h.run();
+    assert_eq!(
+        h.state().viewport.navigation,
+        shapeit_commands::Preset::SolidWorks.navigation()
+    );
+    // Ctrl+5 is Top there; plain 5 no longer switches the projection.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
+    h.run();
+    let mut top = Camera::default();
+    top.set_view(StandardView::Top);
+    assert_eq!(h.state().viewport.camera.pitch, top.pitch);
+    let projection = h.state().viewport.camera.projection;
+    h.key_press(Key::Num5);
+    h.run();
+    assert_eq!(h.state().viewport.camera.projection, projection);
+    // The menu shows the preset's key.
+    h.get_by_label("View").click();
+    h.run();
+    h.get_by_label_contains("Ctrl+5");
+}

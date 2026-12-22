@@ -5,6 +5,7 @@
 use eframe::egui;
 use eframe::egui_wgpu;
 use shapeit_commands::CommandId;
+use shapeit_commands::Navigation;
 use shapeit_document::StepId;
 use shapeit_document::commands::Part;
 use shapeit_i18n::Localizer;
@@ -32,6 +33,8 @@ pub struct ViewportPanel {
     pub camera: Camera,
     /// A standard view was chosen since the app last looked.
     pub view_chosen: bool,
+    /// Which drags turn and move the view.
+    pub navigation: Navigation,
     gpu: Option<Gpu>,
     /// The software-rendering note was closed for this session.
     software_note_closed: bool,
@@ -781,18 +784,20 @@ impl ViewportPanel {
         }
     }
 
-    /// Right drag turns the view, middle drag or Shift + right drag moves
-    /// it, the wheel and pinch zoom to the pointer.
+    /// The drags of the key preset turn and move the view (by default
+    /// right drag turns it, middle drag or Shift + right drag moves it);
+    /// the wheel and pinch zoom to the pointer.
     fn navigate(&mut self, ui: &egui::Ui, response: &egui::Response, rect: egui::Rect) {
         let height = f64::from(rect.height());
-        let shift = ui.input(|i| i.modifiers.shift);
+        let modifiers = ui.input(|i| i.modifiers);
         let delta = response.drag_delta();
         let delta = DVec2::new(f64::from(delta.x), f64::from(delta.y));
-        if response.dragged_by(egui::PointerButton::Middle)
-            || (shift && response.dragged_by(egui::PointerButton::Secondary))
-        {
+        let dragged = |drag: &shapeit_commands::Drag| {
+            response.dragged_by(drag.button) && drag.is(drag.button, modifiers)
+        };
+        if self.navigation.pan.iter().any(dragged) {
             self.camera.pan(delta, height);
-        } else if response.dragged_by(egui::PointerButton::Secondary) {
+        } else if dragged(&self.navigation.orbit) {
             self.camera.orbit(delta);
         }
 

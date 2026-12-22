@@ -586,7 +586,186 @@ impl Shortcut {
 
 /// The commands whose shortcuts were pressed in this frame, by physical key.
 /// While `typing` in a text field, keys that type text are left to it.
+/// Keys and mouse the way another CAD has them (plan Д-30). The names
+/// only describe a layout; nothing of those programs is used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Preset {
+    #[default]
+    ShapeIt,
+    Shapr3d,
+    Fusion,
+    SolidWorks,
+    Kompas,
+    Blender,
+}
+
+/// A mouse drag: a button with exactly these modifiers held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Drag {
+    pub button: egui::PointerButton,
+    pub shift: bool,
+    pub command: bool,
+}
+
+impl Drag {
+    const fn plain(button: egui::PointerButton) -> Self {
+        Self {
+            button,
+            shift: false,
+            command: false,
+        }
+    }
+
+    const fn shift(button: egui::PointerButton) -> Self {
+        Self {
+            button,
+            shift: true,
+            command: false,
+        }
+    }
+
+    const fn command(button: egui::PointerButton) -> Self {
+        Self {
+            button,
+            shift: false,
+            command: true,
+        }
+    }
+
+    /// Whether `button` with `modifiers` is this drag.
+    pub fn is(&self, button: egui::PointerButton, modifiers: Modifiers) -> bool {
+        self.button == button && self.shift == modifiers.shift && self.command == modifiers.command
+    }
+}
+
+/// Which drags turn and move the view; the wheel always zooms to the
+/// pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Navigation {
+    pub orbit: Drag,
+    pub pan: [Drag; 2],
+}
+
+use egui::PointerButton::{Middle, Secondary};
+
+impl Default for Navigation {
+    fn default() -> Self {
+        Preset::ShapeIt.navigation()
+    }
+}
+
+impl Preset {
+    pub const ALL: [Preset; 6] = [
+        Preset::ShapeIt,
+        Preset::Shapr3d,
+        Preset::Fusion,
+        Preset::SolidWorks,
+        Preset::Kompas,
+        Preset::Blender,
+    ];
+
+    /// The id kept in the settings.
+    pub fn id(self) -> &'static str {
+        match self {
+            Preset::ShapeIt => "shapeit",
+            Preset::Shapr3d => "shapr3d",
+            Preset::Fusion => "fusion",
+            Preset::SolidWorks => "solidworks",
+            Preset::Kompas => "kompas",
+            Preset::Blender => "blender",
+        }
+    }
+
+    /// The preset of `id`; ShapeIt's own for anything else.
+    pub fn from_id(id: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|p| p.id() == id)
+            .unwrap_or_default()
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Preset::ShapeIt => "preset-shapeit",
+            Preset::Shapr3d => "preset-shapr3d",
+            Preset::Fusion => "preset-fusion",
+            Preset::SolidWorks => "preset-solidworks",
+            Preset::Kompas => "preset-kompas",
+            Preset::Blender => "preset-blender",
+        }
+    }
+
+    pub fn navigation(self) -> Navigation {
+        match self {
+            Preset::ShapeIt | Preset::Shapr3d => Navigation {
+                orbit: Drag::plain(Secondary),
+                pan: [Drag::plain(Middle), Drag::shift(Secondary)],
+            },
+            Preset::Fusion => Navigation {
+                orbit: Drag::shift(Middle),
+                pan: [Drag::plain(Middle), Drag::shift(Secondary)],
+            },
+            Preset::SolidWorks => Navigation {
+                orbit: Drag::plain(Middle),
+                pan: [Drag::command(Middle), Drag::shift(Secondary)],
+            },
+            Preset::Kompas | Preset::Blender => Navigation {
+                orbit: Drag::plain(Middle),
+                pan: [Drag::shift(Middle), Drag::shift(Secondary)],
+            },
+        }
+    }
+
+    /// Shortcuts this preset puts in place of ShapeIt's own; `None` takes
+    /// one away.
+    fn changes(self) -> &'static [(CommandId, Option<Shortcut>)] {
+        const FUSION: &[(CommandId, Option<Shortcut>)] = &[
+            (CommandId::Fillet, Some(Shortcut::key(Key::F))),
+            (CommandId::Hole, Some(Shortcut::key(Key::H))),
+            (CommandId::ViewFrame, Some(Shortcut::key(Key::F6))),
+        ];
+        const SOLIDWORKS: &[(CommandId, Option<Shortcut>)] = &[
+            (CommandId::ViewFront, Some(Shortcut::command(Key::Num1))),
+            (CommandId::ViewBack, Some(Shortcut::command(Key::Num2))),
+            (CommandId::ViewLeft, Some(Shortcut::command(Key::Num3))),
+            (CommandId::ViewRight, Some(Shortcut::command(Key::Num4))),
+            (CommandId::ViewTop, Some(Shortcut::command(Key::Num5))),
+            (CommandId::ViewBottom, Some(Shortcut::command(Key::Num6))),
+            (CommandId::ViewIsometric, Some(Shortcut::command(Key::Num7))),
+            (CommandId::ViewProjection, None),
+        ];
+        const KOMPAS: &[(CommandId, Option<Shortcut>)] =
+            &[(CommandId::ViewFrame, Some(Shortcut::key(Key::F9)))];
+        const BLENDER: &[(CommandId, Option<Shortcut>)] =
+            &[(CommandId::ViewFrame, Some(Shortcut::key(Key::Home)))];
+        match self {
+            Preset::ShapeIt | Preset::Shapr3d => &[],
+            Preset::Fusion => FUSION,
+            Preset::SolidWorks => SOLIDWORKS,
+            Preset::Kompas => KOMPAS,
+            Preset::Blender => BLENDER,
+        }
+    }
+
+    /// The shortcut of `id` in this preset.
+    pub fn shortcut(self, id: CommandId) -> Option<Shortcut> {
+        match self.changes().iter().find(|(c, _)| *c == id) {
+            Some((_, s)) => *s,
+            None => COMMANDS
+                .iter()
+                .find(|c| c.id == id)
+                .and_then(|c| c.shortcut),
+        }
+    }
+}
+
+/// Commands whose shortcut was pressed this frame, in ShapeIt's own keys.
 pub fn triggered(input: &egui::InputState, typing: bool) -> Vec<CommandId> {
+    triggered_in(input, typing, Preset::ShapeIt)
+}
+
+/// Commands whose shortcut in `preset` was pressed this frame.
+pub fn triggered_in(input: &egui::InputState, typing: bool, preset: Preset) -> Vec<CommandId> {
     let mut out = Vec::new();
     for event in &input.events {
         if let egui::Event::Key {
@@ -602,7 +781,7 @@ pub fn triggered(input: &egui::InputState, typing: bool) -> Vec<CommandId> {
                 COMMANDS
                     .iter()
                     .filter(|c| {
-                        c.shortcut.is_some_and(|s| {
+                        preset.shortcut(c.id).is_some_and(|s| {
                             s.key == physical
                                 && s.matches_modifiers(*modifiers)
                                 && (!typing || s.works_while_typing())
@@ -618,6 +797,22 @@ pub fn triggered(input: &egui::InputState, typing: bool) -> Vec<CommandId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_preset_gives_two_commands_one_shortcut_or_one_drag_two_moves() {
+        for preset in Preset::ALL {
+            let mut seen = std::collections::HashSet::new();
+            for c in COMMANDS {
+                if let Some(s) = preset.shortcut(c.id) {
+                    assert!(seen.insert(s), "{preset:?}: {} reuses {s:?}", c.id.name());
+                }
+            }
+            let n = preset.navigation();
+            assert!(!n.pan.contains(&n.orbit), "{preset:?}");
+            assert_eq!(Preset::from_id(preset.id()), preset);
+        }
+        assert_eq!(Preset::from_id("nonsense"), Preset::ShapeIt);
+    }
 
     #[test]
     fn shortcuts_do_not_collide() {

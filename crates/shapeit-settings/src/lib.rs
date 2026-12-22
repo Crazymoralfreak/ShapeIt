@@ -119,6 +119,9 @@ pub struct Settings {
     pub show_sizes: bool,
     /// How far each lesson went, by its id.
     pub lessons: std::collections::BTreeMap<String, LessonProgress>,
+    /// Keys and mouse like another CAD (`shapeit`, `fusion`, `solidworks`,
+    /// `kompas`, `blender`, `shapr3d`).
+    pub preset: String,
 }
 
 /// How far a lesson went: the step to go on from, and whether it was
@@ -170,6 +173,7 @@ impl Default for Settings {
             decimals: 2,
             show_sizes: true,
             lessons: std::collections::BTreeMap::new(),
+            preset: "shapeit".to_owned(),
         }
     }
 }
