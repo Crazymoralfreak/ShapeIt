@@ -103,7 +103,15 @@ impl ShapeItApp {
             CommandId::CompareFiles => self.ask_compare(),
             CommandId::Drawing => self.open_drawing(),
             CommandId::FromDrawing => self.ask_from_drawing(),
-            CommandId::Assembly => self.assembly.open = !self.assembly.open,
+            CommandId::Assembly => {
+                self.assembly.open = !self.assembly.open;
+                // The two cards share a corner of the view.
+                self.building.open = false;
+            }
+            CommandId::Building => {
+                self.building.open = !self.building.open;
+                self.assembly.open = false;
+            }
             CommandId::PrintOrientation
             | CommandId::PrintEstimate
             | CommandId::Lattice

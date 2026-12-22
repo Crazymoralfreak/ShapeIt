@@ -30,6 +30,7 @@ pub use isolate::Cancel;
 pub use mesh::{FaceInfo, MassProperties, Mesh};
 pub use mold::{Mold, MoldOptions};
 pub use profile::{Extent, Profile};
+pub mod building;
 pub mod route;
 
 #[cfg(test)]

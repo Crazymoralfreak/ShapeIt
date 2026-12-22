@@ -93,7 +93,7 @@ fn commands_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables", "part", "sheet"], "description": "Default model: primitives and booleans, with the others by name. part: standard parts (screws, nuts, bearings, gears, pulleys, springs, profiles, plastic features) with their sizes and the choices each size takes, model.frame (profile bars along a sketch in space) and model.blank with the blanks the user saved. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass). sheet: sheet metal (sheet.base from a sketch, flange, hem, fold, cut); the flat_pattern and nesting tools unfold and lay it out." }
+            "group": { "type": "string", "enum": ["model", "feature", "sketch", "construction", "variables", "part", "sheet", "building"], "description": "Default model: primitives and booleans, with the others by name. part: standard parts (screws, nuts, bearings, gears, pulleys, springs, profiles, plastic features) with their sizes and the choices each size takes, model.frame (profile bars along a sketch in space) and model.blank with the blanks the user saved. feature: extrude, revolve, fillet, shell, mirror, pattern. sketch: the sketch commands. construction: planes and axes (d<n>) to sketch on. variables: var.* (numbers elsewhere may then be expressions) and req.* (requirements the model must pass). sheet: sheet metal (sheet.base from a sketch, flange, hem, fold, cut); the flat_pattern and nesting tools unfold and lay it out. building: bim.wall, bim.door, bim.window, bim.slab, bim.roof, bim.stair; drawing {floor} draws a floor plan, export to .ifc writes IFC4." }
         },
         "additionalProperties": false
     })
@@ -681,13 +681,13 @@ impl Server {
             None => "model",
             Some(
                 g @ ("model" | "sketch" | "feature" | "construction" | "variables" | "part"
-                | "sheet"),
+                | "sheet" | "building"),
             ) => g,
             Some(other) => {
                 return ToolResult::error(
                     "bad_argument",
                     &format!(
-                        "group is model, feature, sketch, construction, variables, part or sheet, not {other}"
+                        "group is model, feature, sketch, construction, variables, part, sheet or building, not {other}"
                     ),
                 );
             }
@@ -704,6 +704,8 @@ impl Server {
                 "part"
             } else if s.name.starts_with("sheet.") {
                 "sheet"
+            } else if s.name.starts_with("bim.") {
+                "building"
             } else if s.name == "model.plane" || s.name == "model.axis" {
                 "construction"
             } else if shapeit_document::features::is_feature(s.name) {
@@ -742,11 +744,19 @@ impl Server {
             .collect();
         // Parts are many; outside their group they are named once.
         let mut others: Vec<&str> = shapeit_document::commands::specs()
-            .filter(|s| !in_group(s) && !is_library(s.name) && !s.name.starts_with("sheet."))
+            .filter(|s| {
+                !in_group(s)
+                    && !is_library(s.name)
+                    && !s.name.starts_with("sheet.")
+                    && !s.name.starts_with("bim.")
+            })
             .map(|s| s.name)
             .collect();
         if group != "sheet" {
-            others.push("sheet.* (sheet metal: base, flange, hem, fold, cut: group sheet)");
+            others.push("sheet.* (sheet metal: group sheet)");
+        }
+        if group != "building" {
+            others.push("bim.* (group building)");
         }
         if group != "part" {
             others.push(

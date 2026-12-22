@@ -219,7 +219,12 @@ fn uses(operation: &Operation) -> Vec<StepId> {
             .copied()
             .chain(mates.iter().map(|m| m.to))
             .collect(),
-        Operation::Route { .. } => Vec::new(),
+        Operation::Opening { wall, .. } => vec![*wall],
+        Operation::Route { .. }
+        | Operation::Wall { .. }
+        | Operation::Slab { .. }
+        | Operation::Roof { .. }
+        | Operation::Stair { .. } => Vec::new(),
         Operation::Primitive { .. }
         | Operation::Part { .. }
         | Operation::Frame { .. }

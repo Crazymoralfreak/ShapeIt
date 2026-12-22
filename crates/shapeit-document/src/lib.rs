@@ -3,6 +3,7 @@
 
 pub mod assembly;
 pub mod autosave;
+pub mod bim;
 pub mod blanks;
 pub mod commands;
 pub mod datums;

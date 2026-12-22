@@ -1282,6 +1282,32 @@ impl Server {
             .and_then(Value::as_f64)
             .unwrap_or(crate::files::EXPORT_TOLERANCE)
             .max(0.001);
+        if out
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("ifc"))
+        {
+            let bodies = session.bodies();
+            if bodies.is_empty() {
+                return ToolResult::error("nothing_to_export", "there are no bodies");
+            }
+            let name = out.file_stem().unwrap_or_default().to_string_lossy();
+            let building =
+                shapeit_document::bim::ifc_building(session.document(), &bodies, &name, |n| {
+                    format!("Floor {n}")
+                });
+            let text = shapeit_io::ifc::write(&building);
+            return match crate::show::write(out, text.as_bytes()) {
+                Ok(()) => ToolResult::ok(
+                    format!(
+                        "wrote {path}: {} elements on {} floors",
+                        building.elements.len(),
+                        building.storeys.len()
+                    ),
+                    json!({ "path": path, "bytes": text.len() }),
+                ),
+                Err(e) => e,
+            };
+        }
         let Some(format) = shapeit_io::Format::of_path(out) else {
             return ToolResult::error("unknown_format", "give the file a known extension");
         };

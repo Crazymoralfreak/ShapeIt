@@ -296,6 +296,16 @@ impl ShapeItApp {
                                                 &mut spec.parts_list,
                                                 self.tr.tr("drawing-parts-list"),
                                             );
+                                            if let Some(z) = spec.plan_at {
+                                                let mut plan = true;
+                                                let text = self.tr.tr_args(
+                                                    "drawing-plan",
+                                                    &[("z", &format!("{z:.0}"))],
+                                                );
+                                                if ui.checkbox(&mut plan, text).changed() {
+                                                    spec.plan_at = None;
+                                                }
+                                            }
                                             let name = ui.label(self.tr.tr("drawing-explode")).id;
                                             ui.add(
                                                 egui::DragValue::new(&mut spec.explode)

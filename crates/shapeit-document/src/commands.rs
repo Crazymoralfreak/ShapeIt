@@ -173,6 +173,7 @@ pub fn specs() -> impl Iterator<Item = &'static Spec> {
         .chain(crate::scripts::SPECS.iter())
         .chain(crate::sheet::SPECS.iter())
         .chain(crate::assembly::SPECS)
+        .chain(crate::bim::SPECS)
 }
 
 /// What a command does to a document.
@@ -382,7 +383,12 @@ fn find<'a>(spec: &Spec, args: &'a Value, name: &str) -> Result<Option<&'a Value
     }
 }
 
-fn number(spec: &Spec, args: &Value, name: &str, default: f64) -> Result<f64, CommandError> {
+pub(crate) fn number(
+    spec: &Spec,
+    args: &Value,
+    name: &str,
+    default: f64,
+) -> Result<f64, CommandError> {
     match find(spec, args, name)? {
         None => Ok(default),
         Some(v) => v
@@ -414,7 +420,7 @@ pub(crate) fn vector(
     Ok(out)
 }
 
-fn body(document: &Document, value: &Value, name: &str) -> Result<StepId, CommandError> {
+pub(crate) fn body(document: &Document, value: &Value, name: &str) -> Result<StepId, CommandError> {
     let id = match value {
         Value::String(s) => parse_id(s)
             .filter(|(_, face)| face.is_none())
@@ -486,6 +492,10 @@ pub fn operation(document: &Document, name: &str, args: &Value) -> Result<Operat
     if let Some(spec) = crate::assembly::SPECS.iter().find(|s| s.name == name) {
         check_names(spec, args)?;
         return crate::assembly::operation(document, name, args);
+    }
+    if let Some(spec) = crate::bim::SPECS.iter().find(|s| s.name == name) {
+        check_names(spec, args)?;
+        return crate::bim::operation(document, spec, args);
     }
     if let Some(spec) = crate::features::SPECS.iter().find(|s| s.name == name) {
         check_names(spec, args)?;
@@ -639,6 +649,7 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
             ..
         } => (vec![], vec![*body], vec![]),
         Operation::Mate { bodies, .. } => (vec![], bodies.clone(), vec![]),
+        Operation::Opening { wall, .. } => (vec![step], vec![*wall], vec![]),
         Operation::Mirror { separate: true, .. }
         | Operation::Part { .. }
         | Operation::Frame { .. }
@@ -647,7 +658,11 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         | Operation::SheetBase { .. }
         | Operation::Blank { .. }
         | Operation::Script { .. }
-        | Operation::Route { .. } => (vec![step], vec![], vec![]),
+        | Operation::Route { .. }
+        | Operation::Wall { .. }
+        | Operation::Slab { .. }
+        | Operation::Roof { .. }
+        | Operation::Stair { .. } => (vec![step], vec![], vec![]),
     }
 }
 
@@ -696,6 +711,12 @@ pub fn label(operation: &Operation) -> String {
         Operation::Mirror { .. } => "mirror".to_owned(),
         Operation::Mate { .. } => "mate".to_owned(),
         Operation::Route { .. } => "route".to_owned(),
+        Operation::Wall { .. } => "wall".to_owned(),
+        Operation::Opening { door: true, .. } => "door".to_owned(),
+        Operation::Opening { door: false, .. } => "window".to_owned(),
+        Operation::Slab { .. } => "floor".to_owned(),
+        Operation::Roof { .. } => "roof".to_owned(),
+        Operation::Stair { .. } => "stairs".to_owned(),
         Operation::Pattern { .. } => "pattern".to_owned(),
         Operation::Part { part, params, .. } => crate::parts::label(part, params),
         Operation::Frame { section, .. } => format!("frame {section}"),

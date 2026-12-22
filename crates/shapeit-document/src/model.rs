@@ -162,6 +162,44 @@ pub enum Operation {
         #[serde(default)]
         bend: f64,
     },
+    /// A wall on the line from `from` to `to`, standing on `from[2]`
+    /// (plan phase 14).
+    Wall {
+        from: [f64; 3],
+        to: [f64; 3],
+        height: f64,
+        thickness: f64,
+    },
+    /// A door or window: cut out of the wall step `wall`, its leaf or pane
+    /// being the body of this step.
+    Opening {
+        wall: StepId,
+        door: bool,
+        offset: f64,
+        width: f64,
+        height: f64,
+        #[serde(default)]
+        sill: f64,
+    },
+    /// A floor slab under the outline.
+    Slab {
+        points: Vec<[f64; 3]>,
+        thickness: f64,
+    },
+    /// A gable roof over the rectangle between two corners.
+    Roof {
+        from: [f64; 3],
+        to: [f64; 3],
+        pitch: f64,
+        overhang: f64,
+    },
+    /// A straight flight of stairs.
+    Stair {
+        from: [f64; 3],
+        to: [f64; 3],
+        width: f64,
+        riser: f64,
+    },
     /// The flat face of `body` at `at` moved along its outward normal by
     /// `distance`: pulled out (positive) or pushed in (negative).
     PushPull {

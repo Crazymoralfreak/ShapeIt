@@ -1077,3 +1077,39 @@ fn an_assembly_is_mated_listed_and_written_out() {
     );
     assert_eq!(r["isError"], true, "{r}");
 }
+
+#[test]
+fn a_house_is_built_drawn_and_written_to_ifc() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Server::with_file(&dir.path().join("house.shapeit")).unwrap();
+    let listed = tool(&mut s, "commands", json!({"group": "building"}));
+    assert!(listed.to_string().contains("bim.window"), "{listed}");
+    let run = |s: &mut Server, command: &str, arguments: Value| {
+        tool(
+            s,
+            "run",
+            json!({"command": command, "arguments": arguments}),
+        )
+    };
+    run(
+        &mut s,
+        "bim.wall",
+        json!({"from": [0, 0, 0], "to": [5000, 0, 0]}),
+    );
+    run(&mut s, "bim.door", json!({"wall": "b1", "offset": 600}));
+    run(
+        &mut s,
+        "bim.wall",
+        json!({"from": [0, 0, 2900], "to": [5000, 0, 2900]}),
+    );
+    let plan = dir.path().join("plan.svg");
+    let drawn = tool(&mut s, "drawing", json!({"path": plan, "floor": 2}));
+    assert_eq!(drawn["isError"], false, "{drawn}");
+    assert!(std::fs::read_to_string(&plan).unwrap().contains("<svg"));
+    let ifc = dir.path().join("house.ifc");
+    tool(&mut s, "export", json!({"path": ifc}));
+    let text = std::fs::read_to_string(&ifc).unwrap();
+    assert_eq!(text.matches("IFCWALL(").count(), 2);
+    assert_eq!(text.matches("IFCDOOR(").count(), 1);
+    assert_eq!(text.matches("IFCBUILDINGSTOREY(").count(), 2);
+}

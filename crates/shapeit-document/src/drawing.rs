@@ -49,7 +49,13 @@ pub fn sheet(document: &Document, bodies: &Bodies, spec: &Spec) -> (Sheet, f64) 
             document.material_of(*id).mass(volume)
         })
         .sum();
-    let pulled = pulled_apart(bodies, spec.explode);
+    let mut pulled = pulled_apart(bodies, spec.explode);
+    if let Some(z) = spec.plan_at {
+        pulled = pulled
+            .iter()
+            .filter_map(|(id, body)| Some((*id, shapeit_core::building::below(body, z)?)))
+            .collect();
+    }
     let rows: Vec<PartRow> = if spec.parts_list {
         crate::assembly::bill(document, bodies)
             .into_iter()

@@ -3878,3 +3878,44 @@ fn two_picked_faces_are_mated_and_the_bill_is_written() {
     );
     assert!(crate::assembly_ui::read_points("0 0; 1 1 1").is_none());
 }
+
+#[test]
+fn a_house_is_built_from_the_card() {
+    let dir = tempfile::tempdir().unwrap();
+    // Tall enough for the whole card without scrolling.
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1200.0, 900.0))
+        .build_ui_state(|ui, app: &mut ShapeItApp| app.draw(ui), app_in(dir.path()));
+    h.ctx
+        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+    settle(&mut h);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Building);
+    settle(&mut h);
+    h.get_by_label("Build").click();
+    settle(&mut h);
+    h.get_by_label("Window").click();
+    settle(&mut h);
+    h.get_by_label("Build").click();
+    settle(&mut h);
+    let steps = h.state().workspace.document().steps.len();
+    assert_eq!(steps, 2, "{:?}", h.state().notices);
+
+    // An opening that does not fit leaves no step.
+    h.state_mut().building.offset = 3500.0;
+    h.get_by_label("Build").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), steps);
+
+    let ifc = dir.path().join("house.ifc");
+    h.state_mut().export_ifc(&ifc);
+    let text = std::fs::read_to_string(&ifc).unwrap();
+    assert!(text.contains("IFCWALL(") && text.contains("IFCWINDOW("));
+    // The notice of the export moves the card down.
+    settle(&mut h);
+
+    h.get_by_label("Plan on a drawing").click();
+    settle(&mut h);
+    let spec = h.state().workspace.document().drawing.clone().unwrap();
+    assert_eq!(spec.plan_at, Some(1200.0));
+}

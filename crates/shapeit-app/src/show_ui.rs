@@ -307,6 +307,9 @@ pub(crate) fn card<R>(
                 .inner_margin(egui::Margin::same(14))
                 .show(ui, |ui| {
                     ui.set_width(width - 28.0);
+                    // An area offers its last size; without this a card
+                    // that gained a field would cut itself off.
+                    ui.set_max_height(viewport.height() - 44.0);
                     add(ui)
                 })
                 .inner

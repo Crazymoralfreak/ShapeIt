@@ -19,6 +19,7 @@ pub fn drawing_schema() -> Value {
             "hidden": { "type": "boolean", "description": "Hidden lines; default true." },
             "dimensions": { "type": "boolean", "description": "Default true." },
             "parts_list": { "type": "boolean", "description": "Position numbers and the list of parts." },
+            "floor": { "type": "integer", "minimum": 1, "description": "Floor plan of this storey of a building (1 is the lowest): cut 1.2 m above its floor, top view." },
             "explode": { "type": "number", "minimum": 0, "description": "Parts pulled apart, 0 as built, 1 twice as far." },
             "title": {
                 "type": "object",
@@ -123,10 +124,28 @@ impl Server {
             return ToolResult::error("failed", "there are no bodies to draw");
         }
         let now = session.document().drawing.clone().unwrap_or_default();
-        let spec = match spec_of(arguments, now) {
+        let mut spec = match spec_of(arguments, now) {
             Ok(spec) => spec,
             Err(message) => return ToolResult::error("bad_argument", &message),
         };
+        // A floor plan is one export, not how the document is drawn.
+        let floor = arguments.get("floor").and_then(Value::as_u64);
+        if let Some(floor) = floor {
+            let levels = shapeit_document::bim::storeys(session.document());
+            let Some(level) = usize::try_from(floor)
+                .ok()
+                .and_then(|n| levels.get(n.checked_sub(1)?))
+            else {
+                return ToolResult::error(
+                    "bad_argument",
+                    &format!("the building has {} floors", levels.len()),
+                );
+            };
+            spec.plan_at = Some(level + shapeit_document::bim::PLAN_CUT);
+            spec.views = vec![View::Top];
+            spec.hidden = false;
+            spec.section = false;
+        }
         let (sheet, scale) = shapeit_document::drawing::sheet(session.document(), &bodies, &spec);
         let bytes = match kind.as_str() {
             "pdf" => pdf(&sheet),
@@ -140,10 +159,12 @@ impl Server {
             .iter()
             .map(|f| json!({ "code": f.code, "standard": f.standard, "fixable": f.fixable }))
             .collect();
-        if let Err((code, message)) = session.change_looks("Drawing", |d| {
-            d.drawing = Some(spec);
-            Ok(())
-        }) {
+        if floor.is_none()
+            && let Err((code, message)) = session.change_looks("Drawing", |d| {
+                d.drawing = Some(spec);
+                Ok(())
+            })
+        {
             return ToolResult::error(&code, &message);
         }
         ToolResult::ok(

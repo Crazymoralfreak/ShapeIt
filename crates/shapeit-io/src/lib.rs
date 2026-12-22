@@ -13,6 +13,7 @@ pub mod drawing;
 pub mod dxf;
 pub mod e57;
 pub mod gltf;
+pub mod ifc;
 pub mod obj;
 pub mod pdf;
 pub mod ply;

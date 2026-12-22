@@ -123,6 +123,8 @@ pub struct Spec {
     pub explode: f64,
     /// Position numbers on the parts and the list of them.
     pub parts_list: bool,
+    /// A floor plan: only what lies below this height is drawn.
+    pub plan_at: Option<f64>,
 }
 
 /// One line of the parts list.
@@ -150,6 +152,7 @@ impl Default for Spec {
             notes: Vec::new(),
             explode: 0.0,
             parts_list: false,
+            plan_at: None,
         }
     }
 }
@@ -541,6 +544,10 @@ pub fn compose_with(
             if view.view == View::Front && size.0 > 0.0 {
                 dimension(&mut sheet, lo, [lo[0] + w, lo[1]], 7.0, false, size.0);
                 dimension(&mut sheet, lo, [lo[0], lo[1] + h], 7.0, true, size.1);
+            }
+            // Without a front view the width has nowhere else to stand.
+            if view.view == View::Top && size.0 > 0.0 && !spec.views.contains(&View::Front) {
+                dimension(&mut sheet, lo, [lo[0] + w, lo[1]], 7.0, false, size.0);
             }
             if view.view == View::Top && size.1 > 0.0 {
                 dimension(&mut sheet, lo, [lo[0], lo[1] + h], 7.0, true, size.1);

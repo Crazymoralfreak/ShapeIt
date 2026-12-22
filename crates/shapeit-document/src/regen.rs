@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use shapeit_core::building::{self, Gap};
 use shapeit_core::{Body, Cancel, CoreError, ErrorKind, isolate};
 
 use crate::model::{Document, Operation, Step, StepId};
@@ -229,6 +230,70 @@ fn apply(
             let (section, rotation) = (section.clone(), *rotation);
             let body = isolate::run(limit, cancel, move || {
                 shapeit_library::frames::frame(&lines, &section, rotation).map(|f| f.body)
+            })?;
+            after.insert(step.id, body);
+        }
+        Operation::Wall {
+            from,
+            to,
+            height,
+            thickness,
+        } => {
+            let (from, to, height, thickness) = (*from, *to, *height, *thickness);
+            let body = isolate::run(limit, cancel, move || {
+                building::wall(from, to, height, thickness)
+            })?;
+            after.insert(step.id, body);
+        }
+        Operation::Opening {
+            wall,
+            door,
+            offset,
+            width,
+            height,
+            sill,
+        } => {
+            let solid = before.get(wall).cloned().ok_or_else(|| missing(*wall))?;
+            let line = crate::bim::wall_line(document, *wall).ok_or_else(|| missing(*wall))?;
+            let gap = Gap {
+                offset: *offset,
+                width: *width,
+                height: *height,
+                sill: *sill,
+            };
+            let door = *door;
+            let (cut, leaf) = isolate::run(limit, cancel, move || {
+                crate::bim::open(solid, line, door, gap)
+            })?;
+            after.insert(*wall, cut);
+            after.insert(step.id, leaf);
+        }
+        Operation::Slab { points, thickness } => {
+            let (points, thickness) = (points.clone(), *thickness);
+            let body = isolate::run(limit, cancel, move || building::slab(&points, thickness))?;
+            after.insert(step.id, body);
+        }
+        Operation::Roof {
+            from,
+            to,
+            pitch,
+            overhang,
+        } => {
+            let (from, to, pitch, overhang) = (*from, *to, *pitch, *overhang);
+            let body = isolate::run(limit, cancel, move || {
+                building::roof(from, to, pitch, overhang)
+            })?;
+            after.insert(step.id, body);
+        }
+        Operation::Stair {
+            from,
+            to,
+            width,
+            riser,
+        } => {
+            let (from, to, width, riser) = (*from, *to, *width, *riser);
+            let body = isolate::run(limit, cancel, move || {
+                building::stair(from, to, width, riser)
             })?;
             after.insert(step.id, body);
         }

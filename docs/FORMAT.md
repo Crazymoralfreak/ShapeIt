@@ -323,3 +323,11 @@ step is of a kind it does not know, the file cannot be shown.
 
 `route`: `points` (мм), `diameter`, `wall` (0 — сплошное), `bend` (радиус гиба, 0 — острый угол).
 
+Шаги здания (фаза 14), размеры в мм, Z вверх:
+
+- `wall`: `from`, `to` (оси стены, `from[2]` — отметка этажа), `height`, `thickness`.
+- `opening`: `wall` — шаг стены, `door` (дверь или окно), `offset` от начала стены, `width`, `height`, `sill`. Тело этого шага — полотно или стекло, из тела стены вырезается проём.
+- `slab`: `points` (контур, первая точка задаёт отметку), `thickness` вниз.
+- `roof`: `from`, `to` (противоположные углы на высоте карниза), `pitch` (градусы), `overhang`.
+- `stair`: `from` (низ), `to` (верх), `width`, `riser` (наибольший подступенок).
+

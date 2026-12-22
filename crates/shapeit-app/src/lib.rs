@@ -13,6 +13,7 @@ use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
 mod assembly_ui;
 mod blanks_ui;
 mod bridge;
+mod building_ui;
 mod chat;
 mod document;
 mod drawing_ui;
@@ -273,6 +274,7 @@ struct ShapeItApp {
     drawing: Option<drawing_ui::DrawingUi>,
     from_drawing: Option<from_drawing_ui::FromDrawingUi>,
     assembly: assembly_ui::AssemblyUi,
+    building: building_ui::BuildingUi,
     /// A file to open, once unsaved changes are answered.
     pending_open: Option<std::path::PathBuf>,
     /// The export waiting for the path dialog of `serve`.
@@ -380,6 +382,7 @@ impl ShapeItApp {
             drawing: None,
             from_drawing: None,
             assembly: assembly_ui::AssemblyUi::default(),
+            building: building_ui::BuildingUi::default(),
             pending_open: None,
             pending_export: None,
             repaint: std::sync::Arc::default(),
@@ -1476,6 +1479,7 @@ impl ShapeItApp {
         self.show_frame(&ctx, viewport_rect);
         self.make_frame(&ctx, viewport_rect);
         self.assembly_card(&ctx, viewport_rect);
+        self.building_card(&ctx, viewport_rect);
         self.drawing_window(&ctx);
         self.drawing_check_window(&ctx);
         self.trace_window(&ctx);

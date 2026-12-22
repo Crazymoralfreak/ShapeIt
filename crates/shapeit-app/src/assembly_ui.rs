@@ -111,19 +111,18 @@ impl ShapeItApp {
             .collect()
     }
 
-    /// Runs a document command as one change; a step that fails is undone.
-    fn assembly_step(&mut self, name: &str, args: serde_json::Value) {
+    /// Runs a document command as one change; a step that would fail is
+    /// not written, and why is the error.
+    pub(crate) fn checked_step(
+        &mut self,
+        name: &str,
+        args: &serde_json::Value,
+        label: &str,
+    ) -> Result<(), String> {
         if self.refuse_read_only() {
-            return;
+            return Ok(());
         }
-        let fail = |app: &mut Self, why: &str| {
-            let text = app.tr.tr_args("assembly-mate-failed", &[("why", why)]);
-            app.notices.push(text);
-        };
-        let made = match command(self.workspace.document(), name, &args) {
-            Ok(made) => made,
-            Err(e) => return fail(self, &e.message),
-        };
+        let made = command(self.workspace.document(), name, args).map_err(|e| e.message)?;
         // Tried on a copy first: a mate that cannot hold leaves no step.
         let mut trial = self.workspace.document().clone();
         let id = trial.push(made.operation.clone());
@@ -135,12 +134,20 @@ impl ShapeItApp {
             .find(|s| s.step == id)
             .and_then(|s| s.error.as_ref().map(|e| e.detail.clone()));
         if let Some(why) = error {
-            return fail(self, &why);
+            return Err(why);
         }
-        let label = self.tr.tr("assembly-title");
-        self.workspace.change(&label, |d| {
+        self.workspace.change(label, |d| {
             d.push(made.operation);
         });
+        Ok(())
+    }
+
+    fn assembly_step(&mut self, name: &str, args: serde_json::Value) {
+        let label = self.tr.tr("assembly-title");
+        if let Err(why) = self.checked_step(name, &args, &label) {
+            let text = self.tr.tr_args("assembly-mate-failed", &[("why", &why)]);
+            self.notices.push(text);
+        }
     }
 
     fn mate_picked(&mut self) {

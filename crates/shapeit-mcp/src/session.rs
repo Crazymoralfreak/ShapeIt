@@ -472,7 +472,12 @@ impl Session {
                 .copied()
                 .chain(mates.iter().map(|m| m.to))
                 .collect(),
+            Operation::Opening { wall, .. } => vec![*wall],
             Operation::Route { .. }
+            | Operation::Wall { .. }
+            | Operation::Slab { .. }
+            | Operation::Roof { .. }
+            | Operation::Stair { .. }
             | Operation::Primitive { .. }
             | Operation::Part { .. }
             | Operation::Frame { .. }
