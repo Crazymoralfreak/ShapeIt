@@ -95,6 +95,13 @@ pub enum Operation {
         open: Vec<[f64; 3]>,
         thickness: f64,
     },
+    /// The flat face of `body` at `at` moved along its outward normal by
+    /// `distance`: pulled out (positive) or pushed in (negative).
+    PushPull {
+        body: StepId,
+        at: [f64; 3],
+        distance: f64,
+    },
     /// A body reflected in a plane: joined to the body, or a new body.
     Mirror {
         body: StepId,

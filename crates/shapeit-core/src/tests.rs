@@ -997,3 +997,34 @@ mod measures {
         assert!(block.measure(Element::Edge(99)).is_err());
     }
 }
+
+mod push_pull {
+    use super::*;
+
+    fn volume(body: &Body) -> f64 {
+        body.mass_properties(0.05).volume
+    }
+
+    #[test]
+    fn a_face_is_pulled_out_and_pushed_in() {
+        let body = Primitive::Box {
+            size: [40.0, 30.0, 10.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let top = [20.0, 15.0, 10.0];
+        let pulled = body.push_pull(top, 5.0, 0.5).unwrap();
+        assert!((volume(&pulled) - 40.0 * 30.0 * 15.0).abs() < 1.0);
+        let pushed = body.push_pull(top, -4.0, 0.5).unwrap();
+        assert!((volume(&pushed) - 40.0 * 30.0 * 6.0).abs() < 1.0);
+        // Pushed through, or not at a flat face: refused.
+        assert!(body.push_pull([60.0, 0.0, 0.0], 5.0, 0.5).is_err());
+        let round = Primitive::Cylinder {
+            radius: 5.0,
+            height: 10.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        assert!(round.push_pull([5.0, 0.0, 5.0], 1.0, 0.5).is_err());
+    }
+}

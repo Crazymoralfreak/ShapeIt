@@ -15,6 +15,7 @@ mod chat;
 mod document;
 mod examples;
 mod feature_card;
+mod handles;
 mod help_window;
 pub mod measure;
 mod model_ui;
@@ -209,6 +210,12 @@ struct ShapeItApp {
     sketch: Option<sketch_mode::SketchMode>,
     /// An extrusion or revolution being set.
     feature: Option<feature_card::FeatureCard>,
+    /// What the handle being dragged does, and whether its last value
+    /// waits for the rebuild before it.
+    grip: Option<handles::Grip>,
+    grip_pending: bool,
+    /// A drag ended: apply its card once the rebuild shows no error.
+    grip_closing: bool,
 }
 
 impl ShapeItApp {
@@ -272,6 +279,9 @@ impl ShapeItApp {
             local_model: None,
             sketch: None,
             feature: None,
+            grip: None,
+            grip_pending: false,
+            grip_closing: false,
             measuring: startup.measure.clone().map(measure::Measuring::new),
         }
     }
@@ -584,6 +594,7 @@ impl ShapeItApp {
             ViewportAction::Command(id) => self.run_command(ctx, id),
             ViewportAction::Filter(filter) => self.workspace.filter = filter,
             ViewportAction::SetSize(target, value) => self.set_size(target, value),
+            ViewportAction::Handle(event) => self.handle_event(event),
             // Pinned sizes are kept in the document, not in its history.
             ViewportAction::PinSizes => {
                 let pins = crate::size_labels::pins_of_selection(&self.workspace);

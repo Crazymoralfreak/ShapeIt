@@ -194,6 +194,7 @@ fn uses(operation: &Operation) -> Vec<StepId> {
         }
         Operation::Fillet { body, .. }
         | Operation::Shell { body, .. }
+        | Operation::PushPull { body, .. }
         | Operation::Mirror { body, .. }
         | Operation::Pattern { body, .. } => vec![*body],
     }

@@ -75,6 +75,11 @@ impl View<'_> {
     fn ray(&self, at: DVec2) -> (DVec3, DVec3) {
         self.camera.ray(at, self.width, self.height)
     }
+
+    /// The ray through `at` (relative to the centre): origin, unit direction.
+    pub fn ray_of(&self, at: DVec2) -> (DVec3, DVec3) {
+        self.ray(at)
+    }
 }
 
 fn point(p: [f32; 3]) -> DVec3 {

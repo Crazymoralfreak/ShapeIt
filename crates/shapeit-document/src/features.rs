@@ -147,6 +147,15 @@ pub(crate) const SPECS: &[Spec] = &[
         ],
     },
     Spec {
+        name: "model.push_pull",
+        summary: "Moves the flat face at `at` along its normal: + pulls out, - pushes in.",
+        args: &[
+            arg("body", "body", ""),
+            arg("at", "vector", "mm"),
+            arg("distance", "number", "mm"),
+        ],
+    },
+    Spec {
         name: "model.mirror",
         summary: "Reflects a body in a plane; joined, or new with `separate`.",
         args: &[
@@ -353,7 +362,11 @@ pub(crate) fn operation(
     }
     if matches!(
         spec.name,
-        "model.shell" | "model.mirror" | "model.pattern_linear" | "model.pattern_circular"
+        "model.shell"
+            | "model.push_pull"
+            | "model.mirror"
+            | "model.pattern_linear"
+            | "model.pattern_circular"
     ) {
         return body_operation(document, spec, args);
     }
@@ -552,6 +565,17 @@ fn body_operation(
                 thickness,
             })
         }
+        "model.push_pull" => {
+            let distance = number(spec, args, "distance", None)?;
+            if distance == 0.0 {
+                return Err(bad("`distance` must not be 0"));
+            }
+            Ok(Operation::PushPull {
+                body,
+                at: crate::commands::vector(spec, args, "at", [0.0; 3])?,
+                distance,
+            })
+        }
         "model.mirror" => Ok(Operation::Mirror {
             body,
             origin: crate::commands::vector(spec, args, "origin", [0.0; 3])?,
@@ -645,6 +669,7 @@ pub(crate) fn apply_body(
 ) -> Result<(), CoreError> {
     let id = match operation {
         Operation::Shell { body, .. }
+        | Operation::PushPull { body, .. }
         | Operation::Mirror { body, .. }
         | Operation::Pattern { body, .. } => *body,
         _ => return Ok(()),
@@ -665,6 +690,7 @@ pub(crate) fn apply_body(
             Operation::Shell {
                 open, thickness, ..
             } => solid.shell(open, *thickness, reach),
+            Operation::PushPull { at, distance, .. } => solid.push_pull(*at, *distance, reach),
             Operation::Mirror {
                 origin,
                 normal,

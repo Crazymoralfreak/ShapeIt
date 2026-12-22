@@ -94,6 +94,7 @@ at that point fails; the file is still valid and the step is shown as failed.
 
 | `fillet` | `body`; `edges`: `[[x, y, z], …]`, a point on each edge (the nearest edge within 1 % of the body's size); `radius`; `chamfer`: `true` for a bevel, absent for a round | Rounds or bevels the edges; for a chamfer `radius` is the setback along each face. Changes the body |
 | `shell` | `body`; `thickness`; `open`: points on the faces to remove (absent: a closed hollow) | Hollows the body inward; the result is a mesh. Changes the body |
+| `push_pull` | `body`; `at`: a point on a flat face; `distance`: positive pulls out, negative pushes in | Sweeps the face along its normal and joins the slab to the body or cuts it out. Changes the body |
 | `mirror` | `body`; `origin`, `normal` of the plane; `separate`: `true` for a new body | Joins the reflection to the body, or makes it a body of its own |
 | `pattern` | `body`; `pattern`: `{kind: linear, direction, count, spacing}` or `{kind: circular, origin, axis, count, degrees}` | Joins `count` copies (the body included) into the body; round a full turn they are spaced 360 / count |
 

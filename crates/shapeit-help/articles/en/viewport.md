@@ -47,6 +47,16 @@ Right-click for a menu: fit to view, combine bodies, delete, hide the selected b
 
 A selected edge, face or vertex gets a label beside it: an edge's length; the radius and diameter of an arc or a circle (with a cross at its centre); a flat face's area, perimeter and, for a rectangle, its sides; a cylinder's diameter and height; a vertex's coordinates. The label of what is under the pointer is fainter. A whole selected body shows its overall size and volume. With two parts selected, a dashed line shows the gap between them and, for faces and straight edges, the angle.
 
+## Handles
+
+What is selected gets handles — a circle at the end of an arrow:
+
+- a flat face: an arrow along its normal; drag out to pull the face, in to push it;
+- edges: a rounding grip; drag into the body and the radius grows; one grip rounds all the selected edges;
+- a body: three arrows along X, Y and Z, to move it along an axis.
+
+While you drag, the value is shown by the pointer and in the operation's card, where an exact number can be typed. The step is 1 mm, 0.1 mm with Shift, free with Ctrl. Esc cancels; letting go makes one step of the history, which Ctrl+Z takes back. If the operation fails, the card stays open with the reason.
+
 A click on a label copies its value. A double click on a size that can be changed — a side of a box, the diameter of a cylinder, cone or sphere, the radius of a fillet — opens a field: Enter applies the new number as one step of the history, Esc closes the field. **Pin sizes** in the right-click menu leaves the sizes of what is selected on the model: they stay with nothing selected, follow changes to the model and are kept in the file, but not in the history. A right click on a pinned label unpins it; **Unpin all sizes** removes them all.
 
 Numbers in the side panel, operation cards and sketch dimensions are in the document's units too. Expressions with variables are worked out in millimetres.

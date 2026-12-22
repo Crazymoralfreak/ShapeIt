@@ -44,6 +44,16 @@ pub enum Kind {
     Pattern {
         body: StepId,
     },
+    /// The flat face of a body at a point, pushed or pulled.
+    PushPull {
+        body: StepId,
+        at: [f64; 3],
+    },
+    /// A body moved along a world axis (0 = X).
+    Move {
+        body: StepId,
+        axis: usize,
+    },
 }
 
 impl Kind {
@@ -56,6 +66,8 @@ impl Kind {
             Kind::Shell { .. } => "cmd-shell",
             Kind::Mirror { .. } => "cmd-mirror",
             Kind::Pattern { .. } => "cmd-pattern",
+            Kind::PushPull { .. } => "cmd-push-pull",
+            Kind::Move { .. } => "cmd-move-along",
         }
     }
 }
@@ -189,6 +201,20 @@ impl FeatureCard {
                     )
                 };
             }
+            Kind::PushPull { body, at } => {
+                return (
+                    "model.push_pull",
+                    json!({ "body": format!("b{}", body.0), "at": at, "distance": length }),
+                );
+            }
+            Kind::Move { body, axis } => {
+                let mut offset = json!([0.0, 0.0, 0.0]);
+                offset[(*axis).min(2)] = length;
+                return (
+                    "model.move",
+                    json!({ "bodies": [format!("b{}", body.0)], "offset": offset }),
+                );
+            }
             Kind::Extrude | Kind::Revolve => {}
         }
         let sketch = format!("s{}", self.sketch.0);
@@ -251,6 +277,12 @@ impl FeatureCard {
                                 &crate::units::unit_name(tr, self.units),
                             ),
                             Kind::Mirror { .. } => self.mirror_fields(ui, tr),
+                            Kind::PushPull { .. } | Kind::Move { .. } => Self::length_field(
+                                ui,
+                                &tr.tr("feature-distance"),
+                                &mut self.distance,
+                                &crate::units::unit_name(tr, self.units),
+                            ),
                             Kind::Pattern { .. } => self.pattern_fields(ui, tr),
                         };
                         if changed {

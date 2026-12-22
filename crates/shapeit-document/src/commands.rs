@@ -474,6 +474,7 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         },
         Operation::Fillet { body, .. }
         | Operation::Shell { body, .. }
+        | Operation::PushPull { body, .. }
         | Operation::Pattern { body, .. }
         | Operation::Mirror {
             body,
@@ -510,6 +511,7 @@ pub fn label(operation: &Operation) -> String {
         Operation::Fillet { chamfer: false, .. } => "fillet".to_owned(),
         Operation::Fillet { chamfer: true, .. } => "chamfer".to_owned(),
         Operation::Shell { .. } => "shell".to_owned(),
+        Operation::PushPull { .. } => "push/pull".to_owned(),
         Operation::Mirror { .. } => "mirror".to_owned(),
         Operation::Pattern { .. } => "pattern".to_owned(),
     }

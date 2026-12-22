@@ -41,6 +41,9 @@ pub struct ViewportPanel {
     /// A size being changed in a field by its label, the text typed, and
     /// where the field is.
     size_edit: Option<(crate::size_edit::Editable, String, egui::Pos2)>,
+    /// A handle being dragged: the handle as it was when the drag began,
+    /// where along it the pointer took it, and the value so far (mm).
+    grip: Option<(crate::handles::Handle, f64, f64)>,
     /// The view's area and its response in the last frame, for sketch
     /// mode, which draws over it.
     pub last: Option<(egui::Rect, egui::Response)>,
@@ -79,6 +82,19 @@ pub enum ViewportAction {
     Unpin(usize),
     /// Remove every pinned size.
     UnpinAll,
+    /// A handle on the selection.
+    Handle(HandleEvent),
+}
+
+/// What a drag of a handle does, in order: one start, drags, one end or
+/// cancel.
+#[derive(Debug, PartialEq)]
+pub enum HandleEvent {
+    Start(crate::handles::Grip),
+    /// The value so far, in millimetres from where the drag began.
+    Drag(f64),
+    End,
+    Cancel,
 }
 
 /// The size of the scene shown when there is nothing to frame.
@@ -265,7 +281,64 @@ impl ViewportPanel {
             self.add_on_press = held;
         }
         let add = held || self.add_on_press;
+        let screen = |p: DVec3| {
+            view.project(p)
+                .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
+        };
+        let handles = if sketching || self.size_edit.is_some() {
+            Vec::new()
+        } else {
+            crate::handles::of_selection(workspace)
+        };
+        let pointer = ui.input(|i| i.pointer.latest_pos());
+        let hot = match &self.grip {
+            Some(_) => None,
+            None => pointer
+                .filter(|p| rect.contains(*p))
+                .and_then(|p| crate::handles::hit(&handles, p, &screen)),
+        };
+        if hot.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        // A press on a grip starts a drag of it instead of a pick or a box.
+        if let (Some(i), true) = (hot, ui.input(|i| i.pointer.primary_pressed()))
+            && let Some(at) = pointer
+        {
+            let (o, d) = view.ray_of(local(at));
+            if let Some(handle) = handles.get(i)
+                && let Some(t) = crate::handles::along(handle, o, d)
+            {
+                actions.push(ViewportAction::Handle(HandleEvent::Start(
+                    handle.grip.clone(),
+                )));
+                self.grip = Some((handle.clone(), t, 0.0));
+            }
+        }
+        let gripping = self.grip.is_some();
+        if let Some((handle, start, value)) = &mut self.grip {
+            let (fine, free) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                actions.push(ViewportAction::Handle(HandleEvent::Cancel));
+                self.grip = None;
+            } else if ui.input(|i| i.pointer.primary_down()) {
+                if let Some(at) = pointer {
+                    let (o, d) = view.ray_of(local(at));
+                    if let Some(t) = crate::handles::along(handle, o, d) {
+                        let step = crate::handles::step(workspace.document().units);
+                        *value = crate::handles::snapped(t - *start, step, fine, free);
+                    }
+                }
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                actions.push(ViewportAction::Handle(HandleEvent::Drag(*value)));
+            } else {
+                actions.push(ViewportAction::Handle(HandleEvent::Drag(*value)));
+                actions.push(ViewportAction::Handle(HandleEvent::End));
+                self.grip = None;
+            }
+        }
         if !sketching
+            && !gripping
+            && hot.is_none()
             && response.clicked_by(egui::PointerButton::Primary)
             && let Some(at) = response.interact_pointer_pos()
         {
@@ -290,7 +363,7 @@ impl ViewportPanel {
             }
         }
         // Left drag draws a box.
-        if !sketching && response.drag_started_by(egui::PointerButton::Primary) {
+        if !sketching && !gripping && response.drag_started_by(egui::PointerButton::Primary) {
             self.box_from = response.interact_pointer_pos();
         }
         let box_to = ui.input(|i| i.pointer.latest_pos());
@@ -327,10 +400,6 @@ impl ViewportPanel {
         }
 
         let painter = ui.painter_at(rect);
-        let screen = |p: DVec3| {
-            view.project(p)
-                .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
-        };
         Self::draw_vertices(&painter, workspace, palette, screen);
         let mut hovered = None;
         if !sketching
@@ -367,6 +436,23 @@ impl ViewportPanel {
             }
             self.size_field(ui, tr, sizes, &mut actions);
         }
+        let v = palette.viewport;
+        let colours = [v.axis_x, v.axis_y, v.axis_z, palette.accent];
+        let ink = (palette.on_accent, v.background_bottom.gamma_multiply(0.6));
+        match &self.grip {
+            // The handle follows the value; the badge shows it by the
+            // pointer.
+            Some((handle, _, value)) => {
+                let mut moved = handle.clone();
+                moved.origin += moved.direction * *value;
+                crate::handles::draw(&painter, &[moved], Some(0), colours, ink, &screen);
+                if let (Some(at), Some(sizes)) = (pointer, sizes) {
+                    let text = format!("{}{}", handle.grip.prefix(), sizes.length(*value));
+                    Self::badge(&painter, palette, at + egui::vec2(16.0, 18.0), &text);
+                }
+            }
+            None => crate::handles::draw(&painter, &handles, hot, colours, ink, &screen),
+        }
         if let (Some(from), Some(to)) = (self.box_from, box_to)
             && response.dragged_by(egui::PointerButton::Primary)
         {
@@ -396,6 +482,24 @@ impl ViewportPanel {
             actions.push(ViewportAction::Help);
         }
         actions
+    }
+
+    /// A value by the pointer during a drag.
+    fn badge(painter: &egui::Painter, palette: &Palette, at: egui::Pos2, text: &str) {
+        let galley = painter.layout_no_wrap(
+            text.to_owned(),
+            egui::FontId::proportional(13.0),
+            palette.text,
+        );
+        let area = egui::Rect::from_min_size(at, galley.size()).expand2(egui::vec2(6.0, 3.0));
+        painter.rect(
+            area,
+            4.0,
+            palette.surface,
+            egui::Stroke::new(1.0, palette.accent),
+            egui::StrokeKind::Outside,
+        );
+        painter.galley(at, galley, palette.text);
     }
 
     /// Picked vertices, as dots.

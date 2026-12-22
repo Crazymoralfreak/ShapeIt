@@ -1540,3 +1540,171 @@ fn a_size_is_changed_and_pinned_where_it_is_shown() {
     settle(&mut h);
     assert!(h.state().workspace.document().pins.is_empty());
 }
+
+/// Plan Д-39: dragging a face's arrow 10 mm makes the same document as the
+/// command; Esc leaves no step; undo removes the one step.
+#[test]
+fn a_face_arrow_dragged_10_mm_pulls_the_face_like_the_command() {
+    use crate::picking::View;
+    use shapeit_core::measure::{FaceShape, Measure};
+    use shapeit_document::commands::Part;
+    use shapeit_render::glam::{DVec2, DVec3};
+
+    let (mut h, _dir, camera) = picking_scene();
+    h.state_mut().viewport.camera = camera;
+    let (body, top) = {
+        let workspace = &h.state().workspace;
+        let (&body, mesh) = workspace.built.meshes.iter().next().unwrap();
+        let top = (0..mesh.faces.len())
+            .find(|&k| {
+                matches!(
+                    workspace.measure(body, Part::Face(k)).map(|m| m.measure),
+                    Some(Measure::Face { shape: FaceShape::Plane { normal, .. }, .. })
+                        if normal[2] > 0.99
+                )
+            })
+            .unwrap();
+        (body, top)
+    };
+    h.state_mut()
+        .workspace
+        .pick_part(Some((body, Part::Face(top))), false);
+    settle(&mut h);
+    let steps = h.state().workspace.document().steps.len();
+    let handles = crate::handles::of_selection(&h.state().workspace);
+    assert_eq!(handles.len(), 1);
+    let handle = handles[0].clone();
+
+    // Where the grip is, and where the pointer must go for 10 mm more.
+    let rect = h.state().viewport.last.as_ref().unwrap().0;
+    let camera = h.state().viewport.camera;
+    let view = View {
+        camera: &camera,
+        width: f64::from(rect.width()),
+        height: f64::from(rect.height()),
+    };
+    let screen = |p: DVec3| {
+        view.project(p)
+            .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
+    };
+    let (_, tip) = crate::handles::on_screen(&handle, &screen).unwrap();
+    let local = |p: egui::Pos2| {
+        let d = p - rect.center();
+        DVec2::new(f64::from(d.x), f64::from(d.y))
+    };
+    let (o, d) = view.ray_of(local(tip));
+    let t = crate::handles::along(&handle, o, d).unwrap();
+    let to = screen(handle.origin + handle.direction * (t + 10.0)).unwrap();
+
+    let press = |h: &mut Harness<'static, ShapeItApp>, at: egui::Pos2, pressed: bool| {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        });
+    };
+    let drag = |h: &mut Harness<'static, ShapeItApp>, cancel: bool| {
+        h.event(egui::Event::PointerMoved(tip));
+        h.step();
+        press(h, tip, true);
+        h.step();
+        for k in 1..=5 {
+            let at = tip + (to - tip) * (k as f32 / 5.0);
+            h.event(egui::Event::PointerMoved(at));
+            h.step();
+            let ctx = h.ctx.clone();
+            h.state_mut().workspace.wait(&ctx);
+        }
+        if cancel {
+            h.key_press(egui::Key::Escape);
+            h.step();
+        }
+        press(h, to, false);
+        settle(h);
+    };
+
+    // Esc: nothing changes.
+    drag(&mut h, true);
+    assert_eq!(h.state().workspace.document().steps.len(), steps);
+    assert!(h.state().feature.is_none());
+
+    // A drag: one step, the same as the command.
+    drag(&mut h, false);
+    let document = h.state().workspace.document().clone();
+    assert_eq!(document.steps.len(), steps + 1);
+    let mut expected = h.state().workspace.document().clone();
+    expected.steps.pop();
+    let command = shapeit_document::commands::command(
+        &expected,
+        "model.push_pull",
+        &serde_json::json!({
+            "body": format!("b{}", body.0),
+            "at": handle.origin.to_array(),
+            "distance": 10.0,
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        document.steps.last().map(|s| &s.operation),
+        Some(&command.operation)
+    );
+    let volume = h
+        .state()
+        .workspace
+        .built
+        .bodies
+        .get(&body)
+        .map(|b| b.mass_properties(0.05).volume)
+        .unwrap_or(0.0);
+    assert!((volume - 40.0 * 30.0 * 20.0).abs() < 1.0, "{volume}");
+
+    // Undo takes the drag back in one step.
+    h.state_mut().workspace.undo();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), steps);
+}
+
+/// A drag whose operation fails leaves the card open with the error and no
+/// step in the history once it is cancelled.
+#[test]
+fn a_failed_drag_keeps_its_card_open() {
+    use crate::viewport::{HandleEvent, ViewportAction};
+    use shapeit_document::commands::Part;
+
+    let (mut h, _dir, _camera) = picking_scene();
+    let (body, long) = {
+        let workspace = &h.state().workspace;
+        let (&body, mesh) = workspace.built.meshes.iter().next().unwrap();
+        let long = (0..mesh.edges.len())
+            .find(|&k| (crate::picking::edge_length(mesh, k).unwrap() - 40.0).abs() < 1e-3)
+            .unwrap();
+        (body, long)
+    };
+    h.state_mut()
+        .workspace
+        .pick_part(Some((body, Part::Edge(long))), false);
+    settle(&mut h);
+    let steps = h.state().workspace.document().steps.len();
+    let grip = crate::handles::of_selection(&h.state().workspace)
+        .first()
+        .map(|g| g.grip.clone())
+        .unwrap();
+    let ctx = h.ctx.clone();
+    // A radius far larger than the box.
+    for event in [
+        HandleEvent::Start(grip),
+        HandleEvent::Drag(400.0),
+        HandleEvent::End,
+    ] {
+        h.state_mut()
+            .viewport_action(&ctx, ViewportAction::Handle(event));
+    }
+    settle(&mut h);
+    settle(&mut h);
+    assert!(h.state().feature.is_some());
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Cancel);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), steps);
+}

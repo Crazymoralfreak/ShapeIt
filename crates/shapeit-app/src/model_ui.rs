@@ -1251,6 +1251,14 @@ impl ShapeItApp {
                     )
                 })
         });
+        if self.grip_closing && !self.workspace.busy() {
+            self.grip_closing = false;
+            let refused = self.feature.as_ref().is_some_and(|c| c.error.is_some());
+            if built_error.is_none() && !refused {
+                self.feature_action(crate::feature_card::CardAction::Apply);
+                return;
+            }
+        }
         let tr = &self.tr;
         let Some(card) = &mut self.feature else {
             return;
@@ -1390,5 +1398,74 @@ impl ShapeItApp {
         } else {
             crate::feature_card::Kind::Mirror { body }
         });
+    }
+}
+
+/// Handles on the selection (plan Д-39): a drag drives an operation card,
+/// so the step, its preview, Esc and undo are the card's.
+impl ShapeItApp {
+    pub(crate) fn handle_event(&mut self, event: crate::viewport::HandleEvent) {
+        use crate::feature_card::{CardAction, FeatureCard};
+        use crate::viewport::HandleEvent;
+        match event {
+            HandleEvent::Start(grip) => {
+                if self.refuse_read_only() {
+                    return;
+                }
+                // A card left open keeps its step; the drag starts another.
+                if self.feature.is_some() {
+                    self.feature_action(CardAction::Apply);
+                }
+                let units = self.workspace.document().units;
+                let mut card =
+                    FeatureCard::new(grip.kind(), shapeit_document::StepId(0), Vec::new(), None)
+                        .with_units(units);
+                card.distance = crate::units::length_text(0.0, units);
+                self.feature = Some(card);
+                self.grip_closing = false;
+                self.grip = Some(grip);
+            }
+            HandleEvent::Drag(moved) => {
+                let Some(grip) = &self.grip else { return };
+                let value = grip.least().map_or(moved, |least| moved.max(least));
+                let units = self.workspace.document().units;
+                let text = crate::units::length_text(value, units);
+                let Some(card) = &mut self.feature else {
+                    return;
+                };
+                let changed = card.distance != text;
+                card.distance = text;
+                // One rebuild at a time: the next asks once the last is in.
+                if (changed || self.grip_pending) && value != 0.0 {
+                    if self.workspace.busy() {
+                        self.grip_pending = true;
+                    } else {
+                        self.grip_pending = false;
+                        self.feature_action(CardAction::Changed);
+                    }
+                }
+            }
+            HandleEvent::End => {
+                if self.grip_pending {
+                    self.grip_pending = false;
+                    self.feature_action(CardAction::Changed);
+                }
+                let made = self.feature.as_ref().is_some_and(|c| c.step.is_some());
+                if made {
+                    // Applied once the rebuild is in and has no error; an
+                    // error keeps the card open to show it.
+                    self.grip_closing = true;
+                } else {
+                    self.feature_action(CardAction::Cancel);
+                }
+                self.grip = None;
+            }
+            HandleEvent::Cancel => {
+                self.grip_pending = false;
+                self.grip_closing = false;
+                self.feature_action(CardAction::Cancel);
+                self.grip = None;
+            }
+        }
     }
 }

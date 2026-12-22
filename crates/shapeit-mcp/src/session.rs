@@ -389,6 +389,7 @@ impl Session {
             }
             Operation::Fillet { body, .. }
             | Operation::Shell { body, .. }
+            | Operation::PushPull { body, .. }
             | Operation::Mirror { body, .. }
             | Operation::Pattern { body, .. } => vec![*body],
             Operation::Primitive { .. }
