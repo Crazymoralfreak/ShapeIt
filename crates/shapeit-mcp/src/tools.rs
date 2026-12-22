@@ -1171,6 +1171,18 @@ pub fn import_schema() -> Value {
     )
 }
 
+pub fn fastener_schema() -> Value {
+    schema(
+        json!({
+            "body": {"type": "string", "description": "The body with the hole, like b1"},
+            "at": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "A point on the wall of the round hole, mm; the head goes on the nearer end"},
+            "head": {"type": "string", "enum": ["socket", "hex"], "description": "default socket"},
+            "length": {"type": "number", "description": "mm; by default the depth of the hole and a diameter more"}
+        }),
+        &["body", "at"],
+    )
+}
+
 pub fn export_schema() -> Value {
     schema(
         json!({
@@ -1192,6 +1204,31 @@ pub fn compare_schema() -> Value {
 }
 
 impl Server {
+    pub(crate) fn tool_fastener(&mut self, arguments: &Value) -> ToolResult {
+        let Some(session) = &mut self.session else {
+            return no_document();
+        };
+        let body = arguments
+            .get("body")
+            .and_then(Value::as_str)
+            .and_then(shapeit_document::commands::parse_id);
+        let at = arguments
+            .get("at")
+            .and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok());
+        let (Some((body, _)), Some(at)) = (body, at) else {
+            return ToolResult::error("bad_argument", "fastener needs `body` and `at` [x,y,z]");
+        };
+        let socket = arguments.get("head").and_then(Value::as_str) != Some("hex");
+        let length = arguments.get("length").and_then(Value::as_f64);
+        match session.add_fastener(body, at, socket, length) {
+            Ok((id, size, length)) => ToolResult::ok(
+                format!("put {size} x {length} in as {}", body_id(id)),
+                json!({ "body": body_id(id), "size": size, "length": length }),
+            ),
+            Err((code, message)) => ToolResult::error(&code, &message),
+        }
+    }
+
     pub(crate) fn tool_import(&mut self, arguments: &Value) -> ToolResult {
         if !self.files {
             return ToolResult::error("files_off", "this server opens no files");
@@ -1206,6 +1243,28 @@ impl Server {
         let Some(format) = shapeit_io::Format::of_path(path) else {
             return ToolResult::error("unknown_format", "ShapeIt does not read files of this type");
         };
+        // Another document: its bodies come in as parts.
+        if format == shapeit_io::Format::Shapeit {
+            let read = match shapeit_document::import::insert_document(path) {
+                Ok(read) => read,
+                Err(e) => return ToolResult::error("file_error", &e.detail),
+            };
+            let steps = read
+                .bodies
+                .into_iter()
+                .map(|b| (b.name, b.operation))
+                .collect();
+            return match session.add_imported("Insert parts", steps) {
+                Ok(ids) => {
+                    let list: Vec<String> = ids.iter().map(|i| body_id(*i)).collect();
+                    ToolResult::ok(
+                        format!("inserted {}", list.join(", ")),
+                        json!({ "bodies": list }),
+                    )
+                }
+                Err((code, message)) => ToolResult::error(&code, &message),
+            };
+        }
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) => return ToolResult::error("file_error", &format!("{}: {e}", path.display())),

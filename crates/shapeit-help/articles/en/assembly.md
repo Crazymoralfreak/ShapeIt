@@ -17,3 +17,11 @@ Parts equal in name, material and mass share a line. The bill is saved as CSV or
 ## Pipes and cables
 
 Open **Pipe or cable**, give the points, diameter, wall (0 for a cable) and bend radius. The length and number of bends are shown below.
+
+## Parts from other files
+
+**Insert parts from a file…** on the assembly card copies every shown body of another document. It is a copy: later changes to that file do not come over. Equal names add up in the bill of materials.
+
+## Fasteners
+
+Pick the wall of a round hole and press **Socket head screw** or **Hex head bolt**. The largest size from M3 to M20 that goes through is chosen, as long as the hole is deep plus one diameter. The head seats on the end nearer your click with two mates, so the screw follows the part when it changes.

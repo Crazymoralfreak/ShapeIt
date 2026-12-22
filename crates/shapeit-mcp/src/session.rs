@@ -585,6 +585,46 @@ impl Session {
         Ok(ids)
     }
 
+    /// A screw in a round hole, with the mates that seat it: one change.
+    pub fn add_fastener(
+        &mut self,
+        body: StepId,
+        at: [f64; 3],
+        socket: bool,
+        length: Option<f64>,
+    ) -> Result<(StepId, &'static str, f64), (String, String)> {
+        if self.window.is_some() {
+            return Err((
+                "window_fastener".into(),
+                "with a window open, the person adds fasteners on the assembly card".into(),
+            ));
+        }
+        if self.read_only {
+            return Err(read_only());
+        }
+        let screw = shapeit_document::assembly::fastener(&self.bodies(), body, at, socket, length)
+            .map_err(|e| (e.code.to_string(), e.message))?;
+        let mut made = None;
+        self.editor.change("Fastener", |d| {
+            let id = d.push(screw.part.clone());
+            let mate = d.push(screw.mate(id));
+            made = Some((id, mate));
+        });
+        self.rebuild();
+        let errors = self.errors();
+        if let Some((id, mate)) = made {
+            if let Some((_, error)) = errors.iter().find(|(s, _)| *s == id || *s == mate) {
+                let failed = step_failed(error);
+                self.editor.undo();
+                self.rebuild();
+                return Err(failed);
+            }
+            self.save()?;
+            return Ok((id, screw.size, screw.length));
+        }
+        Err(("failed".into(), "no step was made".into()))
+    }
+
     /// Changes how bodies look or the scene, as one change that undo
     /// takes back; not a step of the history. Not with a window: there
     /// the person chooses.

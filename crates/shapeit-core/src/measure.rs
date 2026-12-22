@@ -541,6 +541,74 @@ fn polygon_centre(polygon: &PolygonMesh) -> [f64; 3] {
     }
 }
 
+/// The cylinder a face of a mesh lies on, if it does: facets across one
+/// axis and corners one distance from it.
+fn mesh_cylinder(mesh: &Mesh, face: usize) -> Option<FaceShape> {
+    let (start, end) = *<[_]>::get(&mesh.faces, face)?;
+    let mut corners: Vec<Point3> = Vec::new();
+    let mut normals: Vec<Vector3> = Vec::new();
+    for t in start as usize..end as usize {
+        let mut tri = [Point3::new(0.0, 0.0, 0.0); 3];
+        for (k, corner) in tri.iter_mut().enumerate() {
+            let i = *<[_]>::get(&mesh.indices, t * 3 + k)? as usize;
+            *corner = pt(<[_]>::get(&mesh.positions, i)?.map(f64::from));
+        }
+        let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]);
+        let l = n.magnitude();
+        // Slivers carry no direction.
+        if l > 1e-6 {
+            normals.push(n / l);
+        }
+        corners.extend(tri);
+    }
+    if normals.len() < 2 || corners.len() < 6 {
+        return None;
+    }
+    let axis = least_direction(&normals);
+    if normals.iter().any(|n| n.dot(axis).abs() > 2e-2) {
+        return None;
+    }
+    // Fit a circle in the plane across the axis.
+    let other = if axis.x.abs() < 0.9 {
+        Vector3::new(1.0, 0.0, 0.0)
+    } else {
+        Vector3::new(0.0, 1.0, 0.0)
+    };
+    let u = (other - axis * other.dot(axis)).normalize();
+    let v = axis.cross(u);
+    let origin = corners[0];
+    let flat: Vec<[f64; 2]> = corners
+        .iter()
+        .map(|p| [(p - origin).dot(u), (p - origin).dot(v)])
+        .collect();
+    let mut m = [[0.0; 3]; 3];
+    let mut r = [0.0; 3];
+    for [x, y] in &flat {
+        let row = [2.0 * x, 2.0 * y, 1.0];
+        for i in 0..3 {
+            for j in 0..3 {
+                m[i][j] += row[i] * row[j];
+            }
+            r[i] += row[i] * (x * x + y * y);
+        }
+    }
+    let [a, b, c] = solve3(m, r)?;
+    let radius = (c + a * a + b * b).max(0.0).sqrt();
+    let off = |p: &[f64; 2]| ((p[0] - a).hypot(p[1] - b) - radius).abs();
+    if radius < 1e-3 || flat.iter().any(|p| off(p) > radius * 2e-3 + 1e-4) {
+        return None;
+    }
+    let along: Vec<f64> = corners.iter().map(|p| (p - origin).dot(axis)).collect();
+    let lo = along.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = along.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    Some(FaceShape::Cylinder {
+        base: arr(origin + u * a + v * b + axis * lo),
+        axis: vec3(axis),
+        radius,
+        height: hi - lo,
+    })
+}
+
 /// Sizes from a display mesh: lengths and areas by its pieces, circles by
 /// fitting. Approximate.
 pub fn measure_mesh(mesh: &Mesh, element: Element) -> Option<Measure> {
@@ -598,7 +666,7 @@ pub fn measure_mesh(mesh: &Mesh, element: Element) -> Option<Measure> {
                         sides: None,
                     }
                 } else {
-                    FaceShape::Other
+                    mesh_cylinder(mesh, k).unwrap_or(FaceShape::Other)
                 },
                 at: info.centre,
             })

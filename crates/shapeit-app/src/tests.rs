@@ -4068,3 +4068,52 @@ fn a_bar_is_checked_and_lightened_from_the_card() {
     assert_eq!(h.state().workspace.document().steps.len(), 2);
     assert_eq!(h.state().workspace.built.bodies.len(), 2);
 }
+
+#[test]
+fn the_assembly_card_offers_a_screw_for_a_picked_hole() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    for (name, args) in [
+        ("model.box", serde_json::json!({"size": [40, 40, 10]})),
+        (
+            "model.hole",
+            serde_json::json!({"body": "b1", "at": [20, 20, 10], "diameter": 6.6}),
+        ),
+    ] {
+        let command =
+            shapeit_document::commands::command(h.state().workspace.document(), name, &args)
+                .unwrap();
+        h.state_mut().workspace.change("x", |d| {
+            d.push(command.operation);
+        });
+        settle(&mut h);
+    }
+    // The wall of the hole is the face whose size is that of a cylinder.
+    let body = *h.state().workspace.built.bodies.keys().next().unwrap();
+    let shape = &h.state().workspace.built.bodies[&body];
+    let wall = (0..shape.mesh(0.02).faces.len())
+        .find(|&f| {
+            matches!(
+                shape
+                    .measure(shapeit_core::measure::Element::Face(f))
+                    .map(|m| m.measure),
+                Ok(shapeit_core::measure::Measure::Face {
+                    shape: shapeit_core::measure::FaceShape::Cylinder { .. },
+                    ..
+                })
+            )
+        })
+        .unwrap();
+    h.state_mut().workspace.pick_part(
+        Some((body, shapeit_document::commands::Part::Face(wall))),
+        false,
+    );
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Assembly);
+    settle(&mut h);
+    h.get_by_label("Socket head screw").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.bodies.len(), 2);
+    assert_eq!(h.state().workspace.document().steps.len(), 4);
+}

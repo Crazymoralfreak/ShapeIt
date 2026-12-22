@@ -127,7 +127,8 @@ const TOOLS: &[Tool] = &[
         name: "import_file",
         title: "Import a file",
         description: "Brings the bodies of a STEP or mesh file (STL, 3MF, OBJ, glTF, PLY) \
-                      into the open document as steps, or a point cloud (PLY, E57) as a scan. \
+                      into the open document as steps, a point cloud (PLY, E57) as a scan, \
+                      or the parts of another .shapeit. \
                       Meshes are repaired and their planes and cylinders recognised.",
         input_schema: tools::import_schema,
         call: Server::tool_import,
@@ -274,6 +275,14 @@ const TOOLS: &[Tool] = &[
                       and the document's, with colour, density and price. Nothing changes.",
         input_schema: show::materials_schema,
         call: Server::tool_materials,
+    },
+    Tool {
+        name: "fastener",
+        title: "Put a screw in a hole",
+        description: "Puts a metric screw of the size that fits a round hole into it, \
+                      with the mates that seat it (concentric and head on the face).",
+        input_schema: tools::fastener_schema,
+        call: Server::tool_fastener,
     },
     Tool {
         name: "set_material",

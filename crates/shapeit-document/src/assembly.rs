@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use shapeit_core::mate::{Constraint, MateKind, solve};
+use shapeit_core::measure::{Element, FaceShape, Measure};
 use shapeit_core::{Body, CoreError, ErrorKind};
 
 use crate::commands::{CommandError, Spec, arg, body_id, parse_id};
@@ -48,6 +49,157 @@ pub static SPECS: &[Spec] = &[
         ],
     },
 ];
+
+/// Metric sizes a fastener is chosen from, by the diameter, mm.
+const SIZES: [(f64, &str); 9] = [
+    (3.0, "M3"),
+    (4.0, "M4"),
+    (5.0, "M5"),
+    (6.0, "M6"),
+    (8.0, "M8"),
+    (10.0, "M10"),
+    (12.0, "M12"),
+    (16.0, "M16"),
+    (20.0, "M20"),
+];
+
+/// A screw chosen for a hole: the step that makes it and, once the step has
+/// its number, the step that mates it in.
+pub struct Fastener {
+    pub size: &'static str,
+    pub length: f64,
+    pub part: Operation,
+    body: StepId,
+    mates: Vec<MateRef>,
+}
+
+impl Fastener {
+    /// The mate step for the screw made as `screw`.
+    pub fn mate(&self, screw: StepId) -> Operation {
+        Operation::Mate {
+            bodies: vec![screw],
+            mates: self.mates.clone(),
+        }
+    }
+
+    /// The body with the hole.
+    pub fn body(&self) -> StepId {
+        self.body
+    }
+}
+
+/// A cylinder wall found: how far the point misses it, then its base, axis,
+/// radius and height.
+type Round = (f64, [f64; 3], [f64; 3], f64, f64);
+
+/// The screw for the round hole of `body` whose wall holds `at`, its head on
+/// the end of the hole nearer `at` (plan phase 13: fasteners that mate
+/// themselves). The size is the largest that goes through; the length, when
+/// not given, the depth of the hole and a diameter more.
+pub fn fastener(
+    bodies: &Bodies,
+    body: StepId,
+    at: [f64; 3],
+    socket: bool,
+    length: Option<f64>,
+) -> Result<Fastener, CommandError> {
+    let shape = bodies
+        .get(&body)
+        .ok_or_else(|| CommandError::new("unknown_body", "there is no such body"))?;
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let add = |a: [f64; 3], b: [f64; 3], k: f64| std::array::from_fn(|i| a[i] + b[i] * k);
+    let faces = shape.mesh(0.02).faces.len();
+    // The cylinder whose wall is nearest the point.
+    let mut best: Option<Round> = None;
+    for face in 0..faces {
+        let Ok(measured) = shape.measure(Element::Face(face)) else {
+            continue;
+        };
+        let Measure::Face {
+            shape:
+                FaceShape::Cylinder {
+                    base,
+                    axis,
+                    radius,
+                    height,
+                },
+            ..
+        } = measured.measure
+        else {
+            continue;
+        };
+        let from: [f64; 3] = add(at, base, -1.0);
+        let along = dot(from, axis);
+        let off: [f64; 3] = add(from, axis, -along);
+        let miss =
+            (dot(off, off).sqrt() - radius).abs() + (-along).max(0.0) + (along - height).max(0.0);
+        if miss < 0.5 && best.is_none_or(|b| miss < b.0) {
+            best = Some((miss, base, axis, radius, height));
+        }
+    }
+    let (_, base, axis, radius, height) =
+        best.ok_or_else(|| bad("that is not the wall of a round hole"))?;
+    let &(diameter, size) = SIZES
+        .iter()
+        .rfind(|(d, _)| *d <= radius * 2.0 + 0.01)
+        .ok_or_else(|| bad("the hole is too small for a screw (M3 is the smallest)"))?;
+    // The end of the hole the person pointed at, and the way out of it.
+    let along = dot(add(at, base, -1.0), axis);
+    let (end, out) = if along > height / 2.0 {
+        (add(base, axis, height), axis)
+    } else {
+        (base, axis.map(|v| -v))
+    };
+    let length = match length {
+        Some(l) if l.is_finite() && (2.0..=500.0).contains(&l) => l,
+        Some(_) => return Err(bad("the length goes from 2 to 500 mm")),
+        None => (((height + diameter) / 5.0).ceil() * 5.0).clamp(5.0, 500.0),
+    };
+    // Any direction across the axis.
+    let other = if out[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let across: [f64; 3] = add(other, out, -dot(other, out));
+    let across = across.map(|v| v / dot(across, across).sqrt());
+    // The screw is made standing on the point, its shank down -z, and the
+    // mates bring it to the hole.
+    let start: [f64; 3] = add(end, out, 1.0);
+    let part = Operation::Part {
+        part: if socket { "bolt_socket" } else { "bolt_hex" }.to_owned(),
+        params: BTreeMap::from([
+            ("size".to_owned(), Value::from(size)),
+            ("length".to_owned(), Value::from(length)),
+        ]),
+        at: start,
+    };
+    let mates = vec![
+        MateRef {
+            kind: MateKind::Concentric,
+            at: add(start, [diameter / 2.0, 0.0, -length / 2.0], 1.0),
+            to: body,
+            to_at: add(add(end, out, -height / 2.0), across, radius),
+            value: 0.0,
+            flip: false,
+        },
+        MateRef {
+            kind: MateKind::Coincident,
+            at: add(start, [diameter * 0.65, 0.0, 0.0], 1.0),
+            to: body,
+            to_at: add(end, across, radius + diameter * 0.15),
+            value: 0.0,
+            flip: false,
+        },
+    ];
+    Ok(Fastener {
+        size,
+        length,
+        part,
+        body,
+        mates,
+    })
+}
 
 fn bad(message: impl Into<String>) -> CommandError {
     CommandError::new("bad_argument", message)
@@ -332,7 +484,11 @@ mod tests {
     fn built(document: &Document) -> Bodies {
         let mut model = Model::new();
         model.rebuild_all(document);
-        assert!(model.states().iter().all(|s| s.error.is_none()));
+        assert!(
+            model.states().iter().all(|s| s.error.is_none()),
+            "{:?}",
+            model.errors()
+        );
         model.bodies()
     }
 
@@ -393,5 +549,36 @@ mod tests {
             json!({"points": [[0,0,0],[80,0,0],[80,50,0]], "diameter": 10, "wall": 1, "bend": 15}),
         );
         assert!(built(&d).contains_key(&pipe));
+    }
+
+    #[test]
+    fn a_screw_picks_its_size_and_sits_in_the_hole() {
+        let mut d = Document::default();
+        let plate = run(&mut d, "model.box", json!({"size": [40, 40, 10]}));
+        d.push(Operation::Hole {
+            body: plate,
+            at: [20.0, 20.0, 10.0],
+            hole: shapeit_core::Hole {
+                diameter: 6.6,
+                depth: None,
+                flat: false,
+                head: None,
+            },
+        });
+        let bodies = built(&d);
+        let screw = fastener(&bodies, plate, [23.3, 20.0, 9.0], true, None).unwrap();
+        assert_eq!((screw.size, screw.length), ("M6", 20.0));
+        let id = d.push(screw.part.clone());
+        d.push(screw.mate(id));
+        let bodies = built(&d);
+        let (min, max) = bodies[&id].bounding_box();
+        // Head on the top face, shank down through the plate, on the axis.
+        assert!((max[2] - 16.0).abs() < 0.2, "{max:?}");
+        assert!((min[2] + 10.0).abs() < 0.2, "{min:?}");
+        assert!(
+            ((min[0] + max[0]) / 2.0 - 20.0).abs() < 0.2,
+            "{min:?} {max:?}"
+        );
+        assert!(fastener(&bodies, plate, [0.0, 0.0, 5.0], true, None).is_err());
     }
 }

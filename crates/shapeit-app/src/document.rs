@@ -91,6 +91,17 @@ impl Rebuilder {
     }
 }
 
+/// How fine the display meshes are: coarser in a big assembly, so that it
+/// still turns smoothly (plan Д-34). Sizes and mass stay as fine as ever.
+fn tolerance_for(bodies: usize) -> f64 {
+    let coarser = match bodies {
+        0..=100 => 1.0,
+        101..=500 => 3.0,
+        _ => 8.0,
+    };
+    DISPLAY_TOLERANCE * coarser
+}
+
 fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
     model.rebuild(document, isolate::DEFAULT_LIMIT, cancel);
     let mut built = Built {
@@ -99,7 +110,9 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
         cancelled: cancel.is_cancelled(),
         ..Built::default()
     };
-    for (id, body) in model.bodies() {
+    let bodies = model.bodies();
+    let tolerance = tolerance_for(bodies.len());
+    for (id, body) in bodies {
         // Tessellation is kernel code too: isolated like the operations.
         if !body.is_exact() {
             built.faceted.insert(id);
@@ -107,7 +120,7 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
         let meshed = body.clone();
         let mesh = isolate::run(isolate::DEFAULT_LIMIT, cancel, move || {
             Ok((
-                meshed.mesh(DISPLAY_TOLERANCE),
+                meshed.mesh(tolerance),
                 meshed.mass_properties(DISPLAY_TOLERANCE),
             ))
         });

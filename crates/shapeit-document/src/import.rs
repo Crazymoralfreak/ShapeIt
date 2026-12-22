@@ -312,6 +312,64 @@ pub fn read(
     }
 }
 
+/// The shown bodies of another `.shapeit`, to be put in as parts (plan
+/// phase 13). They are copied: the other file may change or go.
+pub fn insert_document(path: &std::path::Path) -> Result<Read, CoreError> {
+    let document = crate::file::load(path).map_err(|e| invalid(e.to_string()))?;
+    let mut model = crate::regen::Model::new();
+    model.rebuild_all(&document);
+    let stem = path
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let shown: Vec<_> = model
+        .bodies()
+        .into_iter()
+        .filter(|(id, _)| !document.looks.get(id).is_some_and(|l| l.hidden))
+        .collect();
+    let one = shown.len() == 1;
+    let mut out = Read::default();
+    for (i, (id, body)) in shown.into_iter().enumerate() {
+        let name = document
+            .looks
+            .get(&id)
+            .map(|l| l.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| {
+                if one {
+                    stem.clone()
+                } else {
+                    format!("{stem} {}", i + 1)
+                }
+            });
+        let data = if body.is_exact() {
+            Imported::Step {
+                text: shapeit_core::exchange::write_step(&[&body], &name)?,
+            }
+        } else {
+            let mesh = body.mesh(0.01);
+            let soup = Soup {
+                points: mesh.positions.iter().map(|p| p.map(f64::from)).collect(),
+                triangles: mesh.indices.as_chunks::<3>().0.to_vec(),
+            };
+            let (soup, _) = shapeit_mesh::repair(&soup);
+            let faces = shapeit_mesh::segment(&soup, 0.05).faces;
+            Imported::mesh(&soup, &faces)
+        };
+        data.build()?;
+        out.bodies.push(Incoming {
+            name: name.clone(),
+            operation: Operation::Import { name, data },
+            report: None,
+            surfaces: None,
+        });
+    }
+    if out.bodies.is_empty() {
+        return Err(invalid("the document has no shown bodies"));
+    }
+    Ok(out)
+}
+
 /// What an enclosure is built around, from a board read from a file.
 pub fn board_shape(
     board: &shapeit_io::board::Board,

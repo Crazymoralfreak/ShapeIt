@@ -1283,3 +1283,42 @@ fn a_drawing_gets_dimensions_marks_and_a_flat_pattern() {
         "no annotations"
     );
 }
+
+#[test]
+fn a_screw_goes_into_a_hole_and_parts_come_from_another_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let plate = dir.path().join("plate.shapeit");
+    let mut s = Server::with_file(&plate).unwrap();
+    tool(
+        &mut s,
+        "run",
+        json!({"command": "model.box", "arguments": {"size": [40, 40, 10]}}),
+    );
+    let made = tool(
+        &mut s,
+        "run",
+        json!({"command": "model.hole", "arguments": {"body": "b1", "at": [20, 20, 10], "diameter": 6.6}}),
+    );
+    assert_eq!(made["isError"], false, "{made}");
+    let screw = tool(
+        &mut s,
+        "fastener",
+        json!({"body": "b1", "at": [23.3, 20, 9], "head": "hex"}),
+    );
+    assert_eq!(screw["isError"], false, "{screw}");
+    assert_eq!(screw["structuredContent"]["size"], "M6");
+    let not_a_hole = tool(&mut s, "fastener", json!({"body": "b1", "at": [0, 0, 5]}));
+    assert_eq!(not_a_hole["isError"], true, "{not_a_hole}");
+
+    let mut other = Server::with_file(&dir.path().join("frame.shapeit")).unwrap();
+    let inserted = tool(&mut other, "import_file", json!({"path": plate}));
+    assert_eq!(inserted["isError"], false, "{inserted}");
+    assert_eq!(
+        inserted["structuredContent"]["bodies"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "{inserted}"
+    );
+}

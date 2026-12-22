@@ -139,6 +139,12 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 /// Reads `path` as what its format holds.
 fn arrive(path: &Path, options: &MeshOptions) -> Result<Arrived, String> {
     let format = Format::of_path(path).ok_or("ShapeIt does not read files of this type")?;
+    // Another document: its bodies come in as parts.
+    if format == Format::Shapeit {
+        return shapeit_document::import::insert_document(path)
+            .map(Arrived::Bodies)
+            .map_err(|e| e.detail);
+    }
     let bytes = read_file(path)?;
     let name = path
         .file_stem()
@@ -257,6 +263,11 @@ impl ShapeItApp {
             self.pending_open = Some(path.to_path_buf());
             return;
         }
+        self.insert_parts(path);
+    }
+
+    /// Reads `path` in the background and adds what it holds.
+    pub(crate) fn insert_parts(&mut self, path: &Path) {
         if self.refuse_read_only() {
             return;
         }

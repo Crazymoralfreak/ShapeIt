@@ -87,6 +87,8 @@ enum Ask {
     Instruction,
     Exploded,
     Gaps,
+    Insert,
+    Screw(bool),
 }
 
 impl ShapeItApp {
@@ -311,7 +313,54 @@ impl ShapeItApp {
                 }
                 self.assembly.gaps = Some((revision, found));
             }
+            Some(Ask::Insert) => self.ask_part_file(),
+            Some(Ask::Screw(socket)) => self.screw_in(socket),
             None => {}
+        }
+    }
+
+    /// Asks for another document to take parts from.
+    fn ask_part_file(&mut self) {
+        let dialog = rfd::FileDialog::new().add_filter("ShapeIt", &["shapeit"]);
+        if let Some(path) = dialog.pick_file() {
+            self.insert_parts(&path);
+        }
+    }
+
+    /// A screw into the round hole whose wall is picked, with its mates.
+    pub(crate) fn screw_in(&mut self, socket: bool) {
+        let Some(&(body, at)) = self.picked_faces().first() else {
+            return;
+        };
+        if self.refuse_read_only() {
+            return;
+        }
+        let made = shapeit_document::assembly::fastener(
+            &self.workspace.built.bodies,
+            body,
+            at,
+            socket,
+            None,
+        );
+        match made {
+            Ok(screw) => {
+                let label = self.tr.tr("assembly-screw");
+                self.workspace.change(&label, |d| {
+                    let id = d.push(screw.part.clone());
+                    d.push(screw.mate(id));
+                });
+                let text = self.tr.tr_args(
+                    "assembly-screw-done",
+                    &[("size", screw.size), ("length", &screw.length.to_string())],
+                );
+                self.notices.push(text);
+            }
+            Err(e) => {
+                let text = self
+                    .tr
+                    .tr_args("assembly-mate-failed", &[("why", &e.message)]);
+                self.notices.push(text);
+            }
         }
     }
 
@@ -377,6 +426,23 @@ impl ShapeItApp {
                         }
                     } else {
                         caption(ui, palette, tr.tr("assembly-mate-hint"));
+                    }
+                    ui.separator();
+                    if ui.button(tr.tr("assembly-insert")).clicked() {
+                        ask = Some(Ask::Insert);
+                    }
+                    if faces.len() == 1 {
+                        ui.horizontal(|ui| {
+                            ui.label(tr.tr("assembly-screw"));
+                            if ui.button(tr.tr("assembly-screw-socket")).clicked() {
+                                ask = Some(Ask::Screw(true));
+                            }
+                            if ui.button(tr.tr("assembly-screw-hex")).clicked() {
+                                ask = Some(Ask::Screw(false));
+                            }
+                        });
+                    } else {
+                        caption(ui, palette, tr.tr("assembly-screw-hint"));
                     }
                     ui.separator();
                     ui.label(RichText::new(tr.tr("assembly-bill")).strong());
