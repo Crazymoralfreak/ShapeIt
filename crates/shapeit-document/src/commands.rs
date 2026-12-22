@@ -588,7 +588,8 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         Operation::Sketch { .. }
         | Operation::SpaceSketch { .. }
         | Operation::Plane { .. }
-        | Operation::Axis { .. } => (vec![], vec![], vec![]),
+        | Operation::Axis { .. }
+        | Operation::Scan { .. } => (vec![], vec![], vec![]),
         Operation::Extrude {
             combine, target, ..
         }
@@ -620,6 +621,8 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         Operation::Mirror { separate: true, .. }
         | Operation::Part { .. }
         | Operation::Frame { .. }
+        | Operation::Import { .. }
+        | Operation::Enclosure { .. }
         | Operation::Blank { .. }
         | Operation::Script { .. } => (vec![step], vec![], vec![]),
     }
@@ -667,6 +670,10 @@ pub fn label(operation: &Operation) -> String {
         Operation::Pattern { .. } => "pattern".to_owned(),
         Operation::Part { part, params, .. } => crate::parts::label(part, params),
         Operation::Frame { section, .. } => format!("frame {section}"),
+        Operation::Import { name, .. } => format!("import {name}"),
+        Operation::Enclosure { lid: false, .. } => "enclosure".to_owned(),
+        Operation::Enclosure { lid: true, .. } => "enclosure lid".to_owned(),
+        Operation::Scan { name, .. } => format!("scan {name}"),
         Operation::Script { name, params, .. } => {
             let values: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
             format!("script {name} {}", values.join(" "))

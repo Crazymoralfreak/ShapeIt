@@ -106,6 +106,19 @@ pub fn plane(document: &Document, text: &str) -> Result<SketchPlane, CommandErro
 
 /// The construction planes and axes not deleted, in step order.
 pub fn live(document: &Document) -> Vec<(StepId, &Operation)> {
+    live_of(document, |op| {
+        matches!(op, Operation::Plane { .. } | Operation::Axis { .. })
+    })
+}
+
+/// Scans (Д-37) that are in the model now: not suppressed, rolled back
+/// or deleted.
+pub fn scans(document: &Document) -> Vec<(StepId, &Operation)> {
+    live_of(document, |op| matches!(op, Operation::Scan { .. }))
+}
+
+fn live_of(document: &Document, kind: impl Fn(&Operation) -> bool) -> Vec<(StepId, &Operation)> {
+    let built = document.built_until().unwrap_or(document.steps.len());
     let deleted: std::collections::HashSet<StepId> = document
         .steps
         .iter()
@@ -118,12 +131,8 @@ pub fn live(document: &Document) -> Vec<(StepId, &Operation)> {
     document
         .steps
         .iter()
-        .filter(|s| {
-            matches!(
-                s.operation,
-                Operation::Plane { .. } | Operation::Axis { .. }
-            )
-        })
+        .take(built)
+        .filter(|s| kind(&s.operation) && !s.suppressed)
         .filter(|s| !deleted.contains(&s.id))
         .map(|s| (s.id, &s.operation))
         .collect()

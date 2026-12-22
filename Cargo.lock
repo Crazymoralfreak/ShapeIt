@@ -2516,6 +2516,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -4854,8 +4856,10 @@ dependencies = [
  "clap",
  "serde_json",
  "shapeit-app",
+ "shapeit-core",
  "shapeit-document",
  "shapeit-i18n",
+ "shapeit-io",
  "shapeit-mcp",
  "shapeit-settings",
  "shapeit-testkit",
@@ -4884,9 +4888,11 @@ dependencies = [
  "shapeit-document",
  "shapeit-help",
  "shapeit-i18n",
+ "shapeit-io",
  "shapeit-learn",
  "shapeit-library",
  "shapeit-mcp",
+ "shapeit-mesh",
  "shapeit-numbers",
  "shapeit-redact",
  "shapeit-render",
@@ -4948,11 +4954,14 @@ dependencies = [
 name = "shapeit-document"
 version = "0.0.1"
 dependencies = [
+ "base64",
  "rhai",
  "serde",
  "serde_json",
  "shapeit-core",
+ "shapeit-io",
  "shapeit-library",
+ "shapeit-mesh",
  "shapeit-numbers",
  "shapeit-sketch",
  "tempfile",
@@ -4971,6 +4980,20 @@ dependencies = [
  "fluent-syntax",
  "sys-locale",
  "unic-langid",
+]
+
+[[package]]
+name = "shapeit-io"
+version = "0.0.1"
+dependencies = [
+ "base64",
+ "image",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "shapeit-mesh",
+ "shapeit-sketch",
+ "zip 9.10.0",
 ]
 
 [[package]]
@@ -5001,6 +5024,7 @@ dependencies = [
 name = "shapeit-library"
 version = "0.0.1"
 dependencies = [
+ "serde",
  "serde_json",
  "shapeit-core",
 ]
@@ -5017,6 +5041,7 @@ dependencies = [
  "shapeit-commands",
  "shapeit-core",
  "shapeit-document",
+ "shapeit-io",
  "shapeit-library",
  "shapeit-render",
  "shapeit-ui-kit",

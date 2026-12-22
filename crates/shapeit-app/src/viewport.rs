@@ -28,6 +28,9 @@ struct Gpu {
     software: bool,
 }
 
+/// The most scan points drawn; more are thinned evenly.
+const SCAN_DOTS: usize = 40_000;
+
 #[derive(Default)]
 pub struct ViewportPanel {
     pub camera: Camera,
@@ -39,6 +42,8 @@ pub struct ViewportPanel {
     pub navigation: Navigation,
     /// A primitive waiting for a click on the grid to be placed there.
     pub placing: Option<shapeit_core::Primitive>,
+    /// A click picks a point of a scan to fit a surface to (Д-37).
+    pub fitting: bool,
     gpu: Option<Gpu>,
     /// The software-rendering note was closed for this session.
     software_note_closed: bool,
@@ -94,6 +99,8 @@ pub enum ViewportAction {
     PinSizes,
     /// Remove pinned size `n`.
     Unpin(usize),
+    /// Fit to the points of `scan` round `at`.
+    FitScan { scan: StepId, at: [f64; 3] },
     /// Remove every pinned size.
     UnpinAll,
     /// A handle on the selection.
@@ -421,6 +428,7 @@ impl ViewportPanel {
         }
         if !sketching
             && placing.is_none()
+            && !self.fitting
             && !gripping
             && hot.is_none()
             && response.clicked_by(egui::PointerButton::Primary)
@@ -484,6 +492,21 @@ impl ViewportPanel {
         }
 
         let painter = ui.painter_at(rect);
+        let picked_scan = Self::draw_scans(
+            &painter,
+            workspace,
+            palette,
+            &screen,
+            self.fitting.then_some(()).and(pointer),
+        );
+        if self.fitting {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            if response.clicked_by(egui::PointerButton::Primary)
+                && let Some((scan, at)) = picked_scan
+            {
+                actions.push(ViewportAction::FitScan { scan, at });
+            }
+        }
         Self::draw_vertices(&painter, workspace, palette, screen);
         if !sketching {
             let mm_per_point = camera.units_per_point(f64::from(rect.height()));
@@ -676,6 +699,54 @@ impl ViewportPanel {
                 _ => {}
             }
         }
+    }
+
+    /// The points of scans as small dots, at most [`SCAN_DOTS`] of them;
+    /// returns the point nearest `pointer` within a few points of it.
+    fn draw_scans(
+        painter: &egui::Painter,
+        workspace: &Workspace,
+        palette: &Palette,
+        screen: &impl Fn(DVec3) -> Option<egui::Pos2>,
+        pointer: Option<egui::Pos2>,
+    ) -> Option<(StepId, [f64; 3])> {
+        let scans = workspace.scans();
+        let total: usize = scans.iter().map(|s| s.1.len()).sum();
+        if total == 0 {
+            return None;
+        }
+        let step = total.div_ceil(SCAN_DOTS).max(1);
+        let color = palette.viewport.edges.gamma_multiply(0.85);
+        let mut mesh = egui::Mesh::default();
+        let mut best: Option<(f32, StepId, [f64; 3])> = None;
+        let r = 1.1;
+        for (id, points) in &scans {
+            for p in points.iter().step_by(step) {
+                let Some(s) = screen(DVec3::from(*p)) else {
+                    continue;
+                };
+                if !painter.clip_rect().contains(s) {
+                    continue;
+                }
+                mesh.add_colored_rect(
+                    egui::Rect::from_center_size(s, egui::vec2(2.0 * r, 2.0 * r)),
+                    color,
+                );
+                if let Some(at) = pointer {
+                    let d = s.distance(at);
+                    if d < 10.0 && best.is_none_or(|b| d < b.0) {
+                        best = Some((d, *id, *p));
+                    }
+                }
+            }
+        }
+        painter.add(egui::Shape::mesh(mesh));
+        if let Some((_, _, p)) = best
+            && let Some(s) = screen(DVec3::from(p))
+        {
+            painter.circle_stroke(s, 7.0, egui::Stroke::new(2.0, palette.accent));
+        }
+        best.map(|b| (b.1, b.2))
     }
 
     fn draw_vertices(

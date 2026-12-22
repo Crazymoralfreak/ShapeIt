@@ -223,6 +223,22 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "no_turn")]
         rotation: f64,
     },
+    /// A new body read from a file and kept in the document (phase 7).
+    Import {
+        name: String,
+        data: crate::import::Imported,
+    },
+    /// Points of a scan shown under the model (Д-37); no body, no mass.
+    /// `points` are packed as in [`crate::import::pack_points`].
+    Scan { name: String, points: String },
+    /// A new body: the box (or, `lid`, its lid) of an enclosure around a
+    /// printed circuit board (Д-3).
+    Enclosure {
+        board: shapeit_library::enclosure::BoardShape,
+        params: shapeit_library::enclosure::Params,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lid: bool,
+    },
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]

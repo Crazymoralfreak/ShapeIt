@@ -33,8 +33,9 @@ fn bad(message: impl Into<String>) -> CoreError {
     CoreError::new(ErrorKind::InvalidInput, message)
 }
 
-/// The faces of a faceted body as planar triangles: a shell of the kernel's
-/// own kinds that STEP writes as `ADVANCED_FACE`s on `PLANE`s.
+/// The faces of a faceted body as a shell of the kernel's own kinds that
+/// STEP writes as `ADVANCED_FACE`s on `PLANE`s: a flat face of the body is
+/// one polygon (with its holes), a curved one stays triangles.
 fn planar_shell(facets: &Facets) -> CompressedShell<Point3, Curve, Surface> {
     let vertices: Vec<Point3> = facets
         .positions
@@ -57,23 +58,52 @@ fn planar_shell(facets: &Facets) -> CompressedShell<Point3, Curve, Surface> {
             orientation: a < b,
         }
     };
-    let faces = facets
-        .triangles
-        .iter()
-        .map(|t| {
-            let boundary = vec![
-                edge(t[0], t[1], &mut edges),
-                edge(t[1], t[2], &mut edges),
-                edge(t[2], t[0], &mut edges),
-            ];
-            let [a, b, c] = t.map(|i| vertices[i as usize]);
-            CompressedFace {
-                boundaries: vec![boundary],
-                orientation: true,
-                surface: Surface::Plane(Plane::new(a, b, c)),
+    let size = {
+        let (lo, hi) = facets.bounds();
+        (0..3).map(|i| hi[i] - lo[i]).fold(0.0, f64::max).max(1e-9)
+    };
+    let mut by_face: Vec<Vec<usize>> = vec![Vec::new(); facets.face_count as usize];
+    for (t, f) in facets.faces.iter().enumerate() {
+        if let Some(list) = by_face.get_mut(*f as usize) {
+            list.push(t);
+        }
+    }
+    let mut faces = Vec::new();
+    for list in by_face {
+        let tris: Vec<[u32; 3]> = list.iter().map(|&t| facets.triangles[t]).collect();
+        match flat_loops(&tris, &vertices, size) {
+            Some((plane, loops)) => {
+                let boundaries = loops
+                    .iter()
+                    .map(|l| {
+                        (0..l.len())
+                            .map(|i| edge(l[i], l[(i + 1) % l.len()], &mut edges))
+                            .collect()
+                    })
+                    .collect();
+                faces.push(CompressedFace {
+                    boundaries,
+                    orientation: true,
+                    surface: Surface::Plane(plane),
+                });
             }
-        })
-        .collect();
+            None => {
+                for t in tris {
+                    let boundary = vec![
+                        edge(t[0], t[1], &mut edges),
+                        edge(t[1], t[2], &mut edges),
+                        edge(t[2], t[0], &mut edges),
+                    ];
+                    let [a, b, c] = t.map(|i| vertices[i as usize]);
+                    faces.push(CompressedFace {
+                        boundaries: vec![boundary],
+                        orientation: true,
+                        surface: Surface::Plane(Plane::new(a, b, c)),
+                    });
+                }
+            }
+        }
+    }
     CompressedShell {
         vertices,
         edges,
@@ -82,6 +112,94 @@ fn planar_shell(facets: &Facets) -> CompressedShell<Point3, Curve, Surface> {
         edge_stable_ids: None,
         face_stable_ids: None,
     }
+}
+
+/// When the triangles lie in one plane: that plane, with the outline and
+/// holes of the region as loops of vertices, turning the way the triangles
+/// do. `None` for a curved face, or one whose outline does not close.
+fn flat_loops(tris: &[[u32; 3]], vertices: &[Point3], size: f64) -> Option<(Plane, Vec<Vec<u32>>)> {
+    if tris.len() < 2 {
+        return None;
+    }
+    let at = |i: u32| vertices[i as usize];
+    // The normal of the largest triangle, for a steady plane.
+    let (mut best, mut normal) = (0.0, Vector3::new(0.0, 0.0, 0.0));
+    let mut origin = at(tris[0][0]);
+    for t in tris {
+        let n = (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0]));
+        let m = n.magnitude();
+        if m > best {
+            best = m;
+            normal = n / m;
+            origin = at(t[0]);
+        }
+    }
+    if best <= 0.0 {
+        return None;
+    }
+    let tolerance = size * 1e-7;
+    for t in tris {
+        for &i in t {
+            if (at(i) - origin).dot(normal).abs() > tolerance {
+                return None;
+            }
+        }
+    }
+    // Edges used once in the region are its outline.
+    let mut count: HashMap<(u32, u32), i32> = HashMap::new();
+    for t in tris {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            *count.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+        }
+    }
+    let mut next: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut left = 0usize;
+    for t in tris {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if count.get(&(a.min(b), a.max(b))) == Some(&1) {
+                next.entry(a).or_default().push(b);
+                left += 1;
+            }
+        }
+    }
+    let mut loops = Vec::new();
+    while left > 0 {
+        let start = *next.iter().find(|(_, v)| !v.is_empty())?.0;
+        let mut l = vec![start];
+        let mut here = start;
+        loop {
+            let to = next.get_mut(&here)?.pop()?;
+            left -= 1;
+            if to == start {
+                break;
+            }
+            l.push(to);
+            here = to;
+        }
+        if l.len() < 3 {
+            return None;
+        }
+        loops.push(l);
+    }
+    // The plane's own axes give the face the triangles' turning.
+    let p = Plane::new(
+        origin,
+        origin + any_perpendicular(normal),
+        origin + normal.cross(any_perpendicular(normal)),
+    );
+    Some((p, loops))
+}
+
+fn any_perpendicular(n: Vector3) -> Vector3 {
+    let other = if n.x.abs() < 0.9 {
+        Vector3::unit_x()
+    } else {
+        Vector3::unit_y()
+    };
+    let p = n.cross(other);
+    p / p.magnitude()
 }
 
 /// The bodies as one STEP AP214 file in millimetres. `name` goes into the
@@ -257,6 +375,37 @@ mod tests {
         let back = read_step(text.as_bytes()).unwrap();
         assert_eq!(back.bodies.len(), 1, "{:?}", back.skipped);
         assert!((volume(&back.bodies[0]) - 1000.0 / 6.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn a_flat_face_of_a_faceted_body_is_one_step_face() {
+        // A box with a ball cut from a corner goes faceted; its six flat
+        // faces (one with a round notch) stay six faces, the ball's
+        // triangles stay triangles.
+        let block = Primitive::Box {
+            size: [20.0, 20.0, 20.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let ball = Primitive::Sphere { radius: 6.0 }
+            .build([20.0, 20.0, 20.0])
+            .unwrap();
+        let cut = block.boolean(crate::Boolean::Difference, &ball).unwrap();
+        assert!(!cut.is_exact());
+        let text = write_step(&[&cut], "notched").unwrap();
+        let faces = text.matches("ADVANCED_FACE").count();
+        let Shape::Faceted(f) = &cut.shape else {
+            unreachable!()
+        };
+        assert!(
+            faces < f.triangles.len(),
+            "{faces} of {}",
+            f.triangles.len()
+        );
+        let back = read_step(text.as_bytes()).unwrap();
+        let v0 = cut.mass_properties(0.01).volume;
+        let v1 = back.bodies[0].mass_properties(0.01).volume;
+        assert!((v0 - v1).abs() / v0 < 1e-3, "{v0} {v1}");
     }
 
     #[test]

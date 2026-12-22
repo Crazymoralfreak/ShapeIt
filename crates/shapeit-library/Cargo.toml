@@ -13,5 +13,6 @@ description = "Engineering parts of ShapeIt: standard fasteners, bearings, gears
 workspace = true
 
 [dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 shapeit-core.workspace = true

@@ -9,6 +9,7 @@ pub mod design_table;
 pub mod features;
 pub mod file;
 pub mod history;
+pub mod import;
 pub mod model;
 pub mod parts;
 pub mod perf;

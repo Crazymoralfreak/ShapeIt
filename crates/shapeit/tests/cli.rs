@@ -104,7 +104,58 @@ fn export_writes_a_binary_stl_of_the_shown_bodies() {
     let refused = shapeit(&[
         "export".as_ref(),
         file.as_os_str(),
-        dir.path().join("a.obj").as_os_str(),
+        dir.path().join("a.xyz").as_os_str(),
     ]);
     assert_eq!(refused.status.code(), Some(2));
+}
+
+#[test]
+fn export_by_extension_and_diff() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("block.shapeit");
+    let mut document = shapeit_document::Document::new();
+    document.push(shapeit_document::Operation::Primitive {
+        primitive: shapeit_core::Primitive::Box {
+            size: [30.0, 20.0, 10.0],
+        },
+        at: [0.0; 3],
+    });
+    shapeit_document::file::save(&document, &file).unwrap();
+    for ext in ["step", "3mf", "obj", "glb", "ply"] {
+        let out_file = dir.path().join(format!("die.{ext}"));
+        let out = shapeit(&["export".as_ref(), file.as_os_str(), out_file.as_os_str()]);
+        assert!(
+            out.status.success(),
+            "{ext}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(std::fs::metadata(&out_file).unwrap().len() > 100, "{ext}");
+    }
+    // The same file has no differences; the STEP of it neither.
+    let same = shapeit(&["diff".as_ref(), file.as_os_str(), file.as_os_str()]);
+    assert_eq!(
+        same.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&same.stderr)
+    );
+    let step = dir.path().join("die.step");
+    let json = shapeit(&[
+        "diff".as_ref(),
+        file.as_os_str(),
+        step.as_os_str(),
+        "--json".as_ref(),
+    ]);
+    let rows: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(rows.as_array().map(Vec::len), Some(1), "{rows}");
+    assert_eq!(rows[0]["change"], "same", "{rows}");
+    // A mesh of it differs only in how faces are split: still the same.
+    let mesh = dir.path().join("die.3mf");
+    let out = shapeit(&["diff".as_ref(), file.as_os_str(), mesh.as_os_str()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
 }

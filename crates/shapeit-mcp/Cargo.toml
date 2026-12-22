@@ -15,6 +15,7 @@ workspace = true
 shapeit-commands.workspace = true
 serde_json = "1.0.157"
 shapeit-document.workspace = true
+shapeit-io.workspace = true
 shapeit-library.workspace = true
 shapeit-core.workspace = true
 shapeit-render = { path = "../shapeit-render" }

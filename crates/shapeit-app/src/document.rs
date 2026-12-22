@@ -164,6 +164,9 @@ pub struct Workspace {
     pub diff: BTreeMap<StepId, Comparison>,
     /// Sizes of parts already measured, for the `content` they are of.
     sizes: std::cell::RefCell<SizeCache>,
+    /// Points of scans, unpacked once.
+    scan_points:
+        std::cell::RefCell<std::collections::HashMap<StepId, std::sync::Arc<Vec<[f64; 3]>>>>,
 }
 
 use shapeit_core::measure::{Element, Measured};
@@ -208,6 +211,7 @@ impl Workspace {
             content: 0,
             proposal: None,
             sizes: std::cell::RefCell::default(),
+            scan_points: std::cell::RefCell::default(),
             proposal_built: None,
             proposal_asked: 0,
             proposal_shown: 0,
@@ -617,10 +621,42 @@ impl Workspace {
         }
     }
 
-    /// The bounds of all visible bodies, for "Fit to view".
+    /// The scans in the model with their points.
+    pub fn scans(&self) -> Vec<(StepId, std::sync::Arc<Vec<[f64; 3]>>)> {
+        let document = self.editor.document();
+        let mut cache = self.scan_points.borrow_mut();
+        shapeit_document::datums::scans(document)
+            .into_iter()
+            .filter_map(|(id, op)| {
+                let shapeit_document::Operation::Scan { points, .. } = op else {
+                    return None;
+                };
+                let points = cache
+                    .entry(id)
+                    .or_insert_with(|| {
+                        std::sync::Arc::new(
+                            shapeit_document::import::unpack_points(points).unwrap_or_default(),
+                        )
+                    })
+                    .clone();
+                Some((id, points))
+            })
+            .collect()
+    }
+
+    /// The bounds of all visible bodies and scans, for "Fit to view".
     pub fn bounds(&self) -> Option<(DVec3, DVec3)> {
         let document = self.editor.document();
         let mut out: Option<(DVec3, DVec3)> = None;
+        for (_, points) in self.scans() {
+            for p in points.iter().step_by((points.len() / 4096).max(1)) {
+                let p = DVec3::from(*p);
+                out = Some(match out {
+                    Some((a, b)) => (a.min(p), b.max(p)),
+                    None => (p, p),
+                });
+            }
+        }
         for (id, mass) in &self.built.mass {
             if document.looks.get(id).is_some_and(|l| l.hidden) {
                 continue;

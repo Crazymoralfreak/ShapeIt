@@ -17,6 +17,7 @@ serde_json = "1"
 shapeit-app.workspace = true
 shapeit-i18n.workspace = true
 shapeit-mcp.workspace = true
+shapeit-io.workspace = true
 shapeit-settings.workspace = true
 shapeit-document.workspace = true
 
@@ -66,5 +67,7 @@ section = "graphics"
 
 [dev-dependencies]
 serde_json = "1"
+shapeit-core.workspace = true
+shapeit-document.workspace = true
 shapeit-testkit = { path = "../shapeit-testkit" }
 tempfile = "3.27.0"

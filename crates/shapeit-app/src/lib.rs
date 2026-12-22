@@ -15,6 +15,7 @@ mod bridge;
 mod chat;
 mod document;
 mod examples;
+mod exchange_ui;
 mod feature_card;
 mod handles;
 mod help_window;
@@ -37,6 +38,7 @@ mod table_ui;
 mod theme_editor;
 mod timeline;
 mod toolbar;
+mod trace_ui;
 mod transfer;
 mod units;
 mod updates;
@@ -252,6 +254,18 @@ struct ShapeItApp {
     grip_pending: bool,
     /// A drag ended: apply its card once the rebuild shows no error.
     grip_closing: bool,
+    /// Files in and out (phase 7).
+    exchange: exchange_ui::ExchangeUi,
+    /// A picture being traced into a sketch (Д-12).
+    trace: Option<trace_ui::TraceDialog>,
+    /// An enclosure being set for a board (Д-3).
+    enclosure: Option<trace_ui::EnclosureDialog>,
+    /// A file to open, once unsaved changes are answered.
+    pending_open: Option<std::path::PathBuf>,
+    /// The export waiting for the path dialog of `serve`.
+    pending_export: Option<exchange_ui::ExportCard>,
+    /// The window's context, for threads that finish work to wake it.
+    repaint: std::sync::Arc<std::sync::OnceLock<egui::Context>>,
 }
 
 impl ShapeItApp {
@@ -344,6 +358,12 @@ impl ShapeItApp {
             grip: None,
             grip_pending: false,
             grip_closing: false,
+            exchange: exchange_ui::ExchangeUi::default(),
+            trace: None,
+            enclosure: None,
+            pending_open: None,
+            pending_export: None,
+            repaint: std::sync::Arc::default(),
             measuring: startup.measure.clone().map(measure::Measuring::new),
         }
     }
@@ -668,6 +688,7 @@ impl ShapeItApp {
             ViewportAction::SetSize(target, value) => self.set_size(target, value),
             ViewportAction::Handle(event) => self.handle_event(event),
             ViewportAction::Place(at) => self.place(Some(at)),
+            ViewportAction::FitScan { scan, at } => self.fit_scan(scan, at),
             // Pinned sizes are kept in the document, not in its history.
             ViewportAction::PinSizes => {
                 let pins = crate::size_labels::pins_of_selection(&self.workspace);
@@ -1289,6 +1310,12 @@ impl ShapeItApp {
     /// can drive it without a real window.
     fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let _ = self.repaint.set(ctx.clone());
+        self.take_dropped(&ctx);
+        self.poll_exchange();
+        if let Some(path) = self.pending_open.take() {
+            self.ask_or(model_ui::Pending::Open(path), &ctx);
+        }
         if let Some(done) = self.measuring.as_mut().and_then(|m| m.frame(&ctx)) {
             let (out, results) = done;
             if let Err(e) = std::fs::write(&out, results.to_json()) {
@@ -1393,6 +1420,12 @@ impl ShapeItApp {
             self.viewport_action(&ctx, action);
         }
         self.parts_window(&ctx, viewport_rect);
+        self.export_card(&ctx, viewport_rect);
+        self.import_report(&ctx, viewport_rect);
+        self.fit_card(&ctx, viewport_rect);
+        self.compare_window(&ctx);
+        self.trace_window(&ctx);
+        self.enclosure_window(&ctx);
         self.part_card(&ctx, viewport_rect);
         self.frame_card(&ctx, viewport_rect);
         self.blank_card(&ctx, viewport_rect);

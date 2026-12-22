@@ -160,6 +160,9 @@ at that point fails; the file is still valid and the step is shown as failed.
 | `frame` | `sketch`: a `space_sketch` step; `section`: a profile such as `al_2020`, `tube_sq_40x2`; `rotation`: degrees, absent for 0 | A new body: a bar along each line of the sketch, mitred where two meet, cut square where three or more meet |
 | `script` | `name`; `code`: a Rhai script; `params`: `{name: value}`; `declared`: the parameters the script asks for, `{name, default, min, max}`; `api`: the version of the functions it calls, now 1 | A new body: every shown body the script makes in an empty document, joined. A script for a newer `api` fails with a note to update ShapeIt |
 | `blank` | `name`; `source`: a whole `document.json` with `blank` set; `params`: `{variable: value}`; `at` | A new body: `source` with its variables set to `params`, every shown body joined, moved by `at`. The copy makes the file open without the user's blank |
+| `import` | `name`; `data`: `{kind: "step", text}` — a STEP file of one body — or `{kind: "mesh", points, triangles, faces}` — base64 of little-endian `f32` x, y, z per point, `u32` three corners per triangle, `u32` the recognised face of each triangle | A new body from a file, carried in the document so it opens without that file |
+| `scan` | `name`; `points`: base64 of little-endian `f32` x, y, z, at most 2 000 000 points | A cloud of points from a scan to fit planes and axes to; no body |
+| `enclosure` | `board`: `{min, max, thickness, holes: [[[x, y], d], …], openings: [{edge: 0–3 (−x, +x, −y, +y), from, to, bottom}]}`; `params`: `{wall, floor, clearance, standoff, above, lid, port, fit}`; `lid`: `true` for the lid | A new body: the base of a box round the board's rectangle, with standoffs and openings, or its lid |
 
 `extent`, by `kind`: `distance` with `distance` (negative: against the
 normal); `symmetric` with `distance` (half each way); `two_sides` with

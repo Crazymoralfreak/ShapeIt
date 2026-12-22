@@ -466,6 +466,9 @@ impl Session {
             Operation::Primitive { .. }
             | Operation::Part { .. }
             | Operation::Frame { .. }
+            | Operation::Import { .. }
+            | Operation::Enclosure { .. }
+            | Operation::Scan { .. }
             | Operation::Blank { .. }
             | Operation::Script { .. }
             | Operation::Sketch { .. }
@@ -498,6 +501,53 @@ impl Session {
             deleted,
             details,
         })
+    }
+
+    /// Appends steps brought in from a file, as one change, each with its
+    /// name; returns their ids. Not with a window: there the person imports.
+    pub fn add_imported(
+        &mut self,
+        label: &str,
+        steps: Vec<(String, Operation)>,
+    ) -> Result<Vec<StepId>, (String, String)> {
+        if self.window.is_some() {
+            return Err((
+                "window_imports".into(),
+                "with a window open, files are brought in by the person: File → Import".into(),
+            ));
+        }
+        if self.read_only {
+            return Err(read_only());
+        }
+        let mut ids = Vec::new();
+        self.editor.change(label, |d| {
+            for (name, operation) in steps {
+                let id = d.push(operation);
+                d.looks.entry(id).or_default().name = name;
+                ids.push(id);
+            }
+        });
+        self.rebuild();
+        let errors = self.errors();
+        if let Some((_, error)) = errors.iter().find(|(id, _)| ids.contains(id)) {
+            let failed = step_failed(error);
+            self.editor.undo();
+            self.rebuild();
+            return Err(failed);
+        }
+        self.save()?;
+        Ok(ids)
+    }
+
+    /// The shown bodies with their names.
+    pub fn shown_bodies(&self) -> Vec<(String, Body)> {
+        let document = self.editor.document();
+        self.model
+            .bodies()
+            .into_iter()
+            .filter(|(id, _)| !document.looks.get(id).is_some_and(|l| l.hidden))
+            .map(|(id, body)| (document.body_name(id), body))
+            .collect()
     }
 
     /// Takes back the last step (`redo` false) or puts it back.

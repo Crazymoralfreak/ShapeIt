@@ -55,6 +55,12 @@ enum Command {
         #[arg(long, default_value_t = shapeit_mcp::files::EXPORT_TOLERANCE)]
         tolerance: f64,
     },
+    Diff {
+        before: std::path::PathBuf,
+        after: std::path::PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 impl Command {
@@ -66,6 +72,7 @@ impl Command {
             Command::Info { .. } => "info",
             Command::Regen { .. } => "regen",
             Command::Export { .. } => "export",
+            Command::Diff { .. } => "diff",
         }
     }
 }
@@ -203,6 +210,11 @@ fn main() -> ExitCode {
             out,
             tolerance,
         }) => export(&tr, &file, &out, tolerance),
+        Some(Command::Diff {
+            before,
+            after,
+            json,
+        }) => diff(&tr, &before, &after, json),
         Some(command) => {
             eprintln!(
                 "{}\n{}",
@@ -243,6 +255,12 @@ fn localized_cli(tr: &Localizer) -> clap::Command {
                 .mut_arg("file", |a| a.help(tr.tr("cli-arg-file")))
                 .mut_arg("out", |a| a.help(tr.tr("cli-arg-out")))
                 .mut_arg("tolerance", |a| a.help(tr.tr("cli-arg-tolerance")))
+        })
+        .mut_subcommand("diff", |c| {
+            c.about(tr.tr("cli-diff"))
+                .mut_arg("before", |a| a.help(tr.tr("cli-diff-before")))
+                .mut_arg("after", |a| a.help(tr.tr("cli-diff-after")))
+                .mut_arg("json", |a| a.help(tr.tr("cli-arg-json")))
         })
         .mut_arg("software_render", |a| a.help(tr.tr("cli-software-render")))
         .mut_arg("file", |a| a.help(tr.tr("cli-open-file")))
@@ -333,17 +351,17 @@ fn info(tr: &Localizer, file: &std::path::Path, json: bool, regen: bool) -> Exit
     }
 }
 
-/// `shapeit export`: binary STL for now; other formats come in phase 7.
+/// `shapeit export`: the format by the extension of `out`.
 fn export(
     tr: &Localizer,
     file: &std::path::Path,
     out: &std::path::Path,
     tolerance: f64,
 ) -> ExitCode {
-    let stl = out
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("stl"));
-    if !stl {
+    let known = shapeit_io::Format::of_path(out).is_some_and(|f| {
+        shapeit_io::Format::EXPORT.contains(&f) || shapeit_io::Format::SKETCH_EXPORT.contains(&f)
+    });
+    if !known {
         eprintln!("{}", tr.tr("cli-export-formats"));
         return ExitCode::from(2);
     }
@@ -351,15 +369,16 @@ fn export(
         eprintln!("{}", tr.tr("cli-export-tolerance"));
         return ExitCode::from(2);
     }
-    match shapeit_mcp::files::export_stl(file, out, tolerance) {
-        Ok(triangles) => {
+    match shapeit_mcp::files::export(file, out, tolerance) {
+        Ok(written) => {
             println!(
                 "{}",
                 tr.tr_args(
                     "cli-export-done",
                     &[
                         ("file", &out.display().to_string()),
-                        ("triangles", &triangles.to_string())
+                        ("items", &written.items.to_string()),
+                        ("bytes", &written.bytes.to_string()),
                     ],
                 )
             );
@@ -369,5 +388,73 @@ fn export(
             eprintln!("{}", tr.tr_args("cli-file-error", &[("reason", &reason)]));
             ExitCode::FAILURE
         }
+    }
+}
+
+/// `shapeit diff`: exit code 0 when nothing differs, 1 when something does.
+fn diff(tr: &Localizer, before: &std::path::Path, after: &std::path::Path, json: bool) -> ExitCode {
+    let rows = match shapeit_mcp::diff::diff(before, after) {
+        Ok(rows) => rows,
+        Err(reason) => {
+            eprintln!("{}", tr.tr_args("cli-file-error", &[("reason", &reason)]));
+            return ExitCode::from(2);
+        }
+    };
+    use shapeit_mcp::diff::Change;
+    let differs = rows.iter().any(|r| r.change != Change::Same);
+    if json {
+        match serde_json::to_string_pretty(&rows) {
+            Ok(text) => println!("{text}"),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(2);
+            }
+        }
+    } else {
+        for r in &rows {
+            let name = r
+                .after
+                .clone()
+                .or_else(|| r.before.clone())
+                .unwrap_or_default();
+            let line = match &r.change {
+                Change::Same => tr.tr_args("diff-same", &[("name", &name)]),
+                Change::Moved { by } => tr.tr_args(
+                    "diff-moved",
+                    &[
+                        ("name", &name),
+                        ("by", &format!("{}, {}, {}", by[0], by[1], by[2])),
+                    ],
+                ),
+                Change::Changed {
+                    volume_before,
+                    volume_after,
+                    faces_added,
+                    faces_changed,
+                    faces_removed,
+                } => tr.tr_args(
+                    "diff-changed",
+                    &[
+                        ("name", &name),
+                        ("before", &volume_before.to_string()),
+                        ("after", &volume_after.to_string()),
+                        ("added", &faces_added.to_string()),
+                        ("changed", &faces_changed.to_string()),
+                        ("removed", &faces_removed.to_string()),
+                    ],
+                ),
+                Change::Added => tr.tr_args("diff-added", &[("name", &name)]),
+                Change::Removed => tr.tr_args("diff-removed", &[("name", &name)]),
+            };
+            println!("{line}");
+        }
+        if !differs {
+            println!("{}", tr.tr("diff-none"));
+        }
+    }
+    if differs {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     }
 }

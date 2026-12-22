@@ -152,6 +152,24 @@ mod platform {
     }
 }
 
+/// Opens a file with the program the system gives its type, as a double
+/// click would (a slicer for `.3mf`, say). Returns whether it was started.
+pub fn open_path(path: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    let mut command = std::process::Command::new("explorer.exe");
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = std::process::Command::new("xdg-open");
+    command
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

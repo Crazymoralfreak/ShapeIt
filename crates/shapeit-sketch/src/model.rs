@@ -129,6 +129,31 @@ impl SketchPlane {
         cross(self.x_axis, self.y_axis)
     }
 
+    /// A plane set by hand through `origin` facing `normal`; its x axis
+    /// is as level as it can be.
+    pub fn from_normal(origin: [f64; 3], normal: [f64; 3]) -> Self {
+        let len = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        let n = if len > 0.0 {
+            normal.map(|v| v / len)
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        let up = if n[2].abs() < 0.9 {
+            [0.0, 0.0, 1.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let x = cross(up, n);
+        let xl = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
+        let x = x.map(|v| v / xl);
+        Self {
+            source: PlaneSource::Custom,
+            origin,
+            x_axis: x,
+            y_axis: cross(n, x),
+        }
+    }
+
     /// A sketch point in space.
     pub fn to_world(&self, p: [f64; 2]) -> [f64; 3] {
         std::array::from_fn(|i| self.origin[i] + p[0] * self.x_axis[i] + p[1] * self.y_axis[i])

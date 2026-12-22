@@ -8,7 +8,7 @@ use std::path::Path;
 use serde::Serialize;
 use shapeit_core::{Body, Cancel, isolate};
 use shapeit_document::commands::{body_id, step_id};
-use shapeit_document::{Document, Model, StepId, file};
+use shapeit_document::{Document, Model, file};
 
 /// Chord tolerance of exported meshes by default, in mm.
 pub const EXPORT_TOLERANCE: f64 = 0.01;
@@ -134,65 +134,63 @@ pub fn info(path: &Path) -> Result<Info, Refusal> {
     })
 }
 
-/// Writes the shown bodies of `path` to `out` as binary STL; returns the
-/// number of triangles. Hidden bodies are left out, like on screen.
-pub fn export_stl(path: &Path, out: &Path, tolerance: f64) -> Result<usize, Refusal> {
+/// The shown bodies of `path`, rebuilt, with their names. Hidden bodies
+/// are left out, like on screen.
+pub fn shown_bodies(path: &Path) -> Result<Vec<(String, Body)>, Refusal> {
     let (document, _) = read(path)?;
     let model = rebuilt(&document);
-    let shown: Vec<(StepId, Body)> = model
+    Ok(model
         .bodies()
         .into_iter()
         .filter(|(id, _)| !document.looks.get(id).is_some_and(|l| l.hidden))
-        .collect();
-    if shown.is_empty() {
-        return Err(format!("{} has no shown bodies to export", path.display()));
-    }
-    let mut triangles: Vec<[[f32; 3]; 3]> = Vec::new();
-    for (id, body) in shown {
-        let mesh = isolate::run(isolate::DEFAULT_LIMIT, &Cancel::new(), move || {
-            Ok(body.mesh(tolerance))
+        .map(|(id, body)| (document.body_name(id), body))
+        .collect())
+}
+
+/// What `export` wrote.
+pub struct Written {
+    pub bytes: usize,
+    /// Bodies or sketches written.
+    pub items: usize,
+}
+
+/// Writes `path` to `out` in the format of `out`'s extension: the shown
+/// bodies as STEP or a mesh format (meshes at `tolerance` mm), or the
+/// sketches as DXF or SVG.
+pub fn export(path: &Path, out: &Path, tolerance: f64) -> Result<Written, Refusal> {
+    let format = shapeit_io::Format::of_path(out)
+        .filter(|f| {
+            shapeit_io::Format::EXPORT.contains(f) || shapeit_io::Format::SKETCH_EXPORT.contains(f)
         })
-        .map_err(|e| format!("{}: {}", body_id(id), e.detail))?;
-        for t in mesh.indices.as_chunks::<3>().0 {
-            triangles.push([
-                mesh.positions[t[0] as usize],
-                mesh.positions[t[1] as usize],
-                mesh.positions[t[2] as usize],
-            ]);
+        .ok_or_else(|| {
+            format!(
+                "{}: ShapeIt does not write files of this type",
+                out.display()
+            )
+        })?;
+    let (bytes, items) = if shapeit_io::Format::SKETCH_EXPORT.contains(&format) {
+        let (document, _) = read(path)?;
+        let (bytes, count) = shapeit_document::import::export_sketches(&document, format)
+            .map_err(|e| format!("{}: {}", path.display(), e.detail))?;
+        (bytes, count)
+    } else {
+        let shown = shown_bodies(path)?;
+        if shown.is_empty() {
+            return Err(format!("{} has no shown bodies to export", path.display()));
         }
-    }
-    let mut bytes = Vec::with_capacity(84 + triangles.len() * 50);
-    let mut header = [0u8; 80];
-    let title = b"ShapeIt binary STL, millimetres";
-    header[..title.len()].copy_from_slice(title);
-    bytes.extend_from_slice(&header);
-    let count =
-        u32::try_from(triangles.len()).map_err(|_| "too many triangles for STL".to_owned())?;
-    bytes.extend_from_slice(&count.to_le_bytes());
-    for [a, b, c] in &triangles {
-        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let n = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ];
-        let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        let n = if length > 0.0 {
-            n.map(|x| x / length)
-        } else {
-            [0.0; 3]
-        };
-        for vector in [n, *a, *b, *c] {
-            for x in vector {
-                bytes.extend_from_slice(&x.to_le_bytes());
-            }
-        }
-        bytes.extend_from_slice(&[0, 0]);
-    }
+        let count = shown.len();
+        let bytes = isolate::run(isolate::DEFAULT_LIMIT * 4, &Cancel::new(), move || {
+            let list: Vec<(String, &Body)> = shown.iter().map(|(n, b)| (n.clone(), b)).collect();
+            shapeit_document::import::export(format, &list, tolerance)
+        })
+        .map_err(|e| format!("{}: {}", path.display(), e.detail))?;
+        (bytes, count)
+    };
     // Written beside the target and renamed over it, so a failure never
     // leaves half a file.
-    let partial = out.with_extension("stl.partial");
+    let mut partial = out.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = std::path::PathBuf::from(partial);
     let written = std::fs::File::create(&partial)
         .and_then(|mut f| f.write_all(&bytes).and_then(|()| f.sync_all()))
         .and_then(|()| std::fs::rename(&partial, out));
@@ -200,5 +198,8 @@ pub fn export_stl(path: &Path, out: &Path, tolerance: f64) -> Result<usize, Refu
         let _ = std::fs::remove_file(&partial);
         return Err(format!("{}: {e}", out.display()));
     }
-    Ok(triangles.len())
+    Ok(Written {
+        bytes: bytes.len(),
+        items,
+    })
 }

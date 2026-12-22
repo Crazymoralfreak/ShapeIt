@@ -12,6 +12,7 @@
 use std::io::{BufRead, Write};
 use std::path::Path;
 
+pub mod diff;
 pub mod files;
 pub mod live;
 mod session;
@@ -114,6 +115,32 @@ const TOOLS: &[Tool] = &[
                       an empty one. Changes are written to the file at once.",
         input_schema: tools::open_schema,
         call: Server::tool_open,
+    },
+    Tool {
+        name: "import_file",
+        title: "Import a file",
+        description: "Brings the bodies of a STEP or mesh file (STL, 3MF, OBJ, glTF, PLY) \
+                      into the open document as steps, or a point cloud (PLY, E57) as a scan. \
+                      Meshes are repaired and their planes and cylinders recognised.",
+        input_schema: tools::import_schema,
+        call: Server::tool_import,
+    },
+    Tool {
+        name: "export",
+        title: "Export",
+        description: "Writes the shown bodies of the open document as STEP, STL, 3MF, OBJ, \
+                      GLB or PLY, or its sketches as DXF or SVG; the extension of `path` \
+                      chooses. The document is not changed.",
+        input_schema: tools::export_schema,
+        call: Server::tool_export,
+    },
+    Tool {
+        name: "compare_files",
+        title: "Compare files",
+        description: "Compares two files, or a file and the open document, body by body: \
+                      same, moved, changed (faces new, changed and gone), added or removed.",
+        input_schema: tools::compare_schema,
+        call: Server::tool_compare,
     },
     Tool {
         name: "document_summary",
@@ -275,7 +302,14 @@ impl Server {
             .filter(|t| {
                 !matches!(
                     t.name,
-                    "open" | "accept" | "reject" | "viewport_image" | "redo"
+                    "open"
+                        | "accept"
+                        | "reject"
+                        | "viewport_image"
+                        | "redo"
+                        | "import_file"
+                        | "export"
+                        | "compare_files"
                 )
             })
             .map(|t| (t.name, t.description, (t.input_schema)()))

@@ -73,7 +73,7 @@ fn commands_tool_lists_the_registry() {
     let run = result["structuredContent"]["run"].as_array().unwrap();
     assert!(run.iter().any(|c| c["name"] == "model.union"));
     // The answer stays small: a quarter of its characters in tokens.
-    assert!(r.to_string().len() / 4 < 1200, "{}", r.to_string().len());
+    assert!(r.to_string().len() / 4 < 1400, "{}", r.to_string().len());
 
     // Planes and axes have their own group.
     let r = call(

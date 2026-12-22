@@ -87,6 +87,13 @@ impl ShapeItApp {
             CommandId::Versions => {
                 self.versions_ui.open = true;
             }
+            CommandId::Import => self.ask_import(None),
+            CommandId::TracePicture => self.ask_import(Some(shapeit_io::Holds::Picture)),
+            CommandId::Enclosure => self.ask_import(Some(shapeit_io::Holds::Board)),
+            CommandId::Export => self.open_export(),
+            CommandId::QuickExport => self.quick_export(),
+            CommandId::FitScan => self.open_fit(),
+            CommandId::CompareFiles => self.ask_compare(),
             CommandId::Undo => {
                 self.workspace.undo();
             }
@@ -377,6 +384,12 @@ impl ShapeItApp {
                 crate::path_dialog::Purpose::Open => self.ask_or(Pending::Open(path), ctx),
                 crate::path_dialog::Purpose::SaveAs => {
                     self.save_at(&path);
+                }
+                crate::path_dialog::Purpose::Import => self.import_path(&path),
+                crate::path_dialog::Purpose::Export(_) => {
+                    if let Some(card) = self.pending_export.take() {
+                        self.export_to(&path, &card);
+                    }
                 }
             }
         }
@@ -731,6 +744,11 @@ impl ShapeItApp {
             }
             if self.viewport.placing.is_some() {
                 ui.label(self.tr.tr("status-placing"));
+            }
+            if let Some(what) = self.exchange.busy() {
+                ui.spinner();
+                ui.label(what.to_owned());
+                ui.separator();
             }
             if self.workspace.busy() {
                 ui.spinner();

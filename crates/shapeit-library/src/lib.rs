@@ -14,6 +14,7 @@ use serde_json::Value;
 use shapeit_core::{Body, CoreError, Result};
 
 mod calc;
+pub mod enclosure;
 mod fasteners;
 pub mod frames;
 mod gears;

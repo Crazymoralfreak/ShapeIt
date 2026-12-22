@@ -175,6 +175,22 @@ fn apply(
             })?;
             after.insert(step.id, body);
         }
+        Operation::Enclosure { board, params, lid } => {
+            let (board, params, lid) = (board.clone(), params.clone(), *lid);
+            let body = isolate::run(limit, cancel, move || {
+                if lid {
+                    shapeit_library::enclosure::lid(&board, &params)
+                } else {
+                    shapeit_library::enclosure::base(&board, &params)
+                }
+            })?;
+            after.insert(step.id, body);
+        }
+        Operation::Import { data, .. } => {
+            let data = data.clone();
+            let body = isolate::run(limit, cancel, move || data.build())?;
+            after.insert(step.id, body);
+        }
         Operation::Frame {
             sketch,
             section,
@@ -287,7 +303,8 @@ fn apply(
         Operation::Sketch { .. }
         | Operation::SpaceSketch { .. }
         | Operation::Plane { .. }
-        | Operation::Axis { .. } => {}
+        | Operation::Axis { .. }
+        | Operation::Scan { .. } => {}
         Operation::Shell { .. }
         | Operation::PushPull { .. }
         | Operation::OffsetFaces { .. }

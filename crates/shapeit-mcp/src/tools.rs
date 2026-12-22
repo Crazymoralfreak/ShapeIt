@@ -1289,3 +1289,198 @@ fn image(session: &mut Session, size: u32) -> Result<Vec<u8>, String> {
     }
     Ok(png)
 }
+
+pub fn import_schema() -> Value {
+    schema(
+        json!({
+            "path": {"type": "string", "description": "STEP, STL, 3MF, OBJ, glTF/GLB, PLY or E57 file to bring in"},
+            "recognise": {"type": "boolean", "description": "meshes: find planes, cylinders, spheres and cones (default true)"}
+        }),
+        &["path"],
+    )
+}
+
+pub fn export_schema() -> Value {
+    schema(
+        json!({
+            "path": {"type": "string", "description": "where to write; the format follows the extension: .step .stl .3mf .obj .glb .ply for bodies, .dxf .svg for sketches"},
+            "tolerance": {"type": "number", "description": "chord tolerance of meshes, mm (default 0.01)"}
+        }),
+        &["path"],
+    )
+}
+
+pub fn compare_schema() -> Value {
+    schema(
+        json!({
+            "before": {"type": "string", "description": "the file as it was: .shapeit, STEP or a mesh"},
+            "after": {"type": "string", "description": "the file as it is; left out: the open document"}
+        }),
+        &["before"],
+    )
+}
+
+impl Server {
+    pub(crate) fn tool_import(&mut self, arguments: &Value) -> ToolResult {
+        if !self.files {
+            return ToolResult::error("files_off", "this server opens no files");
+        }
+        let Some(session) = &mut self.session else {
+            return no_document();
+        };
+        let Some(path) = arguments.get("path").and_then(Value::as_str) else {
+            return ToolResult::error("missing_argument", "import_file needs `path`");
+        };
+        let path = std::path::Path::new(path);
+        let Some(format) = shapeit_io::Format::of_path(path) else {
+            return ToolResult::error("unknown_format", "ShapeIt does not read files of this type");
+        };
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => return ToolResult::error("file_error", &format!("{}: {e}", path.display())),
+        };
+        let name = path
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (steps, skipped) = if format.holds() == shapeit_io::Holds::Scans {
+            match shapeit_document::import::scan_step(&name, format, &bytes) {
+                Ok(op) => (vec![(name.clone(), op)], Vec::new()),
+                Err(e) => return ToolResult::error("file_error", &e.detail),
+            }
+        } else {
+            let options = shapeit_document::import::MeshOptions {
+                recognise: arguments.get("recognise").and_then(Value::as_bool) != Some(false),
+                ..shapeit_document::import::MeshOptions::default()
+            };
+            let dir = path.parent().map(std::path::Path::to_path_buf);
+            let resolve =
+                move |rel: &str| dir.as_ref().and_then(|d| std::fs::read(d.join(rel)).ok());
+            match shapeit_document::import::read(format, &bytes, &resolve, &options) {
+                Ok(read) => (
+                    {
+                        // One body: the file's name says what it is.
+                        let one = read.bodies.len() == 1;
+                        read.bodies
+                            .into_iter()
+                            .map(|b| (if one { name.clone() } else { b.name }, b.operation))
+                            .collect::<Vec<_>>()
+                    },
+                    read.skipped,
+                ),
+                Err(e) => return ToolResult::error("file_error", &e.detail),
+            }
+        };
+        if steps.is_empty() {
+            return ToolResult::error("nothing_read", "the file holds no bodies ShapeIt reads");
+        }
+        let label = format!("import {name}");
+        match session.add_imported(&label, steps) {
+            Ok(ids) => {
+                let list: Vec<String> = ids.iter().map(|i| body_id(*i)).collect();
+                ToolResult::ok(
+                    format!(
+                        "brought in {}{}",
+                        list.join(", "),
+                        if skipped.is_empty() {
+                            String::new()
+                        } else {
+                            format!("; left out: {}", skipped.join(", "))
+                        }
+                    ),
+                    json!({ "created": list, "skipped": skipped }),
+                )
+            }
+            Err((code, message)) => ToolResult::error(&code, &message),
+        }
+    }
+
+    pub(crate) fn tool_export(&mut self, arguments: &Value) -> ToolResult {
+        if !self.files {
+            return ToolResult::error("files_off", "this server writes no files");
+        }
+        let Some(session) = &mut self.session else {
+            return no_document();
+        };
+        let Some(path) = arguments.get("path").and_then(Value::as_str) else {
+            return ToolResult::error("missing_argument", "export needs `path`");
+        };
+        let out = std::path::Path::new(path);
+        let tolerance = arguments
+            .get("tolerance")
+            .and_then(Value::as_f64)
+            .unwrap_or(crate::files::EXPORT_TOLERANCE)
+            .max(0.001);
+        let Some(format) = shapeit_io::Format::of_path(out) else {
+            return ToolResult::error("unknown_format", "give the file a known extension");
+        };
+        let bytes = if shapeit_io::Format::SKETCH_EXPORT.contains(&format) {
+            shapeit_document::import::export_sketches(session.document(), format).map(|(b, _)| b)
+        } else if shapeit_io::Format::EXPORT.contains(&format) {
+            let shown = session.shown_bodies();
+            if shown.is_empty() {
+                return ToolResult::error("nothing_to_export", "no body is shown");
+            }
+            shapeit_core::isolate::run(
+                shapeit_core::isolate::DEFAULT_LIMIT * 4,
+                &shapeit_core::Cancel::new(),
+                move || {
+                    let list: Vec<(String, &shapeit_core::Body)> =
+                        shown.iter().map(|(n, b)| (n.clone(), b)).collect();
+                    shapeit_document::import::export(format, &list, tolerance)
+                },
+            )
+        } else {
+            return ToolResult::error("unknown_format", "ShapeIt does not write this format");
+        };
+        let bytes = match bytes {
+            Ok(b) => b,
+            Err(e) => return ToolResult::error("export_failed", &e.detail),
+        };
+        let mut partial = out.as_os_str().to_owned();
+        partial.push(".partial");
+        let partial = std::path::PathBuf::from(partial);
+        if let Err(e) =
+            std::fs::write(&partial, &bytes).and_then(|()| std::fs::rename(&partial, out))
+        {
+            let _ = std::fs::remove_file(&partial);
+            return ToolResult::error("file_error", &format!("{path}: {e}"));
+        }
+        ToolResult::ok(
+            format!("wrote {path}, {} bytes", bytes.len()),
+            json!({ "path": path, "bytes": bytes.len() }),
+        )
+    }
+
+    pub(crate) fn tool_compare(&mut self, arguments: &Value) -> ToolResult {
+        if !self.files {
+            return ToolResult::error("files_off", "this server opens no files");
+        }
+        let Some(before) = arguments.get("before").and_then(Value::as_str) else {
+            return ToolResult::error("missing_argument", "compare_files needs `before`");
+        };
+        let a = match crate::diff::bodies_of(std::path::Path::new(before)) {
+            Ok(a) => a,
+            Err(reason) => return ToolResult::error("file_error", &reason),
+        };
+        let b = match arguments.get("after").and_then(Value::as_str) {
+            Some(after) => match crate::diff::bodies_of(std::path::Path::new(after)) {
+                Ok(b) => b,
+                Err(reason) => return ToolResult::error("file_error", &reason),
+            },
+            None => match &self.session {
+                Some(session) => session.shown_bodies(),
+                None => return no_document(),
+            },
+        };
+        let rows = crate::diff::diff_bodies(&a, &b);
+        let differ = rows
+            .iter()
+            .filter(|r| r.change != crate::diff::Change::Same)
+            .count();
+        ToolResult::ok(
+            format!("{} bodies compared, {differ} differ", rows.len()),
+            serde_json::to_value(&rows).unwrap_or_default(),
+        )
+    }
+}

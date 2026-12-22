@@ -56,6 +56,8 @@ pub fn command_of(operation: &Operation) -> CommandId {
         Operation::Pattern { .. } => CommandId::Pattern,
         Operation::Part { .. } => CommandId::Parts,
         Operation::Frame { .. } => CommandId::Frame,
+        Operation::Import { .. } | Operation::Scan { .. } => CommandId::Import,
+        Operation::Enclosure { .. } => CommandId::Enclosure,
         Operation::Script { .. } => CommandId::Script,
         Operation::Blank { .. } => CommandId::Parts,
     }
