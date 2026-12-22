@@ -830,9 +830,17 @@ impl ShapeItApp {
         };
         let who = match &proposal.author {
             Author::Chat => self.tr.tr("proposal-from-chat"),
+            Author::Variant(name) => self
+                .tr
+                .tr_args("proposal-from-variant", &[("name", name.as_str())]),
             Author::External(client) => self
                 .tr
                 .tr_args("proposal-from-client", &[("client", client.as_str())]),
+        };
+        let accept_text = if matches!(proposal.author, Author::Variant(_)) {
+            self.tr.tr("variant-switch-to")
+        } else {
+            self.tr.tr("proposal-accept")
         };
         let changes = proposal.summary();
         let stale = self.workspace.proposal_stale();
@@ -844,27 +852,32 @@ impl ShapeItApp {
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             ui.strong(who);
-            ui.label(
-                self.tr
-                    .tr_args("proposal-changes", &[("list", changes.as_str())]),
-            );
+            if !changes.is_empty() {
+                ui.label(
+                    self.tr
+                        .tr_args("proposal-changes", &[("list", changes.as_str())]),
+                );
+            }
             if busy {
                 ui.spinner();
                 ui.label(self.tr.tr("proposal-building"));
             }
         });
         if let Some(n) = numbers {
-            let size = |s: [f64; 3]| format!("{:.1} × {:.1} × {:.1}", s[0], s[1], s[2]);
+            let comma = self.tr.language() == shapeit_i18n::Language::Russian;
+            let num = |v: f64| shapeit_numbers::format(v, 1, comma);
+            let size = |s: [f64; 3]| format!("{} × {} × {}", num(s[0]), num(s[1]), num(s[2]));
             ui.horizontal_wrapped(|ui| {
                 ui.label(self.tr.tr_args(
                     "proposal-volume",
                     &[
-                        ("before", &format!("{:.1}", n.volume_before)),
-                        ("after", &format!("{:.1}", n.volume_after)),
-                        (
-                            "delta",
-                            &format!("{:+.1}", n.volume_after - n.volume_before),
-                        ),
+                        ("before", &num(n.volume_before)),
+                        ("after", &num(n.volume_after)),
+                        ("delta", &{
+                            let d = n.volume_after - n.volume_before;
+                            let sign = if d > 0.0 { "+" } else { "" };
+                            format!("{sign}{}", num(d))
+                        }),
                     ],
                 ));
                 ui.label(self.tr.tr_args(
@@ -930,7 +943,7 @@ impl ShapeItApp {
                 replay = ui.button(self.tr.tr("proposal-replay")).clicked();
             } else {
                 accept = ui
-                    .add_enabled(!busy, egui::Button::new(self.tr.tr("proposal-accept")))
+                    .add_enabled(!busy, egui::Button::new(accept_text.clone()))
                     .clicked();
             }
             reject = ui.button(self.tr.tr("proposal-reject")).clicked();

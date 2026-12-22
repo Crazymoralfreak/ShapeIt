@@ -883,6 +883,7 @@ impl Server {
         let who = match &proposal.author {
             shapeit_document::proposal::Author::Chat => "the chat".to_owned(),
             shapeit_document::proposal::Author::External(name) => name.clone(),
+            shapeit_document::proposal::Author::Variant(name) => format!("variant {name}"),
         };
         // Volume and size of all bodies, before and after.
         let mut base = Session::for_window(

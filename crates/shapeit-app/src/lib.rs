@@ -36,6 +36,7 @@ mod toolbar;
 mod transfer;
 mod units;
 mod updates;
+mod variants_ui;
 mod versions_ui;
 mod viewport;
 
@@ -230,6 +231,7 @@ struct ShapeItApp {
     requirements_ui: requirements_ui::RequirementsUi,
     recovery: recovery::Recovery,
     versions_ui: versions_ui::VersionsUi,
+    variants_ui: variants_ui::VariantsUi,
     /// What the handle being dragged does, and whether its last value
     /// waits for the rebuild before it.
     grip: Option<handles::Grip>,
@@ -308,6 +310,7 @@ impl ShapeItApp {
             requirements_ui: requirements_ui::RequirementsUi::default(),
             recovery: recovery::Recovery::default(),
             versions_ui: versions_ui::VersionsUi::default(),
+            variants_ui: variants_ui::VariantsUi::default(),
             grip: None,
             grip_pending: false,
             grip_closing: false,

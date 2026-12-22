@@ -22,6 +22,9 @@ pub enum Author {
     Chat,
     /// An MCP client outside the window, by the name it gave.
     External(String),
+    /// Another design variant, shown for comparison: accepting it
+    /// switches to it.
+    Variant(String),
 }
 
 /// One command of a proposal and the step it added.
@@ -75,6 +78,16 @@ impl Proposal {
 
     /// Runs command `name` on the proposal's document.
     pub fn run(&mut self, name: &str, arguments: &Value) -> Result<StepId, CommandError> {
+        if crate::variants::is_variant_command(name) {
+            let id = crate::variants::change(&mut self.document, name, arguments)?;
+            self.changes.push(Change {
+                command: name.to_owned(),
+                arguments: arguments.clone(),
+                step: StepId(0),
+                details: serde_json::json!({ "variant": id }),
+            });
+            return Ok(StepId(0));
+        }
         if crate::requirements::is_requirement_command(name) {
             crate::requirements::change(&mut self.document, name, arguments)?;
             self.changes.push(Change {

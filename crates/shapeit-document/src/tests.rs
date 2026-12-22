@@ -1833,3 +1833,105 @@ mod versions_and_autosave {
         assert!(!p.exists());
     }
 }
+
+mod variants {
+    #![allow(clippy::unwrap_used)]
+    use serde_json::json;
+
+    use crate::commands::{apply, command};
+    use crate::{Document, StepId};
+
+    fn add(d: &mut Document, size: f64) -> StepId {
+        let c = command(d, "model.box", &json!({"size": [size, size, size]})).unwrap();
+        apply(d, c)
+    }
+
+    fn sizes(steps: &[crate::model::Step]) -> Vec<String> {
+        steps
+            .iter()
+            .map(|s| serde_json::to_string(&s.operation).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn variants_share_their_start_and_differ_after() {
+        let mut d = Document::new();
+        let base = add(&mut d, 10.0);
+        add(&mut d, 5.0);
+        let b =
+            crate::variants::change(&mut d, "variant.create", &json!({"from": base.0})).unwrap();
+        let b = u32::try_from(b).unwrap();
+        assert_eq!(d.variants.len(), 2);
+        assert_eq!(d.variants[0].name, "A");
+        assert_eq!(d.variants[1].name, "B");
+        // B shares the first box and has its own copy of the second.
+        assert_eq!(d.steps.len(), 2);
+        assert_ne!(d.steps[1].id.0, 2);
+        let own = command(&d, "model.box", &json!({"size": [7, 7, 7]})).unwrap();
+        d.steps[1].operation = own.operation;
+        // A change to the shared box made in B reaches A.
+        let edited = command(&d, "model.box", &json!({"size": [12, 12, 12]})).unwrap();
+        d.steps[0].operation = edited.operation;
+        let in_b = sizes(&d.steps);
+        d.switch_variant(1).unwrap();
+        assert_eq!(d.steps.len(), 2);
+        assert_eq!(sizes(&d.steps)[0], in_b[0], "the shared step was changed");
+        assert_ne!(sizes(&d.steps)[1], in_b[1], "A keeps its own second step");
+        // And back: B kept its own step.
+        d.switch_variant(b).unwrap();
+        assert_eq!(sizes(&d.steps), in_b);
+        // A variant from the first step copies the second as a step of
+        // its own: a new id, pointing at its own copies.
+        d.switch_variant(1).unwrap();
+        let sub = command(
+            &d,
+            "model.subtract",
+            &json!({"target": "b1", "tools": ["b2"]}),
+        )
+        .unwrap();
+        apply(&mut d, sub);
+        let c = d.create_variant(Some(d.steps[0].id), "", true).unwrap();
+        assert_eq!(d.variants.last().unwrap().name, "В");
+        let ids: Vec<u64> = d.steps.iter().map(|s| s.id.0).collect();
+        assert_eq!(ids[0], 1);
+        assert!(ids[1] > 4 && ids[2] > 4, "{ids:?}");
+        let op = serde_json::to_string(&d.steps[2].operation).unwrap();
+        assert!(op.contains(&ids[1].to_string()), "{op}");
+        d.delete_step(d.steps[1].id);
+        assert_eq!(
+            d.variant_document(1).unwrap().steps.len(),
+            3,
+            "A keeps its own"
+        );
+        d.switch_variant(c).unwrap();
+        d.delete_variant(c).ok();
+        d.switch_variant(b).unwrap();
+        d.delete_variant(c).unwrap();
+        // A step copied from B to A arrives with a new id.
+        let copied = d.copy_step_to_variant(d.steps[1].id, 1).unwrap();
+        let a = d.variant_document(1).unwrap();
+        assert_eq!(a.steps.len(), 4);
+        assert_eq!(a.steps[3].id, copied);
+        // The one in use cannot be deleted; another can, and the last one
+        // left is the plain history again.
+        assert!(d.delete_variant(b).is_err());
+        d.delete_variant(1).unwrap();
+        assert!(d.variants.is_empty());
+        assert_eq!(d.variant, 0);
+        assert_eq!(d.steps.len(), 2);
+    }
+
+    #[test]
+    fn a_proposal_can_be_a_variant_of_its_own() {
+        let mut d = Document::new();
+        add(&mut d, 10.0);
+        let mut p = crate::proposal::Proposal::new(d.clone(), crate::proposal::Author::Chat);
+        p.run("variant.create", &json!({"name": "lighter"}))
+            .unwrap();
+        p.run("model.sphere", &json!({"radius": 3})).unwrap();
+        assert_eq!(p.document.variants.len(), 2);
+        assert_eq!(p.document.active_variant().unwrap().name, "lighter");
+        // The main variant is as it was.
+        assert_eq!(p.document.variant_document(1).unwrap().steps.len(), 1);
+    }
+}

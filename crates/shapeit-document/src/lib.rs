@@ -14,6 +14,7 @@ pub mod regen;
 pub mod requirements;
 pub mod sketching;
 pub mod variables;
+pub mod variants;
 pub mod versions;
 
 pub use file::{FileError, Lock};

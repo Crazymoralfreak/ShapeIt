@@ -373,6 +373,27 @@ impl Session {
         if self.read_only {
             return Err(read_only());
         }
+        if shapeit_document::variants::is_variant_command(name) {
+            let mut result = Ok(0);
+            self.editor.change(name, |d| {
+                result = shapeit_document::variants::change(d, name, args);
+            });
+            let id = match result {
+                Ok(id) => id,
+                Err(e) => {
+                    self.editor.undo();
+                    return Err((e.code.to_owned(), e.message));
+                }
+            };
+            self.save()?;
+            return Ok(RunResult {
+                step: StepId(0),
+                created: Vec::new(),
+                changed: Vec::new(),
+                deleted: Vec::new(),
+                details: serde_json::json!({ "variant": id }),
+            });
+        }
         if shapeit_document::requirements::is_requirement_command(name) {
             let mut result = Ok(0);
             self.editor.change(name, |d| {

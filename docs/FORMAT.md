@@ -78,6 +78,16 @@ them so they read back to the same `f64`.
 that step. Later steps are kept but not built; a new step is inserted after
 the marker and becomes the marker. Absent: every step is built.
 
+### Variants
+
+`"variants": [ { "id": 1, "name": "A", "steps": [ … ], "rollback": 3 }, … ]` and
+`"variant": 2`, both optional. Design variants: `steps` of the variant in
+use are what they were when it was entered (the live steps are the
+document's `steps`); variants share the run of equal step ids at their
+start. A variant made from step N copies the steps after N with new ids,
+references remapped. Variables, requirements and versions belong to the
+document.
+
 ### Versions
 
 `"versions": [ { "id": 1, "name": "one box", "created": 1797938750, "snapshot": { …the document without its versions… } }, … ]`,

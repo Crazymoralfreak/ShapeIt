@@ -2913,3 +2913,88 @@ fn a_version_is_saved_and_gone_back_to_from_the_file_menu() {
     settle(&mut h);
     assert_eq!(h.state().workspace.document().versions.len(), 1);
 }
+
+#[test]
+fn a_variant_is_made_switched_and_compared_on_the_timeline() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    for size in [10.0, 4.0] {
+        let c = shapeit_document::commands::command(
+            h.state().workspace.document(),
+            "model.box",
+            &serde_json::json!({"size": [size, size, size]}),
+        )
+        .unwrap();
+        h.state_mut()
+            .workspace
+            .change("box", |d| shapeit_document::commands::apply(d, c));
+        settle(&mut h);
+    }
+    h.get_by_label("+ Variant").click();
+    settle(&mut h);
+    // A and B, B in use, with both steps.
+    assert!(h.query_by_label("A").is_some());
+    assert!(h.query_by_label("B").is_some());
+    assert_eq!(h.state().workspace.document().variant, 2);
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+    // Back to A, and a variant C from the first step: the second box is
+    // its own copy there, so C can drop it and A keeps it.
+    h.get_by_label("A").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().variant, 1);
+    let first = h.state().workspace.document().steps[0].id;
+    h.state_mut().create_variant(Some(first));
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().variant, 3);
+    h.state_mut().workspace.change("delete", |d| {
+        let last = d.steps[1].id;
+        d.delete_step(last)
+    });
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+    // Compare A with C: shown as a proposal; accepting switches to A.
+    h.state_mut().compare_variant(1);
+    settle(&mut h);
+    assert!(h.query_by_label_contains("Variant A compared").is_some());
+    h.get_by_label("Switch to it").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().variant, 1);
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+}
+
+#[test]
+fn comparing_a_variant_made_from_the_end_and_switching_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [10, 10, 10]}),
+    );
+    h.get_by_label("+ Variant").click();
+    settle(&mut h);
+    add_step(&mut h, "model.sphere", serde_json::json!({"radius": 4}));
+    h.state_mut().compare_variant(1);
+    settle(&mut h);
+    h.get_by_label("Switch to it").click();
+    settle(&mut h);
+    let d = h.state().workspace.document();
+    assert!(h.state().notices.is_empty(), "{:?}", h.state().notices);
+    assert_eq!(d.variant, 1);
+    assert_eq!(d.steps.len(), 1);
+}
+
+fn add_step(h: &mut Harness<'static, ShapeItApp>, name: &str, args: serde_json::Value) {
+    let c =
+        shapeit_document::commands::command(h.state().workspace.document(), name, &args).unwrap();
+    h.state_mut()
+        .workspace
+        .change("add", |d| shapeit_document::commands::apply(d, c));
+    settle(h);
+}

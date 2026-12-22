@@ -65,6 +65,8 @@ pub enum TimelineAction {
     Suppress(StepId, bool),
     RollBack(Option<StepId>),
     Delete(StepId),
+    NewVariant(StepId),
+    CopyToVariant(StepId, u32),
 }
 
 /// How long a step took, as people say it.
@@ -112,8 +114,16 @@ impl ShapeItApp {
             .map(|s| (s.step, s.time))
             .collect();
         let selected: Vec<StepId> = self.workspace.selection.to_vec();
+        let others: Vec<(u32, String)> = document
+            .variants
+            .iter()
+            .filter(|v| v.id != document.variant)
+            .map(|v| (v.id, v.name.clone()))
+            .collect();
         let mut action = None;
         ui.horizontal(|ui| {
+            self.variants_strip(ui, palette);
+            ui.add_space(4.0);
             ui.label(
                 RichText::new(self.tr.tr("timeline-heading"))
                     .small()
@@ -196,6 +206,21 @@ impl ShapeItApp {
                                     action = Some(TimelineAction::RollBack(Some(step.id)));
                                 }
                                 ui.separator();
+                                if ui.button(self.tr.tr("variant-from-here")).clicked() {
+                                    action = Some(TimelineAction::NewVariant(step.id));
+                                }
+                                if !others.is_empty() {
+                                    ui.menu_button(self.tr.tr("variant-copy-step"), |ui| {
+                                        for (v, name) in &others {
+                                            if ui.button(name).clicked() {
+                                                action = Some(TimelineAction::CopyToVariant(
+                                                    step.id, *v,
+                                                ));
+                                            }
+                                        }
+                                    });
+                                }
+                                ui.separator();
                                 if ui.button(self.tr.tr("timeline-delete")).clicked() {
                                     action = Some(TimelineAction::Delete(step.id));
                                 }
@@ -261,6 +286,8 @@ impl ShapeItApp {
                 let label = self.tr.tr("timeline-roll-back-here");
                 self.workspace.change(&label, |d| d.roll_back_to(to));
             }
+            TimelineAction::NewVariant(id) => self.create_variant(Some(id)),
+            TimelineAction::CopyToVariant(id, to) => self.copy_step_to_variant(id, to),
             TimelineAction::Delete(id) => {
                 let label = self.tr.tr("timeline-delete");
                 self.workspace.change(&label, |d| d.delete_step(id));

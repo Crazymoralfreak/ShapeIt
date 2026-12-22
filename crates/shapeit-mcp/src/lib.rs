@@ -519,7 +519,10 @@ impl Server {
         let in_group = |s: &&shapeit_document::commands::Spec| {
             let of = if s.name.starts_with("sketch.") {
                 "sketch"
-            } else if s.name.starts_with("var.") || s.name.starts_with("req.") {
+            } else if s.name.starts_with("var.")
+                || s.name.starts_with("req.")
+                || s.name.starts_with("variant.")
+            {
                 "variables"
             } else if s.name == "model.plane" || s.name == "model.axis" {
                 "construction"

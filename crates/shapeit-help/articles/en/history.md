@@ -48,3 +48,16 @@ The chat and MCP add requirements with `req.add` and remove them with `req.delet
 **File → Versions…** keeps the document as it is now under a name, inside the same file. **Go back** returns the model to a version; the current state is kept first as a version named "Before going back", so nothing is lost. **Delete** asks a second time.
 
 While there are unsaved changes, ShapeIt writes a copy to its data folder 15 seconds after the last change. If it closes unexpectedly, the next start shows **Recover unsaved work**: open the document or delete the copy. Saving or a normal exit removes the copy.
+
+## Design variants
+
+A variant is another branch of the history in the same document: a case with ribs and without, say.
+
+- **+ Variant** at the left of the history strip makes a variant from the end of the history: everything so far is shared, and each goes its own way after.
+- **New variant from here** in a step's menu: the steps up to it are shared, and the later ones are copied into the new variant as its own, to change without touching the original.
+- A change to a shared step in one variant reaches the others.
+- Switch with a click on the variant's letter. Right-click: **Rename**, **Make main**, **Compare with the one in use** (the other variant is shown over it like a proposal: added, changed and removed are labelled and hatched; **Switch to it** switches), **Delete variant** (asks twice).
+- **Copy to variant** in a step's menu adds a copy of the step at the end of another variant.
+- Variables, requirements and versions belong to the whole document.
+
+The chat and MCP work with variants through `variant.*` commands; the AI can propose a change as a variant of its own.

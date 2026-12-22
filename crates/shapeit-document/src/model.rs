@@ -248,6 +248,12 @@ pub struct Document {
     /// it are kept but not built, and new steps go in after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback: Option<StepId>,
+    /// Design variants (Д-36); empty when there is only the history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<crate::variants::Variant>,
+    /// The variant in use; 0 when there are none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub variant: u32,
     /// Named snapshots of the document (plan phase 5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<crate::versions::Version>,
@@ -337,6 +343,8 @@ impl Default for Document {
             rollback: None,
             requirements: Vec::new(),
             versions: Vec::new(),
+            variants: Vec::new(),
+            variant: 0,
             next_id: 1,
         }
     }
@@ -358,8 +366,7 @@ impl Document {
         operation: Operation,
         source: Option<crate::variables::Source>,
     ) -> StepId {
-        let id = StepId(self.next_id.max(1));
-        self.next_id = id.0 + 1;
+        let id = self.fresh_id();
         let step = Step {
             id,
             operation,
@@ -377,6 +384,13 @@ impl Document {
                 self.rollback = None;
             }
         }
+        id
+    }
+
+    /// A step id not used yet.
+    pub(crate) fn fresh_id(&mut self) -> StepId {
+        let id = StepId(self.next_id.max(1));
+        self.next_id = id.0 + 1;
         id
     }
 
@@ -483,4 +497,9 @@ impl Document {
         crate::variables::refresh(&mut self);
         Ok(self)
     }
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
