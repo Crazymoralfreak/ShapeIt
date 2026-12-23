@@ -167,6 +167,9 @@ pub fn at(
         let mut best: Option<(f64, StepId, usize)> = None;
         for (id, mesh) in shown(workspace) {
             for (k, line) in mesh.edges.iter().enumerate() {
+                let Some(edge) = mesh.edge_root(k) else {
+                    continue;
+                };
                 for pair in line.windows(2) {
                     let (a, b) = (point(pair[0]), point(pair[1]));
                     let (Some(sa), Some(sb)) = (view.project(a), view.project(b)) else {
@@ -178,7 +181,7 @@ pub fn at(
                         && best.is_none_or(|(b, _, _)| d < b)
                         && visible(nearest_to_ray(a, b, origin, direction))
                     {
-                        best = Some((d, id, k));
+                        best = Some((d, id, edge));
                     }
                 }
             }
@@ -189,6 +192,11 @@ pub fn at(
     }
 
     let (_, id, face) = surface?;
+    let face = workspace
+        .built
+        .meshes
+        .get(&id)
+        .map_or(face, |m| m.face_root(face));
     match filter {
         Filter::Auto | Filter::Faces => Some((id, Part::Face(face))),
         Filter::Bodies => Some((id, Part::Body)),
@@ -235,8 +243,12 @@ pub fn in_box(
                 }
             }
             Filter::Faces => {
-                for (k, &(start, end)) in mesh.faces.iter().enumerate() {
-                    let corners = (start as usize * 3..end as usize * 3)
+                for k in mesh.face_roots() {
+                    let corners = mesh
+                        .face_members(k)
+                        .into_iter()
+                        .filter_map(|m| mesh.faces.get(m))
+                        .flat_map(|&(start, end)| start as usize * 3..end as usize * 3)
                         .filter_map(|i| mesh.indices.get(i))
                         .filter_map(|&i| mesh.positions.get(i as usize).copied());
                     if takes(Box::new(corners)) {
@@ -245,8 +257,8 @@ pub fn in_box(
                 }
             }
             Filter::Edges => {
-                for (k, line) in mesh.edges.iter().enumerate() {
-                    if takes(Box::new(line.iter().copied())) {
+                for k in mesh.edge_roots() {
+                    if takes(Box::new(mesh.edge_line(k).into_iter())) {
                         out.push((id, Part::Edge(k)));
                     }
                 }
@@ -279,18 +291,21 @@ pub fn nearest(mesh: &Mesh, kind: shapeit_document::PartKind, at: [f64; 3]) -> O
                 .map(|(k, p)| (k, point(p).distance(at))),
         ))
         .map(Part::Vertex),
-        PartKind::Edge => best(Box::new(mesh.edges.iter().enumerate().map(|(k, line)| {
-            let d = line
-                .windows(2)
-                .map(|w| {
-                    let (a, b) = (point(w[0]), point(w[1]));
-                    let t =
-                        ((at - a).dot(b - a) / (b - a).length_squared().max(1e-18)).clamp(0.0, 1.0);
-                    (a + (b - a) * t).distance(at)
-                })
-                .fold(f64::INFINITY, f64::min);
-            (k, d)
-        })))
+        PartKind::Edge => best(Box::new(mesh.edges.iter().enumerate().filter_map(
+            |(k, line)| {
+                let edge = mesh.edge_root(k)?;
+                let d = line
+                    .windows(2)
+                    .map(|w| {
+                        let (a, b) = (point(w[0]), point(w[1]));
+                        let t = ((at - a).dot(b - a) / (b - a).length_squared().max(1e-18))
+                            .clamp(0.0, 1.0);
+                        (a + (b - a) * t).distance(at)
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                Some((edge, d))
+            },
+        )))
         .map(Part::Edge),
         PartKind::Face => best(Box::new(mesh.faces.iter().enumerate().map(
             |(k, &(start, end))| {
@@ -301,7 +316,7 @@ pub fn nearest(mesh: &Mesh, kind: shapeit_document::PartKind, at: [f64; 3]) -> O
                         Some(((a + b + c) / 3.0).distance(at).min(a.distance(at)))
                     })
                     .fold(f64::INFINITY, f64::min);
-                (k, d)
+                (mesh.face_root(k), d)
             },
         )))
         .map(Part::Face),
@@ -311,8 +326,10 @@ pub fn nearest(mesh: &Mesh, kind: shapeit_document::PartKind, at: [f64; 3]) -> O
 /// The length of edge `index` of `mesh`, in millimetres.
 /// A point on face `index`: the middle of its largest triangle.
 pub fn face_point(mesh: &Mesh, index: usize) -> Option<[f64; 3]> {
-    let &(start, end) = mesh.faces.get(index)?;
-    (start..end)
+    mesh.face_members(index)
+        .into_iter()
+        .filter_map(|m| mesh.faces.get(m))
+        .flat_map(|&(start, end)| start..end)
         .filter_map(|t| {
             let corners = mesh.indices.get(3 * t as usize..3 * t as usize + 3)?;
             let [a, b, c] = [0, 1, 2].map(|k| point(mesh.positions[corners[k] as usize]));
@@ -324,7 +341,7 @@ pub fn face_point(mesh: &Mesh, index: usize) -> Option<[f64; 3]> {
 
 /// The point halfway along edge `index`, by length.
 pub fn edge_middle(mesh: &Mesh, index: usize) -> Option<[f64; 3]> {
-    let line = mesh.edges.get(index)?;
+    let line = mesh.edge_line(index);
     let half = edge_length(mesh, index)? / 2.0;
     let mut gone = 0.0;
     for w in line.windows(2) {
@@ -341,7 +358,10 @@ pub fn edge_middle(mesh: &Mesh, index: usize) -> Option<[f64; 3]> {
 }
 
 pub fn edge_length(mesh: &Mesh, index: usize) -> Option<f64> {
-    let line = mesh.edges.get(index)?;
+    let line = mesh.edge_line(index);
+    if line.is_empty() {
+        return None;
+    }
     Some(
         line.windows(2)
             .map(|p| point(p[0]).distance(point(p[1])))

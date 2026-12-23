@@ -23,6 +23,10 @@ pub struct Mesh {
     /// Face `i` is triangles `faces[i].0 .. faces[i].1`.
     pub faces: Vec<(u32, u32)>,
     pub edges: Vec<Vec<[f32; 3]>>,
+    /// For each face piece, the piece that names its whole face.
+    pub face_group: Vec<u32>,
+    /// The same for edges; seams inside a face have none.
+    pub edge_group: Vec<u32>,
 }
 
 /// Volume, area, centre of mass and bounds of a body, in millimetres.
@@ -49,9 +53,7 @@ impl Mesh {
 
     /// Whether edge `index` comes back to where it starts (a circle's rim).
     pub fn edge_closed(&self, index: usize) -> bool {
-        let Some(line) = self.edges.get(index) else {
-            return false;
-        };
+        let line = self.edge_line(index);
         let (Some(first), Some(last)) = (line.first(), line.last()) else {
             return false;
         };
@@ -63,10 +65,11 @@ impl Mesh {
     /// order the edges list them. Vertex `k` is `b<n>.v<k>` everywhere.
     pub fn corners(&self) -> Vec<[f32; 3]> {
         let mut out: Vec<[f32; 3]> = Vec::new();
-        for (index, line) in self.edges.iter().enumerate() {
+        for index in self.edge_roots() {
             if self.edge_closed(index) {
                 continue;
             }
+            let line = self.edge_line(index);
             for p in [line.first(), line.last()].into_iter().flatten() {
                 if !out.iter().any(|q| distance(*p, *q) < SAME_POINT) {
                     out.push(*p);
@@ -235,6 +238,7 @@ impl Body {
                     .collect(),
             );
         }
+        mesh.group();
         mesh
     }
 

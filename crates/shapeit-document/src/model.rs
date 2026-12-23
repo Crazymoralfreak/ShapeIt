@@ -218,6 +218,13 @@ pub enum Operation {
     },
     /// Round holes of `body`, each by a point on its wall, filled.
     DeleteFaces { body: StepId, faces: Vec<[f64; 3]> },
+    /// The round hole of `body` with a point of its wall at `face`, moved
+    /// across its axis.
+    MoveHole {
+        body: StepId,
+        face: [f64; 3],
+        by: [f64; 3],
+    },
     /// Flat faces of `body` standing along `pull`, tilted inwards by
     /// `degrees` about their lowest edge (or highest, with `top`).
     Draft {

@@ -951,6 +951,7 @@ cmd-next-face = Следующая грань
 cmd-previous-face = Предыдущая грань
 cmd-offset-faces = Сместить грани
 cmd-delete-faces = Удалить отверстие
+cmd-move-hole = Переместить отверстие
 cmd-draft = Уклон
 feature-needs-face = Сначала выберите одну или несколько граней тела (фильтр «Грани»).
 feature-delete-faces-hint = Выбранные круглые отверстия будут заполнены.

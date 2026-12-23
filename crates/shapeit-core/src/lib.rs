@@ -13,6 +13,7 @@ pub mod fillet;
 pub mod hole;
 pub mod isolate;
 pub mod loft;
+mod logical;
 pub mod mate;
 pub mod measure;
 pub mod mesh;

@@ -48,6 +48,12 @@ pub enum Grip {
         axis: usize,
         centre: [f64; 3],
     },
+    /// A hole carried across its own axis, along a world axis.
+    MoveHole {
+        body: StepId,
+        at: [f64; 3],
+        axis: usize,
+    },
     /// A round face's wall moved along its normal: its radius changes.
     Radius {
         body: StepId,
@@ -85,6 +91,10 @@ impl Grip {
             Grip::Rotate { body, centre, .. } => Kind::Rotate {
                 body: *body,
                 centre: *centre,
+            },
+            Grip::MoveHole { body, at, .. } => Kind::MoveHole {
+                body: *body,
+                face: *at,
             },
             Grip::Radius { body, at } => Kind::OffsetFaces {
                 body: *body,
@@ -153,15 +163,119 @@ pub fn of_selection(workspace: &Workspace) -> Vec<Handle> {
         return Vec::new();
     }
     match parts.as_slice() {
-        [(_, part @ Part::Face(_))] => face_handle(workspace, body, *part)
-            .or_else(|| radius_handle(workspace, body, *part))
-            .into_iter()
-            .collect(),
+        [(_, part @ Part::Face(k))] => match face_handle(workspace, body, *part) {
+            Some(flat) => vec![flat],
+            None => round_handles(workspace, body, *k, None),
+        },
+        [(_, part @ Part::Edge(_))] => {
+            let mut list = fillet_handles(workspace, body);
+            // The rim of a hole also takes the hole itself in hand.
+            if let Some((wall, rim)) = wall_of_rim(workspace, body, *part) {
+                list.extend(round_handles(workspace, body, wall, Some(rim)));
+            }
+            list
+        }
         _ if parts.iter().all(|(_, p)| matches!(p, Part::Edge(_))) => {
             fillet_handles(workspace, body)
         }
         _ => Vec::new(),
     }
+}
+
+/// The radius arrow of a round face and, if it is the wall of a hole, two
+/// arrows at the hole's middle that carry it. `near` says which end of the
+/// hole they sit at.
+fn round_handles(
+    workspace: &Workspace,
+    body: StepId,
+    face: usize,
+    near: Option<DVec3>,
+) -> Vec<Handle> {
+    let Some(radius) = radius_handle(workspace, body, Part::Face(face)) else {
+        return Vec::new();
+    };
+    let Grip::Radius { at, .. } = radius.grip else {
+        return vec![radius];
+    };
+    let Some(Measure::Face {
+        shape: FaceShape::Cylinder {
+            base, axis, height, ..
+        },
+        ..
+    }) = workspace.measure(body, Part::Face(face)).map(|m| m.measure)
+    else {
+        return vec![radius];
+    };
+    let (base, axis) = (DVec3::from(base), DVec3::from(axis).normalize_or_zero());
+    let off = DVec3::from(at) - base;
+    let inward = radius.direction.dot(off - axis * off.dot(axis)) < 0.0;
+    if !inward {
+        return vec![radius];
+    }
+    let top = base + axis * height;
+    let centre = match near {
+        Some(p) if p.distance(base) < p.distance(top) => base,
+        Some(_) => top,
+        None if top.z >= base.z => top,
+        None => base,
+    };
+    // The two world axes most across the hole.
+    let along = (0..3)
+        .max_by(|&a, &b| axis[a].abs().total_cmp(&axis[b].abs()))
+        .unwrap_or(2);
+    let mut list = vec![radius];
+    list.extend((0..3).filter(|&a| a != along).map(|a| Handle {
+        grip: Grip::MoveHole { body, at, axis: a },
+        origin: centre,
+        direction: DVec3::AXES[a],
+        tint: a,
+        ring: false,
+        turned: 0.0,
+    }));
+    list
+}
+
+/// The round face a selected circle bounds, with a point of that circle.
+fn wall_of_rim(workspace: &Workspace, body: StepId, edge: Part) -> Option<(usize, DVec3)> {
+    let Measure::Edge {
+        shape:
+            EdgeShape::Circle {
+                centre,
+                axis,
+                radius,
+                ..
+            },
+        at,
+        ..
+    } = workspace.measure(body, edge)?.measure
+    else {
+        return None;
+    };
+    let mesh = workspace.built.meshes.get(&body)?;
+    let (centre, axis) = (DVec3::from(centre), DVec3::from(axis).normalize_or_zero());
+    mesh.face_roots()
+        .filter(|&k| !mesh.face_info(k).flat)
+        .find(|&k| {
+            let Some(Measure::Face {
+                shape:
+                    FaceShape::Cylinder {
+                        base,
+                        axis: a,
+                        radius: r,
+                        ..
+                    },
+                ..
+            }) = workspace.measure(body, Part::Face(k)).map(|m| m.measure)
+            else {
+                return false;
+            };
+            let a = DVec3::from(a).normalize_or_zero();
+            let off = centre - DVec3::from(base);
+            a.dot(axis).abs() > 0.999
+                && (r - radius).abs() < radius * 0.01 + 0.01
+                && (off - a * off.dot(a)).length() < radius * 0.01 + 0.01
+        })
+        .map(|k| (k, DVec3::from(at)))
 }
 
 fn face_handle(workspace: &Workspace, body: StepId, part: Part) -> Option<Handle> {
@@ -202,8 +316,11 @@ fn radius_handle(workspace: &Workspace, body: StepId, part: Part) -> Option<Hand
     let off = at - base;
     let radial = (off - axis * off.dot(axis)).normalize_or_zero();
     // Outward: the way the face's triangles look.
-    let &(start, end) = mesh.faces.get(k)?;
-    let looks: f64 = (start..end)
+    let looks: f64 = mesh
+        .face_members(k)
+        .into_iter()
+        .filter_map(|m| mesh.faces.get(m))
+        .flat_map(|&(start, end)| start..end)
         .filter_map(|t| {
             let c = mesh.indices.get(3 * t as usize..3 * t as usize + 3)?;
             let p = [0, 1, 2].map(|i| DVec3::from(mesh.positions[c[i] as usize].map(f64::from)));

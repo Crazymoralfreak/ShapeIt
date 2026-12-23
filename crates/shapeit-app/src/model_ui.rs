@@ -184,9 +184,10 @@ impl ShapeItApp {
             CommandId::NextFace | CommandId::PreviousFace => {
                 self.step_face(id == CommandId::PreviousFace)
             }
-            CommandId::OffsetFaces | CommandId::DeleteFaces | CommandId::Draft => {
-                self.start_faces(id)
-            }
+            CommandId::OffsetFaces
+            | CommandId::DeleteFaces
+            | CommandId::MoveHole
+            | CommandId::Draft => self.start_faces(id),
             CommandId::ConstructionPlane | CommandId::ConstructionAxis => {
                 self.start_datum(id == CommandId::ConstructionAxis)
             }
@@ -1726,15 +1727,16 @@ impl ShapeItApp {
             },
         );
         let Some(body) = body else { return };
-        let Some(count) = self
+        let Some(roots) = self
             .workspace
             .built
             .meshes
             .get(&body)
-            .map(|m| m.faces.len())
+            .map(|m| m.face_roots().collect::<Vec<_>>())
         else {
             return;
         };
+        let count = roots.len();
         if count == 0 {
             return;
         }
@@ -1742,12 +1744,13 @@ impl ShapeItApp {
             Part::Face(k) if *b == body => Some(*k),
             _ => None,
         });
-        let next = match (now, back) {
+        let at = now.and_then(|k| roots.iter().position(|r| *r == k));
+        let next = roots[match (at, back) {
             (None, false) => 0,
             (None, true) => count - 1,
             (Some(k), false) => (k + 1) % count,
             (Some(k), true) => (k + count - 1) % count,
-        };
+        }];
         self.workspace
             .pick_part(Some((body, Part::Face(next))), false);
     }
@@ -1824,6 +1827,10 @@ impl ShapeItApp {
         let kind = match id {
             CommandId::OffsetFaces => Kind::OffsetFaces { body, faces },
             CommandId::DeleteFaces => Kind::DeleteFaces { body, faces },
+            CommandId::MoveHole => Kind::MoveHole {
+                body,
+                face: faces.first().copied().unwrap_or_default(),
+            },
             _ => Kind::Draft { body, faces },
         };
         self.open_body_card(kind);
@@ -1972,6 +1979,9 @@ impl ShapeItApp {
                     FeatureCard::new(grip.kind(), shapeit_document::StepId(0), Vec::new(), None)
                         .with_units(units);
                 card.distance = crate::units::length_text(0.0, units);
+                if let crate::handles::Grip::MoveHole { axis, .. } = &grip {
+                    card.world_axis = *axis;
+                }
                 if let crate::handles::Grip::Rotate { axis, .. } = &grip {
                     card.world_axis = *axis;
                     card.degrees = "0".into();

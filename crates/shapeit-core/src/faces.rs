@@ -3,9 +3,11 @@
 //! named by a point on it, so the change survives a rebuild that
 //! renumbers faces.
 
+use std::collections::HashSet;
+
 use monstertruck_modeling::*;
 
-use crate::body::{Body, Boolean, Primitive};
+use crate::body::{Body, Boolean, Primitive, Shape};
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::measure::{Element, FaceShape, Measure};
 use crate::mesh::DISPLAY_TOLERANCE;
@@ -27,6 +29,18 @@ enum Kind {
     },
 }
 
+/// A point on the wall of a round face: halfway up, to one side.
+fn at_of(base: [f64; 3], axis: [f64; 3], radius: f64, height: f64) -> [f64; 3] {
+    let a = Vector3::new(axis[0], axis[1], axis[2]);
+    let other = if a.x.abs() < 0.9 {
+        Vector3::unit_x()
+    } else {
+        Vector3::unit_y()
+    };
+    let out = a.cross(other).normalize();
+    add(add(base, axis, height / 2.0), [out.x, out.y, out.z], radius)
+}
+
 fn add(a: [f64; 3], b: [f64; 3], k: f64) -> [f64; 3] {
     [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
 }
@@ -35,7 +49,104 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// A round hole taken out of a body without a boolean: its wall (and the
+/// bottom of a blind one) removed and the openings closed over.
+struct Unholed {
+    body: Body,
+    /// Whether the hole was open at its lower end and at its upper one.
+    open: [bool; 2],
+}
+
+impl Unholed {
+    /// The tool that cuts a hole of `radius` here again, longer than the
+    /// old one at its open ends so that no cap lies on a face.
+    fn tool(&self, base: [f64; 3], axis: [f64; 3], height: f64, radius: f64) -> Result<Body> {
+        let spare = 0.05 + radius * 0.05;
+        let [low, high] = self.open.map(|open| if open { spare } else { 0.0 });
+        Body::tube(
+            add(base, axis, -low),
+            axis,
+            height + low + high,
+            0.0,
+            radius,
+        )
+    }
+}
+
 impl Body {
+    /// `None` when the hole is not a plain one of an exact body: the wall
+    /// does not meet whole inner loops of flat faces, or the body is a mesh.
+    fn unholed(&self, k: usize, base: [f64; 3], axis: [f64; 3], height: f64) -> Option<Unholed> {
+        let Shape::Exact(solid) = &self.shape else {
+            return None;
+        };
+        let [shell] = solid.boundaries().as_slice() else {
+            return None;
+        };
+        let mut wall = self.mesh(DISPLAY_TOLERANCE).face_members(k);
+        let faces: Vec<&Face> = shell.face_iter().collect();
+        let edges_of = |i: usize| {
+            faces[i]
+                .absolute_boundaries()
+                .iter()
+                .flat_map(|w| w.edge_iter())
+                .map(|e| e.id())
+                .collect::<Vec<_>>()
+        };
+        let mut gone: HashSet<_> = wall.iter().flat_map(|&i| edges_of(i)).collect();
+        // The bottom of a blind hole: a face with nothing but the wall
+        // round it.
+        for i in 0..faces.len() {
+            if !wall.contains(&i) && edges_of(i).iter().all(|e| gone.contains(e)) {
+                gone.extend(edges_of(i));
+                wall.push(i);
+            }
+        }
+        let mut kept = Vec::new();
+        let mut open = [false; 2];
+        for (i, face) in faces.iter().enumerate() {
+            if wall.contains(&i) {
+                continue;
+            }
+            let mut wires = Vec::new();
+            for wire in face.absolute_boundaries() {
+                let touched = wire.edge_iter().filter(|e| gone.contains(&e.id())).count();
+                if touched == 0 {
+                    wires.push(wire.clone());
+                    continue;
+                }
+                if touched != wire.len() {
+                    return None;
+                }
+                // An opening of the hole, at one end or the other.
+                let p = wire.front_vertex()?.point();
+                let along: f64 = [p.x, p.y, p.z]
+                    .iter()
+                    .zip(base)
+                    .zip(axis)
+                    .map(|((p, b), a)| (p - b) * a)
+                    .sum();
+                open[usize::from(along > height / 2.0)] = true;
+            }
+            if wires.is_empty() {
+                return None;
+            }
+            let mut whole = Face::try_new(wires, face.surface()).ok()?;
+            if !face.orientation() {
+                whole.invert();
+            }
+            kept.push(whole);
+        }
+        if open == [false; 2] {
+            return None;
+        }
+        let solid = Solid::try_new(vec![kept.into_iter().collect::<Shell>()]).ok()?;
+        Some(Unholed {
+            body: Body::checked(solid).ok()?,
+            open,
+        })
+    }
+
     fn face_kind(&self, at: [f64; 3], reach: f64) -> Result<(usize, Kind)> {
         let (k, gap) = self
             .face_near(at)
@@ -191,6 +302,13 @@ impl Body {
                             let ring = Self::tube(base, axis, height, new, radius * 1.02 + 0.01)?;
                             body.boolean(Boolean::Difference, &ring)?
                         }
+                    } else if let Some(solid) = body
+                        .face_near(at_of(base, axis, radius, height))
+                        .and_then(|(k, _)| body.unholed(k, base, axis, height))
+                    {
+                        solid
+                            .body
+                            .boolean(Boolean::Difference, &solid.tool(base, axis, height, new)?)?
                     } else {
                         // A hole: filled, then cut again at the new radius.
                         let plug = Self::tube(base, axis, height, 0.0, radius * 1.02 + 0.01)?;
@@ -206,6 +324,43 @@ impl Body {
         Ok(body)
     }
 
+    /// Moves the round hole whose face is at `at`, keeping its size: the
+    /// old one is filled and a new one cut `by` millimetres away. Only the
+    /// part of `by` across the hole's axis counts.
+    pub fn move_hole(&self, at: [f64; 3], by: [f64; 3], reach: f64) -> Result<Body> {
+        let (
+            k,
+            Kind::Round {
+                base,
+                axis,
+                radius,
+                height,
+                convex: false,
+            },
+        ) = self.face_kind(at, reach)?
+        else {
+            return Err(CoreError::new(
+                ErrorKind::Unsupported,
+                "only a hole can be moved this way",
+            ));
+        };
+        let along = dot(by, axis);
+        let across = add(by, axis, -along);
+        if !across.iter().all(|v| v.is_finite()) || dot(across, across) < 1e-12 {
+            return Err(bad("the hole would not move"));
+        }
+        let to = add(base, across, 1.0);
+        if let Some(solid) = self.unholed(k, base, axis, height) {
+            return solid
+                .body
+                .boolean(Boolean::Difference, &solid.tool(to, axis, height, radius)?);
+        }
+        let plug = Self::tube(base, axis, height, 0.0, radius * 1.02 + 0.01)?;
+        let filled = self.boolean(Boolean::Union, &plug)?;
+        let cut = Self::tube(to, axis, height, 0.0, radius)?;
+        filled.boolean(Boolean::Difference, &cut)
+    }
+
     /// Fills each round hole whose face is at `points`, as long as its
     /// round face; a drill point at the end of a blind hole stays.
     pub fn delete_faces(&self, points: &[[f64; 3]], reach: f64) -> Result<Body> {
@@ -214,19 +369,27 @@ impl Body {
         }
         let mut body = self.clone();
         for &at in points {
-            let Kind::Round {
-                base,
-                axis,
-                radius,
-                height,
-                convex: false,
-            } = self.face_kind(at, reach)?.1
+            // Found on the body as it is by now.
+            let (
+                k,
+                Kind::Round {
+                    base,
+                    axis,
+                    radius,
+                    height,
+                    convex: false,
+                },
+            ) = body.face_kind(at, reach)?
             else {
                 return Err(CoreError::new(
                     ErrorKind::Unsupported,
                     "only the round face of a hole can be deleted for now",
                 ));
             };
+            if let Some(solid) = body.unholed(k, base, axis, height) {
+                body = solid.body;
+                continue;
+            }
             // Longer by the radius each way, to take a drill point too, but
             // kept inside the body's box so nothing is added outside.
             // As long as the round face, a little wider than the hole so

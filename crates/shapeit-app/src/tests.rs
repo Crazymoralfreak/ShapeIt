@@ -2373,7 +2373,8 @@ fn a_scale_grip_and_a_hole_radius_grip_drive_their_cards() {
         .workspace
         .pick_part(Some((block, Part::Face(wall))), false);
     let handles = crate::handles::of_selection(&h.state().workspace);
-    assert_eq!(handles.len(), 1);
+    // The radius arrow and two arrows that carry the hole.
+    assert_eq!(handles.len(), 3);
     let handle = handles[0].clone();
     let towards_axis =
         shapeit_render::glam::DVec3::new(20.0, 20.0, handle.origin.z) - handle.origin;
@@ -4174,4 +4175,97 @@ fn the_fonts_have_every_sign_of_the_interface() {
             .collect()
     });
     assert!(missing.is_empty(), "no glyph for: {missing}");
+}
+
+#[test]
+fn a_hole_is_picked_whole_and_carried_by_its_rim() {
+    use crate::handles::Grip;
+    use crate::viewport::HandleEvent;
+    use serde_json::json;
+    use shapeit_document::commands::Part;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    for (name, args) in [
+        ("model.box", json!({"size": [20, 20, 20]})),
+        (
+            "model.cylinder",
+            json!({"radius": 4, "height": 40, "at": [10, 10, -10]}),
+        ),
+    ] {
+        let c = shapeit_document::commands::command(h.state().workspace.document(), name, &args)
+            .unwrap();
+        h.state_mut()
+            .workspace
+            .change(name, |d| shapeit_document::commands::apply(d, c));
+    }
+    settle(&mut h);
+    let steps = &h.state().workspace.document().steps;
+    let (cube, pin) = (steps[0].id, steps[1].id);
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.subtract",
+        &json!({"target": format!("b{}", cube.0), "tools": [format!("b{}", pin.0)]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("cut", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let mesh = h.state().workspace.built.meshes[&cube].clone();
+    // Seven faces: six sides of the cube and one wall, not its pieces.
+    assert_eq!(mesh.face_roots().count(), 7);
+    let rim = mesh
+        .edge_roots()
+        .find(|&k| mesh.edge_closed(k) && mesh.edge_line(k)[0][2] > 19.0)
+        .unwrap();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((cube, Part::Edge(rim))), false);
+    let handles = crate::handles::of_selection(&h.state().workspace);
+    let diameter = handles
+        .iter()
+        .filter(|x| matches!(x.grip, Grip::Radius { .. }))
+        .count();
+    let carry: Vec<_> = handles
+        .iter()
+        .filter(|x| matches!(x.grip, Grip::MoveHole { .. }))
+        .cloned()
+        .collect();
+    assert_eq!((diameter, carry.len()), (1, 2), "{handles:?}");
+    assert!(
+        (carry[0].origin.z - 20.0).abs() < 0.1,
+        "{:?}",
+        carry[0].origin
+    );
+
+    let volume = |h: &Harness<'static, ShapeItApp>| h.state().workspace.built.mass[&cube].volume;
+    let before = volume(&h);
+    h.state_mut()
+        .handle_event(HandleEvent::Start(carry[0].grip.clone()));
+    h.state_mut().handle_event(HandleEvent::Drag(3.0));
+    settle(&mut h);
+    h.state_mut().handle_event(HandleEvent::End);
+    settle(&mut h);
+    h.step();
+    settle(&mut h);
+    assert!(h.state().workspace.built.errors.is_empty());
+    assert!((volume(&h) - before).abs() < 8.0, "{} {before}", volume(&h));
+    let mesh = &h.state().workspace.built.meshes[&cube];
+    let rim = mesh
+        .edge_roots()
+        .find(|&k| mesh.edge_closed(k) && mesh.edge_line(k)[0][2] > 19.0)
+        .unwrap();
+    let line = mesh.edge_line(rim);
+    let centre_x = line
+        .iter()
+        .map(|p| p[0])
+        .fold((f32::MAX, f32::MIN), |m, v| (m.0.min(v), m.1.max(v)));
+    assert!(
+        ((centre_x.0 + centre_x.1) / 2.0 - 13.0).abs() < 0.2,
+        "{centre_x:?}"
+    );
+    assert_eq!(mesh.face_roots().count(), 7);
 }

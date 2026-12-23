@@ -263,6 +263,7 @@ pub enum CommandId {
     MoveBody,
     OffsetFaces,
     DeleteFaces,
+    MoveHole,
     Draft,
     ConstructionPlane,
     ConstructionAxis,
@@ -369,6 +370,7 @@ impl CommandId {
             CommandId::MoveBody => "model.move",
             CommandId::OffsetFaces => "model.offset_faces",
             CommandId::DeleteFaces => "model.delete_faces",
+            CommandId::MoveHole => "model.move_hole",
             CommandId::Draft => "model.draft",
             CommandId::ConstructionPlane => "model.plane",
             CommandId::ConstructionAxis => "model.axis",
@@ -869,6 +871,12 @@ pub const COMMANDS: &[Command] = &[
         id: CommandId::DeleteFaces,
         menu: Menu::Model,
         label_key: "cmd-delete-faces",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::MoveHole,
+        menu: Menu::Model,
+        label_key: "cmd-move-hole",
         shortcut: None,
     },
     Command {

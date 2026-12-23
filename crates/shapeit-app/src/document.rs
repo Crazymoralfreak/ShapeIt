@@ -191,7 +191,7 @@ type SizeCache = (
 );
 
 /// How long measuring one part may take before it is given up.
-const MEASURE_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+const MEASURE_LIMIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// The proposal in numbers: how the volume and the overall size change.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -287,8 +287,8 @@ impl Workspace {
             self.parts.retain(|(id, part)| {
                 bodies.get(id).is_some_and(|mesh| match part {
                     Part::Body => true,
-                    Part::Face(k) => *k < mesh.faces.len(),
-                    Part::Edge(k) => *k < mesh.edges.len(),
+                    Part::Face(k) => *k < mesh.faces.len() && mesh.face_root(*k) == *k,
+                    Part::Edge(k) => mesh.edge_root(*k) == Some(*k),
                     Part::Vertex(k) => *k < mesh.corners().len(),
                 })
             });
@@ -507,6 +507,12 @@ impl Workspace {
         match hit {
             None | Some((_, Part::Body)) => self.select(hit.map(|(body, _)| body), add),
             Some((body, part)) => {
+                // A piece stands for its whole face or edge.
+                let part = match (self.built.meshes.get(&body), part) {
+                    (Some(m), Part::Face(k)) => Part::Face(m.face_root(k)),
+                    (Some(m), Part::Edge(k)) => Part::Edge(m.edge_root(k).unwrap_or(k)),
+                    _ => part,
+                };
                 if !add {
                     self.selection.clear();
                     self.parts.clear();
@@ -767,8 +773,13 @@ impl Workspace {
         if let Some(found) = sizes.1.get(&(body, part)) {
             return found.clone();
         }
+        let shown = self.built.meshes.get(&body).cloned();
         let found = self.built.bodies.get(&body).cloned().and_then(|b| {
-            isolate::run(MEASURE_LIMIT, &Cancel::new(), move || b.measure(element)).ok()
+            isolate::run(MEASURE_LIMIT, &Cancel::new(), move || match &shown {
+                Some(mesh) => b.measure_on(element, mesh),
+                None => b.measure(element),
+            })
+            .ok()
         });
         sizes.1.insert((body, part), found.clone());
         found

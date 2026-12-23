@@ -8,6 +8,8 @@
 //! its boundary, a radius is fitted to points that lie on the surface. On a
 //! mesh body they come from the mesh and are marked approximate.
 
+use std::collections::HashMap;
+
 use monstertruck_meshing::prelude::*;
 use monstertruck_modeling::*;
 use serde::Serialize;
@@ -441,13 +443,18 @@ fn rectangle(wires: &[Wire]) -> Option<[f64; 2]> {
 impl Body {
     /// The sizes of `element`, numbered as in [`Body::mesh`].
     pub fn measure(&self, element: Element) -> Result<Measured> {
+        self.measure_on(element, &self.mesh(crate::mesh::DISPLAY_TOLERANCE))
+    }
+
+    /// The same with the body's mesh at hand, which spares making it: the
+    /// numbers of faces, edges and corners are those of `mesh`.
+    pub fn measure_on(&self, element: Element, mesh: &Mesh) -> Result<Measured> {
         let missing = || CoreError::new(ErrorKind::InvalidInput, "the body has no such part");
         let solid = match &self.shape {
             Shape::Exact(solid) => solid,
             Shape::Faceted(_) => {
-                let mesh = self.mesh(crate::mesh::DISPLAY_TOLERANCE);
                 return Ok(Measured {
-                    measure: measure_mesh(&mesh, element).ok_or_else(missing)?,
+                    measure: measure_mesh(mesh, element).ok_or_else(missing)?,
                     exact: false,
                 });
             }
@@ -455,39 +462,48 @@ impl Body {
         let measure = match element {
             Element::Edge(k) => {
                 let mut seen = std::collections::HashSet::new();
-                let edge = solid
-                    .edge_iter()
-                    .filter(|e| seen.insert(e.id()))
-                    .nth(k)
-                    .ok_or_else(missing)?;
-                edge_measure(&edge)
+                let edges: Vec<Edge> = solid.edge_iter().filter(|e| seen.insert(e.id())).collect();
+                let pieces: Vec<Measure> = mesh
+                    .edge_members(k)
+                    .into_iter()
+                    .filter_map(|i| edges.get(i).map(edge_measure))
+                    .collect();
+                // A seam asked for by number is still an edge of the solid.
+                match pieces.len() {
+                    0 => edge_measure(edges.get(k).ok_or_else(missing)?),
+                    1 => pieces[0].clone(),
+                    _ => whole_edge(&pieces, mesh, k).ok_or_else(missing)?,
+                }
             }
             Element::Face(k) => {
                 let size = self.size();
-                let face = solid.face_iter().nth(k).ok_or_else(missing)?;
+                let members = mesh.face_members(k);
+                let faces: Vec<&Face> = solid.face_iter().collect();
                 let meshed = solid.robust_triangulation((size * 2e-3).max(1e-3));
-                let polygon = meshed
-                    .face_iter()
-                    .nth(k)
-                    .and_then(|f| f.surface())
-                    .ok_or_else(missing)?;
-                let (shape, area) = face_shape(face, &polygon, size);
-                let perimeter = face
-                    .boundaries()
-                    .iter()
-                    .flat_map(|w| w.edge_iter())
-                    .map(|e| curve_length(&e.curve()))
-                    .sum();
-                let at = polygon_centre(&polygon);
-                Measure::Face {
-                    area,
-                    perimeter,
-                    shape,
-                    at,
+                let polygons: Vec<Option<PolygonMesh>> =
+                    meshed.face_iter().map(|f| f.surface()).collect();
+                let mut pieces = Vec::new();
+                // A line between two pieces of one face is not its border.
+                let mut border: HashMap<_, (usize, f64)> = HashMap::new();
+                for i in members {
+                    let face = faces.get(i).ok_or_else(missing)?;
+                    let polygon = polygons
+                        .get(i)
+                        .and_then(Option::as_ref)
+                        .ok_or_else(missing)?;
+                    let (shape, area) = face_shape(face, polygon, size);
+                    pieces.push((shape, area, polygon_centre(polygon)));
+                    for edge in face.boundaries().iter().flat_map(|w| w.edge_iter()) {
+                        let entry = border
+                            .entry(edge.id())
+                            .or_insert_with(|| (0, curve_length(&edge.curve())));
+                        entry.0 += 1;
+                    }
                 }
+                let perimeter = border.values().filter(|e| e.0 == 1).map(|e| e.1).sum();
+                whole_face(&pieces, perimeter).ok_or_else(missing)?
             }
             Element::Vertex(k) => {
-                let mesh = self.mesh(crate::mesh::DISPLAY_TOLERANCE);
                 let p = mesh.corners().get(k).ok_or_else(missing)?;
                 // The exact vertex nearest the displayed corner.
                 let p = pt(p.map(f64::from));
@@ -543,11 +559,61 @@ fn polygon_centre(polygon: &PolygonMesh) -> [f64; 3] {
 
 /// The cylinder a face of a mesh lies on, if it does: facets across one
 /// axis and corners one distance from it.
-fn mesh_cylinder(mesh: &Mesh, face: usize) -> Option<FaceShape> {
-    let (start, end) = *<[_]>::get(&mesh.faces, face)?;
+/// A cylinder found through the triangles of a face.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Cylinder {
+    pub base: Point3,
+    pub axis: Vector3,
+    pub radius: f64,
+    pub height: f64,
+}
+
+impl Cylinder {
+    fn slack(&self) -> f64 {
+        self.radius * 3e-3 + 1e-3
+    }
+
+    fn off_axis(&self, p: Point3) -> f64 {
+        let d = p - self.base;
+        (d - self.axis * d.dot(self.axis)).magnitude()
+    }
+
+    /// Whether both are pieces of one endless cylinder.
+    pub(crate) fn same(&self, other: &Cylinder) -> bool {
+        self.axis.dot(other.axis).abs() > 1.0 - 1e-5
+            && (self.radius - other.radius).abs() < self.slack()
+            && self.off_axis(other.base) < self.slack()
+    }
+
+    /// Whether every corner of face piece `face` lies on this cylinder.
+    pub(crate) fn holds(&self, mesh: &Mesh, face: usize) -> bool {
+        let Some(&(start, end)) = <[_]>::get(&mesh.faces, face) else {
+            return false;
+        };
+        start < end
+            && mesh.indices[start as usize * 3..end as usize * 3]
+                .iter()
+                .all(|&i| {
+                    let p = pt(mesh.positions[i as usize].map(f64::from));
+                    (self.off_axis(p) - self.radius).abs() < self.slack()
+                })
+    }
+
+    pub(crate) fn shape(&self) -> FaceShape {
+        FaceShape::Cylinder {
+            base: arr(self.base),
+            axis: vec3(self.axis),
+            radius: self.radius,
+            height: self.height,
+        }
+    }
+}
+
+pub(crate) fn fit_cylinder(mesh: &Mesh, faces: &[usize]) -> Option<Cylinder> {
     let mut corners: Vec<Point3> = Vec::new();
     let mut normals: Vec<Vector3> = Vec::new();
-    for t in start as usize..end as usize {
+    let runs = faces.iter().filter_map(|&f| <[_]>::get(&mesh.faces, f));
+    for t in runs.flat_map(|&(start, end)| start as usize..end as usize) {
         let mut tri = [Point3::new(0.0, 0.0, 0.0); 3];
         for (k, corner) in tri.iter_mut().enumerate() {
             let i = *<[_]>::get(&mesh.indices, t * 3 + k)? as usize;
@@ -601,11 +667,151 @@ fn mesh_cylinder(mesh: &Mesh, face: usize) -> Option<FaceShape> {
     let along: Vec<f64> = corners.iter().map(|p| (p - origin).dot(axis)).collect();
     let lo = along.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = along.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    Some(FaceShape::Cylinder {
-        base: arr(origin + u * a + v * b + axis * lo),
-        axis: vec3(axis),
+    Some(Cylinder {
+        base: origin + u * a + v * b + axis * lo,
+        axis,
         radius,
         height: hi - lo,
+    })
+}
+
+/// Pieces of one line or circle as one edge.
+fn whole_edge(pieces: &[Measure], mesh: &Mesh, k: usize) -> Option<Measure> {
+    let length = pieces
+        .iter()
+        .map(|p| match p {
+            Measure::Edge { length, .. } => *length,
+            _ => 0.0,
+        })
+        .sum();
+    let drawn = measure_mesh(mesh, Element::Edge(k))?;
+    let Measure::Edge { shape, at, .. } = drawn else {
+        return None;
+    };
+    let circle = pieces.iter().find_map(|p| match p {
+        Measure::Edge {
+            shape: shape @ EdgeShape::Circle { .. },
+            ..
+        } => Some(shape.clone()),
+        _ => None,
+    });
+    let mut shape = circle.unwrap_or(shape);
+    if let EdgeShape::Circle { degrees, .. } = &mut shape {
+        // Every arc's share of the turn.
+        let sum: f64 = pieces
+            .iter()
+            .map(|p| match p {
+                Measure::Edge {
+                    shape: EdgeShape::Circle { degrees, .. },
+                    ..
+                } => *degrees,
+                _ => 0.0,
+            })
+            .sum();
+        if sum > 0.0 {
+            *degrees = if (sum - 360.0).abs() < 1e-3 {
+                360.0
+            } else {
+                sum
+            };
+        }
+    }
+    Some(Measure::Edge { length, shape, at })
+}
+
+/// The circle or arc through the points of a drawn line, if they all lie
+/// on one; a line of few points is taken for a polygon, not a circle.
+fn drawn_circle(line: &[Point3]) -> Option<EdgeShape> {
+    let n = line.len();
+    if n < 7 {
+        return None;
+    }
+    let closed = line[0].distance(line[n - 1]) < 1e-3;
+    let third = if closed { n / 3 } else { (n - 1) / 2 };
+    let (a, b, c) = (
+        line[0],
+        line[third],
+        line[if closed { 2 * third } else { n - 1 }],
+    );
+    let (ab, ac) = (b - a, c - a);
+    let normal = ab.cross(ac);
+    let n2 = normal.magnitude2();
+    if n2 < 1e-12 {
+        return None;
+    }
+    let centre =
+        a + (normal.cross(ab) * ac.magnitude2() + ac.cross(normal) * ab.magnitude2()) / (2.0 * n2);
+    let radius = centre.distance(a);
+    let axis = normal.normalize();
+    let slack = radius * 3e-3 + 1e-3;
+    let on = line.iter().all(|p| {
+        (centre.distance(*p) - radius).abs() <= slack && (p - centre).dot(axis).abs() <= slack
+    });
+    if !on {
+        return None;
+    }
+    let degrees: f64 = line
+        .windows(2)
+        .map(|w| {
+            let (u, v) = (w[0] - centre, w[1] - centre);
+            u.cross(v).magnitude().atan2(u.dot(v)).to_degrees()
+        })
+        .sum();
+    // Long straight runs between far points are a polygon.
+    if degrees / (n as f64 - 1.0) > 40.0 {
+        return None;
+    }
+    Some(EdgeShape::Circle {
+        centre: arr(centre),
+        axis: vec3(axis),
+        radius,
+        degrees: if closed { 360.0 } else { degrees },
+    })
+}
+
+/// Pieces of one surface as one face: `pieces` are (shape, area, centre).
+fn whole_face(pieces: &[(FaceShape, f64, [f64; 3])], perimeter: f64) -> Option<Measure> {
+    let (shape, _, first) = pieces.first()?;
+    let (mut shape, first) = (shape.clone(), *first);
+    let area: f64 = pieces.iter().map(|p| p.1).sum();
+    let mut at = first;
+    if pieces.len() > 1 {
+        if let FaceShape::Cylinder {
+            base, axis, height, ..
+        } = &mut shape
+        {
+            // From the lowest end of any piece to the highest.
+            let along = |p: [f64; 3]| (0..3).map(|i| (p[i] - base[i]) * axis[i]).sum::<f64>();
+            let (mut lo, mut hi) = (0.0_f64, *height);
+            for piece in pieces {
+                if let FaceShape::Cylinder {
+                    base: b,
+                    axis: a,
+                    height: h,
+                    ..
+                } = &piece.0
+                {
+                    let end = [0, 1, 2].map(|i| b[i] + a[i] * h);
+                    lo = lo.min(along(*b)).min(along(end));
+                    hi = hi.max(along(*b)).max(along(end));
+                }
+            }
+            *base = [0, 1, 2].map(|i| base[i] + axis[i] * lo);
+            *height = hi - lo;
+        }
+        if let FaceShape::Plane { sides, point, .. } = &mut shape {
+            *sides = None;
+            at = [0, 1, 2].map(|i| {
+                pieces.iter().map(|p| p.2[i] * p.1).sum::<f64>() / area.max(f64::MIN_POSITIVE)
+            });
+            *point = at;
+        }
+    }
+    Some(Measure::Face {
+        area,
+        perimeter,
+        shape,
+        at,
     })
 }
 
@@ -615,8 +821,7 @@ pub fn measure_mesh(mesh: &Mesh, element: Element) -> Option<Measure> {
     match element {
         Element::Edge(k) => {
             let line: Vec<Point3> = mesh
-                .edges
-                .get(k)?
+                .edge_line(k)
                 .iter()
                 .map(|p| pt(p.map(f64::from)))
                 .collect();
@@ -643,7 +848,7 @@ pub fn measure_mesh(mesh: &Mesh, element: Element) -> Option<Measure> {
                     end: arr(last),
                 }
             } else {
-                EdgeShape::Curve
+                drawn_circle(&line).unwrap_or(EdgeShape::Curve)
             };
             Some(Measure::Edge {
                 length,
@@ -652,23 +857,37 @@ pub fn measure_mesh(mesh: &Mesh, element: Element) -> Option<Measure> {
             })
         }
         Element::Face(k) => {
-            if k >= mesh.faces.len() {
+            let members = mesh.face_members(k);
+            if members.is_empty() {
                 return None;
             }
-            let info = mesh.face_info(k);
+            let (mut area, mut at, mut normal) = (0.0, [0.0; 3], [0.0; 3]);
+            let mut flat = true;
+            for &m in &members {
+                let info = mesh.face_info(m);
+                flat &= info.flat;
+                area += info.area;
+                for (at, c) in at.iter_mut().zip(info.centre) {
+                    *at += c * info.area;
+                }
+                normal = info.normal;
+            }
+            if area > 0.0 {
+                at = at.map(|v| v / area);
+            }
             Some(Measure::Face {
-                area: info.area,
+                area,
                 perimeter: 0.0,
-                shape: if info.flat {
+                shape: if flat {
                     FaceShape::Plane {
-                        normal: info.normal,
-                        point: info.centre,
+                        normal,
+                        point: at,
                         sides: None,
                     }
                 } else {
-                    mesh_cylinder(mesh, k).unwrap_or(FaceShape::Other)
+                    fit_cylinder(mesh, &members).map_or(FaceShape::Other, |c| c.shape())
                 },
-                at: info.centre,
+                at,
             })
         }
         Element::Vertex(k) => Some(Measure::Vertex {

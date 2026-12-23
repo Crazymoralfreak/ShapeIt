@@ -314,6 +314,65 @@ impl Facets {
             .map_err(|e| CoreError::new(ErrorKind::InvalidResult, format!("mesh: {e}")))
     }
 
+    /// The flat faces `members` as a solid: moved by `from`, then swept
+    /// along `by`, which must point to the side the faces look to.
+    pub(crate) fn prism(&self, members: &[usize], from: [f64; 3], by: [f64; 3]) -> Result<Facets> {
+        let top: Vec<[u32; 3]> = self
+            .triangles
+            .iter()
+            .zip(&self.faces)
+            .filter(|(_, f)| members.contains(&(**f as usize)))
+            .map(|(t, _)| *t)
+            .collect();
+        let mut index: HashMap<u32, u32> = HashMap::new();
+        let mut used = Vec::new();
+        for &p in top.iter().flatten() {
+            index.entry(p).or_insert_with(|| {
+                used.push(p);
+                used.len() as u32 - 1
+            });
+        }
+        let n = used.len() as u32;
+        let low: Vec<[f64; 3]> = used
+            .iter()
+            .map(|&p| {
+                let q = self.positions[p as usize];
+                [q[0] + from[0], q[1] + from[1], q[2] + from[2]]
+            })
+            .collect();
+        let mut positions = low.clone();
+        positions.extend(
+            low.iter()
+                .map(|q| [q[0] + by[0], q[1] + by[1], q[2] + by[2]]),
+        );
+        let mut edges: HashMap<(u32, u32), ()> = HashMap::new();
+        let mut triangles = Vec::new();
+        for t in &top {
+            let [a, b, c] = t.map(|p| index[&p]);
+            // The far cap looks as the face does, the near one back.
+            triangles.push(([a + n, b + n, c + n].map(|v| v as usize), 0));
+            triangles.push(([a, c, b].map(|v| v as usize), 1));
+            for e in [(a, b), (b, c), (c, a)] {
+                edges.insert(e, ());
+            }
+        }
+        // A wall on every side that no other triangle of the face shares.
+        let mut border: Vec<(u32, u32)> = edges
+            .keys()
+            .filter(|&&(a, b)| !edges.contains_key(&(b, a)))
+            .copied()
+            .collect();
+        border.sort_unstable();
+        for (k, (a, b)) in border.into_iter().enumerate() {
+            let face = 2 + k as u32;
+            triangles.push(([a, b, b + n].map(|v| v as usize), face));
+            triangles.push(([a, b + n, a + n].map(|v| v as usize), face));
+        }
+        let prism = Facets::indexed(positions, &triangles);
+        prism.check()?;
+        Ok(prism)
+    }
+
     /// The points moved by `m`, a 3×4 affine matrix by rows.
     pub(crate) fn transformed(&self, m: [[f64; 4]; 3]) -> Facets {
         let mut out = self.clone();
@@ -420,6 +479,13 @@ impl Facets {
                 ]);
             }
         }
+        // The order of a hash map differs from run to run; numbers of
+        // edges must not.
+        mesh.edges.sort_by(|a, b| {
+            let key = |l: &[[f32; 3]]| l.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>();
+            key(a).cmp(&key(b))
+        });
+        mesh.group();
         mesh
     }
 

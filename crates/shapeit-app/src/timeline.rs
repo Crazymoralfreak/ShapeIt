@@ -62,6 +62,7 @@ pub fn command_of(operation: &Operation) -> CommandId {
         Operation::PushPull { .. } => CommandId::PushPull,
         Operation::OffsetFaces { .. } => CommandId::OffsetFaces,
         Operation::DeleteFaces { .. } => CommandId::DeleteFaces,
+        Operation::MoveHole { .. } => CommandId::MoveHole,
         Operation::Draft { .. } => CommandId::Draft,
         Operation::Hole { .. } => CommandId::Hole,
         Operation::Mirror { .. } => CommandId::Mirror,

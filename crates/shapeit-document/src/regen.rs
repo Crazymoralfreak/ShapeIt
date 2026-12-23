@@ -415,6 +415,7 @@ fn apply(
         | Operation::PushPull { .. }
         | Operation::OffsetFaces { .. }
         | Operation::DeleteFaces { .. }
+        | Operation::MoveHole { .. }
         | Operation::Draft { .. }
         | Operation::Hole { .. }
         | Operation::Mirror { .. }

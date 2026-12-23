@@ -1,0 +1,437 @@
+//! What the user means by "a face" and "an edge". The kernel cuts a
+//! cylinder into halves and a mesh boolean cuts a circle into segments;
+//! here the pieces of one surface become one face and the pieces of one
+//! line or circle one edge. Each group is named by its lowest piece.
+
+use std::collections::{BTreeSet, HashMap};
+
+use crate::measure::{Cylinder, fit_cylinder};
+use crate::mesh::Mesh;
+
+/// Group of an edge that separates nothing: a seam inside one face.
+pub(crate) const SEAM: u32 = u32::MAX;
+
+/// Curved pieces meeting at less than this angle (cos) may be one surface.
+const SMOOTH_COS: f64 = 0.906;
+
+type Key = [i64; 3];
+/// The faces either side of a triangle edge, each with that triangle's normal.
+type Sides = HashMap<(Key, Key), Vec<(usize, [f64; 3])>>;
+
+struct Sets(Vec<u32>);
+
+impl Sets {
+    fn new(n: usize) -> Sets {
+        Sets((0..n as u32).collect())
+    }
+
+    fn root(&mut self, i: usize) -> usize {
+        let mut i = i;
+        while self.0[i] as usize != i {
+            self.0[i] = self.0[self.0[i] as usize];
+            i = self.0[i] as usize;
+        }
+        i
+    }
+
+    /// The lower root stays the name of the group.
+    fn join(&mut self, a: usize, b: usize) {
+        let (a, b) = (self.root(a), self.root(b));
+        self.0[a.max(b)] = a.min(b) as u32;
+    }
+
+    fn roots(mut self) -> Vec<u32> {
+        (0..self.0.len()).map(|i| self.root(i) as u32).collect()
+    }
+}
+
+enum Surface {
+    Plane([f64; 3], f64),
+    Cylinder(Cylinder),
+    Other,
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+impl Mesh {
+    /// Fills `face_group` and `edge_group` from the triangles and edges.
+    pub(crate) fn group(&mut self) {
+        if self.positions.is_empty() {
+            return;
+        }
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for p in &self.positions {
+            for i in 0..3 {
+                min[i] = min[i].min(f64::from(p[i]));
+                max[i] = max[i].max(f64::from(p[i]));
+            }
+        }
+        let size = (0..3).map(|i| max[i] - min[i]).fold(1e-3, f64::max);
+        let cell = size * 2e-5;
+        let key = |p: [f32; 3]| -> Key { p.map(|v| (f64::from(v) / cell).round() as i64) };
+
+        // The faces on each side of each triangle edge.
+        let mut sides = Sides::new();
+        for (face, &(start, end)) in self.faces.iter().enumerate() {
+            for t in start as usize..end as usize {
+                let p = [0, 1, 2].map(|k| self.positions[self.indices[t * 3 + k] as usize]);
+                let w = p.map(|p| p.map(f64::from));
+                let (u, v) = (sub(w[1], w[0]), sub(w[2], w[0]));
+                let n = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                let length = dot(n, n).sqrt();
+                let n = n.map(|v| if length > 0.0 { v / length } else { 0.0 });
+                for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                    let (a, b) = (key(p[a]), key(p[b]));
+                    if a != b {
+                        sides
+                            .entry((a.min(b), a.max(b)))
+                            .or_default()
+                            .push((face, n));
+                    }
+                }
+            }
+        }
+
+        let surfaces: Vec<Surface> = (0..self.faces.len())
+            .map(|k| {
+                let info = self.face_info(k);
+                if info.flat {
+                    Surface::Plane(info.normal, dot(info.normal, info.centre))
+                } else {
+                    fit_cylinder(self, &[k]).map_or(Surface::Other, Surface::Cylinder)
+                }
+            })
+            .collect();
+        let mut faces = Sets::new(self.faces.len());
+        let mut neighbours: BTreeSet<(usize, usize, bool)> = BTreeSet::new();
+        for list in sides.values() {
+            if let [(a, na), (b, nb)] = list[..]
+                && a != b
+            {
+                neighbours.insert((a.min(b), a.max(b), dot(na, nb) > SMOOTH_COS));
+            }
+        }
+        for &(a, b, smooth) in &neighbours {
+            let one = match (&surfaces[a], &surfaces[b]) {
+                (Surface::Plane(n, d), Surface::Plane(m, e)) => {
+                    dot(*n, *m) > 1.0 - 1e-6 && (d - e).abs() < size * 1e-4
+                }
+                (Surface::Cylinder(c), Surface::Cylinder(d)) => c.same(d),
+                (Surface::Cylinder(c), Surface::Other) => c.holds(self, b),
+                (Surface::Other, Surface::Cylinder(c)) => c.holds(self, a),
+                (Surface::Other, Surface::Other) => smooth,
+                _ => false,
+            };
+            if one {
+                faces.join(a, b);
+            }
+        }
+        self.face_group = faces.roots();
+
+        // Each edge's faces, then pieces between the same two faces that
+        // touch are one edge.
+        let mut between: Vec<Option<Vec<u32>>> = Vec::with_capacity(self.edges.len());
+        for line in &self.edges {
+            let mut found = BTreeSet::new();
+            let mut seam = true;
+            for w in line.windows(2) {
+                let (a, b) = (key(w[0]), key(w[1]));
+                if a == b {
+                    continue;
+                }
+                let list = sides.get(&(a.min(b), a.max(b)));
+                let here: Vec<u32> = list
+                    .map(|l| l.iter().map(|(f, _)| self.face_group[*f]).collect())
+                    .unwrap_or_default();
+                seam &= here.len() == 2 && here[0] == here[1];
+                found.extend(here);
+            }
+            between.push((!(seam && found.len() == 1)).then(|| found.into_iter().collect()));
+        }
+        let mut edges = Sets::new(self.edges.len());
+        let mut ends: HashMap<(Key, &[u32]), usize> = HashMap::new();
+        for (i, line) in self.edges.iter().enumerate() {
+            let Some(pair) = between[i].as_deref().filter(|p| !p.is_empty()) else {
+                continue;
+            };
+            for p in [line.first(), line.last()].into_iter().flatten() {
+                match ends.get(&(key(*p), pair)) {
+                    Some(&j) => edges.join(i, j),
+                    None => {
+                        ends.insert((key(*p), pair), i);
+                    }
+                }
+            }
+        }
+        let mut group = edges.roots();
+        for (g, b) in group.iter_mut().zip(&between) {
+            if b.is_none() {
+                *g = SEAM;
+            }
+        }
+        self.edge_group = group;
+    }
+
+    /// The face that piece `k` belongs to.
+    pub fn face_root(&self, k: usize) -> usize {
+        self.face_group.get(k).map_or(k, |&g| g as usize)
+    }
+
+    /// The pieces of the face that piece `k` belongs to.
+    pub fn face_members(&self, k: usize) -> Vec<usize> {
+        if self.face_group.is_empty() {
+            return (k < self.faces.len()).then_some(k).into_iter().collect();
+        }
+        let root = self.face_root(k);
+        (0..self.faces.len())
+            .filter(|&i| self.face_root(i) == root)
+            .collect()
+    }
+
+    /// Every face once.
+    pub fn face_roots(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.faces.len()).filter(|&k| self.face_root(k) == k)
+    }
+
+    /// The edge that piece `k` belongs to; `None` for a seam inside a face.
+    pub fn edge_root(&self, k: usize) -> Option<usize> {
+        match self.edge_group.get(k) {
+            Some(&SEAM) => None,
+            Some(&g) => Some(g as usize),
+            None => (k < self.edges.len()).then_some(k),
+        }
+    }
+
+    /// The pieces of the edge that piece `k` belongs to.
+    pub fn edge_members(&self, k: usize) -> Vec<usize> {
+        let Some(root) = self.edge_root(k) else {
+            return Vec::new();
+        };
+        if self.edge_group.is_empty() {
+            return vec![root];
+        }
+        (0..self.edges.len())
+            .filter(|&i| self.edge_root(i) == Some(root))
+            .collect()
+    }
+
+    /// Every edge once, seams left out.
+    pub fn edge_roots(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.edges.len()).filter(|&k| self.edge_root(k) == Some(k))
+    }
+
+    /// The whole edge `k` as one line, its pieces put end to end.
+    pub fn edge_line(&self, k: usize) -> Vec<[f32; 3]> {
+        let members = self.edge_members(k);
+        join_lines(members.iter().map(|&i| self.edges[i].as_slice()).collect())
+    }
+}
+
+/// Lines that share ends, strung into one. Starts at a loose end if there
+/// is one.
+fn join_lines(pieces: Vec<&[[f32; 3]]>) -> Vec<[f32; 3]> {
+    let near = |a: [f32; 3], b: [f32; 3]| {
+        let size = a.iter().fold(1.0_f32, |m, v| m.max(v.abs()));
+        (0..3).all(|i| (a[i] - b[i]).abs() <= size * 4e-5)
+    };
+    let ends: Vec<[[f32; 3]; 2]> = pieces
+        .iter()
+        .filter_map(|p| Some([*p.first()?, *p.last()?]))
+        .collect();
+    if ends.len() != pieces.len() {
+        return pieces.concat();
+    }
+    let lonely = |i: usize, p: [f32; 3]| {
+        !ends
+            .iter()
+            .enumerate()
+            .any(|(j, e)| j != i && e.iter().any(|&q| near(p, q)))
+    };
+    let start = (0..pieces.len())
+        .find_map(|i| {
+            if lonely(i, ends[i][0]) {
+                Some((i, false))
+            } else if lonely(i, ends[i][1]) {
+                Some((i, true))
+            } else {
+                None
+            }
+        })
+        .unwrap_or((0, false));
+    let mut used = vec![false; pieces.len()];
+    let mut out: Vec<[f32; 3]> = Vec::new();
+    let mut next = Some(start);
+    while let Some((i, reversed)) = next {
+        used[i] = true;
+        let skip = usize::from(!out.is_empty());
+        if reversed {
+            out.extend(pieces[i].iter().rev().skip(skip));
+        } else {
+            out.extend(pieces[i].iter().skip(skip));
+        }
+        let Some(&tail) = out.last() else { break };
+        next = (0..pieces.len()).filter(|&j| !used[j]).find_map(|j| {
+            if near(tail, ends[j][0]) {
+                Some((j, false))
+            } else if near(tail, ends[j][1]) {
+                Some((j, true))
+            } else {
+                None
+            }
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+
+    use crate::body::{Body, Boolean, Primitive};
+    use crate::measure::{EdgeShape, Element, FaceShape, Measure};
+    use crate::mesh::DISPLAY_TOLERANCE;
+
+    fn counts(body: &Body) -> (usize, usize, usize) {
+        let mesh = body.mesh(DISPLAY_TOLERANCE);
+        (
+            mesh.face_roots().count(),
+            mesh.edge_roots().count(),
+            mesh.corners().len(),
+        )
+    }
+
+    fn cuboid(size: [f64; 3], at: [f64; 3]) -> Body {
+        Primitive::Box { size }.build(at).unwrap()
+    }
+
+    fn cylinder(radius: f64, height: f64, at: [f64; 3]) -> Body {
+        Primitive::Cylinder { radius, height }.build(at).unwrap()
+    }
+
+    fn holed() -> Body {
+        let cube = cuboid([20.0, 20.0, 20.0], [0.0; 3]);
+        let pin = cylinder(4.0, 40.0, [10.0, 10.0, -10.0]);
+        cube.boolean(Boolean::Difference, &pin).unwrap()
+    }
+
+    #[test]
+    fn a_box_keeps_its_six_faces_and_twelve_edges() {
+        assert_eq!(counts(&cuboid([10.0, 20.0, 30.0], [0.0; 3])), (6, 12, 8));
+    }
+
+    #[test]
+    fn a_cylinder_is_three_faces_and_two_circles() {
+        assert_eq!(counts(&cylinder(5.0, 10.0, [0.0; 3])), (3, 2, 0));
+    }
+
+    #[test]
+    fn a_hole_is_one_wall_between_two_circles() {
+        let body = holed();
+        assert_eq!(counts(&body), (7, 14, 8));
+        let mesh = body.mesh(DISPLAY_TOLERANCE);
+        let circles = mesh.edge_roots().filter(|&k| mesh.edge_closed(k)).count();
+        assert_eq!(circles, 2);
+    }
+
+    #[test]
+    fn two_boxes_side_by_side_lose_the_line_between_them() {
+        let a = cuboid([10.0, 10.0, 10.0], [0.0; 3]);
+        let b = cuboid([10.0, 10.0, 10.0], [10.0, 0.0, 0.0]);
+        let both = a.boolean(Boolean::Union, &b).unwrap();
+        assert_eq!(counts(&both), (6, 12, 8));
+    }
+
+    #[test]
+    fn the_wall_of_a_hole_is_measured_whole() {
+        let body = holed();
+        let mesh = body.mesh(DISPLAY_TOLERANCE);
+        let wall = mesh
+            .face_roots()
+            .find(|&k| !mesh.face_info(k).flat)
+            .unwrap();
+        let measured = body.measure(Element::Face(wall)).unwrap();
+        let Measure::Face {
+            area,
+            shape: FaceShape::Cylinder { radius, height, .. },
+            ..
+        } = measured.measure
+        else {
+            panic!("{measured:?}");
+        };
+        assert!((radius - 4.0).abs() < 0.02, "{radius}");
+        assert!((height - 20.0).abs() < 0.02, "{height}");
+        assert!((area - 502.65).abs() < 3.0, "{area}");
+        let rim = mesh.edge_roots().find(|&k| mesh.edge_closed(k)).unwrap();
+        let measured = body.measure(Element::Edge(rim)).unwrap();
+        let Measure::Edge {
+            length,
+            shape: EdgeShape::Circle { radius, .. },
+            ..
+        } = measured.measure
+        else {
+            panic!("{measured:?}");
+        };
+        assert!((radius - 4.0).abs() < 0.02, "{radius}");
+        assert!((length - 25.13).abs() < 0.1, "{length}");
+    }
+
+    #[test]
+    fn a_face_of_a_drilled_cube_is_still_pushed_and_pulled() {
+        let body = holed();
+        let before = body.mass_properties(0.01).volume;
+        let taller = body.push_pull([2.0, 2.0, 20.0], 5.0, 0.1).unwrap();
+        let grown = taller.mass_properties(0.01).volume - before;
+        let top = 20.0 * 20.0 - std::f64::consts::PI * 16.0;
+        assert!((grown - top * 5.0).abs() < top * 0.05, "{grown}");
+        let lower = body.push_pull([2.0, 2.0, 20.0], -5.0, 0.1).unwrap();
+        let lost = before - lower.mass_properties(0.01).volume;
+        assert!((lost - top * 5.0).abs() < top * 0.05, "{lost}");
+    }
+
+    #[test]
+    fn a_hole_is_moved_resized_and_filled_cleanly() {
+        let body = holed();
+        let pi = std::f64::consts::PI;
+        let volume = |b: &Body| b.mass_properties(0.005).volume;
+        let wall = [14.0, 10.0, 10.0];
+
+        let moved = body.move_hole(wall, [3.0, 0.0, 5.0], 0.1).unwrap();
+        assert_eq!(counts(&moved), (7, 14, 8));
+        assert!(moved.is_exact());
+        assert!((volume(&moved) - (8000.0 - pi * 16.0 * 20.0)).abs() < 3.0);
+        assert!((moved.face_near([17.0, 10.0, 10.0]).unwrap().1) < 0.1);
+
+        let wide = body.offset_faces(&[wall], -1.0, 0.1).unwrap();
+        assert_eq!(counts(&wide), (7, 14, 8));
+        assert!((volume(&wide) - (8000.0 - pi * 25.0 * 20.0)).abs() < 4.0);
+
+        let filled = body.delete_faces(&[wall], 0.1).unwrap();
+        assert_eq!(counts(&filled), (6, 12, 8));
+        assert!((volume(&filled) - 8000.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_blind_hole_is_moved_and_filled() {
+        let cube = cuboid([20.0, 20.0, 20.0], [0.0; 3]);
+        let pin = cylinder(4.0, 20.0, [10.0, 10.0, 12.0]);
+        let body = cube.boolean(Boolean::Difference, &pin).unwrap();
+        let wall = [14.0, 10.0, 16.0];
+        let moved = body.move_hole(wall, [-3.0, 0.0, 0.0], 0.1).unwrap();
+        let hole = std::f64::consts::PI * 16.0 * 8.0;
+        assert!((moved.mass_properties(0.005).volume - (8000.0 - hole)).abs() < 3.0);
+        assert_eq!(counts(&moved).0, 8);
+        let filled = body.delete_faces(&[wall], 0.1).unwrap();
+        assert!((filled.mass_properties(0.005).volume - 8000.0).abs() < 1e-3);
+    }
+}

@@ -945,6 +945,7 @@ cmd-next-face = Next face
 cmd-previous-face = Previous face
 cmd-offset-faces = Offset faces
 cmd-delete-faces = Delete hole
+cmd-move-hole = Move hole
 cmd-draft = Draft
 feature-needs-face = Select one or more faces of a body first (the Faces filter).
 feature-delete-faces-hint = The selected round holes are filled.

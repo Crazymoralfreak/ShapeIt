@@ -291,7 +291,7 @@ impl ViewportPanel {
             out.push(body_mesh(
                 mesh,
                 |face| {
-                    let mut c = linear_colour(if picked(Part::Face(face)) {
+                    let mut c = linear_colour(if picked(Part::Face(mesh.face_root(face))) {
                         v.selection
                     } else {
                         base
@@ -850,12 +850,7 @@ impl ViewportPanel {
         let colour = palette.viewport.selection.gamma_multiply(0.7);
         match picking::at(workspace, view, at, workspace.filter) {
             Some((body, Part::Edge(k))) => {
-                let Some(line) = workspace
-                    .built
-                    .meshes
-                    .get(&body)
-                    .and_then(|m| m.edges.get(k))
-                else {
+                let Some(line) = workspace.built.meshes.get(&body).map(|m| m.edge_line(k)) else {
                     return;
                 };
                 let points: Vec<egui::Pos2> = line
@@ -1439,7 +1434,11 @@ fn body_mesh(
         }
     }
     for (k, line) in mesh.edges.iter().enumerate() {
-        let colour = edge_colour(k);
+        // A seam inside one face is not a line of the body.
+        let Some(edge) = mesh.edge_root(k) else {
+            continue;
+        };
+        let colour = edge_colour(edge);
         // A clear colour: the edge is not drawn.
         if colour[3] <= 0.0 {
             continue;

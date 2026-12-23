@@ -96,6 +96,11 @@ pub enum Kind {
         body: StepId,
         faces: Vec<[f64; 3]>,
     },
+    /// A hole, named by a point on its wall, moved along a world axis.
+    MoveHole {
+        body: StepId,
+        face: [f64; 3],
+    },
     /// Round holes of a body filled.
     DeleteFaces {
         body: StepId,
@@ -174,6 +179,7 @@ impl Kind {
             Kind::Plane { .. } => "cmd-plane",
             Kind::OffsetFaces { .. } => "cmd-offset-faces",
             Kind::DeleteFaces { .. } => "cmd-delete-faces",
+            Kind::MoveHole { .. } => "cmd-move-hole",
             Kind::Draft { .. } => "cmd-draft",
             Kind::Axis { .. } => "cmd-axis",
             Kind::SheetBase => "cmd-sheet-base",
@@ -346,6 +352,14 @@ impl FeatureCard {
                 return (
                     "model.offset_faces",
                     json!({ "body": format!("b{}", body.0), "faces": faces, "distance": length }),
+                );
+            }
+            Kind::MoveHole { body, face } => {
+                let mut by = [json!(0), json!(0), json!(0)];
+                by[self.world_axis.min(2)] = json!(length);
+                return (
+                    "model.move_hole",
+                    json!({ "body": format!("b{}", body.0), "face": face, "by": by }),
                 );
             }
             Kind::DeleteFaces { body, faces } => {
@@ -706,6 +720,16 @@ impl FeatureCard {
                                 &mut self.distance,
                                 &crate::units::unit_name(tr, self.units),
                             ),
+                            Kind::MoveHole { .. } => {
+                                let label = tr.tr("feature-copy-direction");
+                                self.axis_field(ui, &label, tr)
+                                    | Self::length_field(
+                                        ui,
+                                        &tr.tr("feature-distance"),
+                                        &mut self.distance,
+                                        &crate::units::unit_name(tr, self.units),
+                                    )
+                            }
                             Kind::DeleteFaces { .. } => {
                                 ui.label(tr.tr("feature-delete-faces-hint"));
                                 false

@@ -75,12 +75,6 @@ impl Body {
     /// The slab a push or pull of the flat face at `at` adds or takes away,
     /// and which of the two.
     pub(crate) fn slab(&self, at: [f64; 3], distance: f64, reach: f64) -> Result<(Body, Boolean)> {
-        let Shape::Exact(solid) = &self.shape else {
-            return Err(CoreError::new(
-                ErrorKind::Unsupported,
-                "a face of a mesh body cannot be pushed or pulled",
-            ));
-        };
         if !distance.is_finite() || distance.abs() < LEAST {
             return Err(CoreError::new(
                 ErrorKind::InvalidInput,
@@ -88,17 +82,57 @@ impl Body {
             ));
         }
         let (k, normal) = self.flat_face(at, reach)?;
-        let face = solid
-            .face_iter()
-            .nth(k)
-            .ok_or_else(|| CoreError::new(ErrorKind::InvalidResult, "the face is gone"))?;
         let n = Vector3::new(normal[0], normal[1], normal[2]);
         // A slab on the outside when pulled, on the inside when pushed;
         // swept the way the face looks, like a profile along its normal.
         let start = if distance > 0.0 { 0.0 } else { distance };
-        let base = builder::translated(face, n * start);
-        let slab: Solid = builder::extrude(&base, n * distance.abs());
-        let slab = Body::checked(slab)?;
+        let members = self.mesh(DISPLAY_TOLERANCE).face_members(k);
+        // The kernel cannot sweep a face bounded by a curve where two
+        // surfaces cross (what an exact cut leaves); such a face is pushed
+        // as a mesh.
+        let crossed = match &self.shape {
+            Shape::Exact(solid) => members.iter().any(|&i| {
+                solid.face_iter().nth(i).is_some_and(|f| {
+                    f.boundaries()
+                        .iter()
+                        .flat_map(|w| w.edge_iter())
+                        .any(|e| matches!(e.curve(), Curve::IntersectionCurve(_)))
+                })
+            }),
+            Shape::Faceted(_) => false,
+        };
+        let meshed;
+        let shape = if crossed {
+            meshed = Shape::Faceted(self.facets(DISPLAY_TOLERANCE / 5.0)?);
+            &meshed
+        } else {
+            &self.shape
+        };
+        let slab = match shape {
+            Shape::Exact(solid) => {
+                let mut all: Option<Body> = None;
+                for i in members {
+                    let face = solid.face_iter().nth(i).ok_or_else(|| {
+                        CoreError::new(ErrorKind::InvalidResult, "the face is gone")
+                    })?;
+                    let base = builder::translated(face, n * start);
+                    let piece: Solid = builder::extrude(&base, n * distance.abs());
+                    let piece = Body::checked(piece)?;
+                    all = Some(match all {
+                        None => piece,
+                        Some(all) => all.boolean(Boolean::Union, &piece)?,
+                    });
+                }
+                all.ok_or_else(|| CoreError::new(ErrorKind::InvalidResult, "the face is gone"))?
+            }
+            Shape::Faceted(facets) => Body {
+                shape: Shape::Faceted(facets.prism(
+                    &members,
+                    normal.map(|v| v * start),
+                    normal.map(|v| v * distance.abs()),
+                )?),
+            },
+        };
         let operation = if distance > 0.0 {
             Boolean::Union
         } else {

@@ -208,6 +208,15 @@ pub(crate) const SPECS: &[Spec] = &[
         args: &[arg("body", "body", ""), arg("faces", "points3", "mm")],
     },
     Spec {
+        name: "model.move_hole",
+        summary: "Moves a round hole, named by a point on its wall, across its axis.",
+        args: &[
+            arg("body", "body", ""),
+            arg("face", "point3", "mm"),
+            arg("by", "point3", "mm"),
+        ],
+    },
+    Spec {
         name: "model.draft",
         summary: "Tilts flat faces standing along `pull` inwards by `degrees` about their lowest edge (`top`: highest).",
         args: &[
@@ -476,6 +485,7 @@ pub(crate) fn operation(
             | "model.push_pull"
             | "model.offset_faces"
             | "model.delete_faces"
+            | "model.move_hole"
             | "model.draft"
             | "model.hole"
             | "model.mirror"
@@ -781,6 +791,11 @@ fn body_operation(
             body,
             faces: needed_points(spec, args)?,
         }),
+        "model.move_hole" => Ok(Operation::MoveHole {
+            body,
+            face: crate::commands::vector(spec, args, "face", [f64::NAN; 3])?,
+            by: crate::commands::vector(spec, args, "by", [0.0; 3])?,
+        }),
         "model.draft" => {
             let degrees = number(spec, args, "degrees", None)?;
             if !(degrees > 0.0 && degrees <= 45.0) {
@@ -934,6 +949,7 @@ pub(crate) fn apply_body(
         | Operation::PushPull { body, .. }
         | Operation::OffsetFaces { body, .. }
         | Operation::DeleteFaces { body, .. }
+        | Operation::MoveHole { body, .. }
         | Operation::Draft { body, .. }
         | Operation::Hole { body, .. }
         | Operation::Mirror { body, .. }
@@ -961,6 +977,7 @@ pub(crate) fn apply_body(
                 faces, distance, ..
             } => solid.offset_faces(faces, *distance, reach),
             Operation::DeleteFaces { faces, .. } => solid.delete_faces(faces, reach),
+            Operation::MoveHole { face, by, .. } => solid.move_hole(*face, *by, reach),
             Operation::Draft {
                 faces,
                 degrees,
