@@ -1388,9 +1388,26 @@ impl ShapeItApp {
                 "origin": info.centre,
                 "normal": info.normal,
             }),
-            None => serde_json::json!({ "plane": "xy" }),
+            // Looking from the front or the side, it is that plane that
+            // is meant.
+            None => serde_json::json!({ "plane": self.plane_in_view() }),
         };
         self.open_sketch(&args);
+    }
+
+    /// The world plane the view looks squarely at, else the ground.
+    fn plane_in_view(&self) -> &'static str {
+        let (_, way) = self
+            .viewport
+            .camera
+            .ray(shapeit_render::glam::DVec2::ZERO, 1.0, 1.0);
+        if way.y.abs() > 0.95 {
+            "xz"
+        } else if way.x.abs() > 0.95 {
+            "yz"
+        } else {
+            "xy"
+        }
     }
 
     /// Adds the sketch `args` describe and goes on to draw in it.
@@ -1416,15 +1433,20 @@ impl ShapeItApp {
     /// Sketch mode on an existing sketch; the view turns to face it.
     pub(crate) fn edit_sketch(&mut self, step: StepId) {
         if let Some(sketch) = self.workspace.sketch_of(step) {
-            use shapeit_render::camera::StandardView;
-            use shapeit_sketch::PlaneSource;
-            match sketch.plane.source {
-                PlaneSource::Xy => self.viewport.set_view(StandardView::Top),
-                PlaneSource::Xz => self.viewport.set_view(StandardView::Front),
-                PlaneSource::Yz => self.viewport.set_view(StandardView::Right),
-                _ => self.viewport.look_along(sketch.plane.normal()),
-            }
+            self.face_plane(&sketch.plane);
             self.sketch = Some(crate::sketch_mode::SketchMode::new(step));
+        }
+    }
+
+    /// Turns the view to look straight at a sketch's plane.
+    fn face_plane(&mut self, plane: &shapeit_sketch::SketchPlane) {
+        use shapeit_render::camera::StandardView;
+        use shapeit_sketch::PlaneSource;
+        match plane.source {
+            PlaneSource::Xy => self.viewport.set_view(StandardView::Top),
+            PlaneSource::Xz => self.viewport.set_view(StandardView::Front),
+            PlaneSource::Yz => self.viewport.set_view(StandardView::Right),
+            _ => self.viewport.look_along(plane.normal()),
         }
     }
 
@@ -1457,6 +1479,7 @@ impl ShapeItApp {
             return;
         };
         mode.units = self.workspace.document().units;
+        mode.snapping = self.settings.snap.clone();
         let Some((rect, response)) = self.viewport.last.clone() else {
             return;
         };
@@ -1475,6 +1498,10 @@ impl ShapeItApp {
             edges: &edges,
         };
         let actions = mode.show(ui, &response, frame, palette, &self.tr);
+        if mode.snapping != self.settings.snap {
+            self.settings.snap = mode.snapping.clone();
+            self.save_settings();
+        }
         for action in actions {
             self.sketch_action(action);
         }
@@ -1521,6 +1548,9 @@ impl ShapeItApp {
                 match &details {
                     Ok(d) => mode.after(name, Ok(d), &sketch, language),
                     Err(m) => mode.after(name, Err(m), &sketch, language),
+                }
+                if name == "sketch.plane" && details.is_ok() {
+                    self.face_plane(&sketch.plane);
                 }
             }
         }

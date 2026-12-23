@@ -48,3 +48,11 @@ Every change of the sketch is undone with one **Ctrl+Z**. In the history the who
 A click of **Select** inside a closed outline chooses that region (it is tinted stronger); Shift adds another. **Extrude** (E) pulls the chosen regions, or all of them when none is chosen. **Revolve** (R) turns them about the chosen line or a sketch axis.
 
 The card at the top left changes the body at once: distance (negative for the other way), symmetric, through all (right through every body, no distance; Other way turns it round), axis and angle, and the result — a new body, join, cut or intersect. On a face of a body, Automatic joins when you pull out and cuts when you push in. **Done** (Enter) keeps it as one step of the history, **Cancel** (Esc) takes it away.
+
+## Plane, moving and snapping
+
+The **XY**, **XZ** and **YZ** buttons of the sketch bar lay the sketch on the ground, front or side plane; the view turns to it and the plane shows its grid. With the view already looking from the front or the side, a new sketch opens on that plane.
+
+With the select tool choose a shape (click inside it, or double click one of its lines): drag inside the frame or the cross to move it, a corner to scale it, the knob above to turn it. **Ctrl+A** takes everything.
+
+The magnet button opens snapping: to points and curves, to guides, to the grid with a step of your own, the angle step of lines and turning, and whether the grid is drawn. Hold **Alt** to let go of the steps.

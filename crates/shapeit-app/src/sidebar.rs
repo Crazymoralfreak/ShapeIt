@@ -2,6 +2,7 @@
 //! the variables and the requirements of the document, and the variables
 //! tab itself.
 
+use crate::icons::{self, Icon};
 use eframe::egui::{self, RichText};
 use shapeit_document::variables::{Variable, VariableError};
 use shapeit_ui_kit::Palette;
@@ -259,15 +260,20 @@ impl ShapeItApp {
                     let used = self.tr.tr_count("variables-used", "count", uses as f64);
                     ui.label(RichText::new(used).small().color(palette.text_muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icon_button(ui, "×", &self.tr.tr("variables-delete")).clicked() {
+                        if icons::button(ui, Icon::Close, &self.tr.tr("variables-delete")).clicked()
+                        {
                             delete = Some(v.name.clone());
                         }
                         if i + 1 < count
-                            && icon_button(ui, "↓", &self.tr.tr("variables-down")).clicked()
+                            && icons::button(ui, Icon::ArrowDown, &self.tr.tr("variables-down"))
+                                .clicked()
                         {
                             moved = Some((v.name.clone(), false));
                         }
-                        if i > 0 && icon_button(ui, "↑", &self.tr.tr("variables-up")).clicked() {
+                        if i > 0
+                            && icons::button(ui, Icon::ArrowUp, &self.tr.tr("variables-up"))
+                                .clicked()
+                        {
                             moved = Some((v.name.clone(), true));
                         }
                     });
@@ -455,18 +461,6 @@ fn pill(ui: &mut egui::Ui, palette: &Palette, text: &str, tint: egui::Color32) -
             ui.label(RichText::new(text).monospace().size(12.0).color(colour));
         })
         .response
-}
-
-fn icon_button(ui: &mut egui::Ui, glyph: &str, tip: &str) -> egui::Response {
-    let response = ui
-        .add(
-            egui::Button::new(glyph)
-                .frame(false)
-                .min_size(egui::vec2(20.0, 20.0)),
-        )
-        .on_hover_text(tip);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
-    response
 }
 
 /// A name not yet taken: `p1`, `p2`, …

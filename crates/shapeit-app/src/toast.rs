@@ -42,10 +42,9 @@ impl ShapeItApp {
                     ui.horizontal(|ui| {
                         ui.add(egui::Label::new(text).extend());
                         undo = ui.button(self.tr.tr("toast-undo")).clicked();
-                        close = ui
-                            .small_button("×")
-                            .on_hover_text(self.tr.tr("toast-close"))
-                            .clicked();
+                        let name = self.tr.tr("toast-close");
+                        close =
+                            crate::icons::button(ui, crate::icons::Icon::Close, &name).clicked();
                     });
                 });
             });

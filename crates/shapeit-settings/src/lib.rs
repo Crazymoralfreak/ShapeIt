@@ -163,6 +163,37 @@ pub struct Settings {
     pub last: std::collections::BTreeMap<String, String>,
     /// Where the panels were put, by name; the rest are at home.
     pub layout: std::collections::BTreeMap<String, PanelPlace>,
+    /// What the pointer lands on while drawing.
+    pub snap: SnapSettings,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SnapSettings {
+    /// Points, middles, centres, crossings and curves.
+    pub objects: bool,
+    /// Level with and upright over other points.
+    pub guides: bool,
+    pub grid: bool,
+    /// The grid step, in thousandths of a millimetre.
+    pub grid_step: u32,
+    /// Lines and turns land on multiples of this many degrees; 0: any.
+    pub angle: u32,
+    /// The grid drawn on the plane of the sketch.
+    pub show_grid: bool,
+}
+
+impl Default for SnapSettings {
+    fn default() -> Self {
+        Self {
+            objects: true,
+            guides: true,
+            grid: false,
+            grid_step: 1000,
+            angle: 15,
+            show_grid: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +275,7 @@ impl Default for Settings {
             printers: Vec::new(),
             last: std::collections::BTreeMap::new(),
             layout: std::collections::BTreeMap::new(),
+            snap: SnapSettings::default(),
         }
     }
 }

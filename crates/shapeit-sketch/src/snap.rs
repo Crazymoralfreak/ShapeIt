@@ -79,6 +79,10 @@ pub struct Options {
     pub radius: f64,
     /// The grid step; `None` turns the grid off.
     pub grid: Option<f64>,
+    /// Points, middles, centres, crossings and curves.
+    pub objects: bool,
+    /// Level with and upright over other points.
+    pub guides: bool,
 }
 
 /// The best snap for the pointer at `p`, leaving out points in `skip`
@@ -99,6 +103,9 @@ pub fn snap_with(
     let near = |q: [f64; 2]| (q[0] - p[0]).hypot(q[1] - p[1]);
     let mut best: Option<(u8, f64, Snap)> = None;
     let mut offer = |rank: u8, at: [f64; 2], target: Target| {
+        if !options.objects && target != Target::Grid {
+            return;
+        }
         let d = near(at);
         if d <= options.radius {
             let better = match &best {
@@ -200,6 +207,9 @@ pub fn snap_with(
     }
     if let Some((_, _, found)) = best {
         return Some(found);
+    }
+    if !options.guides {
+        return None;
     }
     // Guides from the points and places of the model.
     let guides: Vec<[f64; 2]> = sketch

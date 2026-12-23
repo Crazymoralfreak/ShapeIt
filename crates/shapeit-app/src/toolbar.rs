@@ -602,29 +602,7 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
             circle(0.5, 0.5, 0.13, ground, s);
         }
         CommandId::Undo | CommandId::Redo => {
-            let flip = |x: f32| if id == CommandId::Undo { x } else { 1.0 - x };
-            let mut path: Vec<Pos2> = ellipse(r, 0.5, 0.55, 0.34, 0.3, PI, 2.0 * PI)
-                .into_iter()
-                .map(|q| {
-                    pos2(
-                        r.left() + flip((q.x - r.left()) / r.width()) * r.width(),
-                        q.y,
-                    )
-                })
-                .collect();
-            path.push(at(r, flip(0.84), 0.8));
-            let start = path[0];
-            line(p, path, s);
-            let d = if id == CommandId::Undo { 1.0 } else { -1.0 };
-            line(
-                p,
-                vec![
-                    start + Vec2::new(-4.0 * d, -4.0),
-                    start,
-                    start + Vec2::new(4.0 * d, -4.0),
-                ],
-                s,
-            );
+            crate::icons::paint_back(p, id == CommandId::Redo, r, Stroke::new(1.8, ink));
         }
         CommandId::ViewFrame => {
             for (x, y, dx, dy) in [

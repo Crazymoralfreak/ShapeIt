@@ -72,13 +72,21 @@ impl ShapeItApp {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                let mark = if on { "●" } else { "○" };
                                 let colour = if on {
                                     palette.accent
                                 } else {
                                     palette.text_muted
                                 };
-                                ui.label(RichText::new(mark).color(colour));
+                                let (dot, _) = ui.allocate_exact_size(
+                                    egui::vec2(12.0, 12.0),
+                                    egui::Sense::hover(),
+                                );
+                                if on {
+                                    ui.painter().circle_filled(dot.center(), 4.5, colour);
+                                } else {
+                                    let line = egui::Stroke::new(1.5, colour);
+                                    ui.painter().circle_stroke(dot.center(), 4.0, line);
+                                }
                                 ui.add(
                                     egui::Label::new(RichText::new(&row.name).strong()).truncate(),
                                 );

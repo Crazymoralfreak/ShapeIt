@@ -420,10 +420,12 @@ impl ShapeItApp {
                 ui.add_space(22.0);
             } else {
                 let tip = self.tr.tr(eye_key(hidden));
-                let eye = if hidden { "◌" } else { "●" };
-                let button = ui
-                    .add(egui::Button::new(eye).small().frame(false))
-                    .on_hover_text(&tip);
+                let eye = if hidden {
+                    crate::icons::Icon::EyeOff
+                } else {
+                    crate::icons::Icon::Eye
+                };
+                let button = crate::icons::button(ui, eye, &tip);
                 let spoken = format!("{tip}: {name}");
                 button.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::Button, true, spoken.clone())

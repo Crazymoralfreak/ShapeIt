@@ -5881,3 +5881,74 @@ fn a_plane_and_an_axis_are_taken_from_the_selection() {
         Operation::Axis { .. }
     ));
 }
+
+/// The corners of the sketch being drawn, in its own coordinates.
+fn sketch_corners(h: &Harness<'static, ShapeItApp>) -> ([f64; 2], [f64; 2]) {
+    let step = h.state().sketch.as_ref().unwrap().step;
+    let sketch = h.state().workspace.sketch_of(step).unwrap();
+    let mut min = [f64::INFINITY; 2];
+    let mut max = [f64::NEG_INFINITY; 2];
+    for p in &sketch.points {
+        for i in 0..2 {
+            min[i] = min[i].min(p.at[i]);
+            max[i] = max[i].max(p.at[i]);
+        }
+    }
+    (min, max)
+}
+
+/// Where a point of the sketch being drawn is on the screen.
+fn on_screen(h: &Harness<'static, ShapeItApp>, p: [f64; 2]) -> egui::Pos2 {
+    let step = h.state().sketch.as_ref().unwrap().step;
+    let sketch = h.state().workspace.sketch_of(step).unwrap();
+    let (rect, _) = h.state().viewport.last.clone().unwrap();
+    let world = shapeit_render::glam::DVec3::from_array(sketch.plane.to_world(p));
+    let at = h
+        .state()
+        .viewport
+        .camera
+        .project(world, f64::from(rect.width()), f64::from(rect.height()))
+        .unwrap();
+    rect.center() + egui::vec2(at.x as f32, at.y as f32)
+}
+
+#[test]
+fn a_sketch_is_laid_on_a_front_plane_and_its_shape_is_moved_by_dragging() {
+    use shapeit_sketch::PlaneSource;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.get_by_label("XZ").click();
+    settle(&mut h);
+    h.run_steps(40);
+    let step = h.state().sketch.as_ref().unwrap().step;
+    let sketch = h.state().workspace.sketch_of(step).unwrap();
+    assert_eq!(sketch.plane.source, PlaneSource::Xz);
+
+    h.state_mut().sketch_action(crate::sketch_mode::SketchAction::Run(
+        "sketch.rectangle",
+        serde_json::json!({"sketch": format!("s{}", step.0), "corner": [0, 0], "opposite": [20, 10]}),
+    ));
+    h.key_press(egui::Key::S);
+    h.run_steps(3);
+    // Grabbed by an edge, the whole rectangle goes.
+    let from = on_screen(&h, [6.0, 0.0]);
+    let to = on_screen(&h, [16.0, 5.0]);
+    h.drag_at(from);
+    h.run_steps(2);
+    h.hover_at(from.lerp(to, 0.5));
+    h.run_steps(2);
+    h.hover_at(to);
+    h.run_steps(2);
+    h.drop_at(to);
+    h.run_steps(3);
+    let (min, max) = sketch_corners(&h);
+    assert!(
+        (min[0] - 10.0).abs() < 0.6 && (min[1] - 5.0).abs() < 0.6,
+        "{min:?}"
+    );
+    assert!((max[0] - min[0] - 20.0).abs() < 1e-6, "{max:?}");
+}

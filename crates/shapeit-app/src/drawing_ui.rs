@@ -585,7 +585,14 @@ impl ShapeItApp {
                                             for (i, n) in spec.notes.iter().enumerate() {
                                                 ui.horizontal(|ui| {
                                                     ui.label(&n.text);
-                                                    if ui.small_button("×").clicked() {
+                                                    let name = self.tr.tr("toast-close");
+                                                    if crate::icons::button(
+                                                        ui,
+                                                        crate::icons::Icon::Close,
+                                                        &name,
+                                                    )
+                                                    .clicked()
+                                                    {
                                                         removed = Some(i);
                                                     }
                                                 });

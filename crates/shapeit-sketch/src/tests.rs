@@ -290,6 +290,8 @@ fn snaps_prefer_points_then_centres_then_crossings() {
     let other = s.add_line([5.0, -5.0], [5.0, 5.0]);
     let circle = s.add_circle([30.0, 0.0], 4.0).unwrap();
     let opts = snap::Options {
+        objects: true,
+        guides: true,
         radius: 1.0,
         grid: Some(5.0),
     };
@@ -581,6 +583,8 @@ fn the_pointer_finds_the_model_quadrants_middles_and_guides() {
     use snap::{Reference, Target};
     let mut s = Sketch::new(SketchPlane::xy());
     let opts = snap::Options {
+        objects: true,
+        guides: true,
         radius: 0.5,
         grid: None,
     };

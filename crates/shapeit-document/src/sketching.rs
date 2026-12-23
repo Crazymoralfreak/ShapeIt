@@ -648,6 +648,33 @@ fn plane_command(
             s.set_dimension_with(dimension, &text, &known)
                 .map_err(refused)?;
         }
+        "sketch.transform" => {
+            let pair = |name: &str| match args.get(name) {
+                None | Some(Value::Null) => Ok(None),
+                Some(_) => xy(spec, args, name).map(Some),
+            };
+            let value = |name: &str, or: f64| match args.get(name) {
+                None | Some(Value::Null) => Ok(or),
+                Some(_) => number(spec, args, name),
+            };
+            s.transform_curves(
+                &curves(spec, args, "curves")?,
+                pair("move")?.unwrap_or([0.0, 0.0]),
+                value("degrees", 0.0)?,
+                value("factor", 1.0)?,
+                pair("about")?,
+            )
+            .map_err(refused)?;
+        }
+        "sketch.plane" => {
+            let plane = match args.get("plane").and_then(Value::as_str) {
+                Some("xy") => SketchPlane::xy(),
+                Some("xz") => SketchPlane::xz(),
+                Some("yz") => SketchPlane::yz(),
+                _ => return Err(bad("`plane` is xy, xz or yz")),
+            };
+            s.plane = plane;
+        }
         "sketch.drag" => {
             let point: PointId = id(spec, args, "point", "p1")?;
             if s.point(point).is_none() {
@@ -984,6 +1011,23 @@ pub(crate) const SPECS: &[Spec] = &[
         name: "sketch.set",
         summary: "Changes a dimension's value: a number or an expression (`12,5`, `40/2`).",
         args: &[SKETCH, a("dimension", "id", ""), a("value", "number", "mm")],
+    },
+    Spec {
+        name: "sketch.transform",
+        summary: "Moves curves by `move`, turns them by `degrees` and scales them by `factor` about `about` (their middle).",
+        args: &[
+            SKETCH,
+            a("curves", "ids", ""),
+            o("move", "vector", "mm", "[0,0]"),
+            o("degrees", "number", "deg", "0"),
+            o("factor", "number", "", "1"),
+            o("about", "point", "mm", "none"),
+        ],
+    },
+    Spec {
+        name: "sketch.plane",
+        summary: "Lays the sketch on plane xy, xz or yz, its curves keeping their coordinates.",
+        args: &[SKETCH, a("plane", "text", "")],
     },
     Spec {
         name: "sketch.drag",

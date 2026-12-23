@@ -253,16 +253,8 @@ impl ShapeItApp {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let x = ui
-                            .add(egui::Button::new("×").frame(false))
-                            .on_hover_text(self.tr.tr("req-delete"));
-                        x.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::Role::Button,
-                                true,
-                                self.tr.tr("req-delete"),
-                            )
-                        });
+                        let name = self.tr.tr("req-delete");
+                        let x = crate::icons::button(ui, crate::icons::Icon::Close, &name);
                         if x.clicked() {
                             delete = Some(r.id);
                         }

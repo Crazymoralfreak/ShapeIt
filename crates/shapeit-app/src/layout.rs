@@ -2,6 +2,7 @@
 //! side of the window, folded to a strip or put back; where they are is
 //! kept in the settings.
 
+use crate::icons::{self, Icon};
 use eframe::egui;
 use shapeit_commands::CommandId;
 use shapeit_settings::PanelPlace;
@@ -221,17 +222,20 @@ impl ShapeItApp {
         );
         ui.allocate_ui_with_layout(size, along, |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            let shown = if narrow {
-                "::".to_owned()
+            let grip = if narrow {
+                let (rect, grip) =
+                    ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click_and_drag());
+                let ink = ui.visuals().weak_text_color();
+                icons::paint(ui.painter(), Icon::Grip, rect.shrink(1.0), ink);
+                grip
             } else {
-                title.to_owned()
-            };
-            let grip = ui
-                .add(
-                    egui::Label::new(egui::RichText::new(shown).strong().small())
+                ui.add(
+                    egui::Label::new(egui::RichText::new(title).strong().small())
                         .selectable(false)
                         .sense(egui::Sense::click_and_drag()),
                 )
+            };
+            let grip = grip
                 .on_hover_cursor(egui::CursorIcon::Grab)
                 .on_hover_text(self.tr.tr("panel-drag-hint"));
             let name = self.tr.tr_args("panel-move", &[("name", &full)]);
@@ -257,12 +261,13 @@ impl ShapeItApp {
             };
             ui.with_layout(end, |ui| {
                 let name = self.tr.tr_args("panel-fold", &[("name", &full)]);
-                let button = ui
-                    .add(egui::Button::new("–").frame(false).small())
-                    .on_hover_text(&name);
-                button.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone())
-                });
+                let towards = match side {
+                    Side::Left => Icon::ChevronLeft,
+                    Side::Right => Icon::ChevronRight,
+                    Side::Top => Icon::ChevronUp,
+                    Side::Bottom => Icon::ChevronDown,
+                };
+                let button = icons::button(ui, towards, &name);
                 if button.clicked() {
                     go = Some((side, true));
                 }

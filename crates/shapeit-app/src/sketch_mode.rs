@@ -12,11 +12,14 @@ use shapeit_document::StepId;
 use shapeit_i18n::{Language, Localizer};
 use shapeit_render::camera::Camera;
 use shapeit_render::glam::{DVec2, DVec3};
+use shapeit_settings::SnapSettings;
 use shapeit_sketch::regions::{self, segments_of};
 use shapeit_sketch::{
     CurveId, DimensionId, Geometry, Measure, PointId, Sketch, Solved, Status, snap,
 };
 use shapeit_ui_kit::Palette;
+
+use crate::sketch_gizmo::{self, Drag, Grip};
 
 /// What a click does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +148,15 @@ pub enum SketchAction {
     },
 }
 
+/// What a plane button says of its plane.
+fn plane_key(name: &str) -> &'static str {
+    match name {
+        "xy" => "sketch-plane-xy",
+        "xz" => "sketch-plane-xz",
+        _ => "sketch-plane-yz",
+    }
+}
+
 /// Sketch mode while it is on.
 pub struct SketchMode {
     pub step: StepId,
@@ -172,6 +184,10 @@ pub struct SketchMode {
     stretching: bool,
     /// The curves made last, which show their sizes to be typed over.
     fresh: Vec<String>,
+    /// What the pointer lands on; the window keeps it between sketches.
+    pub snapping: SnapSettings,
+    /// A handle of the chosen curves being dragged.
+    shifting: Option<Drag>,
 }
 
 /// Millimetres per unit shown for `measure`: angles are in degrees
@@ -268,7 +284,7 @@ impl Frame<'_> {
 }
 
 /// Points along a curve, ends included.
-fn curve_points(sketch: &Sketch, curve: &shapeit_sketch::Curve) -> Vec<[f64; 2]> {
+pub(crate) fn curve_points(sketch: &Sketch, curve: &shapeit_sketch::Curve) -> Vec<[f64; 2]> {
     let mut points = Vec::new();
     if let Geometry::Point { point } = curve.geometry {
         points.push(sketch.at(point));
@@ -571,6 +587,8 @@ impl SketchMode {
             units: shapeit_document::Units::Mm,
             stretching: false,
             fresh: Vec::new(),
+            snapping: SnapSettings::default(),
+            shifting: None,
         }
     }
 
@@ -818,9 +836,39 @@ impl SketchMode {
                 .flatten()
         });
         let pointer = at.and_then(|p| frame.to_sketch(p));
-        let options = snap::Options { radius, grid: None };
+        let grid_step = f64::from(self.snapping.grid_step) / 1000.0;
+        let options = snap::Options {
+            radius,
+            grid: self.snapping.grid.then_some(grid_step),
+            objects: self.snapping.objects,
+            guides: self.snapping.guides,
+        };
+        let angle = f64::from(self.snapping.angle);
+        // A line being drawn leans to the round angles.
+        let leans = |p: [f64; 2], from: Option<&Spot>| -> [f64; 2] {
+            let Some(from) = from.map(|s| s.at(sketch)) else {
+                return p;
+            };
+            let d = sub(p, from);
+            let way = d[1].atan2(d[0]).to_degrees();
+            let round = if angle > 0.0 {
+                (way / angle).round() * angle
+            } else {
+                way
+            };
+            if (round - way).abs() > 4.0 {
+                return p;
+            }
+            let (s, c) = round.to_radians().sin_cos();
+            let far = length(d);
+            [from[0] + far * c, from[1] + far * s]
+        };
         let find = |p: [f64; 2]| snap::snap_with(sketch, p, options, &[], frame.places);
         let snapped = pointer.and_then(find);
+        let pointer = match (self.tool, &snapped) {
+            (Tool::Line, None) => pointer.map(|p| leans(p, self.spots.last())),
+            _ => pointer,
+        };
         let spot_at = |p: [f64; 2]| match &snapped {
             Some(s) => match s.target {
                 snap::Target::Point(id) => Spot::Point(id),
@@ -891,8 +939,39 @@ impl SketchMode {
             }
         }
 
+        // The handles round what is chosen.
+        let upp = frame.units_per_point();
+        let targets = if self.tool == Tool::Select {
+            sketch_gizmo::targets(sketch, &self.selected, &self.regions)
+        } else {
+            Vec::new()
+        };
+        let handles = sketch_gizmo::bounds(sketch, &targets)
+            .and_then(|(min, max)| sketch_gizmo::handles(frame, min, max, upp));
+        let on_handle = handles.as_ref().zip(at).and_then(|(h, at)| h.grip_at(at));
+
+        // Twice on a curve takes all that is joined to it; Ctrl+A, all.
+        if self.tool == Tool::Select
+            && response.double_clicked_by(egui::PointerButton::Primary)
+            && let Some(p) = pointer
+            && let Some(c) = nearest_curve(sketch, p, radius)
+        {
+            self.selected = sketch_gizmo::joined(sketch, c)
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+        } else if self.tool == Tool::Select
+            && self.editing.is_none()
+            && self.lettering.is_none()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A))
+        {
+            self.selected = sketch.curves.iter().map(|c| c.id.to_string()).collect();
+        }
+
         // Clicks.
         if response.clicked_by(egui::PointerButton::Primary)
+            && !response.double_clicked_by(egui::PointerButton::Primary)
+            && on_handle.is_none()
             && let Some(p) = pointer
         {
             self.refusal = None;
@@ -1021,12 +1100,38 @@ impl SketchMode {
         // Dragging a point with the select tool.
         if self.tool == Tool::Select {
             if response.drag_started_by(egui::PointerButton::Primary)
-                && let Some(start) = response
-                    .interact_pointer_pos()
-                    .and_then(|p| frame.to_sketch(p))
-                && let Some(id) = nearest_point(sketch, start, radius)
+                && let Some(pressed) = ui.input(|i| i.pointer.press_origin())
+                && let Some(start) = frame.to_sketch(pressed)
             {
-                self.dragging = Some((id, start));
+                let held = handles.as_ref().and_then(|h| h.grip_at(pressed));
+                let point = nearest_point(sketch, start, radius);
+                let curve = nearest_curve(sketch, start, radius);
+                // Inside the box of what is chosen it moves as one.
+                let inside = sketch_gizmo::bounds(sketch, &targets)
+                    .filter(|(min, max)| (0..2).all(|i| start[i] >= min[i] && start[i] <= max[i]));
+                let taken = match (held, point, curve) {
+                    (Some(grip), _, _) => Some((grip, targets.clone())),
+                    (None, Some(id), _) => {
+                        self.dragging = Some((id, start));
+                        None
+                    }
+                    (None, None, Some(c)) if targets.contains(&c) => {
+                        Some((Grip::Move, targets.clone()))
+                    }
+                    (None, None, Some(c)) => Some((Grip::Move, sketch_gizmo::joined(sketch, c))),
+                    (None, None, None) => inside.map(|_| (Grip::Move, targets.clone())),
+                };
+                if let Some((grip, curves)) = taken
+                    && let Some((min, max)) = sketch_gizmo::bounds(sketch, &curves)
+                {
+                    self.selected = curves.iter().map(ToString::to_string).collect();
+                    self.shifting = Some(Drag {
+                        grip,
+                        curves,
+                        from: start,
+                        centre: [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0],
+                    });
+                }
             }
             if let (Some((id, _)), Some(p)) = (self.dragging, pointer) {
                 self.dragging = Some((id, p));
@@ -1038,10 +1143,45 @@ impl SketchMode {
             }
         }
 
-        let preview = self.dragging.map(|(id, to)| {
+        // What the dragged handle has come to; Alt lets it go anywhere.
+        let amount = self.shifting.as_ref().zip(pointer).map(|(drag, to)| {
+            let free = ui.input(|i| i.modifiers.alt);
+            let step = if self.snapping.grid && !free {
+                grid_step
+            } else {
+                0.0
+            };
+            drag.amount(to, step, if free { 0.0 } else { angle })
+        });
+        if response.drag_stopped()
+            && let Some(drag) = self.shifting.take()
+            && let Some(a) = amount
+            && (a.by != [0.0, 0.0] || a.degrees != 0.0 || a.factor != 1.0)
+        {
+            let curves: Vec<String> = drag.curves.iter().map(ToString::to_string).collect();
+            actions.push(self.run(
+                "sketch.transform",
+                json!({
+                    "curves": curves,
+                    "move": a.by,
+                    "degrees": a.degrees,
+                    "factor": a.factor,
+                    "about": a.about,
+                }),
+            ));
+        }
+        let shifted = self.shifting.as_ref().zip(amount).map(|(drag, a)| {
             let mut copy = sketch.clone();
-            copy.drag(&[(id, to)]);
+            // A refusal shows when the button is let go.
+            let _ = copy.transform_curves(&drag.curves, a.by, a.degrees, a.factor, Some(a.about));
             copy
+        });
+        let preview = shifted.or_else(|| {
+            self.dragging.map(|(id, to)| {
+                let mut copy = sketch.clone();
+                copy.drag(&[(id, to)]);
+                copy
+            })
         });
         let shown = preview.as_ref().unwrap_or(sketch);
         let solved = self.solved(sketch);
@@ -1050,7 +1190,17 @@ impl SketchMode {
             sketch: shown,
             ..frame
         };
+        if self.snapping.show_grid {
+            let step = self.snapping.grid.then_some(grid_step);
+            sketch_gizmo::draw_grid(&painter, shown_frame, upp, step, palette);
+        }
         self.draw(&painter, shown_frame, &solved, palette);
+        if self.tool == Tool::Select
+            && let Some((min, max)) = sketch_gizmo::bounds(shown, &targets)
+            && let Some(h) = sketch_gizmo::handles(shown_frame, min, max, upp)
+        {
+            h.draw(&painter, palette);
+        }
         self.draw_dimensions(ui, shown_frame, palette, tr, &mut actions);
         // The shape being drawn, up to the pointer.
         let to = pointer.map(|p| snapped.as_ref().map_or(p, |s| s.at));
@@ -1116,7 +1266,17 @@ impl SketchMode {
             );
         }
         // What is typed, or else how large the shape is so far.
-        let badge = if !self.typed.is_empty() {
+        let shift_badge = self.shifting.as_ref().zip(amount).map(|(drag, a)| {
+            let unit = self.units.millimetres();
+            match drag.grip {
+                Grip::Move => format!("{:.2}; {:.2}", a.by[0] / unit, a.by[1] / unit),
+                Grip::Turn => format!("{:.0}°", a.degrees),
+                Grip::Scale { .. } => format!("×{:.2}", a.factor),
+            }
+        });
+        let badge = if shift_badge.is_some() {
+            shift_badge
+        } else if !self.typed.is_empty() {
             Some(self.typed.clone())
         } else {
             to.and_then(|to| self.live_size(sketch, to, tr))
@@ -1650,11 +1810,16 @@ impl SketchMode {
                     .show(ui, |ui| {
                         ui.set_max_width((rect.width() - 48.0).max(200.0));
                         ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
                             for tool in Tool::ALL {
                                 if tool_button(ui, tool, self.tool == tool, palette, tr).clicked() {
                                     self.set_tool(tool);
                                 }
                             }
+                            ui.separator();
+                            self.plane_buttons(ui, tr, actions);
+                            self.snap_menu(ui, palette, tr);
+                            ui.spacing_mut().item_spacing.x = 6.0;
                             ui.separator();
                             let line = self.selected.iter().find(|id| {
                                 id.starts_with('c')
@@ -1689,6 +1854,84 @@ impl SketchMode {
                         });
                     });
             });
+    }
+
+    /// The three world planes; the one the sketch lies on is pressed.
+    fn plane_buttons(&self, ui: &mut egui::Ui, tr: &Localizer, actions: &mut Vec<SketchAction>) {
+        use shapeit_sketch::PlaneSource;
+        let now = self.solved.as_ref().map(|s| s.0.plane.source.clone());
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (name, label, source) in [
+            ("xy", "XY", PlaneSource::Xy),
+            ("xz", "XZ", PlaneSource::Xz),
+            ("yz", "YZ", PlaneSource::Yz),
+        ] {
+            let on = now.as_ref() == Some(&source);
+            if ui
+                .selectable_label(on, label)
+                .on_hover_text(tr.tr(plane_key(name)))
+                .clicked()
+                && !on
+            {
+                actions.push(self.run("sketch.plane", json!({ "plane": name })));
+            }
+        }
+        ui.spacing_mut().item_spacing.x = 3.0;
+    }
+
+    /// What the pointer lands on, in a menu under one button.
+    fn snap_menu(&mut self, ui: &mut egui::Ui, palette: &Palette, tr: &Localizer) {
+        let name = tr.tr("snap-menu");
+        let button = egui::Button::new("").min_size(egui::vec2(32.0, 32.0));
+        let config = egui::containers::menu::MenuConfig::new()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let (response, _) = egui::containers::menu::MenuButton::from_button(button)
+            .config(config)
+            .ui(ui, |ui| {
+                ui.set_min_width(250.0);
+                let s = &mut self.snapping;
+                ui.checkbox(&mut s.objects, tr.tr("snap-objects"));
+                ui.checkbox(&mut s.guides, tr.tr("snap-guides"));
+                ui.checkbox(&mut s.grid, tr.tr("snap-to-grid"));
+                ui.horizontal(|ui| {
+                    ui.add_space(24.0);
+                    ui.label(egui::RichText::new(tr.tr("snap-step")).color(palette.text_muted));
+                    let mut step = f64::from(s.grid_step) / 1000.0;
+                    let field = egui::DragValue::new(&mut step)
+                        .range(0.001..=1000.0)
+                        .speed(0.1)
+                        .suffix(" mm");
+                    if ui.add(field).changed() {
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        {
+                            s.grid_step = (step * 1000.0).round() as u32;
+                        }
+                    }
+                });
+                ui.separator();
+                ui.label(tr.tr("snap-angle"));
+                ui.horizontal(|ui| {
+                    for degrees in [0, 5, 15, 30, 45, 90] {
+                        let label = if degrees == 0 {
+                            tr.tr("snap-angle-any")
+                        } else {
+                            format!("{degrees}°")
+                        };
+                        ui.selectable_value(&mut s.angle, degrees, label);
+                    }
+                });
+                ui.separator();
+                ui.checkbox(&mut s.show_grid, tr.tr("snap-show-grid"));
+                ui.label(
+                    egui::RichText::new(tr.tr("snap-alt-hint"))
+                        .small()
+                        .color(palette.text_muted),
+                );
+            });
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
+        let icon = response.rect.shrink(6.0);
+        crate::icons::paint(ui.painter(), crate::icons::Icon::Magnet, icon, palette.text);
+        response.on_hover_text(name);
     }
 
     /// The sketch's status: an icon and words, and what can still move.

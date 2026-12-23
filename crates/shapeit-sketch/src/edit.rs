@@ -41,6 +41,92 @@ impl Sketch {
         });
     }
 
+    /// Moves, turns and scales whole curves about `about`. Sizes of what
+    /// is scaled are scaled with it; lines turned off level stop being
+    /// held level or upright.
+    pub fn transform_curves(
+        &mut self,
+        curves: &[CurveId],
+        by: [f64; 2],
+        degrees: f64,
+        factor: f64,
+        about: Option<[f64; 2]>,
+    ) -> Result<(), SketchError> {
+        for c in curves {
+            self.need_curve(*c)?;
+        }
+        if curves.is_empty()
+            || ![by[0], by[1], degrees, factor]
+                .iter()
+                .all(|v| v.is_finite())
+            || !(1e-4..=1e4).contains(&factor)
+        {
+            return Err(SketchError::BadValue(
+                "a move, turn or scale by nothing finite, or of no curves".to_owned(),
+            ));
+        }
+        let points = self.points_of(curves);
+        let about = about.unwrap_or_else(|| {
+            let mut min = [f64::INFINITY; 2];
+            let mut max = [f64::NEG_INFINITY; 2];
+            for p in &points {
+                let at = self.at(*p);
+                for i in 0..2 {
+                    min[i] = min[i].min(at[i]);
+                    max[i] = max[i].max(at[i]);
+                }
+            }
+            [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0]
+        });
+        let (s, c) = degrees.to_radians().sin_cos();
+        self.transform(&points, |p| {
+            let d = [(p[0] - about[0]) * factor, (p[1] - about[1]) * factor];
+            [
+                about[0] + c * d[0] - s * d[1] + by[0],
+                about[1] + s * d[0] + c * d[1] + by[1],
+            ]
+        });
+        for curve in self.curves.iter_mut().filter(|k| curves.contains(&k.id)) {
+            match &mut curve.geometry {
+                Geometry::Circle { radius, .. } => *radius *= factor,
+                Geometry::Ellipse { minor, .. } => *minor *= factor,
+                _ => {}
+            }
+        }
+        let turned = (degrees.rem_euclid(180.0)).min(180.0 - degrees.rem_euclid(180.0)) > 1e-9;
+        if turned {
+            self.constraints.retain(|k| match &k.constraint {
+                Constraint::Horizontal { line } | Constraint::Vertical { line } => {
+                    !curves.contains(line)
+                }
+                Constraint::HorizontalPoints { a, b } | Constraint::VerticalPoints { a, b } => {
+                    !(points.contains(a) && points.contains(b))
+                }
+                _ => true,
+            });
+        }
+        if (factor - 1.0).abs() > 1e-12 {
+            for d in &mut self.dimensions {
+                let inside = match d.measure {
+                    Measure::Distance { a, b, .. } => points.contains(&a) && points.contains(&b),
+                    Measure::PointLine { point, line } => {
+                        points.contains(&point) && curves.contains(&line)
+                    }
+                    Measure::Length { line } => curves.contains(&line),
+                    Measure::Radius { curve } | Measure::Diameter { curve } => {
+                        curves.contains(&curve)
+                    }
+                    Measure::Angle { .. } => false,
+                };
+                if inside {
+                    d.value *= factor;
+                    d.expression = None;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn transform(&mut self, points: &[PointId], f: impl Fn([f64; 2]) -> [f64; 2]) {
         for p in &mut self.points {
             if points.contains(&p.id) {
