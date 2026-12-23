@@ -1113,7 +1113,10 @@ impl SketchMode {
         }
         self.draw_fresh(ui, shown_frame, palette, tr, &mut actions);
         self.toolbar(ui, frame.rect, palette, tr, &mut actions);
-        self.status(ui, frame.rect, &solved, palette, tr);
+        // Nothing drawn yet: there is nothing to say about it.
+        if !sketch.curves.is_empty() {
+            self.status(ui, frame.rect, &solved, palette, tr);
+        }
         actions
     }
 

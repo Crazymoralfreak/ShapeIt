@@ -5650,3 +5650,14 @@ fn the_remaining_commands_do_what_they_say() {
     }
     assert_eq!(h.state().workspace.document().steps.len(), steps);
 }
+
+#[test]
+fn an_empty_sketch_says_nothing_about_being_defined() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    assert!(h.state().sketch.is_some());
+    assert!(h.query_by_label("Fully defined").is_none());
+}

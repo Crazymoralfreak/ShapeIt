@@ -106,7 +106,11 @@ impl ShapeItApp {
             let text = self.tr.tr(key);
             egui::Area::new(egui::Id::unique("step-hint"))
                 .pivot(egui::Align2::CENTER_BOTTOM)
-                .fixed_pos(view_rect.center_bottom() - egui::vec2(0.0, 48.0))
+                .fixed_pos({
+                    // Above the sketch's status card, which sits lower left.
+                    let up = if self.sketch.is_some() { 76.0 } else { 48.0 };
+                    view_rect.center_bottom() - egui::vec2(0.0, up)
+                })
                 .interactable(false)
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
