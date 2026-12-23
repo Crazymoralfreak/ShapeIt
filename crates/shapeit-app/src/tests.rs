@@ -5517,3 +5517,136 @@ fn a_step_that_fails_is_written_to_the_diagnostic_log_once() {
     assert_eq!(log.matches("model.fillet").count(), 1, "{log}");
     assert!(log.contains("at most"), "{log}");
 }
+
+/// The commands no other test runs: each is run as the menu runs it and
+/// leaves its mark. Those that open a system dialog are not here.
+#[test]
+fn the_remaining_commands_do_what_they_say() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let run = |h: &mut Harness<'static, ShapeItApp>, id| {
+        h.state_mut().run_command(&ctx, id);
+        settle(h);
+    };
+
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [20, 20, 10]}),
+    );
+    add_step(
+        &mut h,
+        "model.cylinder",
+        serde_json::json!({"radius": 5, "height": 20, "at": [20, 10, 0]}),
+    );
+    h.state_mut().start_closed = true;
+    let ids: Vec<_> = h
+        .state()
+        .workspace
+        .document()
+        .steps
+        .iter()
+        .map(|s| s.id)
+        .collect();
+
+    // Views: each turns the camera somewhere else.
+    let mut seen = Vec::new();
+    for id in [
+        CommandId::ViewBack,
+        CommandId::ViewRight,
+        CommandId::ViewLeft,
+        CommandId::ViewBottom,
+        CommandId::ViewIsometric,
+    ] {
+        run(&mut h, id);
+        let camera = h.state().viewport.camera;
+        let way = format!("{:?}", (camera.yaw, camera.pitch));
+        assert!(!seen.contains(&way), "{id:?}");
+        seen.push(way);
+    }
+    let before = h.state().viewport.camera.projection;
+    run(&mut h, CommandId::ViewProjection);
+    assert_ne!(h.state().viewport.camera.projection, before);
+
+    // Isolation, and the rest seen through.
+    h.state_mut().workspace.select(Some(ids[0]), false);
+    run(&mut h, CommandId::ViewIsolate);
+    assert!(
+        h.state()
+            .workspace
+            .isolation
+            .as_ref()
+            .is_some_and(|i| !i.ghost)
+    );
+    run(&mut h, CommandId::ViewIsolate);
+    assert!(h.state().workspace.isolation.is_none());
+    run(&mut h, CommandId::ViewSeeThrough);
+    assert!(
+        h.state()
+            .workspace
+            .isolation
+            .as_ref()
+            .is_some_and(|i| i.ghost)
+    );
+    run(&mut h, CommandId::ViewSeeThrough);
+
+    // Faces in turn from the keyboard.
+    run(&mut h, CommandId::NextFace);
+    let first = h.state().workspace.parts.clone();
+    assert_eq!(first.len(), 1);
+    run(&mut h, CommandId::NextFace);
+    assert_ne!(h.state().workspace.parts, first);
+    run(&mut h, CommandId::PreviousFace);
+    assert_eq!(h.state().workspace.parts, first);
+
+    // Naming, copying and pasting.
+    h.state_mut().workspace.select(Some(ids[0]), false);
+    run(&mut h, CommandId::Rename);
+    assert!(h.state().objects_ui.renaming());
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    h.state_mut().workspace.select(Some(ids[0]), false);
+    run(&mut h, CommandId::CopyObjects);
+    run(&mut h, CommandId::PasteObjects);
+    assert_eq!(h.state().workspace.built.meshes.len(), 3);
+    run(&mut h, CommandId::Undo);
+
+    // The bodies together, and one of them turned or mirrored.
+    h.state_mut().workspace.select(Some(ids[0]), false);
+    h.state_mut().workspace.select(Some(ids[1]), true);
+    run(&mut h, CommandId::Intersect);
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    assert!(h.state().workspace.built.errors.is_empty());
+    run(&mut h, CommandId::Undo);
+    for id in [CommandId::RotateBody, CommandId::Mirror] {
+        h.state_mut().workspace.select(Some(ids[0]), false);
+        run(&mut h, id);
+        assert!(h.state().feature.is_some(), "{id:?}");
+        h.state_mut()
+            .feature_action(crate::feature_card::CardAction::Cancel);
+        settle(&mut h);
+    }
+
+    // Placing a new shape waits for a click in the view.
+    for id in [CommandId::AddCone, CommandId::AddTorus] {
+        run(&mut h, id);
+        assert!(h.state().viewport.placing.is_some(), "{id:?}");
+        run(&mut h, CommandId::Cancel);
+    }
+
+    // What cannot be done here says why and changes nothing.
+    let steps = h.state().workspace.document().steps.len();
+    for id in [
+        CommandId::FitScan,
+        CommandId::Hem,
+        CommandId::Fold,
+        CommandId::SheetCut,
+    ] {
+        h.state_mut().workspace.select(None, false);
+        let said = h.state().notices.len();
+        run(&mut h, id);
+        assert!(h.state().notices.len() > said, "{id:?}");
+    }
+    assert_eq!(h.state().workspace.document().steps.len(), steps);
+}

@@ -28,3 +28,5 @@ Keys (the chat model key, printer API keys) are kept in the system keyring: Wind
 ## Crash reports
 
 A crash dump is written to the local data folder after the personal data in it is replaced. ShapeIt never sends it. "Report a problem" builds an archive, shows you what is in it, and opens the issue form; you decide whether to attach it.
+
+A diagnostic log of failed modelling steps (which command failed and what the geometry kernel said, without names or paths) is kept in the same folder, at most about a megabyte. It is never sent; its last lines are part of the problem report you see before deciding.
