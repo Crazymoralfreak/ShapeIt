@@ -38,6 +38,11 @@ struct Uniforms {
     shadows: array<vec4<f32>, 16>,
     // x: the height of the underside; y: 1 where there is a footprint.
     shadow_heights: array<vec4<f32>, 16>,
+    // The eye in the grid plane's coordinates; w: 1 off the ground.
+    plane_eye: vec4<f32>,
+    plane_u: vec4<f32>,
+    plane_v: vec4<f32>,
+    plane_n: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -122,6 +127,14 @@ fn shadow_at(world: vec2<f32>) -> f32 {
     return shade;
 }
 
+fn in_plane(p: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(p, u.plane_u.xyz), dot(p, u.plane_v.xyz), dot(p, u.plane_n.xyz));
+}
+
+fn out_of_plane(p: vec3<f32>) -> vec3<f32> {
+    return u.plane_u.xyz * p.x + u.plane_v.xyz * p.y + u.plane_n.xyz * p.z;
+}
+
 struct FsOut {
     @location(0) color: vec4<f32>,
     @builtin(frag_depth) depth: f32,
@@ -131,13 +144,17 @@ struct FsOut {
 fn fs_grid(in: VsOut) -> FsOut {
     let near_h = u.inv_view_proj * vec4<f32>(in.ndc, 0.0, 1.0);
     let far_h = u.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
-    let near = near_h.xyz / near_h.w;
-    let far = far_h.xyz / far_h.w;
-    let dir = normalize(far - near);
+    let near_w = near_h.xyz / near_h.w;
+    let far_w = far_h.xyz / far_h.w;
+    // Turned into the plane's coordinates, where the plane is z = 0.
+    let near = in_plane(near_w);
+    let dir = normalize(in_plane(far_w - near_w));
+    let eye = u.plane_eye.xyz;
+    let ground = u.plane_eye.w < 0.5;
 
     // The plane z = 0 lies at z = -eye.z relative to the eye.
     let dz = select(dir.z, 1e-9, abs(dir.z) < 1e-9);
-    let t = (-u.eye.z - near.z) / dz;
+    let t = (-eye.z - near.z) / dz;
     let hit = near + dir * t;
 
     let high = u.pixel.w > 0.5;
@@ -150,13 +167,13 @@ fn fs_grid(in: VsOut) -> FsOut {
     let minor = grid_level(coord, s, line_w);
     let mid = grid_level(coord, s * 10.0, line_w);
     let major = grid_level(coord, s * 100.0, line_w);
-    let world = u.eye.xy + hit.xy;
+    let world = eye.xy + hit.xy;
     let wd = max(fwidth(world), vec2<f32>(1e-6));
     let ax = coverage(abs(world.y) / wd.y, axis_w);
     let ay = coverage(abs(world.x) / wd.x, axis_w);
 
     // The Z axis: closest approach of the view ray and the line x = y = 0.
-    let w0 = near - vec3<f32>(-u.eye.x, -u.eye.y, 0.0);
+    let w0 = near - vec3<f32>(-eye.x, -eye.y, 0.0);
     let b = dir.z;
     let d = dot(dir, w0);
     let e = w0.z;
@@ -165,11 +182,12 @@ fn fs_grid(in: VsOut) -> FsOut {
     let along_axis = (e - b * d) / den;
     let z_point = near + dir * along_ray;
     let z_gap = length(w0 + dir * along_ray - vec3<f32>(0.0, 0.0, along_axis));
-    let depth = max(dot(z_point, u.forward.xyz), 0.0);
+    let depth = max(dot(z_point, in_plane(u.forward.xyz)), 0.0);
     let pixel_world = max(u.pixel.x * depth + u.pixel.y, 1e-12);
     let az = coverage(z_gap / pixel_world, axis_w)
         * select(0.0, 1.0, along_ray > 0.0)
-        * select(0.45, 1.0, along_axis >= 0.0);
+        * select(0.45, 1.0, along_axis >= 0.0)
+        * select(0.0, 1.0, ground);
 
     let plane = t > 0.0 && abs(dir.z) > 1e-6;
     let spread = length(hit.xy - u.grid_origin.zw);
@@ -178,7 +196,7 @@ fn fs_grid(in: VsOut) -> FsOut {
         * select(0.0, 1.0, plane);
 
     var color = vec4<f32>(0.0);
-    if plane {
+    if plane && ground {
         color.a = shadow_at(world);
     }
     color = over(color, u.grid_minor.rgb, minor * (1.0 - u.grid.y) * fade);
@@ -195,9 +213,10 @@ fn fs_grid(in: VsOut) -> FsOut {
     }
     out.color = color;
     if plane {
-        out.depth = depth_of(hit);
+        // A hair nearer, so a face the plane lies on does not fight it.
+        out.depth = depth_of(out_of_plane(hit) * select(0.9995, 1.0, ground));
     } else if az > 0.0 {
-        out.depth = depth_of(z_point);
+        out.depth = depth_of(out_of_plane(z_point));
     } else {
         out.depth = 1.0;
     }

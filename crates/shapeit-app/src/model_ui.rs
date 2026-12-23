@@ -1432,9 +1432,33 @@ impl ShapeItApp {
 
     /// Sketch mode on an existing sketch; the view turns to face it.
     pub(crate) fn edit_sketch(&mut self, step: StepId) {
+        // A card left open would go on showing the sketch as it was.
+        if self.feature.is_some() {
+            self.feature_action(crate::feature_card::CardAction::Apply);
+        }
         if let Some(sketch) = self.workspace.sketch_of(step) {
+            self.workspace.selection.clear();
+            self.workspace.parts.clear();
             self.face_plane(&sketch.plane);
             self.sketch = Some(crate::sketch_mode::SketchMode::new(step));
+        }
+    }
+
+    /// A body clicked while a sketch is open: the sketch is done with and
+    /// the face is chosen.
+    fn leave_sketch_for(&mut self, at: egui::Pos2) {
+        let Some((rect, _)) = self.viewport.last else {
+            return;
+        };
+        let d = at - rect.center();
+        let (origin, way) = self.viewport.camera.ray(
+            shapeit_render::glam::DVec2::new(f64::from(d.x), f64::from(d.y)),
+            f64::from(rect.width()),
+            f64::from(rect.height()),
+        );
+        if let Some((_, body, face)) = self.workspace.hit(origin, way) {
+            self.sketch = None;
+            self.pick(Some((body, Part::Face(face))), false);
         }
     }
 
@@ -1468,6 +1492,23 @@ impl ShapeItApp {
         }
     }
 
+    /// The plane of the sketch being drawn, for the grid to lie on.
+    pub(crate) fn sketch_grid(&self) -> Option<shapeit_render::viewport::GridPlane> {
+        use shapeit_render::glam::DVec3;
+        let mode = self
+            .sketch
+            .as_ref()
+            .filter(|_| self.settings.snap.show_grid)?;
+        let plane = self.workspace.sketch_of(mode.step)?.plane;
+        let at = |p| DVec3::from(plane.to_world(p));
+        let zero = at([0.0, 0.0]);
+        Some(shapeit_render::viewport::GridPlane {
+            origin: zero.to_array(),
+            u: (at([1.0, 0.0]) - zero).to_array(),
+            v: (at([0.0, 1.0]) - zero).to_array(),
+        })
+    }
+
     /// Draws the sketch over the view and runs what it asks.
     pub(crate) fn sketch_frame(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {
         let Some(mode) = &mut self.sketch else {
@@ -1476,6 +1517,14 @@ impl ShapeItApp {
         let Some(sketch) = self.workspace.sketch_of(mode.step) else {
             // Undone, or deleted: nothing to draw on.
             self.sketch = None;
+            return;
+        };
+        // Something chosen elsewhere (the list of objects, say) ends it.
+        if !self.workspace.selection.is_empty() || !self.workspace.parts.is_empty() {
+            self.sketch = None;
+            return;
+        }
+        let Some(mode) = &mut self.sketch else {
             return;
         };
         mode.units = self.workspace.document().units;
@@ -1511,6 +1560,7 @@ impl ShapeItApp {
         use crate::sketch_mode::SketchAction;
         match action {
             SketchAction::Exit => self.sketch = None,
+            SketchAction::Outside(at) => self.leave_sketch_for(at),
             SketchAction::Sweep {
                 revolve,
                 regions,

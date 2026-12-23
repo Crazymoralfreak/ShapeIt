@@ -1709,6 +1709,7 @@ impl ShapeItApp {
                         decimals: usize::from(self.settings.decimals.min(6)),
                         tr: &self.tr,
                     };
+                    self.viewport.grid_plane = self.sketch_grid();
                     actions = self.viewport.show(
                         ui,
                         self.render.as_ref(),

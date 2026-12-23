@@ -757,12 +757,69 @@ impl Document {
 
     /// Puts `operation` in place of step `id`'s; false if there is none.
     pub fn replace(&mut self, id: StepId, operation: Operation) -> bool {
-        match self.steps.iter_mut().find(|s| s.id == id) {
-            Some(step) => {
-                step.operation = operation;
-                true
+        let Some(step) = self.steps.iter_mut().find(|s| s.id == id) else {
+            return false;
+        };
+        let before = std::mem::replace(&mut step.operation, operation);
+        if let Operation::Sketch { sketch: old } = before
+            && let Operation::Sketch { sketch: new } = &step.operation
+            && old != *new
+        {
+            let new = new.clone();
+            self.follow_regions(id, &old, &new);
+        }
+        true
+    }
+
+    /// A step names a region of sketch `id` by a point inside it. When the
+    /// curves move, the point goes with the region the same curves bound.
+    fn follow_regions(
+        &mut self,
+        id: StepId,
+        old: &shapeit_sketch::Sketch,
+        new: &shapeit_sketch::Sketch,
+    ) {
+        use shapeit_sketch::regions::{self, Region};
+        let around = |region: &Region| {
+            let mut curves: Vec<_> = region.outer.segments.iter().map(|s| s.curve()).collect();
+            curves.sort_unstable();
+            curves.dedup();
+            curves
+        };
+        let (was, now) = (regions::regions(old), regions::regions(new));
+        for step in &mut self.steps {
+            let points = match &mut step.operation {
+                Operation::Extrude {
+                    sketch, regions, ..
+                }
+                | Operation::Sweep {
+                    sketch, regions, ..
+                }
+                | Operation::Loft {
+                    sketch, regions, ..
+                }
+                | Operation::Revolve {
+                    sketch, regions, ..
+                }
+                | Operation::SheetBase {
+                    sketch, regions, ..
+                }
+                | Operation::SheetCut {
+                    sketch, regions, ..
+                } if *sketch == id => regions,
+                _ => continue,
+            };
+            for point in points {
+                let Some(curves) = regions::region_at(&was, *point).map(|i| around(&was[i])) else {
+                    continue;
+                };
+                let Some(j) = now.iter().position(|r| around(r) == curves) else {
+                    continue;
+                };
+                if regions::region_at(&now, *point) != Some(j) {
+                    *point = now[j].interior_point();
+                }
             }
-            None => false,
         }
     }
 

@@ -53,6 +53,6 @@ The card at the top left changes the body at once: distance (negative for the ot
 
 The **XY**, **XZ** and **YZ** buttons of the sketch bar lay the sketch on the ground, front or side plane; the view turns to it and the plane shows its grid. With the view already looking from the front or the side, a new sketch opens on that plane.
 
-With the select tool choose a shape (click inside it, or double click one of its lines): drag inside the frame or the cross to move it, a corner to scale it, the knob above to turn it. **Ctrl+A** takes everything.
+With the select tool choose a shape (click inside it, or double click one of its lines): the arrows move it along the plane’s axes, the dot in the middle freely, the ring turns it, the squares at the corners scale it; a line can be dragged too. **Ctrl+A** takes everything. A click on a body away from the sketch finishes the sketch and chooses the face. What was built on the sketch follows the shapes moved.
 
 The magnet button opens snapping: to points and curves, to guides, to the grid with a step of your own, the angle step of lines and turning, and whether the grid is drawn. Hold **Alt** to let go of the steps.

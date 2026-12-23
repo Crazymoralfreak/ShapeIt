@@ -1,12 +1,14 @@
-//! The handles round what is chosen in a sketch: drag inside to move it,
-//! a corner to scale it, the knob above to turn it; and the grid of the
-//! sketch's plane.
+//! The handles of what is chosen in a sketch, the same as a body's: two
+//! arrows move it along the sketch's axes, the ring turns it, the middle
+//! moves it freely; the corners of its box scale it.
 
 use eframe::egui;
+use shapeit_render::glam::DVec3;
 use shapeit_sketch::regions;
 use shapeit_sketch::{CurveId, Sketch};
 use shapeit_ui_kit::Palette;
 
+use crate::handles::{self, Handle};
 use crate::sketch_mode::{Frame, curve_points};
 
 /// The curves the handles act on: the chosen ones, else those round the
@@ -73,6 +75,10 @@ pub fn bounds(sketch: &Sketch, curves: &[CurveId]) -> Option<([f64; 2], [f64; 2]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Grip {
     Move,
+    /// Along one axis of the sketch only.
+    Slide {
+        axis: usize,
+    },
     Turn,
     /// Scales about the opposite corner.
     Scale {
@@ -123,6 +129,11 @@ impl Drag {
                 ],
                 ..still
             },
+            Grip::Slide { axis } => {
+                let mut by = [0.0, 0.0];
+                by[axis.min(1)] = land(to[axis.min(1)] - self.from[axis.min(1)], step);
+                Amount { by, ..still }
+            }
             Grip::Turn => {
                 let at = |p: [f64; 2]| (p[1] - self.centre[1]).atan2(p[0] - self.centre[0]);
                 let turned = (at(to) - at(self.from)).to_degrees();
@@ -145,18 +156,30 @@ impl Drag {
     }
 }
 
-/// Where the handles are on the screen.
+/// Where the handles are.
 pub struct Handles {
     /// The corners of the box, with the corner across from each.
     pub corners: Vec<(egui::Pos2, [f64; 2])>,
-    pub turn: egui::Pos2,
-    pub shift: egui::Pos2,
-    top: egui::Pos2,
+    pub centre: egui::Pos2,
+    /// The arrows along the two axes and the ring, as a body has them.
+    arrows: Vec<Handle>,
 }
 
 const GRAB: f32 = 9.0;
 /// How far the box stands off the curves, in points.
 const MARGIN: f64 = 10.0;
+
+/// The colour of the world axis `d` runs most along.
+fn tint(d: DVec3) -> usize {
+    let d = d.abs();
+    if d.x >= d.y && d.x >= d.z {
+        0
+    } else if d.y >= d.z {
+        1
+    } else {
+        2
+    }
+}
 
 pub fn handles(
     frame: Frame<'_>,
@@ -164,53 +187,75 @@ pub fn handles(
     max: [f64; 2],
     units_per_point: f64,
 ) -> Option<Handles> {
+    let mid = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0];
     let m = MARGIN * units_per_point;
-    let (min, max) = ([min[0] - m, min[1] - m], [max[0] + m, max[1] + m]);
+    let (low, high) = ([min[0] - m, min[1] - m], [max[0] + m, max[1] + m]);
     let ends = [
-        ([min[0], min[1]], [max[0], max[1]]),
-        ([max[0], min[1]], [min[0], max[1]]),
-        ([max[0], max[1]], [min[0], min[1]]),
-        ([min[0], max[1]], [max[0], min[1]]),
+        ([low[0], low[1]], [max[0], max[1]]),
+        ([high[0], low[1]], [min[0], max[1]]),
+        ([high[0], high[1]], [min[0], min[1]]),
+        ([low[0], high[1]], [max[0], min[1]]),
     ];
     let corners = ends
         .into_iter()
         .map(|(at, across)| Some((frame.to_screen(at)?, across)))
         .collect::<Option<Vec<_>>>()?;
-    let mid = |x: f64, y: f64| frame.to_screen([x, y]);
-    let top = mid((min[0] + max[0]) / 2.0, max[1])?;
+    let plane = &frame.sketch.plane;
+    let world = |p: [f64; 2]| DVec3::from(plane.to_world(p));
+    let origin = world(mid);
+    let zero = world([0.0, 0.0]);
+    let u = world([1.0, 0.0]) - zero;
+    let v = world([0.0, 1.0]) - zero;
+    let handle = |direction: DVec3, ring: bool, turned: f64| Handle {
+        grip: handles::Grip::Depth { start: 0.0 },
+        origin,
+        direction,
+        tint: tint(direction),
+        ring,
+        turned,
+    };
     Some(Handles {
         corners,
-        turn: mid((min[0] + max[0]) / 2.0, max[1] + 22.0 * units_per_point)?,
-        // Beside the knob, clear of the sizes written on the shape.
-        shift: mid(
-            (min[0] + max[0]) / 2.0 - 24.0 * units_per_point,
-            max[1] + 22.0 * units_per_point,
-        )?,
-        top,
+        centre: frame.to_screen(mid)?,
+        arrows: vec![
+            handle(u, false, 0.0),
+            handle(v, false, 0.0),
+            handle(u.cross(v).normalize_or_zero(), true, 0.0),
+        ],
     })
 }
 
 impl Handles {
-    /// The corner or knob under `at`.
-    pub fn grip_at(&self, at: egui::Pos2) -> Option<Grip> {
-        if self.turn.distance(at) <= GRAB {
-            return Some(Grip::Turn);
-        }
-        if self.shift.distance(at) <= GRAB {
+    /// What is under `at`.
+    pub fn grip_at(
+        &self,
+        at: egui::Pos2,
+        screen: &impl Fn(DVec3) -> Option<egui::Pos2>,
+    ) -> Option<Grip> {
+        if self.centre.distance(at) <= GRAB {
             return Some(Grip::Move);
         }
-        self.corners
-            .iter()
-            .find(|(c, _)| c.distance(at) <= GRAB)
-            .map(|(_, anchor)| Grip::Scale { anchor: *anchor })
+        if let Some((_, anchor)) = self.corners.iter().find(|(c, _)| c.distance(at) <= GRAB) {
+            return Some(Grip::Scale { anchor: *anchor });
+        }
+        handles::hit(&self.arrows, at, screen).map(|i| match i {
+            0 => Grip::Slide { axis: 0 },
+            1 => Grip::Slide { axis: 1 },
+            _ => Grip::Turn,
+        })
     }
 
-    pub fn draw(&self, painter: &egui::Painter, palette: &Palette) {
-        let line = egui::Stroke::new(1.0, palette.accent.gamma_multiply(0.8));
+    pub fn draw(
+        &self,
+        painter: &egui::Painter,
+        palette: &Palette,
+        screen: &impl Fn(DVec3) -> Option<egui::Pos2>,
+    ) {
+        let v = palette.viewport;
+        let line = egui::Stroke::new(1.0, palette.accent.gamma_multiply(0.6));
         let mut ring: Vec<egui::Pos2> = self.corners.iter().map(|c| c.0).collect();
         ring.extend(ring.first().copied());
         painter.extend(egui::Shape::dashed_line(&ring, line, 6.0, 4.0));
-        painter.line_segment([self.top, self.turn], line);
         let edge = egui::Stroke::new(1.5, palette.accent);
         for (corner, _) in &self.corners {
             let square = egui::Rect::from_center_size(*corner, egui::vec2(9.0, 9.0));
@@ -222,93 +267,20 @@ impl Handles {
                 egui::StrokeKind::Middle,
             );
         }
-        painter.circle(self.turn, 6.0, palette.surface_raised, edge);
-        // A cross of arrows: here the whole of it moves.
-        painter.circle(self.shift, 9.0, palette.surface_raised, edge);
-        for way in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-            let out = egui::vec2(way.0, way.1);
-            let side = egui::vec2(way.1, way.0) * 2.0;
-            let tip = self.shift + out * 6.0;
-            painter.line_segment([self.shift, tip], edge);
-            painter.line_segment([tip, tip - out * 2.0 + side], edge);
-            painter.line_segment([tip, tip - out * 2.0 - side], edge);
-        }
-    }
-}
-
-/// The grid of the sketch's plane over the view: squares of a round size
-/// some 24 points across, or of `step` when that is wide enough to see.
-pub fn draw_grid(
-    painter: &egui::Painter,
-    frame: Frame<'_>,
-    units_per_point: f64,
-    step: Option<f64>,
-    palette: &Palette,
-) {
-    let wanted = 24.0 * units_per_point;
-    let size = step
-        .filter(|s| *s >= 8.0 * units_per_point)
-        .unwrap_or_else(|| {
-            let decade = 10f64.powf(wanted.log10().floor());
-            [1.0, 2.0, 5.0, 10.0]
-                .into_iter()
-                .map(|k| k * decade)
-                .find(|s| *s >= wanted)
-                .unwrap_or(decade * 10.0)
-        });
-    if !size.is_finite() || size <= 0.0 {
-        return;
-    }
-    // What of the plane is in sight, within reason.
-    let r = frame.rect;
-    let reach = 1.5 * units_per_point * f64::from(r.width().max(r.height()));
-    let Some(mid) = frame.to_sketch(r.center()) else {
-        return;
-    };
-    let mut min = mid;
-    let mut max = mid;
-    for corner in [
-        r.left_top(),
-        r.right_top(),
-        r.left_bottom(),
-        r.right_bottom(),
-    ] {
-        let Some(p) = frame.to_sketch(corner) else {
-            continue;
-        };
-        for i in 0..2 {
-            let held = p[i].clamp(mid[i] - reach, mid[i] + reach);
-            min[i] = min[i].min(held);
-            max[i] = max[i].max(held);
-        }
-    }
-    #[allow(clippy::cast_possible_truncation)]
-    for axis in 0..2 {
-        let other = 1 - axis;
-        let first = (min[axis] / size).floor() as i64;
-        let last = (max[axis] / size).ceil() as i64;
-        for k in first..=last.min(first + 200) {
-            let stroke = if k == 0 {
-                egui::Stroke::new(1.5, palette.accent.gamma_multiply(0.7))
-            } else if k % 5 == 0 {
-                egui::Stroke::new(1.0, palette.viewport.grid_major.gamma_multiply(0.55))
-            } else {
-                egui::Stroke::new(1.0, palette.viewport.grid_minor.gamma_multiply(0.35))
-            };
-            // In pieces, so that a line going behind the eye still shows.
-            let at = |t: f64| {
-                let mut p = [0.0; 2];
-                p[axis] = k as f64 * size;
-                p[other] = min[other] + (max[other] - min[other]) * t;
-                frame.to_screen(p)
-            };
-            for piece in 0..8 {
-                let ends = (at(f64::from(piece) / 8.0), at(f64::from(piece + 1) / 8.0));
-                if let (Some(a), Some(b)) = ends {
-                    painter.line_segment([a, b], stroke);
-                }
-            }
-        }
+        handles::draw(
+            painter,
+            &self.arrows,
+            None,
+            [v.axis_x, v.axis_y, v.axis_z, palette.accent],
+            (palette.on_accent, v.background_bottom.gamma_multiply(0.6)),
+            screen,
+        );
+        painter.circle(
+            self.centre,
+            GRAB - 3.0,
+            palette.accent,
+            egui::Stroke::new(1.5, palette.on_accent),
+        );
     }
 }
 

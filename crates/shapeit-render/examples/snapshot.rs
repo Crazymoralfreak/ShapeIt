@@ -26,6 +26,7 @@ fn main() {
         transparent: false,
     };
     let scene = Scene {
+        plane: None,
         shadows: Default::default(),
         camera: Camera::default(),
         style,

@@ -261,6 +261,7 @@ impl Studio {
     /// from the top.
     pub fn frame(&mut self, camera: Camera, width: u32, height: u32) -> Result<Vec<u8>, String> {
         let scene = Scene {
+            plane: None,
             shadows: Default::default(),
             camera,
             style: self.style,

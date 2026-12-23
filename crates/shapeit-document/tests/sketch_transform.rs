@@ -63,3 +63,32 @@ fn a_rectangle_is_turned_scaled_and_laid_on_another_plane() {
     );
     assert_eq!(sketch(&document).plane.source, PlaneSource::Yz);
 }
+
+#[test]
+fn an_extrusion_follows_its_circle_when_it_is_moved() {
+    let mut document = Document::default();
+    run(&mut document, "sketch.new", json!({}));
+    let made = run(
+        &mut document,
+        "sketch.circle",
+        json!({"sketch": "s1", "center": [0, 0], "radius": 5}),
+    );
+    run(
+        &mut document,
+        "model.extrude",
+        json!({"sketch": "s1", "regions": [[0, 0]], "distance": 10}),
+    );
+    // Far enough that the point it was chosen by is left outside.
+    run(
+        &mut document,
+        "sketch.transform",
+        json!({"sketch": "s1", "curves": made["added"]["curves"], "move": [30, 0]}),
+    );
+    let Operation::Extrude { regions, .. } = &document.steps[1].operation else {
+        panic!("an extrusion");
+    };
+    let [at] = regions.as_slice() else {
+        panic!("one region: {regions:?}");
+    };
+    assert!((at[0] - 30.0).abs() < 5.0 && at[1].abs() < 5.0, "{at:?}");
+}

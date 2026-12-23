@@ -5966,3 +5966,53 @@ fn a_sketch_is_laid_on_a_front_plane_and_its_shape_is_moved_by_dragging() {
     );
     assert!((max[0] - min[0] - 20.0).abs() < 1e-6, "{max:?}");
 }
+
+#[test]
+fn a_click_on_a_body_leaves_the_sketch_and_chooses_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [20, 20, 20]}),
+    );
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.run_steps(40);
+    h.key_press(egui::Key::S);
+    h.run_steps(3);
+    assert!(h.state().sketch.is_some());
+    assert!(h.state().sketch_grid().is_some());
+
+    // Looked at from above, the middle of the box's top.
+    let at = on_screen(&h, [8.0, 8.0]);
+    h.hover_at(at);
+    h.run_steps(2);
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run_steps(3);
+    assert!(h.state().sketch.is_none());
+    assert!(h.state().sketch_grid().is_none());
+    assert_eq!(h.state().workspace.parts.len(), 1);
+}
+
+#[test]
+fn a_sketch_opened_again_closes_the_card_that_showed_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(&mut h, "sketch.new", serde_json::json!({}));
+    add_step(
+        &mut h,
+        "sketch.circle",
+        serde_json::json!({"sketch": "s1", "center": [0, 0], "radius": 5}),
+    );
+    h.state_mut().start_sweep(false);
+    h.run_steps(3);
+    assert!(h.state().feature.is_some());
+    let step = h.state().workspace.document().steps[0].id;
+    h.state_mut().edit_sketch(step);
+    h.run_steps(3);
+    assert!(h.state().feature.is_none());
+    assert!(h.state().sketch.is_some());
+}

@@ -139,6 +139,8 @@ pub enum SketchAction {
     Run(&'static str, Value),
     /// Leave sketch mode.
     Exit,
+    /// A click on nothing of the sketch: what is there in 3D is meant.
+    Outside(egui::Pos2),
     /// Leave sketch mode and sweep the chosen regions (all when none):
     /// extrude, or revolve about the chosen line if one is.
     Sweep {
@@ -261,7 +263,10 @@ impl Frame<'_> {
 
     /// Where a sketch point is on the screen.
     pub fn to_screen(self, p: [f64; 2]) -> Option<egui::Pos2> {
-        let world = DVec3::from(self.sketch.plane.to_world(p));
+        self.world_to_screen(DVec3::from(self.sketch.plane.to_world(p)))
+    }
+
+    pub(crate) fn world_to_screen(&self, world: DVec3) -> Option<egui::Pos2> {
         self.camera
             .project(world, self.width(), self.height())
             .map(|s| self.rect.center() + egui::vec2(s.x as f32, s.y as f32))
@@ -948,7 +953,11 @@ impl SketchMode {
         };
         let handles = sketch_gizmo::bounds(sketch, &targets)
             .and_then(|(min, max)| sketch_gizmo::handles(frame, min, max, upp));
-        let on_handle = handles.as_ref().zip(at).and_then(|(h, at)| h.grip_at(at));
+        let screen = |p: DVec3| frame.world_to_screen(p);
+        let on_handle = handles
+            .as_ref()
+            .zip(at)
+            .and_then(|(h, at)| h.grip_at(at, &screen));
 
         // Twice on a curve takes all that is joined to it; Ctrl+A, all.
         if self.tool == Tool::Select
@@ -1012,7 +1021,13 @@ impl SketchMode {
                                 self.regions.remove(i);
                             }
                             (Some(_), _) => self.regions.push(p),
-                            (None, _) => {}
+                            (None, _) => {
+                                if let Some(at) = response.interact_pointer_pos()
+                                    && !add
+                                {
+                                    actions.push(SketchAction::Outside(at));
+                                }
+                            }
                         }
                     }
                 }
@@ -1103,7 +1118,7 @@ impl SketchMode {
                 && let Some(pressed) = ui.input(|i| i.pointer.press_origin())
                 && let Some(start) = frame.to_sketch(pressed)
             {
-                let held = handles.as_ref().and_then(|h| h.grip_at(pressed));
+                let held = handles.as_ref().and_then(|h| h.grip_at(pressed, &screen));
                 let point = nearest_point(sketch, start, radius);
                 let curve = nearest_curve(sketch, start, radius);
                 // Inside the box of what is chosen it moves as one.
@@ -1143,19 +1158,14 @@ impl SketchMode {
             }
         }
 
-        // What the dragged handle has come to; Alt lets it go anywhere.
-        let amount = self.shifting.as_ref().zip(pointer).map(|(drag, to)| {
-            let free = ui.input(|i| i.modifiers.alt);
-            let step = if self.snapping.grid && !free {
-                grid_step
-            } else {
-                0.0
-            };
-            drag.amount(to, step, if free { 0.0 } else { angle })
-        });
-        if response.drag_stopped()
-            && let Some(drag) = self.shifting.take()
-            && let Some(a) = amount
+        let released = if response.drag_stopped() {
+            self.shifting.take()
+        } else {
+            None
+        };
+        if let Some(drag) = &released
+            && let Some(to) = pointer
+            && let Some(a) = Some(self.amount(ui, drag, to))
             && (a.by != [0.0, 0.0] || a.degrees != 0.0 || a.factor != 1.0)
         {
             let curves: Vec<String> = drag.curves.iter().map(ToString::to_string).collect();
@@ -1170,7 +1180,12 @@ impl SketchMode {
                 }),
             ));
         }
-        let shifted = self.shifting.as_ref().zip(amount).map(|(drag, a)| {
+        // The frame the button is let go in still shows where it went.
+        let shown_drag = self.shifting.as_ref().or(released.as_ref());
+        let amount = shown_drag
+            .zip(pointer)
+            .map(|(drag, to)| self.amount(ui, drag, to));
+        let shifted = shown_drag.zip(amount).map(|(drag, a)| {
             let mut copy = sketch.clone();
             // A refusal shows when the button is let go.
             let _ = copy.transform_curves(&drag.curves, a.by, a.degrees, a.factor, Some(a.about));
@@ -1190,16 +1205,12 @@ impl SketchMode {
             sketch: shown,
             ..frame
         };
-        if self.snapping.show_grid {
-            let step = self.snapping.grid.then_some(grid_step);
-            sketch_gizmo::draw_grid(&painter, shown_frame, upp, step, palette);
-        }
         self.draw(&painter, shown_frame, &solved, palette);
         if self.tool == Tool::Select
             && let Some((min, max)) = sketch_gizmo::bounds(shown, &targets)
             && let Some(h) = sketch_gizmo::handles(shown_frame, min, max, upp)
         {
-            h.draw(&painter, palette);
+            h.draw(&painter, palette, &|p| shown_frame.world_to_screen(p));
         }
         self.draw_dimensions(ui, shown_frame, palette, tr, &mut actions);
         // The shape being drawn, up to the pointer.
@@ -1269,7 +1280,9 @@ impl SketchMode {
         let shift_badge = self.shifting.as_ref().zip(amount).map(|(drag, a)| {
             let unit = self.units.millimetres();
             match drag.grip {
-                Grip::Move => format!("{:.2}; {:.2}", a.by[0] / unit, a.by[1] / unit),
+                Grip::Move | Grip::Slide { .. } => {
+                    format!("{:.2}; {:.2}", a.by[0] / unit, a.by[1] / unit)
+                }
                 Grip::Turn => format!("{:.0}°", a.degrees),
                 Grip::Scale { .. } => format!("×{:.2}", a.factor),
             }
@@ -1848,12 +1861,35 @@ impl SketchMode {
                                 });
                             }
                             ui.separator();
-                            if ui.button(tr.tr("sketch-done")).clicked() {
+                            let done = egui::RichText::new(tr.tr("sketch-done"))
+                                .color(palette.on_accent)
+                                .strong();
+                            if ui
+                                .add(egui::Button::new(done).fill(palette.accent))
+                                .on_hover_text(tr.tr("sketch-done-hint"))
+                                .clicked()
+                            {
                                 actions.push(SketchAction::Exit);
                             }
                         });
                     });
             });
+    }
+
+    /// What a drag of a handle has come to; Alt lets it go anywhere.
+    fn amount(&self, ui: &egui::Ui, drag: &Drag, to: [f64; 2]) -> sketch_gizmo::Amount {
+        let free = ui.input(|i| i.modifiers.alt);
+        let step = if self.snapping.grid && !free {
+            f64::from(self.snapping.grid_step) / 1000.0
+        } else {
+            0.0
+        };
+        let angle = if free {
+            0.0
+        } else {
+            f64::from(self.snapping.angle)
+        };
+        drag.amount(to, step, angle)
     }
 
     /// The three world planes; the one the sketch lies on is pressed.

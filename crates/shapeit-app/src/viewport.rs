@@ -55,6 +55,8 @@ pub struct ViewportPanel {
     wheel_at: egui::Pos2,
     /// Views turn smoothly to where they are sent.
     pub animate: bool,
+    /// The plane the grid is drawn on: that of the sketch being drawn.
+    pub grid_plane: Option<shapeit_render::viewport::GridPlane>,
     /// The flight in progress: from, to, and when it began.
     flight: Option<(Camera, Camera, Option<f64>)>,
     /// The point of a body the view turns round while it is dragged.
@@ -755,6 +757,7 @@ impl ViewportPanel {
                 }),
             shadows: Self::shadows(workspace),
             content,
+            plane: self.grid_plane,
         };
         match render.and_then(|r| self.texture(r, &scene, &meshes)) {
             Some(id) => {

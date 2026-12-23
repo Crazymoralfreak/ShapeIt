@@ -59,6 +59,17 @@ pub struct Scene {
     /// Soft shadows on the ground under the bodies: the footprint as
     /// min x, min y, max x, max y, and the height of its underside.
     pub shadows: [Option<[f64; 5]>; SHADOWS],
+    /// The plane the grid lies on; the ground without one.
+    pub plane: Option<GridPlane>,
+}
+
+/// A plane for the grid, in world millimetres: a point of it and its two
+/// directions, unit and square to each other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridPlane {
+    pub origin: [f64; 3],
+    pub u: [f64; 3],
+    pub v: [f64; 3],
 }
 
 /// How many bodies cast a shadow at once.
@@ -167,6 +178,13 @@ struct Uniforms {
     shadows: [[f32; 4]; SHADOWS],
     /// x: its height above the ground; y: 1 where there is a shadow.
     shadow_heights: [[f32; 4]; SHADOWS],
+    /// The eye as the grid's plane sees it; w: 1 when the grid is not on
+    /// the ground.
+    plane_eye: [f32; 4],
+    /// The directions of the plane: along it twice and off it.
+    plane_u: [f32; 4],
+    plane_v: [f32; 4],
+    plane_n: [f32; 4],
 }
 
 fn linear(c: Color32) -> [f32; 4] {
@@ -214,15 +232,40 @@ fn uniforms(scene: &Scene, max_mip: f32) -> Uniforms {
     };
     let reach = camera.distance.max(camera.view_height());
     let s = &scene.style;
+    // The grid is worked out in the coordinates of its plane.
+    let (at, u, v) = scene.plane.map_or((DVec3::ZERO, DVec3::X, DVec3::Y), |p| {
+        (
+            DVec3::from_array(p.origin),
+            DVec3::from_array(p.u),
+            DVec3::from_array(p.v),
+        )
+    });
+    let n = u.cross(v).normalize_or_zero();
+    let local = |p: DVec3| DVec3::new(p.dot(u), p.dot(v), p.dot(n));
+    let plane_eye = local(eye - at);
+    let plane_target = local(target);
+    // A direction of the plane takes the colour of the axis it runs most
+    // along.
+    let axis_colour = |d: DVec3| {
+        let d = d.abs();
+        if d.x >= d.y && d.x >= d.z {
+            linear(s.axis_x)
+        } else if d.y >= d.z {
+            linear(s.axis_y)
+        } else {
+            linear(s.axis_z)
+        }
+    };
+    let narrow = |d: DVec3, w: f64| [d.x as f32, d.y as f32, d.z as f32, w as f32];
     Uniforms {
         inv_view_proj: inv_view_proj.to_cols_array(),
         view_proj: view_proj.to_cols_array(),
         eye: [eye.x as f32, eye.y as f32, eye.z as f32, 0.0],
         grid_origin: [
-            eye.x.rem_euclid(period) as f32,
-            eye.y.rem_euclid(period) as f32,
-            target.x as f32,
-            target.y as f32,
+            plane_eye.x.rem_euclid(period) as f32,
+            plane_eye.y.rem_euclid(period) as f32,
+            plane_target.x as f32,
+            plane_target.y as f32,
         ],
         forward: [forward.x as f32, forward.y as f32, forward.z as f32, 0.0],
         pixel: [
@@ -241,8 +284,8 @@ fn uniforms(scene: &Scene, max_mip: f32) -> Uniforms {
         bg_bottom: linear(s.background_bottom),
         grid_minor: linear(s.grid_minor),
         grid_major: linear(s.grid_major),
-        axis_x: linear(s.axis_x),
-        axis_y: linear(s.axis_y),
+        axis_x: axis_colour(u),
+        axis_y: axis_colour(v),
         axis_z: linear(s.axis_z),
         look: [
             if s.realistic { 1.0 } else { 0.0 },
@@ -263,6 +306,10 @@ fn uniforms(scene: &Scene, max_mip: f32) -> Uniforms {
         shadow_heights: scene
             .shadows
             .map(|s| s.map_or([0.0; 4], |[.., h]| [h.max(0.0) as f32, 1.0, 0.0, 0.0])),
+        plane_eye: narrow(plane_eye, f64::from(u8::from(scene.plane.is_some()))),
+        plane_u: narrow(u, 0.0),
+        plane_v: narrow(v, 0.0),
+        plane_n: narrow(n, 0.0),
     }
 }
 
@@ -1038,6 +1085,7 @@ mod tests {
         };
         gpu.set_meshes(&[square]);
         let scene = Scene {
+            plane: None,
             shadows: Default::default(),
             camera,
             style: style(),
@@ -1093,6 +1141,7 @@ mod tests {
             square(1.0, [0.0, 1.0, 0.0, 1.0], false),
         ]);
         let scene = Scene {
+            plane: None,
             shadows: Default::default(),
             camera,
             style: style(),
@@ -1137,6 +1186,7 @@ mod tests {
             ghost: false,
         }]);
         let scene = Scene {
+            plane: None,
             shadows: Default::default(),
             camera,
             style: style(),
@@ -1185,6 +1235,7 @@ mod tests {
         let mut camera = Camera::default();
         camera.set_view(StandardView::Top);
         let scene = Scene {
+            plane: None,
             shadows: Default::default(),
             camera,
             style: style(),
@@ -1220,6 +1271,7 @@ mod tests {
             return;
         };
         let scene = Scene {
+            plane: None,
             shadows: Default::default(),
             camera: Camera::default(),
             style: style(),
@@ -1247,6 +1299,7 @@ mod tests {
         camera.set_view(StandardView::Top);
         camera.distance = 200.0;
         let near = Scene {
+            plane: None,
             shadows: Default::default(),
             camera,
             style: style(),
@@ -1307,6 +1360,7 @@ mod tests {
         camera.set_view(StandardView::Top);
         camera.frame(DVec3::ZERO, 30.0);
         let mut scene = Scene {
+            plane: None,
             shadows: Default::default(),
             camera,
             style: style(),
