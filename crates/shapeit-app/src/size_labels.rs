@@ -123,6 +123,8 @@ pub struct Scene<'a> {
     pub palette: &'a Palette,
     pub sizes: &'a Sizes<'a>,
     pub tr: &'a Localizer,
+    /// Where the grips are: labels keep off them.
+    pub avoid: Vec<egui::Rect>,
 }
 
 pub fn draw(
@@ -301,7 +303,7 @@ fn marks(
 fn place(ui: &egui::Ui, scene: &Scene<'_>, labels: Vec<Label>) -> Option<LabelEvent> {
     let (rect, palette, tr) = (scene.rect, scene.palette, scene.tr);
     let painter = ui.painter_at(rect);
-    let mut taken: Vec<egui::Rect> = Vec::new();
+    let mut taken: Vec<egui::Rect> = scene.avoid.clone();
     let font = egui::FontId::proportional(13.0);
     let mut event = None;
     for (n, label) in labels.into_iter().take(MOST).enumerate() {

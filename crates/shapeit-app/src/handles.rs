@@ -17,7 +17,7 @@ use crate::feature_card::Kind;
 pub const ARROW: f32 = 70.0;
 /// The grip at the arrow's end: a circle of this radius is drawn and a
 /// wider one takes the pointer, at least 8 mm across on a 96 dpi screen.
-pub const GRIP: f32 = 9.0;
+pub const GRIP: f32 = 12.0;
 pub const REACH: f32 = 16.0;
 /// A turning ring's radius on screen, in points: outside the arrows.
 pub const RING: f32 = 95.0;
@@ -602,6 +602,29 @@ pub fn on_screen(handle: &Handle, screen: &impl Fn(DVec3) -> Option<Pos2>) -> Op
     Some((base, base + along * ARROW))
 }
 
+/// The room the chips of the handles take on screen.
+pub fn chips(handles: &[Handle], screen: &impl Fn(DVec3) -> Option<Pos2>) -> Vec<egui::Rect> {
+    let chip = |at: Pos2| egui::Rect::from_center_size(at, egui::Vec2::splat(2.0 * GRIP + 4.0));
+    handles
+        .iter()
+        .flat_map(|h| {
+            if h.ring {
+                return ring_on_screen(h, screen)
+                    .map(|(_, grip)| vec![chip(grip)])
+                    .unwrap_or_default();
+            }
+            let Some((base, tip)) = on_screen(h, screen) else {
+                return Vec::new();
+            };
+            let mut out = vec![chip(tip)];
+            if matches!(h.grip, Grip::Fillet { .. }) {
+                out.push(chip(chamfer_chip(base, tip)));
+            }
+            out
+        })
+        .collect()
+}
+
 /// The handle whose grip is under `pointer`.
 pub fn hit(
     handles: &[Handle],
@@ -623,7 +646,10 @@ pub fn hit(
             }
             let (base, tip) = on_screen(h, screen)?;
             // The grip, or the arrow's shaft.
-            let d = segment_distance(pointer, base + (tip - base) * 0.3, tip);
+            let mut d = segment_distance(pointer, base + (tip - base) * 0.3, tip);
+            if matches!(h.grip, Grip::Fillet { .. }) {
+                d = d.min((pointer - chamfer_chip(base, tip)).length());
+            }
             (d <= REACH).then_some((i, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -666,50 +692,200 @@ pub fn step(units: shapeit_document::Units) -> f64 {
     }
 }
 
+/// Where the bevel's chip of an edge's grip sits: the other way from the
+/// rounding one.
+fn chamfer_chip(base: Pos2, tip: Pos2) -> Pos2 {
+    base - (tip - base) * 0.6
+}
+
+/// The picture of what a grip does, inside a chip of `radius` at `c`.
+/// `d` is the way of the drag on screen.
+fn action(painter: &egui::Painter, grip: &Grip, c: Pos2, radius: f32, d: egui::Vec2, ink: Color32) {
+    let k = radius / 12.0;
+    let n = egui::vec2(-d.y, d.x);
+    // Along the drag: `x` across it, `y` onward.
+    let along = |x: f32, y: f32| c + n * (x * k) + d * (y * k);
+    // Upright on screen.
+    let flat = |x: f32, y: f32| c + egui::vec2(x, y) * k;
+    let stroke = Stroke::new((1.7 * k).max(1.3), ink);
+    let line = |points: Vec<Pos2>| {
+        painter.add(egui::Shape::line(points, stroke));
+    };
+    let head = |tip: Pos2, back: egui::Vec2| {
+        let side = egui::vec2(-back.y, back.x);
+        line(vec![
+            tip + (back + side) * (3.2 * k),
+            tip,
+            tip + (back - side) * (3.2 * k),
+        ]);
+    };
+    let both_ways = || {
+        line(vec![along(0.0, -6.5), along(0.0, 6.5)]);
+        head(along(0.0, 6.5), -d);
+        head(along(0.0, -6.5), d);
+    };
+    match grip {
+        // A face pulled out of its place.
+        Grip::Depth { .. } | Grip::PushPull { .. } => {
+            line(vec![along(-6.0, -5.0), along(6.0, -5.0)]);
+            line(vec![along(0.0, -5.0), along(0.0, 6.0)]);
+            head(along(0.0, 6.0), -d);
+        }
+        // A body, or a hole in it, carried along.
+        Grip::Move { .. } | Grip::MoveHole { .. } => both_ways(),
+        // A circle and the radius that grows it.
+        Grip::Radius { .. } => {
+            painter.circle_stroke(c, 6.5 * k, stroke);
+            painter.circle_filled(c, 1.6 * k, ink);
+            line(vec![c, along(0.0, 6.5)]);
+            head(along(0.0, 6.5), -d);
+        }
+        // A corner rounded off.
+        Grip::Fillet { .. } => {
+            let mut corner = vec![flat(-6.0, 6.0), flat(-6.0, 1.0)];
+            corner.extend((0..=8).map(|i| {
+                let a = std::f32::consts::FRAC_PI_2 * (i as f32 / 8.0);
+                flat(1.0 - 7.0 * a.cos(), 1.0 - 7.0 * a.sin())
+            }));
+            corner.push(flat(6.0, -6.0));
+            line(corner);
+        }
+        // A corner cut off flat.
+        Grip::Chamfer { .. } => line(vec![
+            flat(-6.0, 6.0),
+            flat(-6.0, -0.5),
+            flat(-0.5, -6.0),
+            flat(6.0, -6.0),
+        ]),
+        Grip::Rotate { .. } => {
+            let turn: Vec<Pos2> = (0..=14)
+                .map(|i| {
+                    let a = 0.35 + 4.9 * (i as f32 / 14.0);
+                    flat(5.5 * a.cos(), 5.5 * a.sin())
+                })
+                .collect();
+            if let [.., before, last] = turn.as_slice() {
+                head(*last, (*before - *last).normalized());
+            }
+            line(turn);
+        }
+        // A small square grown from its corner.
+        Grip::Scale { .. } => {
+            line(vec![
+                flat(-6.0, -0.5),
+                flat(0.5, -0.5),
+                flat(0.5, 6.0),
+                flat(-6.0, 6.0),
+                flat(-6.0, -0.5),
+            ]);
+            line(vec![flat(-1.0, 1.0), flat(6.0, -6.0)]);
+            head(flat(6.0, -6.0), egui::vec2(-0.707, 0.707));
+        }
+        // Two copies and the gap between them.
+        Grip::Spacing { .. } => {
+            for y in [-6.0, 6.0] {
+                line(vec![along(-4.0, y), along(4.0, y)]);
+            }
+            line(vec![along(0.0, -4.5), along(0.0, 4.5)]);
+            head(along(0.0, 4.5), -d);
+            head(along(0.0, -4.5), d);
+        }
+        // More of them.
+        Grip::Count { .. } => {
+            line(vec![flat(-6.0, 0.0), flat(6.0, 0.0)]);
+            line(vec![flat(0.0, -6.0), flat(0.0, 6.0)]);
+        }
+        // A shape and its image on the other side of the line.
+        Grip::Mirror { .. } => {
+            line(vec![flat(0.0, -7.0), flat(0.0, 7.0)]);
+            line(vec![
+                flat(-2.5, -4.0),
+                flat(-7.0, 4.0),
+                flat(-2.5, 4.0),
+                flat(-2.5, -4.0),
+            ]);
+            line(vec![
+                flat(2.5, -4.0),
+                flat(7.0, 4.0),
+                flat(2.5, 4.0),
+                flat(2.5, -4.0),
+            ]);
+        }
+    }
+}
+
 /// Draws the handles; the one under the pointer or dragged is brighter.
 pub fn draw(
     painter: &egui::Painter,
     handles: &[Handle],
     hot: Option<usize>,
     colours: [Color32; 4],
-    // A ring and chevron on the grip, a halo under the arrow.
-    (outline, halo): (Color32, Color32),
+    // The picture on the chip, and the halo under the arrow.
+    inks: (Color32, Color32),
     screen: &impl Fn(DVec3) -> Option<Pos2>,
 ) {
     for (i, h) in handles.iter().enumerate() {
-        let colour = colours[h.tint.min(3)];
-        let (width, radius) = if hot == Some(i) {
-            (3.5, GRIP + 2.0)
-        } else {
-            (2.5, GRIP)
-        };
-        if h.ring {
-            let Some((points, grip)) = ring_on_screen(h, screen) else {
-                continue;
-            };
-            let width = width - 0.5;
-            painter.add(egui::Shape::line(
-                points.clone(),
-                Stroke::new(width + 2.0, halo),
-            ));
-            painter.add(egui::Shape::line(points, Stroke::new(width, colour)));
-            painter.circle(grip, radius - 2.0, colour, Stroke::new(1.5, outline));
-            continue;
-        }
-        let Some((base, tip)) = on_screen(h, screen) else {
-            continue;
-        };
-        let shadow = Stroke::new(width + 2.0, halo);
-        painter.line_segment([base, tip], shadow);
-        painter.line_segment([base, tip], Stroke::new(width, colour));
-        painter.circle(tip, radius, colour, Stroke::new(1.5, outline));
-        // A chevron in the grip shows which way is "more".
-        let d = (tip - base).normalized();
-        let n = egui::vec2(-d.y, d.x);
-        let c = tip + d * 2.0;
-        let chevron = [c - d * 4.0 + n * 4.0, c, c - d * 4.0 - n * 4.0];
-        painter.line(chevron.to_vec(), Stroke::new(1.5, outline));
+        paint(painter, h, hot == Some(i), true, colours, inks, screen);
     }
+}
+
+/// The handle being dragged: only what it does now.
+pub fn draw_dragged(
+    painter: &egui::Painter,
+    handle: &Handle,
+    colours: [Color32; 4],
+    inks: (Color32, Color32),
+    screen: &impl Fn(DVec3) -> Option<Pos2>,
+) {
+    paint(painter, handle, true, false, colours, inks, screen);
+}
+
+fn paint(
+    painter: &egui::Painter,
+    h: &Handle,
+    hot: bool,
+    idle: bool,
+    colours: [Color32; 4],
+    (ink, halo): (Color32, Color32),
+    screen: &impl Fn(DVec3) -> Option<Pos2>,
+) {
+    let colour = colours[h.tint.min(3)];
+    let (width, radius) = if hot { (3.0, GRIP + 1.5) } else { (2.0, GRIP) };
+    let chip = |at: Pos2, radius: f32, grip: &Grip, d: egui::Vec2| {
+        painter.circle(at, radius, colour, Stroke::new(1.5, halo));
+        action(painter, grip, at, radius, d, ink);
+    };
+    if h.ring {
+        let Some((points, grip)) = ring_on_screen(h, screen) else {
+            return;
+        };
+        painter.add(egui::Shape::line(
+            points.clone(),
+            Stroke::new(width + 1.5, halo),
+        ));
+        painter.add(egui::Shape::line(points, Stroke::new(width, colour)));
+        chip(grip, radius - 1.0, &h.grip, egui::vec2(0.0, -1.0));
+        return;
+    }
+    let Some((base, tip)) = on_screen(h, screen) else {
+        return;
+    };
+    let d = (tip - base).normalized();
+    let shadow = Stroke::new(width + 2.0, halo);
+    painter.line_segment([base, tip], shadow);
+    painter.line_segment([base, tip], Stroke::new(width, colour));
+    // An edge's grip shows the other thing it does on the other side.
+    if idle && let Grip::Fillet { body, edges } = &h.grip {
+        let other = Grip::Chamfer {
+            body: *body,
+            edges: edges.clone(),
+        };
+        let at = chamfer_chip(base, tip);
+        painter.line_segment([base, at], shadow);
+        painter.line_segment([base, at], Stroke::new(width, colour));
+        chip(at, radius - 2.0, &other, -d);
+    }
+    chip(tip, radius, &h.grip, d);
 }
 
 #[cfg(test)]
@@ -762,5 +938,28 @@ mod tests {
         assert!((a - 90.0).abs() < 1e-9);
         assert!((wrap(350.0) + 10.0).abs() < 1e-9);
         assert!((wrap(-190.0) - 170.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_edge_grip_is_taken_by_either_of_its_chips() {
+        let h = Handle {
+            grip: Grip::Fillet {
+                body: StepId(1),
+                edges: vec![[0.0; 3]],
+            },
+            origin: DVec3::ZERO,
+            direction: DVec3::X,
+            tint: 3,
+            ring: false,
+            turned: 0.0,
+        };
+        // A view from the top: a millimetre is a point.
+        let screen = |p: DVec3| Some(Pos2::new(200.0 + p.x as f32, 200.0 - p.y as f32));
+        let handles = [h];
+        let rounding = Pos2::new(200.0 + ARROW, 200.0);
+        let bevel = Pos2::new(200.0 - ARROW * 0.6, 200.0);
+        assert_eq!(hit(&handles, rounding, &screen), Some(0));
+        assert_eq!(hit(&handles, bevel, &screen), Some(0));
+        assert_eq!(chips(&handles, &screen).len(), 2);
     }
 }

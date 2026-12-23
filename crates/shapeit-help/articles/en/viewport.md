@@ -77,7 +77,7 @@ What is selected gets handles — a circle at the end of an arrow:
 
 - a flat face: an arrow along its normal; drag out to pull the face, in to push it;
 - a round face (a hole, a boss): an arrow across its wall; the radius changes and the axis stays;
-- edges: a rounding grip in the middle of the first edge and a chamfer grip a quarter along it; drag into the body and the size grows; either grip works on all the selected edges;
+- edges: one grip with two pictures: drag it into the body (the rounded corner) to round, or the other way (the cut corner) to bevel; it works on all the selected edges;
 - a body: three arrows along X, Y and Z (to move it along an axis) and three rings of the same colours round them: drag a ring to turn the body about its centre. The angle goes in 5° steps, 0.5° with Shift, freely with Ctrl. **Model ▸ Rotate body** does the same.
 
 A body also has a scale grip at the top corner of its box: drag it out and the body grows about its centre, with "×factor" by the pointer. A move by an arrow lines up with other bodies: when a side of the box comes within 2 mm of the level of a side of another body, it goes exactly there; with Ctrl it does not.
@@ -94,7 +94,7 @@ A "≈" means the number comes from the mesh rather than the exact shape (after 
 
 Turn on the **Edges** filter, click an edge (Shift for another), then **Model ▸ Fillet** or **Chamfer**. The card at the top left shows the result at once; change the radius (for a chamfer, the setback along the faces) there. **Done** keeps it as one step of the history, **Cancel** takes it away.
 
-When the kernel cannot round the edges exactly — two edges meeting at a corner, say — ShapeIt cuts the corner away by its profile. The shape is right, but the body becomes a mesh, and another fillet on it is not possible. Round such edges in one step.
+When the kernel cannot round the edges exactly — a body left as a mesh by a boolean, or a corner inside the shape — ShapeIt rounds or bevels the mesh itself. Straight and circular edges work; the sizes of such a body are marked «≈».
 
 ## Shell, mirror, pattern and hole
 

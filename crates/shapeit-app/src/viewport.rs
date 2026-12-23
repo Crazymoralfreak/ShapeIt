@@ -846,6 +846,7 @@ impl ViewportPanel {
                 palette,
                 sizes,
                 tr,
+                avoid: crate::handles::chips(&handles, &screen),
             };
             match crate::size_labels::draw(ui, &scene, screen) {
                 Some(crate::size_labels::LabelEvent::Edit(editable, at)) => {
@@ -877,7 +878,11 @@ impl ViewportPanel {
                 } else {
                     moved.origin += moved.direction * *value;
                 }
-                crate::handles::draw(&painter, &[moved], Some(0), colours, ink, &screen);
+                // An edge's grip pushed outward is a bevel by now.
+                if let Some((grip, _)) = handle.grip.edge(*value) {
+                    moved.grip = grip;
+                }
+                crate::handles::draw_dragged(&painter, &moved, colours, ink, &screen);
                 if let (Some(at), Some(sizes)) = (pointer, sizes) {
                     let text = if handle.ring {
                         sizes.angle(*value)
