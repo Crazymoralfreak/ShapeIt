@@ -2,6 +2,8 @@
 //! point on or near each, so a step keeps its edges when the history
 //! before it changes how edges are numbered.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use monstertruck_meshing::prelude::*;
 use monstertruck_modeling::*;
 
@@ -38,6 +40,26 @@ impl Body {
     /// chamfer, the setback along each face). Each point must be within
     /// `reach` millimetres of an edge.
     pub fn fillet(
+        &self,
+        points: &[[f64; 3]],
+        radius: f64,
+        profile: EdgeProfile,
+        reach: f64,
+    ) -> Result<Body> {
+        // Some shapes make the kernel give up in the middle of its own
+        // work; that is a refusal like any other.
+        catch_unwind(AssertUnwindSafe(|| {
+            self.rounded(points, radius, profile, reach)
+        }))
+        .unwrap_or_else(|_| {
+            Err(CoreError::new(
+                ErrorKind::InvalidResult,
+                "these edges cannot be rounded with this size",
+            ))
+        })
+    }
+
+    fn rounded(
         &self,
         points: &[[f64; 3]],
         radius: f64,

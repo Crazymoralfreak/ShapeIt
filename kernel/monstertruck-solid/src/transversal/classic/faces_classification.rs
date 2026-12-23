@@ -34,11 +34,10 @@ impl<P, C, S> FacesClassification<P, C, S> {
     pub(super) fn and_or_unknown(&self) -> [Shell<P, C, S>; 3] {
         let [mut and, mut or, mut unknown] = <[Shell<P, C, S>; 3]>::default();
         for face in &self.shell {
-            // SAFETY: `push()` inserts every face id into `status`.
-            match self.status.get(&face.id()).unwrap() {
-                ShapesOpStatus::And => and.push(face.clone()),
-                ShapesOpStatus::Or => or.push(face.clone()),
-                ShapesOpStatus::Unknown => unknown.push(face.clone()),
+            match self.status.get(&face.id()) {
+                Some(ShapesOpStatus::And) => and.push(face.clone()),
+                Some(ShapesOpStatus::Or) => or.push(face.clone()),
+                Some(ShapesOpStatus::Unknown) | None => unknown.push(face.clone()),
             }
         }
         [and, or, unknown]
@@ -51,23 +50,25 @@ impl<P, C, S> FacesClassification<P, C, S> {
         let components = unknown.connected_components();
         for comp in components {
             let boundary = comp.extract_boundaries();
+            // A closed component has no edge to tell its side by.
+            let Some(first) = boundary.iter().flatten().next().map(|edge| edge.id()) else {
+                continue;
+            };
             if and_boundary
                 .iter()
                 .flatten()
-                .any(|edge| edge.id() == boundary[0][0].id())
+                .any(|edge| edge.id() == first)
             {
                 comp.iter().for_each(|face| {
-                    // SAFETY: face originated from `self.shell` via `and_or_unknown()`.
-                    *self.status.get_mut(&face.id()).unwrap() = ShapesOpStatus::And;
+                    self.status.insert(face.id(), ShapesOpStatus::And);
                 })
             } else if or_boundary
                 .iter()
                 .flatten()
-                .any(|edge| edge.id() == boundary[0][0].id())
+                .any(|edge| edge.id() == first)
             {
                 comp.iter().for_each(|face| {
-                    // SAFETY: face originated from `self.shell` via `and_or_unknown()`.
-                    *self.status.get_mut(&face.id()).unwrap() = ShapesOpStatus::Or;
+                    self.status.insert(face.id(), ShapesOpStatus::Or);
                 })
             }
         }
