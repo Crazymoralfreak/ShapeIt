@@ -128,6 +128,49 @@ fn shown(workspace: &Workspace) -> impl Iterator<Item = (StepId, &Mesh)> {
         .map(|(id, mesh)| (*id, mesh))
 }
 
+/// Everything under `at`, the nearest first: the faces the ray goes
+/// through and the edges within reach, hidden ones too.
+pub fn under(workspace: &Workspace, view: View<'_>, at: DVec2) -> Vec<(StepId, Part)> {
+    let (origin, direction) = view.ray(at);
+    let mut found: Vec<(f64, StepId, Part)> = Vec::new();
+    for (id, mesh) in shown(workspace) {
+        for t in 0..mesh.triangle_count() {
+            let corner = |k: usize| point(mesh.positions[mesh.indices[t * 3 + k] as usize]);
+            let corners = [corner(0), corner(1), corner(2)];
+            if let Some(distance) = crate::document::hit(origin, direction, corners)
+                && !workspace.cut_away(origin + direction * distance)
+                && let Some(face) = mesh.face_of(t as u32)
+            {
+                found.push((distance, id, Part::Face(mesh.face_root(face))));
+            }
+        }
+        for (k, line) in mesh.edges.iter().enumerate() {
+            let Some(edge) = mesh.edge_root(k) else {
+                continue;
+            };
+            for pair in line.windows(2) {
+                let (a, b) = (point(pair[0]), point(pair[1]));
+                let (Some(sa), Some(sb)) = (view.project(a), view.project(b)) else {
+                    continue;
+                };
+                let s = nearest_on_segment(sa, sb, at);
+                let near = nearest_to_ray(a, b, origin, direction);
+                if sa.lerp(sb, s).distance(at) <= EDGE_REACH && !workspace.cut_away(near) {
+                    found.push(((near - origin).dot(direction), id, Part::Edge(edge)));
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(StepId, Part)> = Vec::new();
+    for (_, id, part) in found {
+        if !out.contains(&(id, part)) {
+            out.push((id, part));
+        }
+    }
+    out
+}
+
 /// What is under `at` (viewport points from the centre, y down).
 pub fn at(
     workspace: &Workspace,

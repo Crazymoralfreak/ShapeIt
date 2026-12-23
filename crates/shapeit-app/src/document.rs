@@ -756,7 +756,7 @@ impl Workspace {
 }
 
 /// Möller–Trumbore: the distance along the ray to the triangle, either side.
-fn hit(origin: DVec3, direction: DVec3, [a, b, c]: [DVec3; 3]) -> Option<f64> {
+pub(crate) fn hit(origin: DVec3, direction: DVec3, [a, b, c]: [DVec3; 3]) -> Option<f64> {
     let (ab, ac) = (b - a, c - a);
     let p = direction.cross(ac);
     let det = ab.dot(p);

@@ -113,6 +113,11 @@ pub enum ViewportAction {
     /// Change a size where it is shown; the value in millimetres, as
     /// shown (a diameter for a radius).
     SetSize(crate::size_edit::Target, f64),
+    /// Several things lie under the pointer: offer them all.
+    ListUnder {
+        at: egui::Pos2,
+        hits: Vec<(StepId, Part)>,
+    },
     /// Pin the sizes of what is selected to the model.
     PinSizes,
     /// Remove pinned size `n`.
@@ -568,10 +573,17 @@ impl ViewportPanel {
             && response.clicked_by(egui::PointerButton::Primary)
             && let Some(at) = response.interact_pointer_pos()
         {
-            actions.push(ViewportAction::Pick {
-                hit: picking::at(workspace, view, local(at), workspace.filter),
-                add,
-            });
+            if ui.input(|i| i.modifiers.alt) {
+                actions.push(ViewportAction::ListUnder {
+                    at,
+                    hits: picking::under(workspace, view, local(at)),
+                });
+            } else {
+                actions.push(ViewportAction::Pick {
+                    hit: picking::at(workspace, view, local(at), workspace.filter),
+                    add,
+                });
+            }
         }
         // A right click on something not selected selects it first, so the
         // menu acts on what is under the pointer.

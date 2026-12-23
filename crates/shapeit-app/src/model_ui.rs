@@ -157,6 +157,9 @@ impl ShapeItApp {
                 self.workspace.redo();
             }
             CommandId::Delete if self.sketch.is_some() => self.sketch_delete(),
+            CommandId::Cancel if self.ruler && self.sketch.is_none() => {
+                self.ruler = false;
+            }
             CommandId::Cancel if self.viewport.placing.is_some() => {
                 self.viewport.placing = None;
             }

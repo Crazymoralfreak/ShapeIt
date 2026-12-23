@@ -5057,3 +5057,65 @@ fn objects_are_copied_and_pasted_and_a_ctrl_drag_leaves_a_copy() {
     assert_eq!(state.workspace.built.meshes.len(), 3);
     assert_eq!(state.workspace.built.mass[&ids[0]].min[0], 0.0);
 }
+
+#[test]
+fn the_ruler_measures_between_two_picks_and_hidden_things_are_listed() {
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [20, 20, 10]}),
+    );
+    h.state_mut().start_closed = true;
+    h.state_mut().workspace.selection.clear();
+    h.run();
+    let body = h.state().workspace.document().steps[0].id;
+    h.key_press(Key::U);
+    h.run();
+    h.get_by_label("Ruler: click the first point, edge or face. Esc leaves.");
+    for k in [0, 1] {
+        h.state_mut().pick(Some((body, Part::Face(k))), false);
+    }
+    h.run();
+    assert_eq!(h.state().workspace.parts.len(), 2);
+    h.state_mut().pick(Some((body, Part::Face(2))), false);
+    assert_eq!(h.state().workspace.parts, vec![(body, Part::Face(2))]);
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(!h.state().ruler);
+
+    // Alt and a click on the middle of the box: the near face, the far one
+    // and whatever lies between are all offered.
+    h.state_mut().workspace.parts.clear();
+    h.state_mut().workspace.selection.clear();
+    h.run();
+    let at = h.get_by_label("3D view").rect().center();
+    h.state_mut()
+        .list_under(at, vec![(body, Part::Face(0)), (body, Part::Face(1))]);
+    h.run();
+    h.get_by_label("Body 1 · face 2").click();
+    h.run();
+    assert_eq!(h.state().workspace.parts, vec![(body, Part::Face(1))]);
+    assert!(h.state().under.is_none());
+
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::ViewFrame);
+    settle(&mut h);
+    let camera = h.state().viewport.camera;
+    let view = crate::picking::View {
+        camera: &camera,
+        width: 800.0,
+        height: 600.0,
+    };
+    let middle = view
+        .project(shapeit_render::glam::DVec3::new(10.0, 10.0, 5.0))
+        .unwrap();
+    let found = crate::picking::under(&h.state().workspace, view, middle);
+    let faces = found
+        .iter()
+        .filter(|(_, p)| matches!(p, Part::Face(_)))
+        .count();
+    assert_eq!(faces, 2, "{found:?}");
+}

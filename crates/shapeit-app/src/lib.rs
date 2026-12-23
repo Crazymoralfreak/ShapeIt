@@ -24,6 +24,7 @@ mod feature_card;
 mod from_drawing_ui;
 mod handles;
 mod help_window;
+mod hints;
 mod layout;
 mod lessons;
 mod machining_ui;
@@ -209,6 +210,13 @@ struct ShapeItApp {
     animations_allowed: bool,
     /// The objects last copied.
     clipboard: Vec<shapeit_document::StepId>,
+    /// Clicks pick the two things to measure between.
+    ruler: bool,
+    /// Everything under the pointer, listed to choose from.
+    under: Option<(
+        egui::Pos2,
+        Vec<(shapeit_document::StepId, shapeit_document::commands::Part)>,
+    )>,
     about_open: bool,
     updater: Updater,
     /// Themes from the `themes` folder of the settings.
@@ -419,6 +427,8 @@ impl ShapeItApp {
             notices,
             animations_allowed: false,
             clipboard: Vec::new(),
+            ruler: false,
+            under: None,
             about_open: false,
             updater: Updater::new(),
             user_themes,
@@ -797,7 +807,8 @@ impl ShapeItApp {
     pub(crate) fn viewport_action(&mut self, ctx: &egui::Context, action: ViewportAction) {
         match action {
             ViewportAction::Help => self.open_help("viewport"),
-            ViewportAction::Pick { hit, add } => self.workspace.pick_part(hit, add),
+            ViewportAction::Pick { hit, add } => self.pick(hit, add),
+            ViewportAction::ListUnder { at, hits } => self.list_under(at, hits),
             ViewportAction::PickMany { hits, add } => self.workspace.pick_many(&hits, add),
             ViewportAction::Command(id) => self.run_command(ctx, id),
             ViewportAction::Script(path) => {
@@ -880,6 +891,7 @@ impl ShapeItApp {
             CommandId::ViewIsometric => self.viewport.set_view(StandardView::Isometric),
             CommandId::ViewProjection => self.viewport.toggle_projection(),
             CommandId::ViewSection => self.toggle_section(),
+            CommandId::Measure => self.toggle_ruler(),
             CommandId::CopyObjects => self.copy_objects(ctx),
             CommandId::PasteObjects => self.paste_objects(),
             CommandId::ViewIsolate => self.isolate(false),
@@ -1603,6 +1615,7 @@ impl ShapeItApp {
         }
         if !start {
             self.view_cards(&ctx, viewport_rect, &palette);
+            self.hint_overlay(&ctx, viewport_rect, &palette);
         }
         self.parts_window(&ctx, viewport_rect);
         self.export_card(&ctx, viewport_rect);

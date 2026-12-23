@@ -292,6 +292,7 @@ pub enum CommandId {
     ViewIsolate,
     ViewSeeThrough,
     ViewNormalTo,
+    Measure,
     ToggleChat,
 }
 
@@ -406,6 +407,7 @@ impl CommandId {
             CommandId::ViewIsolate => "view.isolate",
             CommandId::ViewSeeThrough => "view.see-through",
             CommandId::ViewNormalTo => "view.normal-to",
+            CommandId::Measure => "view.measure",
             CommandId::ToggleChat => "view.chat",
         }
     }
@@ -1006,6 +1008,12 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::View,
         label_key: "cmd-view-normal-to",
         shortcut: Some(Shortcut::key(Key::N)),
+    },
+    Command {
+        id: CommandId::Measure,
+        menu: Menu::View,
+        label_key: "cmd-measure",
+        shortcut: Some(Shortcut::key(Key::U)),
     },
     Command {
         id: CommandId::ViewRealistic,
