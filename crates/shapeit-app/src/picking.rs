@@ -121,7 +121,10 @@ fn shown(workspace: &Workspace) -> impl Iterator<Item = (StepId, &Mesh)> {
         .built
         .meshes
         .iter()
-        .filter(move |(id, _)| !document.looks.get(id).is_some_and(|l| l.hidden || l.frozen))
+        .filter(move |(id, _)| {
+            !document.looks.get(id).is_some_and(|l| l.hidden || l.frozen)
+                && !workspace.left_out(**id)
+        })
         .map(|(id, mesh)| (*id, mesh))
 }
 
@@ -141,7 +144,9 @@ pub fn at(
         .map_or(0.01, |(lo, hi)| (hi - lo).length() * 0.002)
         .max(1e-4);
     let visible = |p: DVec3| {
-        surface.is_none_or(|(distance, _, _)| (p - origin).dot(direction) <= distance + slack)
+        !workspace.cut_away(p)
+            && surface
+                .is_none_or(|(distance, _, _)| (p - origin).dot(direction) <= distance + slack)
     };
 
     if filter.vertices() {

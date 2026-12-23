@@ -183,6 +183,10 @@ impl ViewportPanel {
         }
         let hidden = |id: &StepId| document.looks.get(id).is_some_and(|l| l.hidden);
         realistic.hash(&mut key);
+        if let Some(isolation) = &workspace.isolation {
+            isolation.keep.hash(&mut key);
+            isolation.ghost.hash(&mut key);
+        }
         for id in workspace.built.meshes.keys() {
             hidden(id).hash(&mut key);
             if let Some(look) = document.looks.get(id) {
@@ -265,7 +269,9 @@ impl ViewportPanel {
         }
 
         for (id, mesh) in &workspace.built.meshes {
-            if hidden(id) {
+            // Left out of an isolation: hidden, or seen through.
+            let left_out = workspace.left_out(*id);
+            if hidden(id) || (left_out && workspace.isolation.as_ref().is_some_and(|i| !i.ghost)) {
                 continue;
             }
             let selected = workspace.selection.contains(id);
@@ -278,7 +284,7 @@ impl ViewportPanel {
                 colour
             };
             // In the realistic view only what is picked keeps its edges.
-            let edges_shown = !realistic || selected;
+            let edges_shown = (!realistic || selected) && !left_out;
             let picked = |part: Part| workspace.parts.contains(&(*id, part));
             let body_edge = if selected && !workspace.parts.iter().any(|(b, _)| b == id) {
                 v.selection
@@ -289,6 +295,7 @@ impl ViewportPanel {
             // it is seen through (plan Д-18).
             let helper = document.looks.get(id).is_some_and(|l| !l.print.is_part());
             let opacity = if helper { opacity.min(0.35) } else { opacity };
+            let opacity = if left_out { 0.14 } else { opacity };
             let glass = opacity < 0.999;
             out.push(body_mesh(
                 mesh,
@@ -542,6 +549,12 @@ impl ViewportPanel {
             width: (rect.width() * ppp).round().max(1.0) as u32,
             height: (rect.height() * ppp).round().max(1.0) as u32,
             pixels_per_point: ppp,
+            section: workspace
+                .section
+                .map(|c| shapeit_render::viewport::Section {
+                    normal: c.normal.to_array(),
+                    offset: c.offset,
+                }),
             content,
         };
         match render.and_then(|r| self.texture(r, &scene, &meshes)) {

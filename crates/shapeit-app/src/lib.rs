@@ -38,6 +38,7 @@ mod recovery;
 mod report;
 mod requirements_ui;
 mod scripts_ui;
+mod section;
 pub mod serve;
 mod sheet_ui;
 mod show_ui;
@@ -870,6 +871,9 @@ impl ShapeItApp {
             CommandId::ViewBottom => self.viewport.set_view(StandardView::Bottom),
             CommandId::ViewIsometric => self.viewport.set_view(StandardView::Isometric),
             CommandId::ViewProjection => self.viewport.toggle_projection(),
+            CommandId::ViewSection => self.toggle_section(),
+            CommandId::ViewIsolate => self.isolate(false),
+            CommandId::ViewSeeThrough => self.isolate(true),
             CommandId::ReportProblem => self.open_report(),
             CommandId::ExportSettings => self.export_settings(),
             CommandId::ImportSettings => self.import_settings(ctx),
@@ -1568,6 +1572,9 @@ impl ShapeItApp {
         }
         for action in actions {
             self.viewport_action(&ctx, action);
+        }
+        if !start {
+            self.view_cards(&ctx, viewport_rect, &palette);
         }
         self.parts_window(&ctx, viewport_rect);
         self.export_card(&ctx, viewport_rect);

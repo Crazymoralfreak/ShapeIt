@@ -286,6 +286,9 @@ pub enum CommandId {
     ViewBottom,
     ViewIsometric,
     ViewProjection,
+    ViewSection,
+    ViewIsolate,
+    ViewSeeThrough,
     ToggleChat,
 }
 
@@ -394,6 +397,9 @@ impl CommandId {
             CommandId::ViewBottom => "view.bottom",
             CommandId::ViewIsometric => "view.isometric",
             CommandId::ViewProjection => "view.projection",
+            CommandId::ViewSection => "view.section",
+            CommandId::ViewIsolate => "view.isolate",
+            CommandId::ViewSeeThrough => "view.see-through",
             CommandId::ToggleChat => "view.chat",
         }
     }
@@ -958,6 +964,24 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::View,
         label_key: "cmd-view-projection",
         shortcut: Some(Shortcut::key(Key::Num5)),
+    },
+    Command {
+        id: CommandId::ViewSection,
+        menu: Menu::View,
+        label_key: "cmd-view-section",
+        shortcut: Some(Shortcut::key(Key::X)),
+    },
+    Command {
+        id: CommandId::ViewIsolate,
+        menu: Menu::View,
+        label_key: "cmd-view-isolate",
+        shortcut: Some(Shortcut::key(Key::I)),
+    },
+    Command {
+        id: CommandId::ViewSeeThrough,
+        menu: Menu::View,
+        label_key: "cmd-view-see-through",
+        shortcut: Some(Shortcut::key(Key::O)),
     },
     Command {
         id: CommandId::ViewRealistic,

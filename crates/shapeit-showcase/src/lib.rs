@@ -267,6 +267,7 @@ impl Studio {
             height,
             pixels_per_point: (height as f32 / 720.0).max(1.0),
             content: self.content,
+            section: None,
         };
         self.gpu.image(&scene).map_err(|e| e.to_string())
     }

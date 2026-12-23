@@ -4829,3 +4829,124 @@ fn the_start_screen_fills_the_window_and_leaves_with_the_first_command() {
     assert!(h.state().start_closed);
     h.get_by_label("3D view");
 }
+
+#[test]
+fn the_view_is_cut_open_and_the_cut_is_picked_through_and_carried() {
+    use crate::picking::{self, Filter, View};
+    use shapeit_render::glam::DVec3;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    for at in [[0.0, 0.0, 0.0], [0.0, 0.0, 30.0]] {
+        add_step(
+            &mut h,
+            "model.box",
+            serde_json::json!({"size": [20, 20, 10], "at": at}),
+        );
+    }
+    h.state_mut().start_closed = true;
+    h.state_mut().run_command(&ctx, CommandId::ViewTop);
+    h.run();
+    h.state_mut().run_command(&ctx, CommandId::ViewFrame);
+    settle(&mut h);
+    let camera = h.state().viewport.camera;
+    let view = || View {
+        camera: &camera,
+        width: 800.0,
+        height: 600.0,
+    };
+    let steps: Vec<_> = h
+        .state()
+        .workspace
+        .document()
+        .steps
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    let centre = view().project(DVec3::new(10.0, 10.0, 40.0)).unwrap();
+    let under = |h: &Harness<'_, ShapeItApp>| {
+        picking::at(&h.state().workspace, view(), centre, Filter::Bodies).map(|(b, _)| b)
+    };
+    assert_eq!(under(&h), Some(steps[1]), "the upper box is in front");
+
+    // Cut across Z below the upper box: the lower one is what is picked.
+    h.key_press(egui::Key::X);
+    h.run();
+    assert!(h.state().workspace.section.is_some());
+    h.get_by_label("Z").click();
+    h.run();
+    let cut = h.state().workspace.section.unwrap();
+    assert_eq!(cut.axis(), Some(2));
+    assert_eq!(cut.position(), 20.0);
+    assert_eq!(under(&h), Some(steps[0]), "the side toward the eye goes");
+    // The other side keeps only the upper one.
+    h.get_by_label("Other side").click();
+    h.run();
+    assert_eq!(under(&h), Some(steps[1]));
+
+    // The arrow carries the plane: seen from the front, dragging it up.
+    h.state_mut().run_command(&ctx, CommandId::ViewFront);
+    h.run();
+    h.get_by_label("Other side").click();
+    h.run();
+    let before = h.state().workspace.section.unwrap().position();
+    let grip = h.get_by_label("Move the cutting plane").rect().center();
+    h.hover_at(grip);
+    h.run();
+    h.drag_at(grip);
+    h.run();
+    h.hover_at(grip - egui::vec2(0.0, 40.0));
+    h.run();
+    h.drop_at(grip - egui::vec2(0.0, 40.0));
+    h.run();
+    let after = h.state().workspace.section.unwrap().position();
+    assert!(after > before + 1.0, "{before} -> {after}");
+
+    h.get_by_label("Close the section").click();
+    h.run();
+    assert!(h.state().workspace.section.is_none());
+}
+
+#[test]
+fn only_the_selection_is_shown_or_the_rest_seen_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    for at in [[0.0, 0.0, 0.0], [40.0, 0.0, 0.0]] {
+        add_step(
+            &mut h,
+            "model.box",
+            serde_json::json!({"size": [20, 20, 10], "at": at}),
+        );
+    }
+    h.state_mut().start_closed = true;
+    h.state_mut().workspace.selection.clear();
+    h.run();
+    // Nothing picked: a note says what to do.
+    h.key_press(egui::Key::I);
+    h.run();
+    assert!(h.state().workspace.isolation.is_none());
+
+    let first = h.state().workspace.document().steps[0].id;
+    let second = h.state().workspace.document().steps[1].id;
+    h.state_mut().workspace.selection = vec![first];
+    h.key_press(egui::Key::I);
+    h.run();
+    assert!(h.state().workspace.left_out(second));
+    assert!(!h.state().workspace.left_out(first));
+    let palette =
+        shapeit_ui_kit::Palette::resolve(&shapeit_ui_kit::builtin_themes()[0], "blue").unwrap();
+    let shown = |h: &Harness<'_, ShapeItApp>, palette: &shapeit_ui_kit::Palette| {
+        crate::viewport::ViewportPanel::meshes(&h.state().workspace, palette, false)
+            .0
+            .len()
+    };
+    let hidden = shown(&h, &palette);
+    // The same bodies seen through, then everything back.
+    h.key_press(egui::Key::O);
+    h.run();
+    assert!(h.state().workspace.isolation.as_ref().unwrap().ghost);
+    assert_eq!(shown(&h, &palette), hidden + 1);
+    h.get_by_label("Show everything").click();
+    h.run();
+    assert!(h.state().workspace.isolation.is_none());
+}

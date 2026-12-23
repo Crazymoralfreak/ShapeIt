@@ -155,6 +155,10 @@ pub struct Workspace {
     pub parts: Vec<(StepId, Part)>,
     /// What a click or a box in the viewport picks.
     pub filter: crate::picking::Filter,
+    /// The plane that cuts the view open.
+    pub section: Option<crate::section::Cut>,
+    /// The bodies singled out, if any.
+    pub isolation: Option<crate::section::Isolation>,
     pub built: Built,
     rebuilder: Rebuilder,
     /// Lets the worker wake the window once it exists.
@@ -215,6 +219,8 @@ impl Workspace {
             selection: Vec::new(),
             parts: Vec::new(),
             filter: crate::picking::Filter::default(),
+            section: None,
+            isolation: None,
             built: Built::default(),
             rebuilder: Rebuilder::start(ctx.clone()),
             ctx,
@@ -558,6 +564,8 @@ impl Workspace {
         self.newer = None;
         self.selection.clear();
         self.parts.clear();
+        self.section = None;
+        self.isolation = None;
         self.drop_proposal();
         self.rebuild();
     }
@@ -712,7 +720,7 @@ impl Workspace {
         let document = self.editor.document();
         let mut best: Option<(f64, StepId, usize)> = None;
         for (id, mesh) in &self.built.meshes {
-            if document.looks.get(id).is_some_and(|l| l.hidden) {
+            if document.looks.get(id).is_some_and(|l| l.hidden) || self.left_out(*id) {
                 continue;
             }
             for t in 0..mesh.triangle_count() {
@@ -722,6 +730,7 @@ impl Workspace {
                 };
                 if let Some(distance) = hit(origin, direction, [corner(0), corner(1), corner(2)])
                     && best.is_none_or(|(d, _, _)| distance < d)
+                    && !self.cut_away(origin + direction * distance)
                     && let Some(face) = mesh.face_of(t as u32)
                 {
                     best = Some((distance, *id, face));
@@ -729,6 +738,20 @@ impl Workspace {
             }
         }
         best
+    }
+}
+
+impl Workspace {
+    /// Whether the body is not shown because others are singled out.
+    pub fn left_out(&self, body: StepId) -> bool {
+        self.isolation
+            .as_ref()
+            .is_some_and(|i| !i.keep.contains(&body))
+    }
+
+    /// Whether the point lies on the side the cutting plane leaves out.
+    pub fn cut_away(&self, point: DVec3) -> bool {
+        self.section.is_some_and(|c| c.hides(point))
     }
 }
 

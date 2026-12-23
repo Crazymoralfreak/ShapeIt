@@ -36,6 +36,8 @@ struct Uniforms {
     look: vec4<f32>,
     // x: 1 for a transparent background.
     misc: vec4<f32>,
+    // xyz: the normal of the cutting plane, zero without one; w: offset.
+    section: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -222,11 +224,26 @@ fn realistic(in: VertexOut, n_in: vec3<f32>, colour: vec3<f32>, alpha: f32) -> v
     return vec4<f32>(tonemap(out), a);
 }
 
+fn cut_away(world: vec3<f32>) -> bool {
+    let n = u.section.xyz;
+    return any(n != vec3<f32>(0.0)) && dot(world, n) > u.section.w;
+}
+
 // A light at the camera and a soft sky above: every face the camera sees is
 // lit, and faces looking up are a little brighter than those looking down,
 // so shapes read without shadows.
 @fragment
 fn fs_body(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    if cut_away(in.world) {
+        discard;
+    }
+    // Inside a body cut open: the back of its far wall stands for the cut
+    // surface, flat and striped.
+    if !front && any(u.section.xyz != vec3<f32>(0.0)) {
+        let stripe = fract((in.clip.x - in.clip.y) / (7.0 * u.pixel.z)) < 0.2;
+        let shade = select(0.55, 0.35, stripe);
+        return vec4<f32>(in.colour.rgb * shade, 1.0);
+    }
     var n = normalize(in.normal);
     if !front {
         n = -n;
@@ -257,5 +274,8 @@ fn fs_body(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
 
 @fragment
 fn fs_edge(in: VertexOut) -> @location(0) vec4<f32> {
+    if cut_away(in.world) {
+        discard;
+    }
     return in.colour;
 }

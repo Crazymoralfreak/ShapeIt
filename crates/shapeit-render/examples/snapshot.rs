@@ -32,6 +32,7 @@ fn main() {
         height: h,
         pixels_per_point: 1.0,
         content: 0,
+        section: None,
     };
     let pixels = Headless::new().unwrap().image(&scene).unwrap();
     let mut out = format!("P6 {w} {h} 255\n").into_bytes();

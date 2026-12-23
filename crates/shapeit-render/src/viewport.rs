@@ -15,6 +15,8 @@ pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrg
 /// gamma-encoded in a plain `Rgba8Unorm` texture.
 pub const DISPLAY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Samples of a pixel: what smooths the edges.
+const SAMPLES: u32 = 4;
 
 /// Colours and line weights of the viewport, from the theme.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +54,16 @@ pub struct Scene {
     pub pixels_per_point: f32,
     /// Changes whenever the meshes given to `set_meshes` change.
     pub content: u64,
+    /// A plane that cuts the bodies open.
+    pub section: Option<Section>,
+}
+
+/// Everything on the far side of the plane is left out: where
+/// `point · normal > offset`, in world millimetres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Section {
+    pub normal: [f64; 3],
+    pub offset: f64,
 }
 
 /// A vertex of a body mesh: world millimetres, a unit normal and a linear
@@ -142,6 +154,9 @@ struct Uniforms {
     look: [f32; 4],
     /// x: 1 for a transparent background.
     misc: [f32; 4],
+    /// xyz: the normal of the cutting plane, zero without one; w: its
+    /// offset.
+    section: [f32; 4],
 }
 
 fn linear(c: Color32) -> [f32; 4] {
@@ -226,6 +241,10 @@ fn uniforms(scene: &Scene, max_mip: f32) -> Uniforms {
             max_mip,
         ],
         misc: [if s.transparent { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+        section: scene.section.map_or([0.0; 4], |s| {
+            let [x, y, z] = s.normal;
+            [x as f32, y as f32, z as f32, s.offset as f32]
+        }),
     }
 }
 
@@ -236,6 +255,7 @@ struct Target {
     color_view: wgpu::TextureView,
     display_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
+    samples_view: wgpu::TextureView,
 }
 
 /// Draws the viewport into a texture of its own.
@@ -337,7 +357,7 @@ impl Viewport {
                     },
                     primitive: wgpu::PrimitiveState::default(),
                     depth_stencil: Some(depth),
-                    multisample: wgpu::MultisampleState::default(),
+                    multisample: multisample(),
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
                         entry_point: Some(entry),
@@ -414,7 +434,7 @@ impl Viewport {
                     stencil: wgpu::StencilState::default(),
                     bias,
                 }),
-                multisample: wgpu::MultisampleState::default(),
+                multisample: multisample(),
                 fragment: Some(wgpu::FragmentState {
                     module: &body_module,
                     entry_point: Some(entry),
@@ -579,11 +599,21 @@ impl Viewport {
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[DISPLAY_FORMAT],
         });
+        let samples = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shapeit-viewport-samples"),
+            size,
+            mip_level_count: 1,
+            sample_count: SAMPLES,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
         let depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shapeit-viewport-depth"),
             size,
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count: SAMPLES,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -598,6 +628,7 @@ impl Viewport {
                 ..Default::default()
             }),
             depth_view: depth.create_view(&wgpu::TextureViewDescriptor::default()),
+            samples_view: samples.create_view(&wgpu::TextureViewDescriptor::default()),
             color,
         });
         self.generation += 1;
@@ -632,11 +663,11 @@ impl Viewport {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shapeit-viewport"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target.color_view,
-                    resolve_target: None,
+                    view: &target.samples_view,
+                    resolve_target: Some(&target.color_view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
+                        store: wgpu::StoreOp::Discard,
                     },
                     depth_slice: None,
                 })],
@@ -655,6 +686,13 @@ impl Viewport {
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_pipeline(&self.background);
             pass.draw(0..3, 0..1);
+            let grid = !scene.style.realistic && !scene.style.transparent;
+            // Cut open, a body shows the back of its floor, which lies on
+            // the grid: the grid goes under the bodies then.
+            if grid && scene.section.is_some() {
+                pass.set_pipeline(&self.grid);
+                pass.draw(0..3, 0..1);
+            }
             if let Some(meshes) = &self.meshes {
                 if meshes.solid_count > 0 {
                     pass.set_pipeline(&self.faces);
@@ -668,7 +706,7 @@ impl Viewport {
                     pass.draw(0..meshes.edge_count, 0..1);
                 }
             }
-            if !scene.style.realistic && !scene.style.transparent {
+            if grid && scene.section.is_none() {
                 pass.set_pipeline(&self.grid);
                 pass.draw(0..3, 0..1);
             }
@@ -684,6 +722,13 @@ impl Viewport {
         queue.submit([encoder.finish()]);
         self.drawn = Some(*scene);
         true
+    }
+}
+
+fn multisample() -> wgpu::MultisampleState {
+    wgpu::MultisampleState {
+        count: SAMPLES,
+        ..Default::default()
     }
 }
 
@@ -981,6 +1026,7 @@ mod tests {
             height: h,
             pixels_per_point: 1.0,
             content: 1,
+            section: None,
         };
         let image = gpu.image(&scene).unwrap();
         // The square hides the axes and the grid at the centre, lit from
@@ -1034,6 +1080,7 @@ mod tests {
             height: h,
             pixels_per_point: 1.0,
             content: 1,
+            section: None,
         };
         let image = gpu.image(&scene).unwrap();
         let centre = pixel(&image, w, w / 2 + 3, h / 2 + 3);
@@ -1076,6 +1123,7 @@ mod tests {
             height: h,
             pixels_per_point: 1.0,
             content: 1,
+            section: None,
         };
         let image = gpu.image(&scene).unwrap();
         let row: Vec<u8> = (w / 2 - 8..w / 2 + 8)
@@ -1122,6 +1170,7 @@ mod tests {
             height: h,
             pixels_per_point: 1.0,
             content: 0,
+            section: None,
         };
         let image = gpu.image(&scene).unwrap();
         assert_eq!(image.len(), (w * h * 4) as usize);
@@ -1155,6 +1204,7 @@ mod tests {
             height: 48,
             pixels_per_point: 1.0,
             content: 0,
+            section: None,
         };
         assert!(gpu.viewport.render(&gpu.device, &gpu.queue, &scene));
         assert!(!gpu.viewport.render(&gpu.device, &gpu.queue, &scene));
@@ -1180,6 +1230,7 @@ mod tests {
             height: h,
             pixels_per_point: 1.0,
             content: 0,
+            section: None,
         };
         let a = gpu.image(&near).unwrap();
         // Move by a whole number of the largest grid period: the grid looks
@@ -1203,5 +1254,59 @@ mod tests {
             }
         }
         assert!(same * 10 >= total * 9, "{same} of {total}");
+    }
+
+    #[test]
+    fn a_section_leaves_out_what_is_beyond_the_plane() {
+        let Ok(mut headless) = Headless::new() else {
+            return;
+        };
+        // A square facing up, seen from above.
+        let vertex = |x: f32, y: f32| Vertex {
+            position: [x, y, 1.0],
+            normal: [0.0, 0.0, 1.0],
+            colour: [1.0, 0.0, 0.0, 1.0],
+            look: PLAIN_LOOK,
+        };
+        headless.set_meshes(&[MeshData {
+            vertices: vec![
+                vertex(-50.0, -50.0),
+                vertex(50.0, -50.0),
+                vertex(50.0, 50.0),
+                vertex(-50.0, 50.0),
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            edges: Vec::new(),
+            ghost: false,
+        }]);
+        let mut camera = Camera::default();
+        camera.set_view(StandardView::Top);
+        camera.frame(DVec3::ZERO, 30.0);
+        let mut scene = Scene {
+            camera,
+            style: style(),
+            width: 64,
+            height: 64,
+            pixels_per_point: 1.0,
+            content: 1,
+            section: None,
+        };
+        let red = |pixels: &[u8]| {
+            pixels
+                .chunks(4)
+                .filter(|p| p[0] > p[1].saturating_add(60))
+                .count()
+        };
+        let whole = red(&headless.image(&scene).unwrap());
+        scene.section = Some(Section {
+            normal: [1.0, 0.0, 0.0],
+            offset: 0.0,
+        });
+        let half = red(&headless.image(&scene).unwrap());
+        assert!(whole > 3000, "{whole}");
+        assert!(
+            half > whole / 3 && half < whole * 2 / 3,
+            "{half} of {whole}"
+        );
     }
 }
