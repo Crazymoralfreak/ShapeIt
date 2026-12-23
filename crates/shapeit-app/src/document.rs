@@ -21,6 +21,9 @@ pub struct Built {
     /// The bodies themselves, for exact sizes of their parts.
     pub bodies: BTreeMap<StepId, shapeit_core::Body>,
     pub meshes: BTreeMap<StepId, Mesh>,
+    /// Sketches whose face has moved since they were drawn, by where
+    /// their plane lies now.
+    pub planes: BTreeMap<StepId, shapeit_sketch::SketchPlane>,
     pub mass: BTreeMap<StepId, MassProperties>,
     pub errors: Vec<(StepId, CoreError)>,
     /// Each built step, with its error and how long it took.
@@ -108,6 +111,7 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
         errors: model.errors(),
         states: model.states(),
         cancelled: cancel.is_cancelled(),
+        planes: model.planes(),
         ..Built::default()
     };
     let bodies = model.bodies();
@@ -719,6 +723,19 @@ impl Workspace {
 
     /// The distance along a ray from the camera to the nearest face shown,
     /// with its body and index.
+    /// The sketch of step `id`, lying where its face is now.
+    pub fn sketch_of(&self, id: StepId) -> Option<shapeit_sketch::Sketch> {
+        let shapeit_document::Operation::Sketch { sketch } = &self.document().step(id)?.operation
+        else {
+            return None;
+        };
+        let mut sketch = sketch.clone();
+        if let Some(plane) = self.built.planes.get(&id) {
+            sketch.plane = plane.clone();
+        }
+        Some(sketch)
+    }
+
     pub fn hit(&self, origin: DVec3, direction: DVec3) -> Option<(f64, StepId, usize)> {
         let document = self.editor.document();
         let mut best: Option<(f64, StepId, usize)> = None;

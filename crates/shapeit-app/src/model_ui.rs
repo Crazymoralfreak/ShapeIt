@@ -1291,9 +1291,7 @@ impl ShapeItApp {
 
     /// Sketch mode on an existing sketch; the view turns to face it.
     pub(crate) fn edit_sketch(&mut self, step: StepId) {
-        if let Some(Operation::Sketch { sketch }) =
-            self.workspace.document().step(step).map(|s| &s.operation)
-        {
+        if let Some(sketch) = self.workspace.sketch_of(step) {
             use shapeit_render::camera::StandardView;
             use shapeit_sketch::PlaneSource;
             match sketch.plane.source {
@@ -1329,18 +1327,10 @@ impl ShapeItApp {
         let Some(mode) = &mut self.sketch else {
             return;
         };
-        let sketch = match self
-            .workspace
-            .document()
-            .step(mode.step)
-            .map(|s| &s.operation)
-        {
-            Some(Operation::Sketch { sketch }) => sketch.clone(),
+        let Some(sketch) = self.workspace.sketch_of(mode.step) else {
             // Undone, or deleted: nothing to draw on.
-            _ => {
-                self.sketch = None;
-                return;
-            }
+            self.sketch = None;
+            return;
         };
         mode.units = self.workspace.document().units;
         let Some((rect, response)) = self.viewport.last.clone() else {
@@ -1400,14 +1390,9 @@ impl ShapeItApp {
                 let Some(mode) = &mut self.sketch else {
                     return;
                 };
-                let sketch = match self
-                    .workspace
-                    .document()
-                    .step(mode.step)
-                    .map(|s| &s.operation)
-                {
-                    Some(Operation::Sketch { sketch }) => sketch.clone(),
-                    _ => return,
+                let sketch = match self.workspace.sketch_of(mode.step) {
+                    Some(sketch) => sketch,
+                    None => return,
                 };
                 match &details {
                     Ok(d) => mode.after(name, Ok(d), &sketch, language),

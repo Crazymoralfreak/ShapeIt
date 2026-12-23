@@ -5685,3 +5685,56 @@ fn a_shape_placed_on_a_side_face_stands_on_it() {
     assert!((lowest - 20.0).abs() < 1e-3, "{lowest}");
     assert!(highest > 25.0);
 }
+
+#[test]
+fn a_sketch_on_a_face_goes_with_the_face() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [20, 20, 20]}),
+    );
+    add_step(
+        &mut h,
+        "sketch.new",
+        serde_json::json!({"face": "b1.f0", "origin": [10, 10, 20], "normal": [0, 0, 1]}),
+    );
+    let sketch = h.state().workspace.document().steps[1].id;
+    add_step(
+        &mut h,
+        "sketch.circle",
+        serde_json::json!({"sketch": "s2", "center": [0, 0], "radius": 3}),
+    );
+    add_step(
+        &mut h,
+        "model.extrude",
+        serde_json::json!({"sketch": "s2", "distance": 5, "combine": "new"}),
+    );
+    let boss = h.state().workspace.document().steps[2].id;
+    let bottom = |h: &Harness<'static, ShapeItApp>| {
+        h.state().workspace.built.meshes[&boss]
+            .positions
+            .iter()
+            .map(|p| p[2])
+            .fold(f32::MAX, f32::min)
+    };
+    assert!((bottom(&h) - 20.0).abs() < 1e-3);
+    let height = |h: &Harness<'static, ShapeItApp>| {
+        h.state().workspace.sketch_of(sketch).unwrap().plane.origin[2]
+    };
+    assert!((height(&h) - 20.0).abs() < 1e-6);
+    h.state_mut().workspace.change("taller", |document| {
+        if let shapeit_document::Operation::Primitive { primitive, .. } =
+            &mut document.steps[0].operation
+        {
+            *primitive = shapeit_core::Primitive::Box {
+                size: [20.0, 20.0, 35.0],
+            };
+        }
+    });
+    settle(&mut h);
+    assert!((height(&h) - 35.0).abs() < 1e-6, "{}", height(&h));
+    // And what was pulled from it.
+    assert!((bottom(&h) - 35.0).abs() < 1e-3, "{}", bottom(&h));
+}

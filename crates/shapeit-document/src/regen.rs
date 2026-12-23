@@ -12,6 +12,7 @@ use shapeit_core::building::{self, Gap};
 use shapeit_core::{Body, Cancel, CoreError, ErrorKind, isolate};
 
 use crate::model::{Document, Operation, Step, StepId};
+use shapeit_sketch::{PlaneSource, SketchPlane};
 
 /// Bodies of the model, by the step that made them.
 pub type Bodies = BTreeMap<StepId, Body>;
@@ -27,10 +28,63 @@ pub struct StepState {
 }
 
 struct Cached {
+    /// The plane of a sketch that followed its face.
+    plane: Option<SketchPlane>,
     step: Step,
     bodies: Bodies,
     error: Option<CoreError>,
     time: Duration,
+}
+
+fn set_plane(document: &mut Document, step: StepId, plane: &SketchPlane) {
+    if let Some(found) = document.steps.iter_mut().find(|s| s.id == step)
+        && let Operation::Sketch { sketch } = &mut found.operation
+    {
+        sketch.plane = plane.clone();
+    }
+}
+
+/// Where the plane of a sketch on a face lies now that the steps before it
+/// have been built: `None` when it has not moved, or its face cannot be
+/// told. The face is the one with the same direction that still lies in
+/// the plane, else the one with the same number, else the nearest.
+fn follow(plane: &SketchPlane, bodies: &Bodies) -> Option<SketchPlane> {
+    let PlaneSource::Face { face } = &plane.source else {
+        return None;
+    };
+    let (body, number) = face.split_once(".f")?;
+    let body = StepId(body.trim_start_matches('b').parse().ok()?);
+    let number: usize = number.parse().ok()?;
+    let mesh = bodies
+        .get(&body)?
+        .mesh(shapeit_core::mesh::DISPLAY_TOLERANCE);
+    let normal = plane.normal();
+    let offset = |k: usize| {
+        let face = mesh.face_info(k);
+        let same = (0..3).map(|i| face.normal[i] * normal[i]).sum::<f64>() > 0.999;
+        (face.flat && same).then(|| {
+            (0..3)
+                .map(|i| (face.centre[i] - plane.origin[i]) * normal[i])
+                .sum::<f64>()
+        })
+    };
+    let found: Vec<(usize, f64)> = mesh
+        .face_roots()
+        .filter_map(|k| Some((k, offset(k)?)))
+        .collect();
+    if found.iter().any(|(_, d)| d.abs() < 1e-3) {
+        return None;
+    }
+    let by = found
+        .iter()
+        .find(|(k, _)| *k == number)
+        .or_else(|| found.iter().min_by(|a, b| a.1.abs().total_cmp(&b.1.abs())))?
+        .1;
+    let mut moved = plane.clone();
+    for i in 0..3 {
+        moved.origin[i] += normal[i] * by;
+    }
+    Some(moved)
 }
 
 /// The model of a document, rebuilt as its steps change.
@@ -60,6 +114,14 @@ impl Model {
             .take_while(|(cached, step)| cached.step == **step)
             .count();
         self.cache.truncate(same);
+        // The document as it is built: sketches on faces that have moved
+        // go with them.
+        let mut followed = document.clone();
+        for cached in &self.cache {
+            if let Some(plane) = &cached.plane {
+                set_plane(&mut followed, cached.step.id, plane);
+            }
+        }
         for step in &steps[same..] {
             if cancel.is_cancelled() {
                 return;
@@ -69,6 +131,13 @@ impl Model {
                 .last()
                 .map(|c| c.bodies.clone())
                 .unwrap_or_default();
+            let plane = match &step.operation {
+                Operation::Sketch { sketch } if !step.suppressed => follow(&sketch.plane, &before),
+                _ => None,
+            };
+            if let Some(plane) = &plane {
+                set_plane(&mut followed, step.id, plane);
+            }
             let started = Instant::now();
             let (bodies, error) = if step.suppressed {
                 (before, None)
@@ -78,7 +147,7 @@ impl Model {
                     Some(CoreError::new(ErrorKind::InvalidInput, why.clone())),
                 )
             } else {
-                match apply(document, step, &before, limit, cancel) {
+                match apply(&followed, step, &before, limit, cancel) {
                     Ok(after) => (after, None),
                     Err(e) if e.kind == ErrorKind::Cancelled => return,
                     Err(e) => (before, Some(e)),
@@ -86,6 +155,7 @@ impl Model {
             };
             self.cache.push(Cached {
                 step: step.clone(),
+                plane,
                 bodies,
                 error,
                 time: started.elapsed(),
@@ -96,6 +166,14 @@ impl Model {
     /// Rebuilds with the default limit and no cancel.
     pub fn rebuild_all(&mut self, document: &Document) {
         self.rebuild(document, isolate::DEFAULT_LIMIT, &Cancel::new());
+    }
+
+    /// Where the sketches that followed their faces lie now.
+    pub fn planes(&self) -> BTreeMap<StepId, SketchPlane> {
+        self.cache
+            .iter()
+            .filter_map(|c| Some((c.step.id, c.plane.clone()?)))
+            .collect()
     }
 
     /// The bodies after the last step.
