@@ -28,6 +28,8 @@ pub enum Tool {
     Arc,
     Polygon,
     Point,
+    /// Writes text as outlines.
+    Text,
     Dimension,
     Trim,
     Construction,
@@ -36,7 +38,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 12] = [
         Tool::Select,
         Tool::Line,
         Tool::Rectangle,
@@ -44,6 +46,7 @@ impl Tool {
         Tool::Arc,
         Tool::Polygon,
         Tool::Point,
+        Tool::Text,
         Tool::Dimension,
         Tool::Trim,
         Tool::Construction,
@@ -59,6 +62,7 @@ impl Tool {
             Tool::Arc => "sketch-tool-arc",
             Tool::Polygon => "sketch-tool-polygon",
             Tool::Point => "sketch-tool-point",
+            Tool::Text => "sketch-tool-text",
             Tool::Dimension => "sketch-tool-dimension",
             Tool::Trim => "sketch-tool-trim",
             Tool::Construction => "sketch-tool-construction",
@@ -76,6 +80,7 @@ impl Tool {
             Tool::Arc => egui::Key::A,
             Tool::Polygon => egui::Key::G,
             Tool::Point => egui::Key::P,
+            Tool::Text => egui::Key::W,
             Tool::Dimension => egui::Key::D,
             Tool::Trim => egui::Key::T,
             Tool::Construction => egui::Key::X,
@@ -153,6 +158,8 @@ pub struct SketchMode {
     dragging: Option<(PointId, [f64; 2])>,
     /// A dimension being edited and its text.
     pub editing: Option<(DimensionId, String)>,
+    /// Text being written: where it starts, what it says, how tall.
+    pub lettering: Option<([f64; 2], String, String)>,
     /// The last sketch solved, and how.
     solved: Option<(Sketch, Solved)>,
     /// The last refusal of a command, shown until the next change.
@@ -482,6 +489,11 @@ fn draw_tool(painter: &egui::Painter, tool: Tool, r: egui::Rect, ink: egui::Stro
                 .collect();
             path(points);
         }
+        Tool::Text => {
+            line(p(0.15, 0.15), p(0.85, 0.15));
+            line(p(0.5, 0.15), p(0.5, 0.9));
+            line(p(0.35, 0.9), p(0.65, 0.9));
+        }
         Tool::Point => {
             line(p(0.5, 0.15), p(0.5, 0.85));
             line(p(0.15, 0.5), p(0.85, 0.5));
@@ -552,6 +564,7 @@ impl SketchMode {
             selected: Vec::new(),
             dragging: None,
             editing: None,
+            lettering: None,
             solved: None,
             refusal: None,
             regions: Vec::new(),
@@ -564,13 +577,13 @@ impl SketchMode {
     /// Whether keys go to the sketch (numbers typed for a shape, the
     /// dimension being edited) rather than to shortcuts.
     pub fn wants_keys(&self) -> bool {
-        self.tool.draws() || self.editing.is_some()
+        self.tool.draws() || self.editing.is_some() || self.lettering.is_some()
     }
 
     /// Escape: stops the shape being drawn, then clears the selection;
     /// returns false when there was nothing to stop.
     pub fn cancel(&mut self) -> bool {
-        if self.editing.take().is_some() {
+        if self.editing.take().is_some() || self.lettering.take().is_some() {
             return true;
         }
         if !self.spots.is_empty() || !self.typed.is_empty() {
@@ -816,8 +829,17 @@ impl SketchMode {
             None => Spot::At(p),
         };
 
+        if self.tool == Tool::Text
+            && self.lettering.is_none()
+            && response.clicked_by(egui::PointerButton::Primary)
+            && let Some(p) = pointer
+        {
+            let at = spot_at(p).at(sketch);
+            self.lettering = Some((at, String::new(), "10".to_owned()));
+        }
+
         // A letter takes a tool.
-        if self.editing.is_none() {
+        if self.editing.is_none() && self.lettering.is_none() {
             let chosen = ui.input_mut(|i| {
                 Tool::ALL
                     .into_iter()
@@ -1112,6 +1134,7 @@ impl SketchMode {
             painter.galley(rect.min, galley, palette.text);
         }
         self.draw_fresh(ui, shown_frame, palette, tr, &mut actions);
+        self.letter_card(ui, shown_frame, tr, &mut actions);
         self.toolbar(ui, frame.rect, palette, tr, &mut actions);
         // Nothing drawn yet: there is nothing to say about it.
         if !sketch.curves.is_empty() {
@@ -1403,6 +1426,66 @@ impl SketchMode {
     }
 
     /// Dimension values beside what they measure; double-click edits one.
+    /// The card of the text tool: the words and the height of capitals.
+    fn letter_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: Frame<'_>,
+        tr: &Localizer,
+        actions: &mut Vec<SketchAction>,
+    ) {
+        let Some((at, text, height)) = &mut self.lettering else {
+            return;
+        };
+        let at = *at;
+        let Some(screen) = frame.to_screen(at) else {
+            return;
+        };
+        let mut done = None;
+        egui::Area::new(egui::Id::unique("letter-card"))
+            .fixed_pos(screen + egui::vec2(8.0, 8.0))
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let label = ui.label(tr.tr("sketch-text"));
+                        let words = ui
+                            .add(egui::TextEdit::singleline(text).desired_width(160.0))
+                            .labelled_by(label.id);
+                        if ui.memory(|m| m.focused().is_none()) {
+                            words.request_focus();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        let label = ui.label(tr.tr("sketch-text-height"));
+                        ui.add(egui::TextEdit::singleline(height).desired_width(60.0))
+                            .labelled_by(label.id);
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button(tr.tr("sketch-text-add")).clicked() {
+                            done = Some(true);
+                        }
+                        if ui.button(tr.tr("feature-cancel")).clicked() {
+                            done = Some(false);
+                        }
+                    });
+                    if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        done = Some(true);
+                    }
+                });
+            });
+        match done {
+            Some(true) if !text.trim().is_empty() => {
+                let height = typed_value(height, self.units.millimetres());
+                let args = json!({ "at": at, "text": text.trim(), "height": height });
+                self.lettering = None;
+                actions.push(self.run("sketch.text", args));
+            }
+            Some(false) => self.lettering = None,
+            _ => {}
+        }
+    }
+
     fn draw_dimensions(
         &mut self,
         ui: &mut egui::Ui,

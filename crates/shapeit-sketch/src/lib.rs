@@ -36,6 +36,10 @@ pub struct Sketch {
     /// The next number for a new id.
     #[serde(default)]
     pub next: u32,
+    /// Outlines inside outlines are holes: a sketch with text in it, so
+    /// that the middle of an "O" stays open.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub even_odd: bool,
 }
 
 /// What a sketch can refuse.
@@ -107,6 +111,7 @@ impl Sketch {
             constraints: Vec::new(),
             dimensions: Vec::new(),
             next: 1,
+            even_odd: false,
         }
     }
 

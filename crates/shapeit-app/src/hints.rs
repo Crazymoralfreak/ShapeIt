@@ -18,6 +18,7 @@ fn tool_key(tool: Tool) -> &'static str {
         Tool::Arc => "hint-sketch-arc",
         Tool::Polygon => "hint-sketch-polygon",
         Tool::Point => "hint-sketch-point",
+        Tool::Text => "hint-sketch-text",
         Tool::Dimension => "hint-sketch-dimension",
         Tool::Trim => "hint-sketch-trim",
         Tool::Construction => "hint-sketch-construction",

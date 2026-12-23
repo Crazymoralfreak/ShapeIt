@@ -5299,6 +5299,7 @@ name = "shapeit-document"
 version = "0.0.1"
 dependencies = [
  "base64",
+ "epaint_default_fonts",
  "rhai",
  "serde",
  "serde_json",
@@ -5315,6 +5316,7 @@ dependencies = [
  "shapeit-sketch",
  "shapeit-subd",
  "shapeit-topopt",
+ "skrifa 0.50.0",
  "tempfile",
  "zip 9.10.0",
 ]

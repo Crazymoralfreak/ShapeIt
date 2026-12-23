@@ -558,6 +558,26 @@ fn arc_param(arc: &Segment, p: [f64; 2]) -> Option<f64> {
     }
 }
 
+/// The regions that lie inside an even number of other outlines: what is
+/// solid when outlines inside outlines are read as holes.
+pub fn at_even_depth(found: &[Region]) -> Vec<usize> {
+    (0..found.len())
+        .filter(|&i| {
+            let Some(p) = found[i].outer.polygon().first().copied() else {
+                return false;
+            };
+            let depth = found
+                .iter()
+                .enumerate()
+                .filter(|(j, r)| {
+                    *j != i && r.outer.area() > found[i].outer.area() && r.outer.contains(p)
+                })
+                .count();
+            depth % 2 == 0
+        })
+        .collect()
+}
+
 /// Every closed region of the sketch's curves (construction left out).
 pub fn regions(sketch: &Sketch) -> Vec<Region> {
     let segments: Vec<Segment> = sketch

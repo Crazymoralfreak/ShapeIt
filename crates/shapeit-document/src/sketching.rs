@@ -581,6 +581,35 @@ fn plane_command(
         "sketch.point" => {
             s.draw_point(xy(spec, args, "at")?);
         }
+        "sketch.text" => {
+            let text = get(spec, args, "text")?
+                .as_str()
+                .map(str::trim)
+                .filter(|t| !t.is_empty() && t.chars().count() <= 100)
+                .ok_or_else(|| bad("`text` must be 1 to 100 characters"))?;
+            let height = number_or(args, "height", 10.0)?;
+            if !(0.5..=10_000.0).contains(&height) {
+                return Err(bad("`height` must be from 0.5 to 10000 mm"));
+            }
+            let letters = crate::text::outlines(text, xy(spec, args, "at")?, height)
+                .ok_or_else(|| bad("the font cannot be read"))?;
+            if letters.is_empty() {
+                return Err(bad("the font has none of these characters"));
+            }
+            for outline in letters {
+                let first = s.add_point(outline[0]);
+                let mut last = first;
+                for p in &outline[1..] {
+                    let curve = s
+                        .draw_line(End::Existing(last), End::New(*p), false)
+                        .map_err(refused)?;
+                    last = s.curve(curve).map_or(last, |c| c.geometry.points()[1]);
+                }
+                s.draw_line(End::Existing(last), End::Existing(first), false)
+                    .map_err(refused)?;
+            }
+            s.even_odd = true;
+        }
         "sketch.constrain" => {
             s.add_constraint(object::<Constraint>(spec, args, "constraint")?)
                 .map_err(refused)?;
@@ -871,6 +900,16 @@ pub(crate) const SPECS: &[Spec] = &[
             a("opposite", "point", "mm"),
             o("centered", "flag", "", "false"),
             o("radius", "number", "mm", "0"),
+        ],
+    },
+    Spec {
+        name: "sketch.text",
+        summary: "Outlines of text standing on a line from `at`, capitals `height` tall; extrude gives raised letters, cut engraves them.",
+        args: &[
+            SKETCH,
+            a("at", "point", "mm"),
+            a("text", "text", ""),
+            o("height", "number", "mm", "10"),
         ],
     },
     Spec {

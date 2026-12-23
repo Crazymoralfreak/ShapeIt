@@ -1116,7 +1116,9 @@ fn fills(hole: &regions::Loop, inner: &Region) -> bool {
 /// others merged into them.
 pub fn profiles(sketch: &Sketch, chosen: &[[f64; 2]]) -> Result<Vec<Profile>, CoreError> {
     let found = regions::regions(sketch);
-    let mut picked: Vec<usize> = if chosen.is_empty() {
+    let mut picked: Vec<usize> = if chosen.is_empty() && sketch.even_odd {
+        regions::at_even_depth(&found)
+    } else if chosen.is_empty() {
         (0..found.len()).collect()
     } else {
         let mut out = Vec::new();

@@ -53,6 +53,8 @@ rust-version = "1.100"
 repository = "https://github.com/Crazymoralfreak/ShapeIt"
 
 [workspace.dependencies]
+skrifa = "0.50"
+epaint_default_fonts = "0.38.1"
 shapeit-app = { path = "crates/shapeit-app" }
 shapeit-chat = { path = "crates/shapeit-chat" }
 shapeit-commands = { path = "crates/shapeit-commands" }

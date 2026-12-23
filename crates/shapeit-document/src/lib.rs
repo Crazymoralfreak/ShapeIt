@@ -26,6 +26,7 @@ pub mod sheet;
 pub mod sketching;
 pub mod strength;
 pub mod subd;
+mod text;
 pub mod variables;
 pub mod variants;
 pub mod versions;

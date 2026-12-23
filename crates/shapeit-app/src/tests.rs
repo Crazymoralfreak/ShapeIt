@@ -5738,3 +5738,28 @@ fn a_sketch_on_a_face_goes_with_the_face() {
     // And what was pulled from it.
     assert!((bottom(&h) - 35.0).abs() < 1e-3, "{}", bottom(&h));
 }
+
+#[test]
+fn the_text_tool_writes_outlines_into_the_sketch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.key_press(Key::W);
+    h.run_steps(2);
+    let middle = h.state().viewport.last.as_ref().unwrap().0.center();
+    h.hover_at(middle);
+    h.run_steps(2);
+    h.drag_at(middle);
+    h.drop_at(middle);
+    h.run_steps(3);
+    assert!(h.state().sketch.as_ref().unwrap().lettering.is_some());
+    h.get_by_label("Words").type_text("OK");
+    h.run_steps(2);
+    h.get_by_label("Add text").click();
+    settle(&mut h);
+    let step = h.state().sketch.as_ref().unwrap().step;
+    let sketch = h.state().workspace.sketch_of(step).unwrap();
+    assert!(sketch.even_odd && sketch.curves.len() > 20);
+}

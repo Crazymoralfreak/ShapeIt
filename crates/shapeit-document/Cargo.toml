@@ -30,6 +30,8 @@ shapeit-analysis.workspace = true
 shapeit-mesh.workspace = true
 shapeit-numbers.workspace = true
 shapeit-sketch.workspace = true
+skrifa.workspace = true
+epaint_default_fonts.workspace = true
 zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
