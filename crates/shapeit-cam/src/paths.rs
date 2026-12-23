@@ -207,11 +207,15 @@ fn around_with_tabs(path: &mut Path, line: &[P2], z: f64, over: f64, tabs: u32, 
     }
 }
 
-/// Rings from the middle of every enclosed region out to its walls.
+/// Every enclosed region is cleared from its middle outwards in one
+/// unbroken cut where it can be: down along a ramp, round in a spiral that
+/// opens from ring to ring, and once along the wall. Where the rings part,
+/// the tool stays down if the straight way over is clear.
 fn pocket(path: &mut Path, part: &Mesh, stock: &Stock, tool: &Tool, levels: &[f64]) -> bool {
     let radius = tool.diameter / 2.0;
     let grid = grid(stock, radius);
     let mut narrow = false;
+    let mut above = stock.max[2];
     for &z in levels {
         let field = Field::new(grid, &section_at(part, z));
         let regions = field.regions();
@@ -229,17 +233,132 @@ fn pocket(path: &mut Path, part: &Mesh, stock: &Stock, tool: &Tool, levels: &[f6
             distances.push(d);
             d += step;
         }
-        // Inner rings first, so that the last pass is along the wall.
+        // The rings of each region, inner ones first.
+        let mut rings: Vec<Vec<Vec<P2>>> = vec![Vec::new(); count as usize + 1];
         for d in distances.into_iter().rev() {
             for line in field.contours(d) {
                 let (x, y) = grid.nearest(line[0]);
-                if regions[y * grid.nx + x] >= 2 {
-                    path.around(&line, z);
+                let region = regions[y * grid.nx + x] as usize;
+                if region >= 2 && line.len() > 2 {
+                    rings[region].push(line);
                 }
             }
         }
+        // May the tool go straight from `a` to `b` at this depth?
+        let clear = |a: P2, b: P2| {
+            let far = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let n = (far / grid.step).ceil().max(1.0) as usize;
+            (0..=n).all(|k| {
+                let t = k as f64 / n as f64;
+                let at = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+                field.sample(at) >= radius - grid.step
+            })
+        };
+        for of_region in rings.iter().filter(|r| !r.is_empty()) {
+            let mut here: Option<P2> = None;
+            let mut before: &[P2] = &[];
+            for ring in of_region {
+                let Some(mut at) = here else {
+                    ramp(path, ring, above, z);
+                    here = ring.first().copied();
+                    before = ring;
+                    continue;
+                };
+                let ring_from = from_nearest(ring, at);
+                let opened = spiral(before, &ring_from);
+                if opened.windows(2).all(|w| clear(w[0], w[1]))
+                    && opened.first().is_some_and(|p| clear(at, *p))
+                {
+                    for p in &opened {
+                        path.cut(*p, z);
+                    }
+                    for p in ring_from.iter().chain(ring_from.first()) {
+                        path.cut(*p, z);
+                    }
+                    at = ring_from[0];
+                } else if clear(at, ring_from[0]) {
+                    for p in ring_from.iter().chain(ring_from.first()) {
+                        path.cut(*p, z);
+                    }
+                    at = ring_from[0];
+                } else {
+                    ramp(path, ring, above, z);
+                    at = ring[0];
+                }
+                here = Some(at);
+                before = ring;
+            }
+        }
+        above = z;
     }
     narrow
+}
+
+/// Down from `from` to `z` going round the ring, no steeper than one in
+/// fifteen, then once round it at `z`.
+fn ramp(path: &mut Path, ring: &[P2], from: f64, z: f64) {
+    let Some(first) = ring.first().copied() else {
+        return;
+    };
+    path.rapid_to(first);
+    path.plunge(first, from);
+    let needed = (from - z).max(0.0) * 15.0;
+    let around: f64 = (0..ring.len())
+        .map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            (b[0] - a[0]).hypot(b[1] - a[1])
+        })
+        .sum();
+    let run = needed.max(1e-6);
+    let mut gone = 0.0;
+    let mut at = first;
+    let mut i = 1;
+    while gone < run && around > 1e-6 {
+        let next = ring[i % ring.len()];
+        gone += (next[0] - at[0]).hypot(next[1] - at[1]);
+        let t = (gone / run).min(1.0);
+        path.cut(next, from + (z - from) * t);
+        at = next;
+        i += 1;
+    }
+    // The rest of the turn and the whole of one more, level.
+    let last = i + ring.len() - (i - 1) % ring.len();
+    for k in i..=last {
+        path.cut(ring[k % ring.len()], z);
+    }
+}
+
+/// The ring, begun at its point nearest to `p`.
+fn from_nearest(ring: &[P2], p: P2) -> Vec<P2> {
+    let far = |q: &P2| (q[0] - p[0]).hypot(q[1] - p[1]);
+    let start = (0..ring.len())
+        .min_by(|a, b| far(&ring[*a]).total_cmp(&far(&ring[*b])))
+        .unwrap_or(0);
+    ring[start..]
+        .iter()
+        .chain(&ring[..start])
+        .copied()
+        .collect()
+}
+
+/// One turn that leaves the inner ring and arrives at the outer one: every
+/// point of the outer is approached by as much as the turn has gone round.
+fn spiral(inner: &[P2], outer: &[P2]) -> Vec<P2> {
+    let mut lengths = vec![0.0];
+    for w in outer.windows(2) {
+        let last = lengths.last().copied().unwrap_or(0.0);
+        lengths.push(last + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+    }
+    let whole = lengths.last().copied().unwrap_or(0.0).max(1e-9);
+    outer
+        .iter()
+        .zip(lengths)
+        .filter_map(|(p, gone)| {
+            let q = from_nearest(inner, *p).first().copied()?;
+            let t = gone / whole;
+            Some([q[0] + t * (p[0] - q[0]), q[1] + t * (p[1] - q[1])])
+        })
+        .collect()
 }
 
 /// The round holes in the section, as centre and diameter.
@@ -473,7 +592,16 @@ pub fn toolpaths(job: &Job, part: &Mesh) -> Result<(Vec<Toolpath>, Vec<Warning>)
 
 #[cfg(test)]
 mod tests {
-    use super::depths;
+    use super::{depths, spiral};
+
+    #[test]
+    fn a_spiral_leaves_one_ring_and_arrives_at_the_next() {
+        let square = |r: f64| vec![[-r, -r], [r, -r], [r, r], [-r, r]];
+        let turn = spiral(&square(1.0), &square(2.0));
+        assert_eq!(turn.first(), Some(&[-1.0, -1.0]));
+        let end = turn.last().copied().unwrap_or_default();
+        assert!((end[0] + 2.0).abs() < 1e-9 && end[1] > 1.0, "{end:?}");
+    }
 
     #[test]
     fn passes_stop_at_every_floor() {
