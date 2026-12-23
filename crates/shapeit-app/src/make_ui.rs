@@ -104,6 +104,10 @@ pub(crate) struct MakeUi {
     pub draft: PrinterDraft,
     pub key: String,
     pub start_at_once: bool,
+    /// Which of the kept printers is meant.
+    pub chosen: usize,
+    /// Another printer is being typed in beside the kept ones.
+    pub adding: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -559,7 +563,8 @@ impl ShapeItApp {
     }
 
     fn printer(&self) -> Option<Printer> {
-        let p = self.settings.printers.first()?;
+        let all = &self.settings.printers;
+        let p = all.get(self.make.chosen).or_else(|| all.first())?;
         Some(Printer {
             id: p.id.clone(),
             name: p.name.clone(),
@@ -575,19 +580,31 @@ impl ShapeItApp {
             self.notices.push(self.tr.tr("make-printer-incomplete"));
             return;
         }
-        let id = "printer".to_string();
+        // The first keeps the plain name its key was always under.
+        let id = (1..)
+            .map(|n| match n {
+                1 => "printer".to_string(),
+                n => format!("printer{n}"),
+            })
+            .find(|id| self.settings.printers.iter().all(|p| p.id != *id))
+            .unwrap_or_default();
         let key = std::mem::take(&mut self.make.key);
         if !key.is_empty()
             && let Err(e) = self.secrets.set(&SecretId::PrinterKey(id.clone()), &key)
         {
             self.notices.push(e.to_string());
         }
-        self.settings.printers = vec![shapeit_settings::PrinterSettings {
-            id,
-            name: draft.name.trim().to_owned(),
-            kind: kind_id(draft.kind).to_owned(),
-            address: draft.address.trim().to_owned(),
-        }];
+        self.settings
+            .printers
+            .push(shapeit_settings::PrinterSettings {
+                id,
+                name: draft.name.trim().to_owned(),
+                kind: kind_id(draft.kind).to_owned(),
+                address: draft.address.trim().to_owned(),
+            });
+        self.make.chosen = self.settings.printers.len() - 1;
+        self.make.adding = false;
+        self.make.draft = PrinterDraft::default();
         self.save_settings();
     }
 
@@ -989,7 +1006,16 @@ impl ShapeItApp {
                 }
             }
             Card::Send => {
-                let printer = self.printer();
+                let adding = self.make.adding;
+                let printer = self.printer().filter(|_| !adding);
+                let kept: Vec<String> = self
+                    .settings
+                    .printers
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .collect();
+                let mut chosen = self.make.chosen.min(kept.len().saturating_sub(1));
+                let (mut another, mut back) = (false, false);
                 let (mut add, mut send, mut status, mut slice, mut forget) =
                     (false, false, false, false, false);
                 let mut draft = self.make.draft.clone();
@@ -1016,9 +1042,21 @@ impl ShapeItApp {
                             ui.add(egui::TextEdit::singleline(&mut key).password(true))
                                 .labelled_by(name);
                             caption(ui, &palette, self.tr.tr("make-key-note"));
-                            add = primary(ui, &palette, true, self.tr.tr("make-add-printer"));
+                            ui.horizontal(|ui| {
+                                add = primary(ui, &palette, true, self.tr.tr("make-add-printer"));
+                                if !kept.is_empty() {
+                                    back = ui.button(self.tr.tr("make-back")).clicked();
+                                }
+                            });
                         }
                         Some(p) => {
+                            if kept.len() > 1 {
+                                ui.horizontal_wrapped(|ui| {
+                                    for (i, name) in kept.iter().enumerate() {
+                                        ui.selectable_value(&mut chosen, i, name);
+                                    }
+                                });
+                            }
                             ui.label(format!("{} · {}", p.name, p.address));
                             ui.checkbox(&mut start, self.tr.tr("make-start-at-once"));
                             ui.horizontal_wrapped(|ui| {
@@ -1026,6 +1064,7 @@ impl ShapeItApp {
                                 slice = ui.button(self.tr.tr("make-slice")).clicked();
                                 status = ui.button(self.tr.tr("make-refresh")).clicked();
                                 forget = ui.button(self.tr.tr("make-forget")).clicked();
+                                another = ui.button(self.tr.tr("make-another")).clicked();
                             });
                         }
                     }
@@ -1034,12 +1073,20 @@ impl ShapeItApp {
                 self.make.draft = draft;
                 self.make.key = key;
                 self.make.start_at_once = start;
+                self.make.chosen = chosen;
+                if another {
+                    self.make.adding = true;
+                }
+                if back {
+                    self.make.adding = false;
+                }
                 if add {
                     self.add_printer();
                 }
-                if forget {
-                    let _ = self.secrets.delete(&SecretId::PrinterKey("printer".into()));
-                    self.settings.printers.clear();
+                if forget && chosen < self.settings.printers.len() {
+                    let gone = self.settings.printers.remove(chosen);
+                    let _ = self.secrets.delete(&SecretId::PrinterKey(gone.id));
+                    self.make.chosen = 0;
                     self.save_settings();
                 }
                 if status {

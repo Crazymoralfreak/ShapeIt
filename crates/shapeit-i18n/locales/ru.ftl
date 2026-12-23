@@ -1870,3 +1870,5 @@ snap-angle = Шаг угла для линий и поворота
 snap-angle-any = Любой
 snap-show-grid = Показывать сетку эскиза
 snap-alt-hint = Удерживайте Alt, чтобы двигать и вращать свободно.
+make-another = Ещё принтер
+make-back = Назад

@@ -3772,6 +3772,20 @@ fn a_printer_is_added_and_asked_for_its_status() {
     let request = printer.join().unwrap().to_lowercase();
     assert!(request.contains("x-api-key: secret-key"));
     h.run();
+    // A second beside it, chosen at once; forgetting it leaves the first.
+    h.get_by_label("Add another").click();
+    h.run();
+    h.state_mut().make.draft.name = "Prusa".into();
+    h.state_mut().make.draft.address = "http://printer.local".into();
+    h.run();
+    h.get_by_label("Add the printer").click();
+    h.run();
+    assert_eq!(h.state().settings.printers.len(), 2);
+    assert_eq!(h.state().settings.printers[1].id, "printer2");
+    assert_eq!(h.state().make.chosen, 1);
+    h.get_by_label("Forget the printer").click();
+    h.run();
+    assert_eq!(h.state().settings.printers[0].name, "Voron");
     h.get_by_label("Forget the printer").click();
     h.run();
     assert!(h.state().settings.printers.is_empty());

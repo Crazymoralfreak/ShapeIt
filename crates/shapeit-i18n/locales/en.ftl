@@ -1863,3 +1863,5 @@ snap-angle = Angle step for lines and turning
 snap-angle-any = Any
 snap-show-grid = Show the grid of the sketch
 snap-alt-hint = Hold Alt to move and turn freely.
+make-another = Add another
+make-back = Back

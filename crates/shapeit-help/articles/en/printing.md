@@ -23,3 +23,5 @@
 ## Ears against warping
 
 On the slicer hand-off card, **Add ears** puts discs of 5 mm radius and 0.4 mm height under the four corners of the selected body. Delete the ones you do not need in the list of bodies. Modifier and support bodies are shown seen through.
+
+Several printers can be kept: **Add another** adds the next one, and the one to send to is chosen by its name.
