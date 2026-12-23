@@ -16,6 +16,73 @@ use crate::{Category, Generator, Outcome, Values, calc, choice, impossible, leng
 
 const STANDARDS: &[&str] = &["iso", "gost"];
 
+const REAL_THREAD: crate::Param = choice("thread", "part-real-thread", "no", &["no", "yes"]);
+
+/// Steps round a turn of a thread, and along one pitch.
+const AROUND: usize = 36;
+const PER_PITCH: usize = 12;
+
+/// Where the flank of the ISO 68-1 profile is at `u` (0..1 of a pitch):
+/// 0 on the flat of the crest, 1 on the flat of the root.
+fn profile(u: f64) -> f64 {
+    let u = u.rem_euclid(1.0);
+    let flank = |from: f64| ((u - from) / (5.0 / 16.0)).clamp(0.0, 1.0);
+    if u < 9.0 / 16.0 {
+        flank(1.0 / 8.0)
+    } else {
+        1.0 - flank(11.0 / 16.0)
+    }
+}
+
+/// A rod along z from `from` to `to` with a right-hand metric thread up to
+/// `threaded_to`, plain above it, chamfered into the thread at its lower
+/// end.
+fn threaded(m: &Metric, from: f64, to: f64, threaded_to: f64) -> Result<Body> {
+    let (major, depth) = (m.d / 2.0, 0.6134 * m.pitch);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let rows = ((to - from) / m.pitch * PER_PITCH as f64).ceil().max(2.0) as usize;
+    if rows * AROUND > 200_000 {
+        return Err(impossible("this thread is too long to show turn by turn"));
+    }
+    let mut points = Vec::with_capacity((rows + 1) * AROUND + 2);
+    for row in 0..=rows {
+        let z = from + (to - from) * row as f64 / rows as f64;
+        for k in 0..AROUND {
+            let turn = k as f64 / AROUND as f64;
+            let r = if z <= threaded_to + 1e-9 {
+                (major - depth * profile(z / m.pitch - turn)).min(major - depth + (z - from))
+            } else {
+                major
+            };
+            let a = turn * 2.0 * PI;
+            points.push([r * a.cos(), r * a.sin(), z]);
+        }
+    }
+    let (bottom, top) = (points.len(), points.len() + 1);
+    points.push([0.0, 0.0, from]);
+    points.push([0.0, 0.0, to]);
+    let at = |row: usize, k: usize| row * AROUND + k % AROUND;
+    let mut triangles = Vec::with_capacity(rows * AROUND * 2 + AROUND * 2);
+    for row in 0..rows {
+        for k in 0..AROUND {
+            let (a, b) = (at(row, k), at(row, k + 1));
+            let (c, d) = (at(row + 1, k + 1), at(row + 1, k));
+            triangles.push(([a, b, c], 0));
+            triangles.push(([a, c, d], 0));
+        }
+    }
+    for k in 0..AROUND {
+        triangles.push(([bottom, at(0, k + 1), at(0, k)], 1));
+        triangles.push(([top, at(rows, k), at(rows, k + 1)], 2));
+    }
+    Body::from_triangles(&points, &triangles)
+}
+
+/// How much of a screw `l` long carries the thread (ISO 888), from its end.
+fn thread_length(m: &Metric, l: f64) -> f64 {
+    l.min(2.0 * m.d + 6.0)
+}
+
 fn size(v: &Values) -> Result<&'static Metric> {
     let name = v.text("size")?;
     metric(name).ok_or_else(|| impossible(format!("there is no thread {name}")))
@@ -45,14 +112,21 @@ fn build_socket(v: &Values) -> Result<Body> {
     check_length(m, l)?;
     let [dk, k, s, t] = m.socket;
     let (r, rk) = (m.d / 2.0, dk / 2.0);
-    let body = turned(vec![
-        [0.0, -l],
-        [r, -l],
-        [r, 0.0],
-        [rk, 0.0],
-        [rk, k],
-        [0.0, k],
-    ])?;
+    let body = if v.text("thread")? == "yes" {
+        let head = turned(vec![[0.0, 0.0], [rk, 0.0], [rk, k], [0.0, k]])?;
+        // Up into the head, below the bottom of the socket.
+        let rod = threaded(m, -l, (k - t) / 2.0, -l + thread_length(m, l))?;
+        union(&head, &rod)?
+    } else {
+        turned(vec![
+            [0.0, -l],
+            [r, -l],
+            [r, 0.0],
+            [rk, 0.0],
+            [rk, k],
+            [0.0, k],
+        ])?
+    };
     let socket = prism(outer(hexagon(s)), vec![], k - t, t + 1.0)?;
     cut(&body, &socket)
 }
@@ -63,12 +137,16 @@ fn build_hex_bolt(v: &Values) -> Result<Body> {
     check_length(m, l)?;
     let [s, k, _] = hex_sizes(m, v.text("standard")?);
     let head = prism(outer(hexagon(s)), vec![], 0.0, k)?;
-    let shank = prism(
-        circle([0.0, 0.0], m.d / 2.0, false),
-        vec![],
-        -l,
-        l + k / 2.0,
-    )?;
+    let shank = if v.text("thread")? == "yes" {
+        threaded(m, -l, k / 2.0, -l + thread_length(m, l))?
+    } else {
+        prism(
+            circle([0.0, 0.0], m.d / 2.0, false),
+            vec![],
+            -l,
+            l + k / 2.0,
+        )?
+    };
     union(&head, &shank)
 }
 
@@ -93,6 +171,11 @@ fn bolt_calc(v: &Values) -> Result<Vec<Outcome>> {
 fn build_nut(v: &Values) -> Result<Body> {
     let m = size(v)?;
     let [s, _, height] = hex_sizes(m, v.text("standard")?);
+    if v.text("thread")? == "yes" {
+        let blank = prism(outer(hexagon(s)), vec![], 0.0, height)?;
+        let tap = threaded(m, -m.pitch * 2.0, height + m.pitch, height + m.pitch)?;
+        return cut(&blank, &tap);
+    }
     prism(
         outer(hexagon(s)),
         vec![circle([0.0, 0.0], m.d / 2.0, true)],
@@ -236,6 +319,7 @@ pub(crate) const BOLT_SOCKET: Generator = Generator {
     params: &[
         choice("size", "part-size", "M6", METRIC_SIZES),
         length("length", "part-length", "20", 2.0, 500.0),
+        REAL_THREAD,
         BOLT_LOADS[0],
         BOLT_LOADS[1],
         BOLT_LOADS[2],
@@ -256,6 +340,7 @@ pub(crate) const BOLT_HEX: Generator = Generator {
         choice("size", "part-size", "M8", METRIC_SIZES),
         length("length", "part-length", "30", 2.0, 500.0),
         choice("standard", "part-standard", "iso", STANDARDS),
+        REAL_THREAD,
         BOLT_LOADS[0],
         BOLT_LOADS[1],
         BOLT_LOADS[2],
@@ -275,6 +360,7 @@ pub(crate) const NUT_HEX: Generator = Generator {
     params: &[
         choice("size", "part-size", "M8", METRIC_SIZES),
         choice("standard", "part-standard", "iso", STANDARDS),
+        REAL_THREAD,
     ],
     build: build_nut,
     calculate: None,

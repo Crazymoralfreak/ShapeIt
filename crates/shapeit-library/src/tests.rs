@@ -222,3 +222,23 @@ fn calculations_match_reference_problems_within_one_percent() {
         0.01
     ));
 }
+
+#[test]
+fn a_real_thread_takes_away_what_the_turns_leave_out() {
+    let thread = [("size", json!("M8")), ("thread", json!("yes"))];
+    let plain = volume("bolt_hex", &[("size", json!("M8"))]);
+    let real = volume("bolt_hex", &thread);
+    // Between the core and the nominal diameter over some 22 mm.
+    let ring = PI / 4.0 * (8.0_f64.powi(2) - 6.47_f64.powi(2)) * 22.0;
+    assert!(
+        plain - real > ring * 0.25 && plain - real < ring,
+        "{plain} {real} {ring}"
+    );
+    assert!(volume("nut_hex", &thread) > 0.0);
+    assert!(
+        volume(
+            "bolt_socket",
+            &[("size", json!("M6")), ("thread", json!("yes"))]
+        ) > 0.0
+    );
+}
