@@ -253,6 +253,8 @@ fn bodies_are_made_combined_undone_and_saved() {
     // Model ▸ Box, then a cylinder through it.
     h.get_by_label("Model").click();
     h.run();
+    h.get_by_label_contains("Shapes").click();
+    h.run();
     h.get_by_label("Box").click();
     h.run();
     // It waits for a click on the grid; Enter puts it beside the rest.
@@ -4756,4 +4758,37 @@ fn variants_are_listed_copied_and_deleted_even_the_one_in_use() {
     h.get_by_label("Delete for good?").click();
     settle(&mut h);
     assert_eq!(h.state().workspace.document().variants.len(), 2);
+}
+
+#[test]
+fn menus_and_dialogs_fit_a_small_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    app.settings.toolbar = false;
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(640.0, 480.0))
+        .build_ui_state(|ui, app: &mut ShapeItApp| app.draw(ui), app);
+    settle(&mut h);
+    h.get_by_label("Close").click_accesskit();
+    settle(&mut h);
+    // The longest menu: grouped, and no taller than the window.
+    h.get_by_label("Model").click();
+    h.run();
+    let groups = h.get_by_label_contains("Faces and edges");
+    assert!(groups.rect().bottom() <= 480.0, "{:?}", groups.rect());
+    h.key_press(egui::Key::Escape);
+    h.run();
+    // A tall dialog stays inside the window and leaves by Esc.
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::OpenSettings);
+    h.run();
+    h.run();
+    let dialog = h.get_by_label("Settings").rect();
+    assert!(
+        dialog.top() >= 0.0 && dialog.bottom() <= 480.0,
+        "{dialog:?}"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.query_by_label("Settings").is_none());
 }

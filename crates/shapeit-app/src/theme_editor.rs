@@ -142,11 +142,8 @@ impl ThemeEditor {
     pub fn show(&mut self, ctx: &egui::Context, tr: &Localizer, accent_id: &str) -> EditorAction {
         let mut action = EditorAction::None;
         let mut open = true;
-        egui::Window::new(tr.tr("theme-editor-title"))
-            .open(&mut open)
-            .collapsible(false)
+        crate::modal::window(ctx, tr.tr("theme-editor-title"), &mut open)
             .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
                 // The buttons stay at the top; the colours scroll under them.
                 ui.horizontal(|ui| {

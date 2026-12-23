@@ -449,11 +449,9 @@ impl ShapeItApp {
             .collect();
         let mut open = true;
         let mut pick = None;
-        egui::Window::new(self.tr.tr("slow-title"))
-            .open(&mut open)
+        crate::modal::window(ctx, self.tr.tr("slow-title"), &mut open)
             .default_width(420.0)
             .resizable(true)
-            .collapsible(false)
             .show(ctx, |ui| {
                 ui.label(
                     RichText::new(

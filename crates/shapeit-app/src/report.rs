@@ -104,8 +104,7 @@ impl ReportWindow {
     /// Draws the window; returns `false` when it was closed.
     pub fn show(&mut self, ctx: &egui::Context, tr: &Localizer) -> bool {
         let mut open = true;
-        egui::Window::new(tr.tr("report-title"))
-            .open(&mut open)
+        crate::modal::window(ctx, tr.tr("report-title"), &mut open)
             .default_size([620.0, 480.0])
             .show(ctx, |ui| {
                 ui.label(tr.tr("report-intro"));

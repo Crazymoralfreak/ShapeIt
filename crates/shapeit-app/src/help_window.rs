@@ -32,8 +32,7 @@ impl HelpWindow {
     pub fn show(&mut self, ctx: &egui::Context, tr: &Localizer) -> bool {
         let lang = lang(tr);
         let mut open = true;
-        egui::Window::new(tr.tr("help-title"))
-            .open(&mut open)
+        crate::modal::window(ctx, tr.tr("help-title"), &mut open)
             .default_size([760.0, 520.0])
             .show(ctx, |ui| {
                 ui.horizontal_top(|ui| {

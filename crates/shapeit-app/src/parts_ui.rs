@@ -415,9 +415,7 @@ impl ShapeItApp {
         let mut open = true;
         let mut chosen = None;
         let query = self.parts.search.trim().to_lowercase();
-        egui::Window::new(self.tr.tr("parts-title"))
-            .open(&mut open)
-            .collapsible(false)
+        crate::modal::window(ctx, self.tr.tr("parts-title"), &mut open)
             .resizable(true)
             .default_width(472.0)
             .default_height((viewport.height() - 40.0).clamp(240.0, 620.0))

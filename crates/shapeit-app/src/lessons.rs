@@ -234,9 +234,7 @@ impl ShapeItApp {
                 )
             })
             .collect();
-        egui::Window::new(self.tr.tr("lessons-title"))
-            .open(&mut open)
-            .collapsible(false)
+        crate::modal::window(ctx, self.tr.tr("lessons-title"), &mut open)
             .resizable(false)
             .show(ctx, |ui| {
                 if rows.is_empty() {

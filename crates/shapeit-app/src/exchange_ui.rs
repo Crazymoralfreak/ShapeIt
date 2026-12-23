@@ -879,113 +879,114 @@ impl ShapeItApp {
         };
         let mut open = true;
         let mut pick: Option<String> = None;
-        egui::Window::new(tr.tr_args("compare-title", &[("file", &c.file)]))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .pivot(egui::Align2::CENTER_CENTER)
-            .default_pos(ctx.content_rect().center())
-            .show(ctx, |ui| {
-                ui.set_width(460.0);
-                let count = |f: fn(&Change) -> bool| {
-                    c.rows.iter().filter(|r| f(&r.change)).count().to_string()
-                };
-                ui.label(
-                    RichText::new(tr.tr_args(
-                        "compare-summary",
-                        &[
-                            ("changed", &count(|x| matches!(x, Change::Changed { .. }))),
-                            ("moved", &count(|x| matches!(x, Change::Moved { .. }))),
-                            ("added", &count(|x| matches!(x, Change::Added))),
-                            ("removed", &count(|x| matches!(x, Change::Removed))),
-                            ("same", &count(|x| matches!(x, Change::Same))),
-                        ],
-                    ))
-                    .color(palette.text_muted),
-                );
-                ui.checkbox(&mut c.show_same, tr.tr("compare-show-same"));
-                ui.add_space(6.0);
-                if !c.show_same && c.rows.iter().all(|r| r.change == Change::Same) {
-                    egui::Frame::new()
-                        .fill(palette.surface)
-                        .stroke(Stroke::new(1.0, palette.border))
-                        .corner_radius(8.0)
-                        .inner_margin(egui::Margin::same(14))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.vertical_centered(|ui| {
-                                ui.label(RichText::new("√").size(22.0).color(palette.diff_added));
-                                ui.label(RichText::new(tr.tr("compare-none")).strong());
-                            });
-                        });
-                }
-                egui::ScrollArea::vertical()
-                    .max_height(360.0)
+        crate::modal::window(
+            ctx,
+            tr.tr_args("compare-title", &[("file", &c.file)]),
+            &mut open,
+        )
+        .resizable(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
+        .show(ctx, |ui| {
+            ui.set_width(460.0);
+            let count =
+                |f: fn(&Change) -> bool| c.rows.iter().filter(|r| f(&r.change)).count().to_string();
+            ui.label(
+                RichText::new(tr.tr_args(
+                    "compare-summary",
+                    &[
+                        ("changed", &count(|x| matches!(x, Change::Changed { .. }))),
+                        ("moved", &count(|x| matches!(x, Change::Moved { .. }))),
+                        ("added", &count(|x| matches!(x, Change::Added))),
+                        ("removed", &count(|x| matches!(x, Change::Removed))),
+                        ("same", &count(|x| matches!(x, Change::Same))),
+                    ],
+                ))
+                .color(palette.text_muted),
+            );
+            ui.checkbox(&mut c.show_same, tr.tr("compare-show-same"));
+            ui.add_space(6.0);
+            if !c.show_same && c.rows.iter().all(|r| r.change == Change::Same) {
+                egui::Frame::new()
+                    .fill(palette.surface)
+                    .stroke(Stroke::new(1.0, palette.border))
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::same(14))
                     .show(ui, |ui| {
-                        for r in &c.rows {
-                            if r.change == Change::Same && !c.show_same {
-                                continue;
-                            }
-                            let name = r
-                                .after
-                                .clone()
-                                .or_else(|| r.before.clone())
-                                .unwrap_or_default();
-                            let (color, what) = match &r.change {
-                                Change::Same => (palette.text_muted, tr.tr("compare-same")),
-                                Change::Moved { by } => (
-                                    palette.diff_changed,
-                                    tr.tr_args("compare-moved", &[("by", &sizes.point(*by))]),
-                                ),
-                                Change::Changed {
-                                    volume_before,
-                                    volume_after,
-                                    faces_added,
-                                    faces_changed,
-                                    faces_removed,
-                                } => (
-                                    palette.diff_changed,
-                                    tr.tr_args(
-                                        "compare-changed",
-                                        &[
-                                            ("before", &sizes.volume(*volume_before)),
-                                            ("after", &sizes.volume(*volume_after)),
-                                            ("added", &faces_added.to_string()),
-                                            ("changed", &faces_changed.to_string()),
-                                            ("removed", &faces_removed.to_string()),
-                                        ],
-                                    ),
-                                ),
-                                Change::Added => (palette.diff_added, tr.tr("compare-added")),
-                                Change::Removed => (palette.diff_removed, tr.tr("compare-removed")),
-                            };
-                            egui::Frame::new()
-                                .fill(palette.surface)
-                                .stroke(Stroke::new(1.0, palette.border))
-                                .corner_radius(8.0)
-                                .inner_margin(egui::Margin::symmetric(10, 6))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.horizontal(|ui| {
-                                        let (dot, _) = ui.allocate_exact_size(
-                                            vec2(10.0, 10.0),
-                                            egui::Sense::hover(),
-                                        );
-                                        ui.painter().circle_filled(dot.center(), 4.5, color);
-                                        let response = ui.add(
-                                            egui::Label::new(RichText::new(&name).strong())
-                                                .sense(egui::Sense::click()),
-                                        );
-                                        if response.clicked() && r.after.is_some() {
-                                            pick = r.after.clone();
-                                        }
-                                    });
-                                    ui.label(RichText::new(what).small().color(palette.text_muted));
-                                });
-                            ui.add_space(4.0);
-                        }
+                        ui.set_width(ui.available_width());
+                        ui.vertical_centered(|ui| {
+                            ui.label(RichText::new("√").size(22.0).color(palette.diff_added));
+                            ui.label(RichText::new(tr.tr("compare-none")).strong());
+                        });
                     });
-            });
+            }
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .show(ui, |ui| {
+                    for r in &c.rows {
+                        if r.change == Change::Same && !c.show_same {
+                            continue;
+                        }
+                        let name = r
+                            .after
+                            .clone()
+                            .or_else(|| r.before.clone())
+                            .unwrap_or_default();
+                        let (color, what) = match &r.change {
+                            Change::Same => (palette.text_muted, tr.tr("compare-same")),
+                            Change::Moved { by } => (
+                                palette.diff_changed,
+                                tr.tr_args("compare-moved", &[("by", &sizes.point(*by))]),
+                            ),
+                            Change::Changed {
+                                volume_before,
+                                volume_after,
+                                faces_added,
+                                faces_changed,
+                                faces_removed,
+                            } => (
+                                palette.diff_changed,
+                                tr.tr_args(
+                                    "compare-changed",
+                                    &[
+                                        ("before", &sizes.volume(*volume_before)),
+                                        ("after", &sizes.volume(*volume_after)),
+                                        ("added", &faces_added.to_string()),
+                                        ("changed", &faces_changed.to_string()),
+                                        ("removed", &faces_removed.to_string()),
+                                    ],
+                                ),
+                            ),
+                            Change::Added => (palette.diff_added, tr.tr("compare-added")),
+                            Change::Removed => (palette.diff_removed, tr.tr("compare-removed")),
+                        };
+                        egui::Frame::new()
+                            .fill(palette.surface)
+                            .stroke(Stroke::new(1.0, palette.border))
+                            .corner_radius(8.0)
+                            .inner_margin(egui::Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    let (dot, _) = ui.allocate_exact_size(
+                                        vec2(10.0, 10.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().circle_filled(dot.center(), 4.5, color);
+                                    let response = ui.add(
+                                        egui::Label::new(RichText::new(&name).strong())
+                                            .sense(egui::Sense::click()),
+                                    );
+                                    if response.clicked() && r.after.is_some() {
+                                        pick = r.after.clone();
+                                    }
+                                });
+                                ui.label(RichText::new(what).small().color(palette.text_muted));
+                            });
+                        ui.add_space(4.0);
+                    }
+                });
+        });
         if !open {
             self.exchange.compared = None;
         }

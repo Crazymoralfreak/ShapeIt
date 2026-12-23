@@ -153,10 +153,7 @@ impl Updater {
         let mut decision = None;
         let mut next_state = None;
         let title = tr.tr("cmd-check-updates");
-        let window = egui::Window::new(title)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO);
+        let window = crate::modal::question(ctx, title).resizable(false);
         match &self.state {
             State::Idle | State::Checking { manual: false } => {}
             State::Checking { manual: true } => {

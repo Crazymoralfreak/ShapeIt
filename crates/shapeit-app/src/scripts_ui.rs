@@ -545,14 +545,12 @@ impl ShapeItApp {
             tr.tr("script-title")
         };
         let error_line = editor.error.as_ref().and_then(|e| e.line);
-        egui::Window::new(title)
+        crate::modal::window(ctx, title, &mut open)
             .id(egui::Id::unique("script-editor"))
-            .open(&mut open)
             .default_size(vec2(620.0, 520.0))
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .min_width(460.0)
-            .collapsible(false)
             .frame(
                 egui::Frame::window(&ctx.global_style())
                     .fill(palette.surface_raised)

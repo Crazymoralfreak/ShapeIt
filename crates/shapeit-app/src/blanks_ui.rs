@@ -209,11 +209,8 @@ impl ShapeItApp {
         let Some(dialog) = &mut self.blanks.save else {
             return;
         };
-        egui::Window::new(tr.tr("blank-save-title"))
-            .open(&mut open)
-            .collapsible(false)
+        crate::modal::window(ctx, tr.tr("blank-save-title"), &mut open)
             .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .default_width(440.0)
             .show(ctx, |ui| {
                 ui.set_width(440.0);
@@ -665,10 +662,8 @@ impl ShapeItApp {
             .tr
             .tr_args("blank-delete-confirm", &[("name", &found.info.name)]);
         let mut answer = None;
-        egui::Window::new(self.tr.tr("blank-delete"))
-            .collapsible(false)
+        crate::modal::question(ctx, self.tr.tr("blank-delete"))
             .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_max_width(360.0);
                 ui.label(text);

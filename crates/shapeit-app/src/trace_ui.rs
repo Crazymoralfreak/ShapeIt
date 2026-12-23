@@ -142,140 +142,133 @@ impl ShapeItApp {
         let mut open = true;
         let mut make = false;
         let mut cancel = false;
-        egui::Window::new(tr.tr_args("trace-title", &[("file", &dialog.file)]))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(560.0)
-            .show(ctx, |ui| {
-                ui.horizontal_top(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(300.0, 260.0), Sense::hover());
-                    ui.painter().rect_filled(rect, 8.0, palette.surface_sunken);
-                    match &dialog.traced {
-                        Some(Ok(t)) => paint_drawing(
-                            ui.painter(),
-                            rect,
-                            &t.drawing,
-                            Stroke::new(1.5, palette.accent),
-                        ),
-                        Some(Err(e)) => {
-                            ui.painter().text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                e,
-                                egui::FontId::proportional(13.0),
-                                palette.text_muted,
-                            );
-                        }
-                        None => {}
-                    }
-                    ui.vertical(|ui| {
-                        ui.set_width(232.0);
-                        let mut changed = false;
-                        ui.label(
-                            RichText::new(tr.tr("trace-shape"))
-                                .small()
-                                .color(palette.text_muted),
+        crate::modal::window(
+            ctx,
+            tr.tr_args("trace-title", &[("file", &dialog.file)]),
+            &mut open,
+        )
+        .resizable(false)
+        .default_width(560.0)
+        .show(ctx, |ui| {
+            ui.horizontal_top(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(300.0, 260.0), Sense::hover());
+                ui.painter().rect_filled(rect, 8.0, palette.surface_sunken);
+                match &dialog.traced {
+                    Some(Ok(t)) => paint_drawing(
+                        ui.painter(),
+                        rect,
+                        &t.drawing,
+                        Stroke::new(1.5, palette.accent),
+                    ),
+                    Some(Err(e)) => {
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            e,
+                            egui::FontId::proportional(13.0),
+                            palette.text_muted,
                         );
-                        ui.horizontal(|ui| {
-                            changed |= ui
-                                .selectable_value(
-                                    &mut dialog.options.dark,
-                                    true,
-                                    tr.tr("trace-dark"),
-                                )
-                                .changed();
-                            changed |= ui
-                                .selectable_value(
-                                    &mut dialog.options.dark,
-                                    false,
-                                    tr.tr("trace-light"),
-                                )
-                                .changed();
-                        });
+                    }
+                    None => {}
+                }
+                ui.vertical(|ui| {
+                    ui.set_width(232.0);
+                    let mut changed = false;
+                    ui.label(
+                        RichText::new(tr.tr("trace-shape"))
+                            .small()
+                            .color(palette.text_muted),
+                    );
+                    ui.horizontal(|ui| {
                         changed |= ui
-                            .checkbox(&mut dialog.auto_threshold, tr.tr("trace-auto"))
+                            .selectable_value(&mut dialog.options.dark, true, tr.tr("trace-dark"))
                             .changed();
-                        ui.add_enabled_ui(!dialog.auto_threshold, |ui| {
-                            let mut t = dialog.options.threshold.unwrap_or(128);
-                            let label = ui.label(tr.tr("trace-threshold"));
-                            if ui
-                                .add(egui::Slider::new(&mut t, 1..=254))
-                                .labelled_by(label.id)
-                                .changed()
-                            {
-                                dialog.options.threshold = Some(t);
-                                changed = true;
-                            }
-                        });
-                        let mut smooth = dialog.options.smooth;
-                        let label = ui.label(tr.tr("trace-smooth"));
+                        changed |= ui
+                            .selectable_value(&mut dialog.options.dark, false, tr.tr("trace-light"))
+                            .changed();
+                    });
+                    changed |= ui
+                        .checkbox(&mut dialog.auto_threshold, tr.tr("trace-auto"))
+                        .changed();
+                    ui.add_enabled_ui(!dialog.auto_threshold, |ui| {
+                        let mut t = dialog.options.threshold.unwrap_or(128);
+                        let label = ui.label(tr.tr("trace-threshold"));
                         if ui
-                            .add(egui::Slider::new(&mut smooth, 0..=6))
+                            .add(egui::Slider::new(&mut t, 1..=254))
                             .labelled_by(label.id)
                             .changed()
                         {
-                            dialog.options.smooth = smooth;
+                            dialog.options.threshold = Some(t);
                             changed = true;
-                        }
-                        let label = ui.label(tr.tr("trace-detail"));
-                        changed |= ui
-                            .add(
-                                egui::Slider::new(&mut dialog.options.detail, 0.2..=4.0)
-                                    .logarithmic(true),
-                            )
-                            .labelled_by(label.id)
-                            .changed();
-                        ui.add_space(6.0);
-                        let f = units.millimetres();
-                        let mut shown = dialog.width_mm / f;
-                        if field(
-                            ui,
-                            &tr.tr("trace-width"),
-                            &mut shown,
-                            0.1 / f..=10_000.0 / f,
-                            &unit,
-                        ) {
-                            dialog.width_mm = shown * f;
-                            changed = true;
-                        }
-                        if changed {
-                            dialog.retrace();
-                        }
-                        if let Some(Ok(t)) = &dialog.traced {
-                            let h = dialog.width_mm * f64::from(t.size[1])
-                                / f64::from(t.size[0].max(1));
-                            ui.label(
-                                RichText::new(tr.tr_args(
-                                    "trace-found",
-                                    &[
-                                        ("count", &t.outlines.to_string()),
-                                        ("height", &crate::units::length_text(h, units)),
-                                        ("unit", &unit),
-                                    ],
-                                ))
-                                .small()
-                                .color(palette.text_muted),
-                            );
                         }
                     });
-                });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let ok = matches!(dialog.traced, Some(Ok(_)));
-                    let button = egui::Button::new(
-                        RichText::new(tr.tr("trace-make")).color(palette.on_accent),
-                    )
-                    .fill(palette.accent)
-                    .corner_radius(6.0);
-                    if ui.add_enabled(ok, button).clicked() {
-                        make = true;
+                    let mut smooth = dialog.options.smooth;
+                    let label = ui.label(tr.tr("trace-smooth"));
+                    if ui
+                        .add(egui::Slider::new(&mut smooth, 0..=6))
+                        .labelled_by(label.id)
+                        .changed()
+                    {
+                        dialog.options.smooth = smooth;
+                        changed = true;
                     }
-                    if ui.button(tr.tr("path-dialog-cancel")).clicked() {
-                        cancel = true;
+                    let label = ui.label(tr.tr("trace-detail"));
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut dialog.options.detail, 0.2..=4.0)
+                                .logarithmic(true),
+                        )
+                        .labelled_by(label.id)
+                        .changed();
+                    ui.add_space(6.0);
+                    let f = units.millimetres();
+                    let mut shown = dialog.width_mm / f;
+                    if field(
+                        ui,
+                        &tr.tr("trace-width"),
+                        &mut shown,
+                        0.1 / f..=10_000.0 / f,
+                        &unit,
+                    ) {
+                        dialog.width_mm = shown * f;
+                        changed = true;
+                    }
+                    if changed {
+                        dialog.retrace();
+                    }
+                    if let Some(Ok(t)) = &dialog.traced {
+                        let h =
+                            dialog.width_mm * f64::from(t.size[1]) / f64::from(t.size[0].max(1));
+                        ui.label(
+                            RichText::new(tr.tr_args(
+                                "trace-found",
+                                &[
+                                    ("count", &t.outlines.to_string()),
+                                    ("height", &crate::units::length_text(h, units)),
+                                    ("unit", &unit),
+                                ],
+                            ))
+                            .small()
+                            .color(palette.text_muted),
+                        );
                     }
                 });
             });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let ok = matches!(dialog.traced, Some(Ok(_)));
+                let button =
+                    egui::Button::new(RichText::new(tr.tr("trace-make")).color(palette.on_accent))
+                        .fill(palette.accent)
+                        .corner_radius(6.0);
+                if ui.add_enabled(ok, button).clicked() {
+                    make = true;
+                }
+                if ui.button(tr.tr("path-dialog-cancel")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
         if make {
             if let Some(TraceDialog {
                 traced: Some(Ok(t)),
@@ -327,66 +320,68 @@ impl ShapeItApp {
         let mut open = true;
         let mut make = false;
         let mut cancel = false;
-        egui::Window::new(tr.tr_args("enclosure-title", &[("file", &dialog.file)]))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(380.0)
-            .show(ctx, |ui| {
-                let b = &dialog.board;
-                let size = [b.max[0] - b.min[0], b.max[1] - b.min[1], b.thickness];
-                ui.label(
-                    RichText::new(tr.tr_args(
-                        "enclosure-board",
-                        &[
-                            (
-                                "size",
-                                &format!(
-                                    "{} × {} × {} {unit}",
-                                    crate::units::length_text(size[0], units),
-                                    crate::units::length_text(size[1], units),
-                                    crate::units::length_text(size[2], units)
-                                ),
+        crate::modal::window(
+            ctx,
+            tr.tr_args("enclosure-title", &[("file", &dialog.file)]),
+            &mut open,
+        )
+        .resizable(false)
+        .default_width(380.0)
+        .show(ctx, |ui| {
+            let b = &dialog.board;
+            let size = [b.max[0] - b.min[0], b.max[1] - b.min[1], b.thickness];
+            ui.label(
+                RichText::new(tr.tr_args(
+                    "enclosure-board",
+                    &[
+                        (
+                            "size",
+                            &format!(
+                                "{} × {} × {} {unit}",
+                                crate::units::length_text(size[0], units),
+                                crate::units::length_text(size[1], units),
+                                crate::units::length_text(size[2], units)
                             ),
-                            ("holes", &b.holes.len().to_string()),
-                            ("ports", &b.openings.len().to_string()),
-                        ],
-                    ))
-                    .color(palette.text_muted),
-                );
-                ui.add_space(8.0);
-                let p = &mut dialog.params;
-                for (label, value, lo, hi) in [
-                    (tr.tr("enclosure-wall"), &mut p.wall, 0.8, 20.0),
-                    (tr.tr("enclosure-floor"), &mut p.floor, 0.8, 20.0),
-                    (tr.tr("enclosure-clearance"), &mut p.clearance, 0.0, 50.0),
-                    (tr.tr("enclosure-standoff"), &mut p.standoff, 1.0, 100.0),
-                    (tr.tr("enclosure-above"), &mut p.above, 1.0, 500.0),
-                    (tr.tr("enclosure-lid-thickness"), &mut p.lid, 0.8, 20.0),
-                    (tr.tr("enclosure-port"), &mut p.port, 1.0, 100.0),
-                ] {
-                    let mut shown = *value / f;
-                    if field(ui, &label, &mut shown, lo / f..=hi / f, &unit) {
-                        *value = shown * f;
-                    }
+                        ),
+                        ("holes", &b.holes.len().to_string()),
+                        ("ports", &b.openings.len().to_string()),
+                    ],
+                ))
+                .color(palette.text_muted),
+            );
+            ui.add_space(8.0);
+            let p = &mut dialog.params;
+            for (label, value, lo, hi) in [
+                (tr.tr("enclosure-wall"), &mut p.wall, 0.8, 20.0),
+                (tr.tr("enclosure-floor"), &mut p.floor, 0.8, 20.0),
+                (tr.tr("enclosure-clearance"), &mut p.clearance, 0.0, 50.0),
+                (tr.tr("enclosure-standoff"), &mut p.standoff, 1.0, 100.0),
+                (tr.tr("enclosure-above"), &mut p.above, 1.0, 500.0),
+                (tr.tr("enclosure-lid-thickness"), &mut p.lid, 0.8, 20.0),
+                (tr.tr("enclosure-port"), &mut p.port, 1.0, 100.0),
+            ] {
+                let mut shown = *value / f;
+                if field(ui, &label, &mut shown, lo / f..=hi / f, &unit) {
+                    *value = shown * f;
                 }
-                ui.checkbox(&mut dialog.lid, tr.tr("enclosure-lid"));
-                ui.checkbox(&mut dialog.show_board, tr.tr("enclosure-show-board"));
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let button = egui::Button::new(
-                        RichText::new(tr.tr("enclosure-make")).color(palette.on_accent),
-                    )
-                    .fill(palette.accent)
-                    .corner_radius(6.0);
-                    if ui.add(button).clicked() {
-                        make = true;
-                    }
-                    if ui.button(tr.tr("path-dialog-cancel")).clicked() {
-                        cancel = true;
-                    }
-                });
+            }
+            ui.checkbox(&mut dialog.lid, tr.tr("enclosure-lid"));
+            ui.checkbox(&mut dialog.show_board, tr.tr("enclosure-show-board"));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let button = egui::Button::new(
+                    RichText::new(tr.tr("enclosure-make")).color(palette.on_accent),
+                )
+                .fill(palette.accent)
+                .corner_radius(6.0);
+                if ui.add(button).clicked() {
+                    make = true;
+                }
+                if ui.button(tr.tr("path-dialog-cancel")).clicked() {
+                    cancel = true;
+                }
             });
+        });
         if make {
             if let Some(d) = self.enclosure.take() {
                 let label = self.tr.tr_args("enclosure-step", &[("file", &d.file)]);

@@ -28,6 +28,7 @@ mod lessons;
 mod machining_ui;
 mod make_ui;
 pub mod measure;
+mod modal;
 mod model_ui;
 mod objects_ui;
 mod parts_ui;
@@ -298,6 +299,58 @@ struct ShapeItApp {
     pending_export: Option<exchange_ui::ExportCard>,
     /// The window's context, for threads that finish work to wake it.
     repaint: std::sync::Arc<std::sync::OnceLock<egui::Context>>,
+}
+
+/// The submenu a command is kept in; none: in the menu itself.
+fn submenu_key(id: CommandId) -> Option<&'static str> {
+    use CommandId as C;
+    match id {
+        C::AddBox | C::AddCylinder | C::AddSphere | C::AddCone | C::AddTorus => {
+            Some("menu-group-shapes")
+        }
+        C::Parts | C::Frame | C::Enclosure => Some("menu-group-parts"),
+        C::Extrude | C::Revolve | C::Sweep | C::Loft => Some("menu-group-from-sketch"),
+        C::Fillet
+        | C::Chamfer
+        | C::Shell
+        | C::Hole
+        | C::Draft
+        | C::PushPull
+        | C::OffsetFaces
+        | C::DeleteFaces
+        | C::MoveHole => Some("menu-group-faces"),
+        C::Union
+        | C::Subtract
+        | C::Intersect
+        | C::Copy
+        | C::MoveBody
+        | C::RotateBody
+        | C::Scale
+        | C::Split
+        | C::Mirror
+        | C::Pattern => Some("menu-group-objects"),
+        C::ConstructionPlane | C::ConstructionAxis => Some("menu-group-construction"),
+        C::SheetBase | C::Flange | C::Hem | C::Fold | C::SheetCut | C::FlatPattern | C::Nesting => {
+            Some("menu-group-sheet")
+        }
+        C::PrintOrientation | C::PrintEstimate | C::Lattice | C::Relief | C::Mold => {
+            Some("menu-group-print")
+        }
+        C::Assembly | C::Building | C::Machining | C::Smooth | C::Strength => {
+            Some("menu-group-engineering")
+        }
+        C::Import
+        | C::Export
+        | C::QuickExport
+        | C::SaveImage
+        | C::Record
+        | C::ExportViewer
+        | C::ExportAr
+        | C::CompareFiles => Some("menu-group-exchange"),
+        C::SlicerExport | C::SendToPrinter => Some("menu-group-print"),
+        C::ExportSettings | C::ImportSettings => Some("menu-group-settings"),
+        _ => None,
+    }
 }
 
 /// The name of a picture button of the top bar.
@@ -839,7 +892,6 @@ impl ShapeItApp {
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        let mac = cfg!(target_os = "macos");
         let mut chosen = None;
         // A lesson step lights up its command and the menu holding it.
         let lit = self.lesson_highlight();
@@ -847,24 +899,47 @@ impl ShapeItApp {
         egui::MenuBar::new().ui(ui, |ui| {
             for menu in Menu::ALL {
                 let response = ui.menu_button(self.tr.tr(menu.label_key()), |ui| {
-                    for command in COMMANDS.iter().filter(|c| c.menu == menu) {
-                        let mut button = egui::Button::new(self.tr.tr(command.label_key));
-                        if let Some(s) = self.preset().shortcut(command.id) {
-                            button = button.shortcut_text(s.label_in(mac, &self.layout));
-                        }
-                        let item = ui.add(button);
-                        if lit.as_deref() == Some(command.id.name()) {
-                            ui.painter().rect_stroke(
-                                item.rect.expand(1.0),
-                                4.0,
-                                ring,
-                                egui::StrokeKind::Outside,
-                            );
-                        }
-                        if item.clicked() {
-                            chosen = Some(command.id);
-                        }
-                    }
+                    let room = (ui.ctx().content_rect().height() - 90.0).max(160.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(room)
+                        .show(ui, |ui| {
+                            let mut shown = Vec::new();
+                            for command in COMMANDS.iter().filter(|c| c.menu == menu) {
+                                let Some(group) = submenu_key(command.id) else {
+                                    chosen = self
+                                        .menu_item(ui, command, lit.as_deref(), ring)
+                                        .or(chosen);
+                                    continue;
+                                };
+                                // The whole group stands where its first
+                                // command would.
+                                if shown.contains(&group) {
+                                    continue;
+                                }
+                                shown.push(group);
+                                let holds_lit = COMMANDS.iter().any(|c| {
+                                    lit.as_deref() == Some(c.id.name())
+                                        && submenu_key(c.id) == Some(group)
+                                });
+                                let sub = ui.menu_button(self.tr.tr(group), |ui| {
+                                    for command in COMMANDS.iter().filter(|c| {
+                                        c.menu == menu && submenu_key(c.id) == Some(group)
+                                    }) {
+                                        chosen = self
+                                            .menu_item(ui, command, lit.as_deref(), ring)
+                                            .or(chosen);
+                                    }
+                                });
+                                if holds_lit {
+                                    ui.painter().rect_stroke(
+                                        sub.response.rect.expand(1.0),
+                                        4.0,
+                                        ring,
+                                        egui::StrokeKind::Outside,
+                                    );
+                                }
+                            }
+                        });
                     if menu == Menu::View {
                         ui.separator();
                         self.units_menu(ui);
@@ -886,6 +961,26 @@ impl ShapeItApp {
         if let Some(id) = chosen {
             self.run_command(ui.ctx(), id);
         }
+    }
+
+    fn menu_item(
+        &self,
+        ui: &mut egui::Ui,
+        command: &shapeit_commands::Command,
+        lit: Option<&str>,
+        ring: egui::Stroke,
+    ) -> Option<CommandId> {
+        let mac = cfg!(target_os = "macos");
+        let mut button = egui::Button::new(self.tr.tr(command.label_key));
+        if let Some(s) = self.preset().shortcut(command.id) {
+            button = button.shortcut_text(s.label_in(mac, &self.layout));
+        }
+        let item = ui.add(button);
+        if lit == Some(command.id.name()) {
+            ui.painter()
+                .rect_stroke(item.rect.expand(1.0), 4.0, ring, egui::StrokeKind::Outside);
+        }
+        item.clicked().then_some(command.id)
     }
 
     /// Plan Д-41: the tool rail; a column at a side, a row above or below.
@@ -1116,9 +1211,7 @@ impl ShapeItApp {
         let mut changed_updates = false;
         let mut edit_theme = false;
         let mut import_theme = false;
-        egui::Window::new(self.tr.tr("settings-title"))
-            .open(&mut open)
-            .collapsible(false)
+        crate::modal::window(ctx, self.tr.tr("settings-title"), &mut open)
             .resizable(false)
             .show(ctx, |ui| {
                 egui::Grid::new("settings-grid")
@@ -1314,9 +1407,7 @@ impl ShapeItApp {
 
     fn about_window(&mut self, ctx: &egui::Context) {
         let mut open = self.about_open;
-        egui::Window::new(self.tr.tr("about-title"))
-            .open(&mut open)
-            .collapsible(false)
+        crate::modal::window(ctx, self.tr.tr("about-title"), &mut open)
             .resizable(false)
             .show(ctx, |ui| {
                 ui.heading(self.tr.tr("app-title"));

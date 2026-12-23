@@ -26,9 +26,7 @@ impl ShapeItApp {
         let mut save = false;
         let mut restore = None;
         let mut delete = None;
-        egui::Window::new(self.tr.tr("versions-title"))
-            .open(&mut open)
-            .collapsible(false)
+        crate::modal::window(ctx, self.tr.tr("versions-title"), &mut open)
             .default_width(400.0)
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())

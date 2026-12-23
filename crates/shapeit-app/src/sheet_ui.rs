@@ -267,112 +267,113 @@ impl ShapeItApp {
         let mut open = true;
         let mut export: Option<&'static str> = None;
         let mut nest = false;
-        egui::Window::new(tr.tr_args("sheet-flat-title", &[("name", &name)]))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .pivot(egui::Align2::CENTER_CENTER)
-            .default_pos(ctx.content_rect().center())
-            .show(ctx, |ui| {
-                ui.set_width(480.0);
-                let (sheet, flat, findings) = match &flat {
-                    Ok(x) => x,
-                    Err(why) => {
-                        ui.colored_label(palette.danger, why);
-                        return;
-                    }
-                };
-                let size = flat.size();
-                ui.label(
-                    RichText::new(tr.tr_args(
-                        "sheet-flat-summary",
-                        &[
-                            ("width", &sizes.length(size[0])),
-                            ("height", &sizes.length(size[1])),
-                            ("thickness", &sizes.length(sheet.gauge.thickness)),
-                            (
-                                "k",
-                                &crate::units::fixed(
-                                    sheet.gauge.k_factor,
-                                    2,
-                                    tr.language() == shapeit_i18n::Language::Russian,
-                                ),
+        crate::modal::window(
+            ctx,
+            tr.tr_args("sheet-flat-title", &[("name", &name)]),
+            &mut open,
+        )
+        .resizable(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
+        .show(ctx, |ui| {
+            ui.set_width(480.0);
+            let (sheet, flat, findings) = match &flat {
+                Ok(x) => x,
+                Err(why) => {
+                    ui.colored_label(palette.danger, why);
+                    return;
+                }
+            };
+            let size = flat.size();
+            ui.label(
+                RichText::new(tr.tr_args(
+                    "sheet-flat-summary",
+                    &[
+                        ("width", &sizes.length(size[0])),
+                        ("height", &sizes.length(size[1])),
+                        ("thickness", &sizes.length(sheet.gauge.thickness)),
+                        (
+                            "k",
+                            &crate::units::fixed(
+                                sheet.gauge.k_factor,
+                                2,
+                                tr.language() == shapeit_i18n::Language::Russian,
                             ),
-                        ],
-                    ))
-                    .color(palette.text_muted),
-                );
-                ui.add_space(6.0);
-                draw_flat(ui, &palette, flat, 480.0, 280.0);
-                ui.horizontal(|ui| {
-                    legend(ui, &palette, palette.accent, &tr.tr("sheet-bend-up"));
-                    legend(ui, &palette, palette.warning, &tr.tr("sheet-bend-down"));
-                });
-                ui.add_space(8.0);
-                if flat.table.is_empty() {
-                    ui.label(RichText::new(tr.tr("sheet-no-bends")).color(palette.text_muted));
-                } else {
-                    egui::Frame::new()
-                        .fill(palette.surface)
-                        .stroke(Stroke::new(1.0, palette.border))
-                        .corner_radius(8.0)
-                        .inner_margin(egui::Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            egui::Grid::new("bend-table")
-                                .num_columns(6)
-                                .spacing(vec2(14.0, 4.0))
-                                .striped(true)
-                                .show(ui, |ui| {
-                                    for key in (0..6).map(column_key) {
-                                        ui.label(RichText::new(tr.tr(key)).strong().size(12.0));
-                                    }
-                                    ui.end_row();
-                                    for row in &flat.table {
-                                        ui.label(row.number.to_string());
-                                        ui.label(sizes.angle(row.angle));
-                                        ui.label(sizes.length(row.radius));
-                                        let color = if row.up {
-                                            palette.accent
-                                        } else {
-                                            palette.warning
-                                        };
-                                        let key = direction_key(row.up);
-                                        ui.label(RichText::new(tr.tr(key)).color(color));
-                                        ui.label(sizes.length(row.length));
-                                        ui.label(sizes.length(row.allowance));
-                                        ui.end_row();
-                                    }
-                                });
-                        });
-                }
-                ui.add_space(6.0);
-                if findings.is_empty() {
-                    ui.label(
-                        RichText::new(format!("√ {}", tr.tr("sheet-rules-ok")))
-                            .color(palette.success),
-                    );
-                } else {
-                    for f in findings {
-                        ui.label(
-                            RichText::new(format!("! {}", finding_words(tr, f, &sizes)))
-                                .color(palette.warning),
-                        );
-                    }
-                }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button(tr.tr("sheet-export-dxf")).clicked() {
-                        export = Some("dxf");
-                    }
-                    if ui.button(tr.tr("sheet-export-svg")).clicked() {
-                        export = Some("svg");
-                    }
-                    if ui.button(tr.tr("cmd-nesting")).clicked() {
-                        nest = true;
-                    }
-                });
+                        ),
+                    ],
+                ))
+                .color(palette.text_muted),
+            );
+            ui.add_space(6.0);
+            draw_flat(ui, &palette, flat, 480.0, 280.0);
+            ui.horizontal(|ui| {
+                legend(ui, &palette, palette.accent, &tr.tr("sheet-bend-up"));
+                legend(ui, &palette, palette.warning, &tr.tr("sheet-bend-down"));
             });
+            ui.add_space(8.0);
+            if flat.table.is_empty() {
+                ui.label(RichText::new(tr.tr("sheet-no-bends")).color(palette.text_muted));
+            } else {
+                egui::Frame::new()
+                    .fill(palette.surface)
+                    .stroke(Stroke::new(1.0, palette.border))
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::Grid::new("bend-table")
+                            .num_columns(6)
+                            .spacing(vec2(14.0, 4.0))
+                            .striped(true)
+                            .show(ui, |ui| {
+                                for key in (0..6).map(column_key) {
+                                    ui.label(RichText::new(tr.tr(key)).strong().size(12.0));
+                                }
+                                ui.end_row();
+                                for row in &flat.table {
+                                    ui.label(row.number.to_string());
+                                    ui.label(sizes.angle(row.angle));
+                                    ui.label(sizes.length(row.radius));
+                                    let color = if row.up {
+                                        palette.accent
+                                    } else {
+                                        palette.warning
+                                    };
+                                    let key = direction_key(row.up);
+                                    ui.label(RichText::new(tr.tr(key)).color(color));
+                                    ui.label(sizes.length(row.length));
+                                    ui.label(sizes.length(row.allowance));
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            }
+            ui.add_space(6.0);
+            if findings.is_empty() {
+                ui.label(
+                    RichText::new(format!("√ {}", tr.tr("sheet-rules-ok"))).color(palette.success),
+                );
+            } else {
+                for f in findings {
+                    ui.label(
+                        RichText::new(format!("! {}", finding_words(tr, f, &sizes)))
+                            .color(palette.warning),
+                    );
+                }
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(tr.tr("sheet-export-dxf")).clicked() {
+                    export = Some("dxf");
+                }
+                if ui.button(tr.tr("sheet-export-svg")).clicked() {
+                    export = Some("svg");
+                }
+                if ui.button(tr.tr("cmd-nesting")).clicked() {
+                    nest = true;
+                }
+            });
+        });
         if !open {
             self.sheet.flat = None;
         }
@@ -434,9 +435,7 @@ impl ShapeItApp {
         let unit = crate::units::unit_name(tr, units);
         let mut open = true;
         let mut export = false;
-        egui::Window::new(tr.tr("cmd-nesting"))
-            .open(&mut open)
-            .collapsible(false)
+        crate::modal::window(ctx, tr.tr("cmd-nesting"), &mut open)
             .resizable(false)
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())

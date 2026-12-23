@@ -115,10 +115,8 @@ impl ShapeItApp {
         let mut open = None;
         let mut discard = None;
         let mut later = false;
-        egui::Window::new(self.tr.tr("recover-title"))
-            .collapsible(false)
+        crate::modal::question(ctx, self.tr.tr("recover-title"))
             .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .default_width(380.0)
             .show(ctx, |ui| {
                 ui.label(self.tr.tr("recover-about"));
