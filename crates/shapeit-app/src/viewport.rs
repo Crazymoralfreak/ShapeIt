@@ -47,6 +47,12 @@ pub struct ViewportPanel {
     pub placing: Option<shapeit_core::Primitive>,
     /// A click picks a point of a scan to fit a surface to (Д-37).
     pub fitting: bool,
+    /// Views turn smoothly to where they are sent.
+    pub animate: bool,
+    /// The flight in progress: from, to, and when it began.
+    flight: Option<(Camera, Camera, Option<f64>)>,
+    /// The point of a body the view turns round while it is dragged.
+    pivot: Option<DVec3>,
     gpu: Option<Gpu>,
     /// The software-rendering note was closed for this session.
     software_note_closed: bool,
@@ -139,24 +145,61 @@ const EMPTY_RADIUS: f64 = 100.0;
 
 impl ViewportPanel {
     pub fn set_view(&mut self, view: StandardView) {
-        self.camera.set_view(view);
+        let mut to = self.destination();
+        to.set_view(view);
+        self.fly(to);
         self.view_chosen = true;
     }
 
     /// Turns the view to face a plane with `normal`.
     pub fn look_along(&mut self, normal: [f64; 3]) {
-        self.camera.look_along(DVec3::from_array(normal));
+        let mut to = self.destination();
+        to.look_along(DVec3::from_array(normal));
+        self.fly(to);
         self.view_chosen = true;
     }
 
     /// Fits `bounds` (or an empty scene) into the view.
     pub fn frame_all(&mut self, bounds: Option<(DVec3, DVec3)>) {
+        let mut to = self.destination();
         match bounds {
-            Some((lo, hi)) => self
-                .camera
-                .frame((lo + hi) / 2.0, ((hi - lo).length() / 2.0).max(1.0)),
-            None => self.camera.frame(DVec3::ZERO, EMPTY_RADIUS),
+            Some((lo, hi)) => to.frame((lo + hi) / 2.0, ((hi - lo).length() / 2.0).max(1.0)),
+            None => to.frame(DVec3::ZERO, EMPTY_RADIUS),
         }
+        self.fly(to);
+    }
+
+    /// Where the view will stand once it stops moving.
+    fn destination(&self) -> Camera {
+        self.flight.map_or(self.camera, |(_, to, _)| to)
+    }
+
+    fn fly(&mut self, to: Camera) {
+        if self.animate {
+            self.flight = Some((self.camera, to, None));
+        } else {
+            self.camera = to;
+        }
+    }
+
+    /// Moves a flight on by the time of this frame.
+    fn step_flight(&mut self, ctx: &egui::Context) {
+        const SECONDS: f64 = 0.25;
+        let Some((from, to, began)) = self.flight else {
+            return;
+        };
+        let now = ctx.input(|i| i.time);
+        let began = began.unwrap_or(now);
+        let t = (now - began) / SECONDS;
+        if t >= 1.0 {
+            self.camera = to;
+            self.flight = None;
+        } else {
+            // Starts and stops gently.
+            self.camera = from.toward(&to, t * t * (3.0 - 2.0 * t));
+            self.flight = Some((from, to, Some(began)));
+        }
+        ctx.request_repaint();
     }
 
     /// The meshes of `workspace` as the viewport draws them, and a key that
@@ -366,6 +409,23 @@ impl ViewportPanel {
             .on_hover_cursor(egui::CursorIcon::Default);
         let label = tr.tr("viewport-label");
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, label.clone()));
+        self.step_flight(ui.ctx());
+        if response.drag_started() {
+            // Turning goes round what the drag began on.
+            self.pivot = response.interact_pointer_pos().and_then(|p| {
+                let camera = self.camera;
+                let view = View {
+                    camera: &camera,
+                    width: f64::from(rect.width()),
+                    height: f64::from(rect.height()),
+                };
+                let d = p - rect.center();
+                let (o, direction) = view.ray_of(DVec2::new(f64::from(d.x), f64::from(d.y)));
+                workspace
+                    .hit(o, direction)
+                    .map(|(distance, _, _)| o + direction * distance)
+            });
+        }
         self.navigate(ui, &response, rect);
         let mut actions = Vec::new();
         let camera = self.camera;
@@ -1257,9 +1317,14 @@ impl ViewportPanel {
             response.dragged_by(drag.button) && drag.is(drag.button, modifiers)
         };
         if self.navigation.pan.iter().any(dragged) {
+            self.flight = None;
             self.camera.pan(delta, height);
         } else if dragged(&self.navigation.orbit) {
-            self.camera.orbit(delta);
+            self.flight = None;
+            match self.pivot {
+                Some(pivot) => self.camera.orbit_about(pivot, delta),
+                None => self.camera.orbit(delta),
+            }
         }
 
         if let Some(touch) = ui.input(|i| i.multi_touch()) {
@@ -1286,6 +1351,7 @@ impl ViewportPanel {
 
     fn zoom(&mut self, factor: f64, at: egui::Vec2, height: f64) {
         if (factor - 1.0).abs() > 1e-6 {
+            self.flight = None;
             self.camera
                 .zoom(factor, DVec2::new(f64::from(at.x), f64::from(at.y)), height);
         }

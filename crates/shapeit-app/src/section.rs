@@ -94,7 +94,36 @@ fn axis_key(axis: usize) -> &'static str {
     }
 }
 
+/// The way a face's triangles look, all of them together.
+fn face_normal(mesh: &shapeit_core::Mesh, face: usize) -> Option<DVec3> {
+    mesh.face_members(face)
+        .into_iter()
+        .filter_map(|m| mesh.faces.get(m))
+        .flat_map(|&(start, end)| start..end)
+        .filter_map(|t| {
+            let c = mesh.indices.get(3 * t as usize..3 * t as usize + 3)?;
+            let p = [0, 1, 2].map(|i| DVec3::from(mesh.positions[c[i] as usize].map(f64::from)));
+            Some((p[1] - p[0]).cross(p[2] - p[0]))
+        })
+        .sum::<DVec3>()
+        .try_normalize()
+}
+
 impl ShapeItApp {
+    /// Turns the view to face the picked face.
+    pub(crate) fn look_at_face(&mut self) {
+        let normal = self.workspace.parts.first().and_then(|&(body, part)| {
+            let shapeit_document::commands::Part::Face(k) = part else {
+                return None;
+            };
+            face_normal(self.workspace.built.meshes.get(&body)?, k)
+        });
+        match normal {
+            Some(n) => self.viewport.look_along(n.to_array()),
+            None => self.notices.push(self.tr.tr("normal-to-nothing")),
+        }
+    }
+
     /// The middle of what is shown, where a new plane goes through.
     fn middle(&self) -> DVec3 {
         self.workspace
@@ -126,23 +155,7 @@ impl ShapeItApp {
         };
         let mesh = self.workspace.built.meshes.get(&body)?;
         let at = DVec3::from(crate::picking::face_point(mesh, k)?);
-        // The way the face's triangles look, all of them together.
-        let normal = mesh
-            .face_members(k)
-            .into_iter()
-            .filter_map(|m| mesh.faces.get(m))
-            .flat_map(|&(start, end)| start..end)
-            .filter_map(|t| {
-                let c = mesh.indices.get(3 * t as usize..3 * t as usize + 3)?;
-                let p =
-                    [0, 1, 2].map(|i| DVec3::from(mesh.positions[c[i] as usize].map(f64::from)));
-                Some((p[1] - p[0]).cross(p[2] - p[0]))
-            })
-            .sum::<DVec3>()
-            .normalize_or_zero();
-        if normal == DVec3::ZERO {
-            return None;
-        }
+        let normal = face_normal(mesh, k)?;
         Some(Cut {
             normal,
             offset: at.dot(normal) - 1e-3,

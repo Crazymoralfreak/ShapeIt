@@ -140,6 +140,8 @@ pub struct Settings {
     /// The toolbar under the menu (plan Д-41), and names under its icons.
     pub toolbar: bool,
     pub toolbar_labels: bool,
+    /// Views and panels move smoothly instead of jumping.
+    pub animations: bool,
     /// The history timeline along the bottom of the view (plan phase 5).
     pub timeline: bool,
     /// How far each lesson went, by its id.
@@ -223,6 +225,7 @@ impl Default for Settings {
             show_sizes: true,
             toolbar: true,
             toolbar_labels: true,
+            animations: true,
             timeline: true,
             lessons: std::collections::BTreeMap::new(),
             preset: "shapeit".to_owned(),

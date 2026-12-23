@@ -4950,3 +4950,47 @@ fn only_the_selection_is_shown_or_the_rest_seen_through() {
     h.run();
     assert!(h.state().workspace.isolation.is_none());
 }
+
+#[test]
+fn the_view_flies_to_a_face_and_turns_round_what_is_dragged() {
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [20, 20, 10]}),
+    );
+    h.state_mut().start_closed = true;
+    h.state_mut().workspace.selection.clear();
+    h.run();
+    // Nothing picked: the view stays.
+    let before = h.state().viewport.camera;
+    h.key_press(egui::Key::N);
+    h.run();
+    assert_eq!(h.state().viewport.camera, before);
+
+    let body = h.state().workspace.document().steps[0].id;
+    let mesh = h.state().workspace.built.meshes[&body].clone();
+    let top = mesh
+        .face_roots()
+        .find(|&k| (crate::picking::face_point(&mesh, k).unwrap()[2] - 10.0).abs() < 1e-6)
+        .unwrap();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((body, Part::Face(top))), false);
+    // With smooth motion on, the view gets there in a few frames.
+    h.state_mut().animations_allowed = true;
+    h.run_steps(1);
+    h.state_mut().run_command(&ctx, CommandId::ViewNormalTo);
+    h.run_steps(1);
+    let half = h.state().viewport.camera.pitch;
+    assert!(half < 1.5, "{half}");
+    h.run_steps(6);
+    let pitch = h.state().viewport.camera.pitch;
+    assert!(
+        (pitch - std::f64::consts::FRAC_PI_2).abs() < 1e-3,
+        "{pitch}"
+    );
+}

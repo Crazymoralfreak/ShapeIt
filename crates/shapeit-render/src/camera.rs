@@ -135,6 +135,33 @@ impl Camera {
         self.yaw = self.yaw.rem_euclid(std::f64::consts::TAU);
     }
 
+    /// Turns as [`Camera::orbit`] does, but round `pivot`: what is under
+    /// the pointer stays where it is on screen.
+    pub fn orbit_about(&mut self, pivot: DVec3, delta: DVec2) {
+        let (right, up) = self.right_up();
+        let back = self.back();
+        let off = self.target - pivot;
+        let parts = [off.dot(right), off.dot(up), off.dot(back)];
+        self.orbit(delta);
+        let (right, up) = self.right_up();
+        self.target = pivot + right * parts[0] + up * parts[1] + self.back() * parts[2];
+    }
+
+    /// The camera a fraction `t` of the way from `self` to `to`, turning
+    /// the short way round.
+    pub fn toward(&self, to: &Camera, t: f64) -> Camera {
+        use std::f64::consts::{PI, TAU};
+        let t = t.clamp(0.0, 1.0);
+        let turn = (to.yaw - self.yaw + PI).rem_euclid(TAU) - PI;
+        Camera {
+            target: self.target.lerp(to.target, t),
+            distance: self.distance + (to.distance - self.distance) * t,
+            yaw: self.yaw + turn * t,
+            pitch: self.pitch + (to.pitch - self.pitch) * t,
+            projection: to.projection,
+        }
+    }
+
     /// World size of one point at the target, for a viewport `height`
     /// points tall.
     pub fn units_per_point(&self, height: f64) -> f64 {
@@ -369,5 +396,28 @@ mod tests {
         camera.zoom(f64::NAN, DVec2::ZERO, H);
         camera.zoom(0.0, DVec2::ZERO, H);
         assert_eq!(camera, before);
+    }
+
+    #[test]
+    fn turning_round_a_point_keeps_it_on_screen_and_flights_end_where_asked() {
+        let mut camera = Camera::default();
+        camera.frame(DVec3::ZERO, 50.0);
+        let pivot = DVec3::new(10.0, -5.0, 3.0);
+        let before = camera.project(pivot, 800.0, 600.0).unwrap();
+        camera.orbit_about(pivot, DVec2::new(40.0, 25.0));
+        let after = camera.project(pivot, 800.0, 600.0).unwrap();
+        assert!(before.distance(after) < 1e-6, "{before} {after}");
+        let mut to = camera;
+        to.set_view(StandardView::Top);
+        let end = camera.toward(&to, 1.0);
+        assert!((end.pitch - to.pitch).abs() < 1e-12);
+        assert!(
+            (end.yaw - to.yaw)
+                .rem_euclid(std::f64::consts::TAU)
+                .min(1.0)
+                < 1e-9
+                || (to.yaw - end.yaw).rem_euclid(std::f64::consts::TAU) < 1e-9
+        );
+        assert_eq!(camera.toward(&to, 0.0).target, camera.target);
     }
 }

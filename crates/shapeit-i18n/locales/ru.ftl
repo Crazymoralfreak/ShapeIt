@@ -1790,3 +1790,6 @@ section-off = Убрать разрез
 section-arrow = Двигать секущую плоскость
 isolate-show-all = Показать всё
 isolate-nothing = Сначала выберите объект, который нужно оставить на виду.
+cmd-view-normal-to = Вид на грань
+normal-to-nothing = Сначала выберите грань.
+setting-animations = Плавные движения

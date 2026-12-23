@@ -175,6 +175,7 @@ fn run_window(startup: Startup, software: bool, fell_back: bool) -> eframe::Resu
         Box::new(move |cc| {
             let open = startup.open.clone();
             let mut app = ShapeItApp::new(tr, startup);
+            app.animations_allowed = true;
             app.render = cc.wgpu_render_state.clone();
             if fell_back {
                 app.notices.push(app.tr.tr("render-fell-back"));
@@ -203,6 +204,8 @@ struct ShapeItApp {
     settings_open: bool,
     /// Messages for the user, shown at the top until dismissed.
     notices: Vec<String>,
+    /// Set by the window itself: the headless tests and pictures jump.
+    animations_allowed: bool,
     about_open: bool,
     updater: Updater,
     /// Themes from the `themes` folder of the settings.
@@ -411,6 +414,7 @@ impl ShapeItApp {
             settings: startup.settings,
             settings_open: false,
             notices,
+            animations_allowed: false,
             about_open: false,
             updater: Updater::new(),
             user_themes,
@@ -874,6 +878,7 @@ impl ShapeItApp {
             CommandId::ViewSection => self.toggle_section(),
             CommandId::ViewIsolate => self.isolate(false),
             CommandId::ViewSeeThrough => self.isolate(true),
+            CommandId::ViewNormalTo => self.look_at_face(),
             CommandId::ReportProblem => self.open_report(),
             CommandId::ExportSettings => self.export_settings(),
             CommandId::ImportSettings => self.import_settings(ctx),
@@ -1466,6 +1471,7 @@ impl ShapeItApp {
     /// One frame of the whole window; separate from `eframe::App` so tests
     /// can drive it without a real window.
     fn draw(&mut self, ui: &mut egui::Ui) {
+        self.viewport.animate = self.animations_allowed && self.settings.animations;
         let ctx = ui.ctx().clone();
         let _ = self.repaint.set(ctx.clone());
         self.take_dropped(&ctx);
@@ -1654,6 +1660,12 @@ impl ShapeItApp {
                 &mut self.settings.timeline,
                 self.tr.tr("menu-timeline"),
             ))
+            .changed();
+        changed |= ui
+            .checkbox(
+                &mut self.settings.animations,
+                self.tr.tr("setting-animations"),
+            )
             .changed();
         if ui.button(self.tr.tr("menu-slow")).clicked() {
             self.slow_open = true;

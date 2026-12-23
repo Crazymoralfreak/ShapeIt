@@ -1783,3 +1783,6 @@ section-off = Close the section
 section-arrow = Move the cutting plane
 isolate-show-all = Show everything
 isolate-nothing = Pick the object to keep in view first.
+cmd-view-normal-to = Look at the face
+normal-to-nothing = Pick a face first.
+setting-animations = Smooth motion
