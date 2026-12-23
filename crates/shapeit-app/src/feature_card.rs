@@ -335,6 +335,14 @@ impl FeatureCard {
 
     /// The card with lengths typed in `units`; the starting length keeps
     /// its size in millimetres.
+    /// Starts from the value the same tool was last confirmed with.
+    pub fn recall(mut self, last: &std::collections::BTreeMap<String, String>) -> Self {
+        if let Some(value) = last.get(self.kind.label_key()) {
+            self.distance.clone_from(value);
+        }
+        self
+    }
+
     pub fn with_units(mut self, units: shapeit_document::Units) -> Self {
         if let Ok(mm) = shapeit_numbers::evaluate_plain(&self.distance) {
             self.distance = crate::units::length_text(mm, units);

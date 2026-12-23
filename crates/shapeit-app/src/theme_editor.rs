@@ -147,81 +147,87 @@ impl ThemeEditor {
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                egui::Grid::new("theme-editor-grid")
-                    .num_columns(2)
-                    .spacing([16.0, 8.0])
+                // The colours scroll; the buttons stay in sight.
+                let room = (ui.ctx().content_rect().height() - 150.0).max(120.0);
+                egui::ScrollArea::vertical()
+                    .max_height(room)
                     .show(ui, |ui| {
-                        let label = ui.label(tr.tr("theme-editor-name")).id;
-                        if ui
-                            .text_edit_singleline(&mut self.name)
-                            .labelled_by(label)
-                            .changed()
-                        {
-                            self.sync_names();
-                        }
-                        ui.end_row();
-                        ui.label("");
-                        ui.checkbox(&mut self.draft.dark, tr.tr("theme-editor-dark"));
-                        ui.end_row();
-                        for (token, value) in tokens(&mut self.draft.colors) {
-                            colour_row(ui, tr, token, value);
-                        }
-                    });
-                egui::CollapsingHeader::new(tr.tr("theme-editor-viewport"))
-                    .id_salt("theme-editor-viewport")
-                    .show(ui, |ui| {
-                        egui::Grid::new("theme-editor-viewport-grid")
+                        egui::Grid::new("theme-editor-grid")
                             .num_columns(2)
                             .spacing([16.0, 8.0])
                             .show(ui, |ui| {
-                                let dark = self.draft.dark;
-                                let viewport = self
-                                    .draft
-                                    .viewport
-                                    .get_or_insert_with(|| ViewportColors::fallback(dark));
-                                for (token, value) in viewport_tokens(viewport) {
+                                let label = ui.label(tr.tr("theme-editor-name")).id;
+                                if ui
+                                    .text_edit_singleline(&mut self.name)
+                                    .labelled_by(label)
+                                    .changed()
+                                {
+                                    self.sync_names();
+                                }
+                                ui.end_row();
+                                ui.label("");
+                                ui.checkbox(&mut self.draft.dark, tr.tr("theme-editor-dark"));
+                                ui.end_row();
+                                for (token, value) in tokens(&mut self.draft.colors) {
                                     colour_row(ui, tr, token, value);
                                 }
                             });
-                    });
+                        egui::CollapsingHeader::new(tr.tr("theme-editor-viewport"))
+                            .id_salt("theme-editor-viewport")
+                            .show(ui, |ui| {
+                                egui::Grid::new("theme-editor-viewport-grid")
+                                    .num_columns(2)
+                                    .spacing([16.0, 8.0])
+                                    .show(ui, |ui| {
+                                        let dark = self.draft.dark;
+                                        let viewport = self
+                                            .draft
+                                            .viewport
+                                            .get_or_insert_with(|| ViewportColors::fallback(dark));
+                                        for (token, value) in viewport_tokens(viewport) {
+                                            colour_row(ui, tr, token, value);
+                                        }
+                                    });
+                            });
 
-                ui.separator();
-                match Palette::resolve(&self.draft, accent_id) {
-                    Some(palette) => {
-                        let problems = contrast_problems(&palette);
-                        if problems.is_empty() {
-                            ui.label(tr.tr("theme-editor-contrast-ok"));
-                        } else {
-                            ui.colored_label(
-                                ui.visuals().warn_fg_color,
-                                tr.tr("theme-editor-contrast-low"),
-                            );
-                            for p in problems.iter().take(6) {
-                                ui.label(tr.tr_args(
-                                    "theme-editor-contrast-pair",
-                                    &[
-                                        ("fg", &tr.tr(token_key(p.foreground))),
-                                        ("bg", &tr.tr(token_key(p.background))),
-                                        ("ratio", &format!("{:.1}", p.ratio)),
-                                        ("min", &format!("{:.1}", p.minimum)),
-                                    ],
-                                ));
+                        ui.separator();
+                        match Palette::resolve(&self.draft, accent_id) {
+                            Some(palette) => {
+                                let problems = contrast_problems(&palette);
+                                if problems.is_empty() {
+                                    ui.label(tr.tr("theme-editor-contrast-ok"));
+                                } else {
+                                    ui.colored_label(
+                                        ui.visuals().warn_fg_color,
+                                        tr.tr("theme-editor-contrast-low"),
+                                    );
+                                    for p in problems.iter().take(6) {
+                                        ui.label(tr.tr_args(
+                                            "theme-editor-contrast-pair",
+                                            &[
+                                                ("fg", &tr.tr(token_key(p.foreground))),
+                                                ("bg", &tr.tr(token_key(p.background))),
+                                                ("ratio", &format!("{:.1}", p.ratio)),
+                                                ("min", &format!("{:.1}", p.minimum)),
+                                            ],
+                                        ));
+                                    }
+                                    if problems.len() > 6 {
+                                        ui.label(tr.tr_args(
+                                            "theme-editor-contrast-more",
+                                            &[("count", &(problems.len() - 6).to_string())],
+                                        ));
+                                    }
+                                }
                             }
-                            if problems.len() > 6 {
-                                ui.label(tr.tr_args(
-                                    "theme-editor-contrast-more",
-                                    &[("count", &(problems.len() - 6).to_string())],
-                                ));
+                            None => {
+                                ui.colored_label(
+                                    ui.visuals().error_fg_color,
+                                    tr.tr("theme-editor-invalid"),
+                                );
                             }
                         }
-                    }
-                    None => {
-                        ui.colored_label(
-                            ui.visuals().error_fg_color,
-                            tr.tr("theme-editor-invalid"),
-                        );
-                    }
-                }
+                    });
 
                 ui.separator();
                 ui.horizontal(|ui| {

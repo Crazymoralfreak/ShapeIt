@@ -1541,7 +1541,8 @@ impl ShapeItApp {
         // An axis must be a line; other selected curves are not.
         let axis = axis.filter(|id| self.sketch_lines(sketch).contains(id));
         let mut card = crate::feature_card::FeatureCard::new(kind, sketch, regions.clone(), axis)
-            .with_units(self.workspace.document().units);
+            .with_units(self.workspace.document().units)
+            .recall(&self.settings.last);
         if card.kind == crate::feature_card::Kind::Extrude
             && let Some(Operation::Sketch { sketch }) =
                 self.workspace.document().step(sketch).map(|s| &s.operation)
@@ -1581,7 +1582,14 @@ impl ShapeItApp {
             return;
         };
         match action {
-            CardAction::Apply => self.feature = None,
+            CardAction::Apply => {
+                if card.step.is_some() && !card.distance.is_empty() {
+                    let name = card.kind.label_key().to_owned();
+                    self.settings.last.insert(name, card.distance.clone());
+                    self.save_settings();
+                }
+                self.feature = None;
+            }
             CardAction::Cancel => {
                 if card.step.is_some() {
                     self.workspace.undo();
@@ -1771,7 +1779,8 @@ impl ShapeItApp {
                 Vec::new(),
                 None,
             )
-            .with_units(self.workspace.document().units),
+            .with_units(self.workspace.document().units)
+            .recall(&self.settings.last),
         );
         self.feature_action(crate::feature_card::CardAction::Changed);
     }
@@ -1787,7 +1796,8 @@ impl ShapeItApp {
                 Vec::new(),
                 None,
             )
-            .with_units(self.workspace.document().units),
+            .with_units(self.workspace.document().units)
+            .recall(&self.settings.last),
         );
         self.feature_action(crate::feature_card::CardAction::Changed);
     }

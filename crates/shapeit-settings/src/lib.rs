@@ -149,6 +149,8 @@ pub struct Settings {
     pub preset: String,
     /// Printers to send to (plan Д-19); their keys are in the keyring.
     pub printers: Vec<PrinterSettings>,
+    /// The value each tool was last confirmed with, by the tool's name.
+    pub last: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,6 +217,7 @@ impl Default for Settings {
             lessons: std::collections::BTreeMap::new(),
             preset: "shapeit".to_owned(),
             printers: Vec::new(),
+            last: std::collections::BTreeMap::new(),
         }
     }
 }

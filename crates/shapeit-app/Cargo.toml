@@ -14,7 +14,7 @@ workspace = true
 [dependencies]
 shapeit-showcase.workspace = true
 shapeit-materials.workspace = true
-eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "accesskit", "links", "wayland", "x11"] }
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "accesskit", "links", "persistence", "wayland", "x11"] }
 egui_commonmark = "0.27"
 rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }

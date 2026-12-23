@@ -4450,3 +4450,38 @@ fn edges_of_a_body_are_projected_and_tab_parts_two_typed_numbers() {
     }
     assert_eq!(h.state().sketch.as_ref().unwrap().typed, "30;10");
 }
+
+#[test]
+fn a_tool_starts_from_the_value_it_was_last_confirmed_with() {
+    use crate::feature_card::CardAction;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let shell = |h: &mut Harness<'static, ShapeItApp>| {
+        let c = shapeit_document::commands::command(
+            h.state().workspace.document(),
+            "model.box",
+            &serde_json::json!({"size": [20, 20, 10]}),
+        )
+        .unwrap();
+        h.state_mut()
+            .workspace
+            .change("box", |d| shapeit_document::commands::apply(d, c));
+        settle(h);
+        let body = h.state().workspace.document().steps.last().unwrap().id;
+        h.state_mut().workspace.selection = vec![body];
+        let ctx = h.ctx.clone();
+        h.state_mut().run_command(&ctx, CommandId::Shell);
+        settle(h);
+    };
+    let _ = &ctx;
+    shell(&mut h);
+    assert_eq!(h.state().feature.as_ref().unwrap().distance, "2");
+    h.state_mut().feature.as_mut().unwrap().distance = "3".into();
+    h.state_mut().feature_action(CardAction::Changed);
+    settle(&mut h);
+    h.state_mut().feature_action(CardAction::Apply);
+    settle(&mut h);
+    shell(&mut h);
+    assert_eq!(h.state().feature.as_ref().unwrap().distance, "3");
+}

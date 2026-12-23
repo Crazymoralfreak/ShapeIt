@@ -311,6 +311,18 @@ impl Palette {
         v.widgets.active.bg_stroke = Stroke::new(line + 1.0, self.accent);
         v.widgets.open.bg_stroke = Stroke::new(line, self.accent);
         v.text_cursor.stroke = Stroke::new(2.0, self.accent);
+        let card = egui::CornerRadius::same(CARD_RADIUS);
+        v.window_corner_radius = card;
+        v.menu_corner_radius = card;
+        for w in [
+            &mut v.widgets.noninteractive,
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
+            w.corner_radius = egui::CornerRadius::same(RADIUS);
+        }
         v
     }
 }
@@ -452,6 +464,46 @@ fn add_symbol_font(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// Corner radius of buttons, fields and segments.
+pub const RADIUS: u8 = 8;
+/// Corner radius of windows and cards.
+pub const CARD_RADIUS: u8 = 12;
+
+/// The one shape of every control: the same sizes, spacing and corners in
+/// all themes.
+fn apply_shape(ctx: &egui::Context) {
+    ctx.all_styles_mut(|style| {
+        use egui::{CornerRadius, FontId, TextStyle};
+        let spacing = &mut style.spacing;
+        spacing.item_spacing = egui::vec2(8.0, 6.0);
+        spacing.button_padding = egui::vec2(10.0, 4.0);
+        spacing.interact_size.y = 28.0;
+        spacing.window_margin = egui::Margin::same(14);
+        spacing.menu_margin = egui::Margin::same(8);
+        for (name, size) in [
+            (TextStyle::Heading, 18.0),
+            (TextStyle::Body, 14.0),
+            (TextStyle::Button, 14.0),
+            (TextStyle::Small, 12.0),
+        ] {
+            style.text_styles.insert(name, FontId::proportional(size));
+        }
+        let radius = CornerRadius::same(RADIUS);
+        let visuals = &mut style.visuals;
+        visuals.window_corner_radius = CornerRadius::same(CARD_RADIUS);
+        visuals.menu_corner_radius = CornerRadius::same(CARD_RADIUS);
+        for w in [
+            &mut visuals.widgets.noninteractive,
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+            &mut visuals.widgets.open,
+        ] {
+            w.corner_radius = radius;
+        }
+    });
+}
+
 /// Installs the theme `theme_id` with `accent_id` into `ctx`. `system`
 /// follows the light or dark setting of the system with the Light and Dark
 /// themes, or the high-contrast ones when the system asks for high
@@ -465,6 +517,7 @@ pub fn apply(
     extra: &[ThemeSpec],
 ) {
     add_symbol_font(ctx);
+    apply_shape(ctx);
     let find = |id: &str| extra.iter().chain(builtin_themes()).find(|t| t.id == id);
     let palette =
         |id: &str| find(id).and_then(|t| Palette::resolve_with(t, accent_id, system.accent));

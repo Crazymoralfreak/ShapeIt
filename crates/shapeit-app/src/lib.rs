@@ -158,6 +158,10 @@ fn run_window(startup: Startup, software: bool, fell_back: bool) -> eframe::Resu
             .with_min_inner_size([640.0, 480.0])
             .with_icon(window_icon()),
         wgpu_options: wgpu_options(software),
+        // The window's place and size and the width of the panels are as
+        // they were left; kept with the settings, so a portable copy too.
+        persist_window: startup.paths.is_some() && startup.measure.is_none(),
+        persistence_path: startup.paths.as_ref().map(|p| p.config.join("window.ron")),
         ..Default::default()
     };
     eframe::run_native(
