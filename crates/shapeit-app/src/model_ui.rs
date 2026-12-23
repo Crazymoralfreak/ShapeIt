@@ -2068,7 +2068,13 @@ impl ShapeItApp {
                 if self.feature.is_some() {
                     self.feature_action(CardAction::Apply);
                 }
-                self.feature = Some(self.grip_card(&grip));
+                let mut card = self.grip_card(&grip);
+                if self.viewport.copy_held
+                    && let crate::handles::Grip::Move { body, .. } = grip
+                {
+                    card.kind = crate::feature_card::Kind::Copy { body };
+                }
+                self.feature = Some(card);
                 self.grip_closing = false;
                 self.grip = Some(grip);
             }

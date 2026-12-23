@@ -1793,3 +1793,7 @@ isolate-nothing = Сначала выберите объект, который �
 cmd-view-normal-to = Вид на грань
 normal-to-nothing = Сначала выберите грань.
 setting-animations = Плавные движения
+cmd-copy-objects = Копировать объекты
+cmd-paste-objects = Вставить объекты
+copy-nothing = Сначала выберите, что копировать.
+copy-gone = Скопированных объектов больше нет.

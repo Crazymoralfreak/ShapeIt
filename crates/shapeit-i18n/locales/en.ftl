@@ -1786,3 +1786,7 @@ isolate-nothing = Pick the object to keep in view first.
 cmd-view-normal-to = Look at the face
 normal-to-nothing = Pick a face first.
 setting-animations = Smooth motion
+cmd-copy-objects = Copy objects
+cmd-paste-objects = Paste objects
+copy-nothing = Pick what to copy first.
+copy-gone = The copied objects are gone.

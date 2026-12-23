@@ -4994,3 +4994,66 @@ fn the_view_flies_to_a_face_and_turns_round_what_is_dragged() {
         "{pitch}"
     );
 }
+
+#[test]
+fn objects_are_copied_and_pasted_and_a_ctrl_drag_leaves_a_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [20, 20, 10]}),
+    );
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [10, 10, 10], "at": [30, 0, 0]}),
+    );
+    h.state_mut().start_closed = true;
+    let ids: Vec<_> = h
+        .state()
+        .workspace
+        .document()
+        .steps
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    h.state_mut().workspace.selection = ids.clone();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    settle(&mut h);
+    let state = h.state();
+    assert_eq!(state.workspace.built.meshes.len(), 4);
+    assert_eq!(state.workspace.selection.len(), 2);
+    // Both set aside by the same step: they keep their places.
+    let x = |id| state.workspace.built.mass[&id].min[0];
+    let copies = state.workspace.selection.clone();
+    assert_eq!(x(copies[1]) - x(copies[0]), 30.0);
+    assert!(x(copies[0]) >= 40.0, "{}", x(copies[0]));
+    // One undo takes both away.
+    h.state_mut().workspace.undo();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 2);
+
+    // Ctrl held as the arrow is taken: a copy, not a move.
+    h.state_mut().workspace.selection = vec![ids[0]];
+    h.state_mut().viewport.copy_held = true;
+    h.state_mut()
+        .handle_event(crate::viewport::HandleEvent::Start(
+            crate::handles::Grip::Move {
+                body: ids[0],
+                axis: 0,
+            },
+        ));
+    h.state_mut()
+        .handle_event(crate::viewport::HandleEvent::Drag(50.0));
+    settle(&mut h);
+    h.state_mut()
+        .handle_event(crate::viewport::HandleEvent::End);
+    settle(&mut h);
+    let state = h.state();
+    assert_eq!(state.workspace.built.meshes.len(), 3);
+    assert_eq!(state.workspace.built.mass[&ids[0]].min[0], 0.0);
+}

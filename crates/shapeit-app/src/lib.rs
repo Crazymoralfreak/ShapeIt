@@ -15,6 +15,7 @@ mod blanks_ui;
 mod bridge;
 mod building_ui;
 mod chat;
+mod clipboard;
 mod document;
 mod drawing_ui;
 mod examples;
@@ -206,6 +207,8 @@ struct ShapeItApp {
     notices: Vec<String>,
     /// Set by the window itself: the headless tests and pictures jump.
     animations_allowed: bool,
+    /// The objects last copied.
+    clipboard: Vec<shapeit_document::StepId>,
     about_open: bool,
     updater: Updater,
     /// Themes from the `themes` folder of the settings.
@@ -415,6 +418,7 @@ impl ShapeItApp {
             settings_open: false,
             notices,
             animations_allowed: false,
+            clipboard: Vec::new(),
             about_open: false,
             updater: Updater::new(),
             user_themes,
@@ -876,6 +880,8 @@ impl ShapeItApp {
             CommandId::ViewIsometric => self.viewport.set_view(StandardView::Isometric),
             CommandId::ViewProjection => self.viewport.toggle_projection(),
             CommandId::ViewSection => self.toggle_section(),
+            CommandId::CopyObjects => self.copy_objects(ctx),
+            CommandId::PasteObjects => self.paste_objects(),
             CommandId::ViewIsolate => self.isolate(false),
             CommandId::ViewSeeThrough => self.isolate(true),
             CommandId::ViewNormalTo => self.look_at_face(),
@@ -1513,6 +1519,22 @@ impl ShapeItApp {
         self.viewport.navigation = preset.navigation();
         for id in ctx.input(|i| shapeit_commands::triggered_in(i, typing, preset)) {
             self.run_command(&ctx, id);
+        }
+        // The window hands Ctrl+C and Ctrl+V over as copy and paste, not as
+        // keys.
+        if !typing && self.sketch.is_none() {
+            let (copy, paste) = ctx.input(|i| {
+                (
+                    i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+                    i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))),
+                )
+            });
+            if copy && !(self.workspace.selection.is_empty() && self.workspace.parts.is_empty()) {
+                self.run_command(&ctx, CommandId::CopyObjects);
+            }
+            if paste {
+                self.run_command(&ctx, CommandId::PasteObjects);
+            }
         }
         // Enter puts a primitive being placed beside the other bodies.
         if self.viewport.placing.is_some()

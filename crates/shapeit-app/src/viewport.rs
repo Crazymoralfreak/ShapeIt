@@ -47,6 +47,8 @@ pub struct ViewportPanel {
     pub placing: Option<shapeit_core::Primitive>,
     /// A click picks a point of a scan to fit a surface to (Д-37).
     pub fitting: bool,
+    /// Ctrl is held: an object dragged by its arrow leaves a copy behind.
+    pub copy_held: bool,
     /// Views turn smoothly to where they are sent.
     pub animate: bool,
     /// The flight in progress: from, to, and when it began.
@@ -410,6 +412,7 @@ impl ViewportPanel {
         let label = tr.tr("viewport-label");
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, label.clone()));
         self.step_flight(ui.ctx());
+        self.copy_held = ui.input(|i| i.modifiers.command);
         if response.drag_started() {
             // Turning goes round what the drag began on.
             self.pivot = response.interact_pointer_pos().and_then(|p| {
