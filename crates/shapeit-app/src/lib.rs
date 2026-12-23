@@ -64,6 +64,7 @@ mod updates;
 mod variants_ui;
 mod versions_ui;
 mod viewport;
+mod wheel;
 
 use help_window::HelpWindow;
 use report::ReportWindow;

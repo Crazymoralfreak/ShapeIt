@@ -49,6 +49,8 @@ pub struct ViewportPanel {
     pub fitting: bool,
     /// Ctrl is held: an object dragged by its arrow leaves a copy behind.
     pub copy_held: bool,
+    /// The middle of the wheel of the right button.
+    wheel_at: egui::Pos2,
     /// Views turn smoothly to where they are sent.
     pub animate: bool,
     /// The flight in progress: from, to, and when it began.
@@ -780,9 +782,25 @@ impl ViewportPanel {
         if !sketching {
             self.filter_bar(ui, rect, palette, tr, workspace.filter, &mut actions);
             let scripts = &self.scripts;
-            response.context_menu(|ui| {
-                Self::context_menu(ui, tr, workspace, scripts, &mut actions);
-            });
+            if response.secondary_clicked()
+                && let Some(at) = response.interact_pointer_pos()
+            {
+                self.wheel_at = crate::wheel::centre(at, rect);
+            }
+            let beside = crate::wheel::beside(self.wheel_at, rect);
+            let open = egui::Popup::context_menu(&response)
+                .at_position(beside)
+                .show(|ui| {
+                    Self::context_menu(ui, tr, workspace, scripts, &mut actions);
+                })
+                .is_some();
+            if open {
+                let offered = crate::wheel::commands(workspace);
+                if let Some(id) = crate::wheel::show(ui.ctx(), tr, self.wheel_at, offered) {
+                    actions.push(ViewportAction::Command(id));
+                    egui::Popup::close_all(ui.ctx());
+                }
+            }
         }
         self.orientation_cube(ui, rect, palette, tr);
         if self.gpu.as_ref().is_some_and(|g| g.software)

@@ -5119,3 +5119,20 @@ fn the_ruler_measures_between_two_picks_and_hidden_things_are_listed() {
         .count();
     assert_eq!(faces, 2, "{found:?}");
 }
+
+#[test]
+fn the_right_button_opens_a_wheel_of_what_suits_the_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().start_closed = true;
+    h.run();
+    let at = h.get_by_label("3D view").rect().center();
+    right_click(&mut h, at);
+    h.get_by_label("Wheel: Box");
+    h.get_by_label("Wheel: Sketch");
+    // A click on the wheel does it and puts the menu away.
+    h.get_by_label("Wheel: Box").click();
+    h.run();
+    assert!(h.state().viewport.placing.is_some());
+    assert!(h.query_by_label("Wheel: Sketch").is_none());
+}

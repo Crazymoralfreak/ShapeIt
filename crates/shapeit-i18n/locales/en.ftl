@@ -1812,3 +1812,4 @@ under-face = face
 under-edge = edge
 under-vertex = corner
 cmd-measure = Ruler
+wheel-item = Wheel: { $name }

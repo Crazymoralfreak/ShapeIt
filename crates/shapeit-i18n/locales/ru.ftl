@@ -1819,3 +1819,4 @@ under-face = грань
 under-edge = ребро
 under-vertex = вершина
 cmd-measure = Линейка
+wheel-item = По кругу: { $name }
