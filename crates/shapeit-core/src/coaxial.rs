@@ -394,7 +394,13 @@ fn revolved(loops: &[Outline], axis: &Axis) -> Option<Result<Body>> {
             clean(axis.origin.y),
             clean(axis.origin.z),
         ),
-        direction: axis.direction,
+        // A hair off the axis is enough to open the swept mesh.
+        direction: Vector3::new(
+            clean(axis.direction.x),
+            clean(axis.direction.y),
+            clean(axis.direction.z),
+        )
+        .normalize(),
     };
     let u = perpendicular(axis.direction);
     let world = |p: P| axis.origin + axis.direction * p[1] + u * p[0];
@@ -486,7 +492,14 @@ fn revolved(loops: &[Outline], axis: &Axis) -> Option<Result<Body>> {
             4,
         ));
     }
-    Some(Body::checked(Solid::new(shells)))
+    let body = match Body::checked(Solid::new(shells)) {
+        Ok(body) => body,
+        Err(e) => return Some(Err(e)),
+    };
+    // Later steps mesh the body: one that does not close is no result.
+    let size = diagonal(&body, &body);
+    body.facets(size * 1e-3).ok()?;
+    Some(Ok(body))
 }
 
 /// The axis the body is turned about and the figure that sweeps it; `None`

@@ -111,3 +111,17 @@ fn rims_of_a_turned_body_are_rounded_and_bevelled_exactly() {
     let refused = part.fillet(&[[9.0, 0.0, 20.0]], 20.0, EdgeProfile::Chamfer, 0.5);
     assert!(refused.unwrap_err().detail.contains("at most"));
 }
+
+#[test]
+fn a_bore_of_a_turned_body_is_widened_exactly() {
+    let part = cylinder(12.0, 20.0, 0.0)
+        .boolean(Boolean::Union, &cylinder(18.0, 4.0, 0.0))
+        .unwrap()
+        .boolean(Boolean::Difference, &cylinder(6.0, 30.0, -5.0))
+        .unwrap();
+    // The wall of the bore, a little off it as a click gives it.
+    let wider = part
+        .offset_faces(&[[0.089, -5.998, 10.0]], -3.0, 0.5)
+        .unwrap();
+    near(&wider, PI * (63.0 * 20.0 + 180.0 * 4.0));
+}
