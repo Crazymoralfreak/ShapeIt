@@ -255,7 +255,7 @@ impl ShapeItApp {
                     let used = self.tr.tr_count("variables-used", "count", uses as f64);
                     ui.label(RichText::new(used).small().color(palette.text_muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icon_button(ui, "✕", &self.tr.tr("variables-delete")).clicked() {
+                        if icon_button(ui, "×", &self.tr.tr("variables-delete")).clicked() {
                             delete = Some(v.name.clone());
                         }
                         if i + 1 < count

@@ -349,13 +349,13 @@ impl ShapeItApp {
                 ui.add_space(6.0);
                 if findings.is_empty() {
                     ui.label(
-                        RichText::new(format!("✓ {}", tr.tr("sheet-rules-ok")))
+                        RichText::new(format!("√ {}", tr.tr("sheet-rules-ok")))
                             .color(palette.success),
                     );
                 } else {
                     for f in findings {
                         ui.label(
-                            RichText::new(format!("⚠ {}", finding_words(tr, f, &sizes)))
+                            RichText::new(format!("! {}", finding_words(tr, f, &sizes)))
                                 .color(palette.warning),
                         );
                     }

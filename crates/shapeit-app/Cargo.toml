@@ -57,6 +57,7 @@ png = "0.18.1"
 shapeit-serve-protocol.workspace = true
 
 [dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "gif"] }
 egui_kittest = "0.38.1"
 tempfile = "3.27.0"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }

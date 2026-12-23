@@ -828,10 +828,10 @@ recover-discard-sure = Delete for good?
 recover-later = Later
 recover-name = { $name } (recovered)
 recover-damaged = The recovered copy could not be read:
-status-requirements-met = ✓ Requirements met
+status-requirements-met = √ Requirements met
 status-requirements-failed = { $count ->
-    [one] ✕ 1 requirement not met
-   *[other] ✕ { $count } requirements not met
+    [one] × 1 requirement not met
+   *[other] × { $count } requirements not met
 }
 req-kind-fits-bed = Fits the printer bed
 req-kind-volume-max = Volume at most
@@ -1130,8 +1130,8 @@ fit-radius = Points within
 fit-failed = Nothing fitted: { $count } points near. Widen the reach or pick another surface.
 fit-quality = deviation { $rms }, { $inliers } points
 fit-made-plane = A plane is added
-fit-made-axis = The axis of a ⌀{ $diameter } cylinder is added
-fit-made-sphere = A ⌀{ $diameter } sphere is added
+fit-made-axis = The axis of a Ø{ $diameter } cylinder is added
+fit-made-sphere = A Ø{ $diameter } sphere is added
 fit-made-cone-axis = The axis of a cone is added
 compare-not-here = Comparing with a file is not available in the browser window: use “shapeit diff”.
 compare-working = Comparing with { $file }…
@@ -1578,9 +1578,9 @@ machining-pocket = Pockets and openings
 machining-drill = Drill round holes
 machining-contour = Cut around the outside
 machining-engrave = Engrave the sketches
-machining-mill = Facing and contour mill ⌀, mm
-machining-small = Pocket mill ⌀, mm
-machining-bit = Drill ⌀, mm
+machining-mill = Facing and contour mill Ø, mm
+machining-small = Pocket mill Ø, mm
+machining-bit = Drill Ø, mm
 machining-tabs = Holding tabs
 machining-depth = Engraving depth, mm
 machining-post = Machine (post-processor)

@@ -109,7 +109,7 @@ pub fn serve(
 
 // ---------------------------------------------------------------- graphics
 
-fn render_state(software: bool) -> Result<egui_wgpu::RenderState, String> {
+pub(crate) fn render_state(software: bool) -> Result<egui_wgpu::RenderState, String> {
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     if std::env::var_os("WGPU_BACKEND").is_none() {
         setup.instance_descriptor.backends = shapeit_render::backends();
@@ -145,7 +145,7 @@ fn update_textures(render: &egui_wgpu::RenderState, output: &egui::FullOutput) {
     }
 }
 
-fn paint(
+pub(crate) fn paint(
     render: &egui_wgpu::RenderState,
     ctx: &egui::Context,
     output: &egui::FullOutput,
@@ -279,7 +279,7 @@ fn paint(
     Ok(pixels)
 }
 
-fn png(pixels: &[u8], [width, height]: [u32; 2]) -> Result<Vec<u8>, String> {
+pub(crate) fn png(pixels: &[u8], [width, height]: [u32; 2]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, width, height);
     encoder.set_color(png::ColorType::Rgba);

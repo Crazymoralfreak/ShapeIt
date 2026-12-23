@@ -934,7 +934,7 @@ impl SketchMode {
                     let prefix = if matches!(dimension.measure, Measure::Radius { .. }) {
                         "R"
                     } else {
-                        "⌀"
+                        "Ø"
                     };
                     ([centre[0] + s, centre[1] + s], prefix, "")
                 }

@@ -34,6 +34,21 @@ use std::process::ExitCode;
 
 use regex::Regex;
 
+/// Takes the README pictures again from the window itself (plan §3.5).
+fn media(root: &Path) -> Vec<String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let status = std::process::Command::new(cargo)
+        .current_dir(root)
+        .args(["test", "--release", "-p", "shapeit-app", "make_media"])
+        .args(["--", "--ignored"])
+        .status();
+    match status {
+        Ok(s) if s.success() => Vec::new(),
+        Ok(s) => vec![format!("the pictures were not taken: {s}")],
+        Err(e) => vec![e.to_string()],
+    }
+}
+
 fn main() -> ExitCode {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -53,6 +68,7 @@ fn main() -> ExitCode {
             Err(e) => vec![e.to_string()],
         },
         "icons" => icons(&root),
+        "media" => media(&root),
         "portable" => portable(&root, &arg),
         "manifest" => manifest(&root, Path::new(&arg)),
         "keygen" => keygen(&root, Path::new(&arg)),

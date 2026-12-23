@@ -2799,7 +2799,7 @@ fn a_requirement_is_added_from_the_tab_and_says_whether_it_is_met() {
     settle(&mut h);
     assert_eq!(h.state().workspace.document().requirements.len(), 1);
     // 300 mm does not fit a 220 × 220 bed.
-    assert!(h.query_by_label("✕ not met").is_some());
+    assert!(h.query_by_label("× not met").is_some());
     assert!(h.query_by_label("0 of 1 met").is_some());
     // A bigger bed through a variable.
     h.state_mut().workspace.change("bed", |d| {
@@ -2816,7 +2816,7 @@ fn a_requirement_is_added_from_the_tab_and_says_whether_it_is_met() {
         .unwrap();
     });
     settle(&mut h);
-    assert!(h.query_by_label("✓ met").is_some());
+    assert!(h.query_by_label("√ met").is_some());
 }
 
 #[test]
@@ -3119,7 +3119,7 @@ fn a_safety_factor_of_a_part_becomes_a_requirement() {
         requirements[0].rule,
         shapeit_document::requirements::Rule::Calculation { .. }
     ));
-    assert!(h.query_by_label("✓ Requirements met").is_some());
+    assert!(h.query_by_label("√ Requirements met").is_some());
 }
 
 #[test]
@@ -3209,7 +3209,7 @@ fn a_document_saved_as_a_blank_goes_in_from_my_blanks_and_its_card_sets_a_parame
     // The blank goes in from My blanks.
     h.state_mut().run_command(&ctx, CommandId::Parts);
     settle(&mut h);
-    h.get_by_label("★ My blanks").click_accesskit();
+    h.get_by_label("• My blanks").click_accesskit();
     settle(&mut h);
     h.get_by_role_and_label(egui::accesskit::Role::Button, &name)
         .click_accesskit();
@@ -3794,7 +3794,7 @@ fn the_drawing_window_shows_fixes_exports_and_keeps_the_sheet() {
     assert!(kept.section && kept.requirements.len() == 1);
 }
 
-/// A plate of 80 × 50 × 5 with two ⌀10 holes, as a DXF.
+/// A plate of 80 × 50 × 5 with two Ø10 holes, as a DXF.
 const PLATE_DXF: &str = "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n80\n21\n0\n0\nLINE\n10\n80\n20\n0\n11\n80\n21\n50\n0\nLINE\n10\n80\n20\n50\n11\n0\n21\n50\n0\nLINE\n10\n0\n20\n50\n11\n0\n21\n0\n0\nCIRCLE\n10\n15\n20\n25\n40\n5\n0\nCIRCLE\n10\n65\n20\n25\n40\n5\n0\nTEXT\n10\n40\n20\n-8\n1\n80\n0\nTEXT\n10\n-8\n20\n25\n1\n50\n0\nTEXT\n10\n70\n20\n40\n1\n2x%%c10\n0\nTEXT\n10\n40\n20\n-20\n1\ns5\n0\nENDSEC\n0\nEOF\n";
 
 #[test]
@@ -4138,4 +4138,40 @@ fn ears_go_under_the_four_corners() {
     let built = &h.state().workspace.built;
     assert_eq!(built.bodies.len(), 5);
     assert!(built.errors.is_empty());
+}
+
+/// Every sign the window writes is in its fonts: a missing one shows as an
+/// empty box.
+#[test]
+fn the_fonts_have_every_sign_of_the_interface() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state().apply_theme(&ctx);
+    settle(&mut h);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(root.join("src"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "rs"))
+        .filter(|p| !p.ends_with("tests.rs") && !p.ends_with("media.rs"))
+        .collect();
+    files.push(root.join("../shapeit-i18n/locales/ru.ftl"));
+    files.push(root.join("../shapeit-i18n/locales/en.ftl"));
+    let mut signs = std::collections::BTreeSet::new();
+    for file in files {
+        for line in std::fs::read_to_string(file).unwrap().lines() {
+            if !line.trim_start().starts_with("//") && !line.starts_with('#') {
+                signs.extend(line.chars().filter(|c| !c.is_ascii()));
+            }
+        }
+    }
+    let missing: String = h.ctx.fonts_mut(|fonts| {
+        let font = eframe::egui::FontId::proportional(14.0);
+        signs
+            .into_iter()
+            .filter(|c| !fonts.has_glyph(&font, *c))
+            .collect()
+    });
+    assert!(missing.is_empty(), "no glyph for: {missing}");
 }

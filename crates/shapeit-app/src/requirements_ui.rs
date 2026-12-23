@@ -254,7 +254,7 @@ impl ShapeItApp {
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let x = ui
-                            .add(egui::Button::new("✕").frame(false))
+                            .add(egui::Button::new("×").frame(false))
                             .on_hover_text(self.tr.tr("req-delete"));
                         x.widget_info(|| {
                             egui::WidgetInfo::labeled(
@@ -468,9 +468,9 @@ fn badge(
     status: Option<&Status>,
 ) {
     let (mark, tint) = match status {
-        Some(s) if s.passed() => ("✓", palette.accent),
+        Some(s) if s.passed() => ("√", palette.accent),
         Some(Status::Unknown(_)) | None => ("?", palette.text_muted),
-        Some(_) => ("✕", palette.warning),
+        Some(_) => ("×", palette.warning),
     };
     let key = badge_key(status);
     egui::Frame::new()

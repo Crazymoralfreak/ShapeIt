@@ -449,7 +449,7 @@ impl ShapeItApp {
                     if chip(
                         ui,
                         &palette,
-                        &format!("★ {}", self.tr.tr("parts-mine")),
+                        &format!("• {}", self.tr.tr("parts-mine")),
                         mine,
                     )
                     .clicked()
@@ -1127,9 +1127,9 @@ fn results(
                     if o.safety {
                         let ok = o.value >= 1.0;
                         let (mark, color) = if ok {
-                            ("✓", palette.success)
+                            ("√", palette.success)
                         } else {
-                            ("✕", palette.danger)
+                            ("×", palette.danger)
                         };
                         let text = format!("{mark} {}", shapeit_numbers::format(o.value, 2, comma));
                         ui.label(RichText::new(text).strong().color(color))

@@ -388,7 +388,7 @@ impl ShapeItApp {
         let mut import = false;
         ui.horizontal(|ui| {
             if ui
-                .button(format!("⤓ {}", tr.tr("blank-import")))
+                .button(format!("↧ {}", tr.tr("blank-import")))
                 .on_hover_text(tr.tr("blank-import-hint"))
                 .clicked()
             {

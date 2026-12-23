@@ -1611,4 +1611,7 @@ impl ShapeItApp {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod media;
+#[cfg(test)]
 mod tests;

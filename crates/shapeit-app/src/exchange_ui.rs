@@ -909,7 +909,7 @@ impl ShapeItApp {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.vertical_centered(|ui| {
-                                ui.label(RichText::new("✓").size(22.0).color(palette.diff_added));
+                                ui.label(RichText::new("√").size(22.0).color(palette.diff_added));
                                 ui.label(RichText::new(tr.tr("compare-none")).strong());
                             });
                         });

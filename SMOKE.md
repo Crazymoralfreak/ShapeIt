@@ -52,6 +52,13 @@ The manual checks before every release, on top of the automated install, launch,
 - [ ] Light and dark themes switch without a restart.
 - [ ] The interface switches between Russian and English.
 
+## The later parts
+
+- [ ] Each of these examples opens and the card it is for shows a result: bracket → Drawing and Strength; sheet corner → Flat pattern; lidded box → Print estimate and Slicer export (with Add ears); shelf → Assembly; organiser → Machining.
+- [ ] File ▸ Export writes STEP, STL and 3MF; File ▸ Import reads each back with a report.
+- [ ] Building ▸ a wall with a door shows on the floor plan of a drawing and goes out as IFC.
+- [ ] Smooth (SubD): a cage from a box, extrude a face, Done; Undo takes it away.
+
 ## Remove
 
 - [ ] Uninstalling leaves no program files, settings or caches behind; autosaves of unsaved documents are offered to be kept.

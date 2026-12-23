@@ -832,11 +832,11 @@ recover-discard-sure = Удалить насовсем?
 recover-later = Позже
 recover-name = { $name } (восстановлено)
 recover-damaged = Восстановленную копию не удалось прочитать:
-status-requirements-met = ✓ Требования выполнены
+status-requirements-met = √ Требования выполнены
 status-requirements-failed = { $count ->
-    [one] ✕ Не выполнено { $count } требование
-    [few] ✕ Не выполнено { $count } требования
-   *[other] ✕ Не выполнено { $count } требований
+    [one] × Не выполнено { $count } требование
+    [few] × Не выполнено { $count } требования
+   *[other] × Не выполнено { $count } требований
 }
 req-kind-fits-bed = Входит в стол принтера
 req-kind-volume-max = Объём не больше
@@ -1137,8 +1137,8 @@ fit-radius = Радиус выборки
 fit-failed = Не удалось вписать: точек рядом { $count }. Увеличьте радиус или выберите другую поверхность.
 fit-quality = отклонение { $rms }, точек { $inliers }
 fit-made-plane = Добавлена плоскость
-fit-made-axis = Добавлена ось цилиндра ⌀{ $diameter }
-fit-made-sphere = Добавлена сфера ⌀{ $diameter }
+fit-made-axis = Добавлена ось цилиндра Ø{ $diameter }
+fit-made-sphere = Добавлена сфера Ø{ $diameter }
 fit-made-cone-axis = Добавлена ось конуса
 compare-not-here = Сравнение с файлом недоступно в окне браузера: используйте «shapeit diff».
 compare-working = Сравнение с { $file }…
@@ -1585,9 +1585,9 @@ machining-pocket = Карманы и проёмы
 machining-drill = Сверлить круглые отверстия
 machining-contour = Обойти внешний контур
 machining-engrave = Гравировать эскизы
-machining-mill = Фреза для торца и контура ⌀, мм
-machining-small = Фреза для карманов ⌀, мм
-machining-bit = Сверло ⌀, мм
+machining-mill = Фреза для торца и контура Ø, мм
+machining-small = Фреза для карманов Ø, мм
+machining-bit = Сверло Ø, мм
 machining-tabs = Перемычек
 machining-depth = Глубина гравировки, мм
 machining-post = Станок (постпроцессор)

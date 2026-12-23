@@ -282,7 +282,6 @@ impl Palette {
             Visuals::light()
         };
         let line = if self.high_contrast { 2.0 } else { 1.0 };
-        v.override_text_color = Some(self.text);
         v.panel_fill = self.surface;
         v.window_fill = self.surface_raised;
         v.window_stroke = Stroke::new(line, self.border);
@@ -436,6 +435,23 @@ impl SystemLook {
     }
 }
 
+/// Arrows, marks and signs such as ⌀ are not in the text font: the
+/// monospace one, which has them, stands behind it.
+fn add_symbol_font(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let mono = fonts
+        .families
+        .get(&egui::FontFamily::Monospace)
+        .and_then(|names| names.first().cloned());
+    if let (Some(mono), Some(text)) = (
+        mono,
+        fonts.families.get_mut(&egui::FontFamily::Proportional),
+    ) {
+        text.push(mono);
+    }
+    ctx.set_fonts(fonts);
+}
+
 /// Installs the theme `theme_id` with `accent_id` into `ctx`. `system`
 /// follows the light or dark setting of the system with the Light and Dark
 /// themes, or the high-contrast ones when the system asks for high
@@ -448,6 +464,7 @@ pub fn apply(
     system: SystemLook,
     extra: &[ThemeSpec],
 ) {
+    add_symbol_font(ctx);
     let find = |id: &str| extra.iter().chain(builtin_themes()).find(|t| t.id == id);
     let palette =
         |id: &str| find(id).and_then(|t| Palette::resolve_with(t, accent_id, system.accent));
@@ -542,3 +559,22 @@ fn fallback_palette() -> Palette {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod selected_text {
+    use super::*;
+
+    /// A picked button writes in the colour made for the accent: nothing may
+    /// force the ordinary text colour over it.
+    #[test]
+    fn a_selected_widget_keeps_its_own_text_colour() {
+        for theme in builtin_themes() {
+            let Some(palette) = Palette::resolve_with(theme, "blue", None) else {
+                continue;
+            };
+            let visuals = palette.visuals();
+            assert_eq!(visuals.override_text_color, None, "{}", theme.id);
+            assert_eq!(visuals.selection.stroke.color, palette.on_accent);
+        }
+    }
+}
