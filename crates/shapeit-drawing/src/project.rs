@@ -58,6 +58,9 @@ pub struct Projected {
     pub hidden: Vec<[P2; 2]>,
     /// Whole circles seen face on and in the open: centre and radius.
     pub circles: Vec<(P2, f64)>,
+    /// Parts of circles likewise, such as rounded corners: centre, radius
+    /// and the point halfway along.
+    pub arcs: Vec<(P2, f64, P2)>,
     /// The outline of the cut faces.
     pub cut: Vec<[P2; 2]>,
     pub min: P2,
@@ -254,6 +257,67 @@ fn silhouettes(sides: Sides, eye: V3) -> Vec<[V3; 2]> {
     out.into_iter().map(|(_, e)| e).collect()
 }
 
+/// Edges joined end to end where they go on without a corner. A cut made
+/// in a mesh leaves a round rim as many short edges; a circle shows only
+/// in the whole of it.
+fn chains(edges: Vec<&Vec<V3>>, tolerance: f64) -> Vec<Vec<V3>> {
+    let mut lines: Vec<Vec<V3>> = edges.into_iter().filter(|e| e.len() > 1).cloned().collect();
+    let mut at: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    for (i, line) in lines.iter().enumerate() {
+        for end in [line.first(), line.last()].into_iter().flatten() {
+            at.entry(key(*end, tolerance)).or_default().push(i);
+        }
+    }
+    let goes_on = |a: V3, b: V3, c: V3| {
+        let (u, v) = (sub(b, a), sub(c, b));
+        let (long_u, long_v) = (dot(u, u).sqrt(), dot(v, v).sqrt());
+        // Less than 40 degrees of turn: a corner is more. A side that
+        // runs on into a rounding is far longer than its pieces, and
+        // stays apart from them.
+        long_u > 0.0
+            && long_v > 0.0
+            && long_u < 4.0 * long_v
+            && long_v < 4.0 * long_u
+            && dot(u, v) > 0.766 * long_u * long_v
+    };
+    let mut used = vec![false; lines.len()];
+    let mut out = Vec::new();
+    for first in 0..lines.len() {
+        if used[first] {
+            continue;
+        }
+        used[first] = true;
+        let mut chain = std::mem::take(&mut lines[first]);
+        // Forwards, then the other way round.
+        for _ in 0..2 {
+            while let Some(&end) = chain.last() {
+                let here = key(end, tolerance);
+                let Some(meeting) = at.get(&here) else { break };
+                // Where more than two edges meet, each stops.
+                if meeting.len() != 2 {
+                    break;
+                }
+                let Some(&next) = meeting.iter().find(|i| !used[**i]) else {
+                    break;
+                };
+                let mut piece = lines[next].clone();
+                if piece.first().map(|p| key(*p, tolerance)) != Some(here) {
+                    piece.reverse();
+                }
+                let before = chain[chain.len() - 2];
+                if piece.len() < 2 || !goes_on(before, end, piece[1]) {
+                    break;
+                }
+                used[next] = true;
+                chain.extend_from_slice(&piece[1..]);
+            }
+            chain.reverse();
+        }
+        out.push(chain);
+    }
+    out
+}
+
 /// The circle an edge lies on, seen face on, and the angle it sweeps.
 fn arc(points: &[P2]) -> Option<(P2, f64, f64)> {
     if points.len() < 4 {
@@ -358,7 +422,8 @@ pub fn project(solids: &[Solid], view: View, cut: Option<Cut>) -> Projected {
     let mut rings: Vec<Ring> = Vec::new();
     let pairs = |line: &[V3]| line.windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>();
     let sides = sides_of(&triangles, tolerance);
-    for edge in edges.iter().filter(|e| !seam(e, &sides, tolerance)) {
+    let shown = edges.iter().filter(|e| !seam(e, &sides, tolerance));
+    for edge in &chains(shown.collect(), tolerance) {
         let flat: Vec<V3> = edge.iter().map(|p| on_view(*p)).collect();
         let face_on: Vec<P2> = flat.iter().map(|p| [p[0], p[1]]).collect();
         // A round edge in the open may be part of a whole circle.
@@ -388,6 +453,13 @@ pub fn project(solids: &[Solid], view: View, cut: Option<Cut>) -> Projected {
         if ring.swept > std::f64::consts::TAU - 0.05 {
             out.circles.push((ring.centre, ring.radius));
         } else {
+            // A quarter of a turn or so is worth naming.
+            if ring.swept > 1.0
+                && let Some(longest) = ring.pieces.iter().max_by_key(|p| p.len())
+            {
+                let mid = longest[longest.len() / 2];
+                out.arcs.push((ring.centre, ring.radius, [mid[0], mid[1]]));
+            }
             for piece in &ring.pieces {
                 segments.extend(pairs(piece));
             }

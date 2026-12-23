@@ -739,6 +739,29 @@ pub fn compose_full(
             }
         }
         if spec.dimensions && view.view != View::Isometric {
+            let mut radii: Vec<f64> = Vec::new();
+            for (centre, radius, mid) in &view.lines.arcs {
+                if radii.iter().any(|x| (x - radius).abs() <= 1e-2) {
+                    continue;
+                }
+                radii.push(*radius);
+                // A leader from the middle of the arc, away from its
+                // centre.
+                let on = paper(*mid);
+                let c = paper(*centre);
+                let far = (on[0] - c[0]).hypot(on[1] - c[1]).max(1e-6);
+                let out = [(on[0] - c[0]) / far, (on[1] - c[1]) / far];
+                let bend = [on[0] + out[0] * 7.0, on[1] + out[1] * 7.0];
+                let text = format!("R{}", written(*radius));
+                let width = font::width(&text, TEXT) + 1.0;
+                let left = out[0] < 0.0;
+                let end = [bend[0] + if left { -width } else { width }, bend[1]];
+                sheet.line(Layer::Thin, on, bend);
+                sheet.line(Layer::Thin, bend, end);
+                arrow(&mut sheet, on, [-out[0], -out[1]]);
+                let at = if left { end[0] } else { bend[0] } + 0.5;
+                sheet.text([at, bend[1] + 1.0], TEXT, 0.0, &text);
+            }
             let size = extent(&view.lines);
             let lo = view.at;
             let (w, h) = (size.0 * scale, size.1 * scale);

@@ -31,3 +31,5 @@ The same annotations show as labels in the HTML viewer of the model. They are no
 Assembly drawings, sections, breaks and scans are not read. Save a DWG as DXF in the program that made it.
 
 On the command line: `shapeit from-drawing drawing.dxf part.shapeit`.
+
+Holes seen face on get centre lines and a leader with their diameter (⌀), equal ones counted together; roundings and arcs get a leader with their radius (R).
