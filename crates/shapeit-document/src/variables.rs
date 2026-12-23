@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::commands::{CommandError, Spec, arg, optional};
-use crate::model::Document;
+use crate::model::{Document, Operation};
 
 /// One variable.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -172,10 +172,14 @@ pub fn resolve(
 /// variables as they are now. A step whose command no longer works keeps
 /// its operation and says why in `binding_error`.
 pub fn refresh(document: &mut Document) {
+    refresh_sketches(document);
     let snapshot = document.clone();
     for step in &mut document.steps {
         let Some(source) = &step.source else {
-            step.binding_error = None;
+            // A sketch keeps its own expressions, seen to above.
+            if !matches!(step.operation, Operation::Sketch { .. }) {
+                step.binding_error = None;
+            }
             continue;
         };
         // A blank is made again from the copy the step keeps, not from the
@@ -280,6 +284,13 @@ impl Document {
             if let Some(source) = &mut step.source {
                 rename_value(&mut source.args, old, new);
             }
+            if let Operation::Sketch { sketch } = &mut step.operation {
+                for dimension in &mut sketch.dimensions {
+                    if let Some(text) = &mut dimension.expression {
+                        *text = rename_in(text, old, new);
+                    }
+                }
+            }
         }
         refresh(self);
         Ok(())
@@ -320,6 +331,12 @@ impl Document {
                 s.source
                     .as_ref()
                     .is_some_and(|src| mentions(&src.args, name))
+                    || matches!(&s.operation, Operation::Sketch { sketch }
+                    if sketch.dimensions.iter().any(|d| {
+                        d.expression.as_deref().is_some_and(|text| {
+                            words(text).into_iter().any(|(a, b)| &text[a..b] == name)
+                        })
+                    }))
             })
             .map(|s| s.id)
             .collect()
@@ -344,6 +361,30 @@ fn words(text: &str) -> Vec<(usize, usize)> {
         out.push((s, text.len()));
     }
     out
+}
+
+/// Sketch dimensions written with variables, worked out again and solved.
+fn refresh_sketches(document: &mut Document) {
+    let known = values(document).0;
+    for step in &mut document.steps {
+        let Operation::Sketch { sketch } = &mut step.operation else {
+            continue;
+        };
+        let mut next = sketch.clone();
+        match next.reevaluate(&|name| known.get(name).copied()) {
+            Ok(false) => step.binding_error = None,
+            Ok(true) => {
+                if next.solve().status == shapeit_sketch::Status::Conflict {
+                    step.binding_error =
+                        Some("the dimensions contradict each other with these values".into());
+                } else {
+                    *sketch = next;
+                    step.binding_error = None;
+                }
+            }
+            Err(e) => step.binding_error = Some(e.to_string()),
+        }
+    }
 }
 
 fn rename_in(text: &str, old: &str, new: &str) -> String {

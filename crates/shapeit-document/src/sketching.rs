@@ -480,7 +480,10 @@ pub(crate) fn command(
         });
     }
     match target(document, spec, args)? {
-        Target::Plane(step, sketch) => plane_command(step, sketch, spec, args),
+        Target::Plane(step, sketch) => {
+            let variables = crate::variables::values(document).0;
+            plane_command(step, sketch, spec, args, &variables)
+        }
         Target::Space(step, sketch) => space_command(step, sketch, spec, args),
     }
 }
@@ -490,7 +493,9 @@ fn plane_command(
     before: Sketch,
     spec: &Spec,
     args: &Value,
+    variables: &std::collections::BTreeMap<String, f64>,
 ) -> Result<Command, CommandError> {
+    let known = |name: &str| variables.get(name).copied();
     let mut s = before.clone();
     match spec.name {
         "sketch.line" => {
@@ -588,6 +593,11 @@ fn plane_command(
                 }
                 Some(v) => {
                     let value = number_of(v)
+                        .or_else(|| {
+                            shapeit_numbers::evaluate(v.as_str()?, &known)
+                                .ok()
+                                .filter(|v| v.is_finite())
+                        })
                         .ok_or_else(|| bad("`value` must be a number or an expression"))?;
                     let expression = v
                         .as_str()
@@ -606,7 +616,8 @@ fn plane_command(
                 Value::Number(n) => n.to_string(),
                 _ => return Err(bad("`value` must be a number or an expression")),
             };
-            s.set_dimension(dimension, &text).map_err(refused)?;
+            s.set_dimension_with(dimension, &text, &known)
+                .map_err(refused)?;
         }
         "sketch.drag" => {
             let point: PointId = id(spec, args, "point", "p1")?;

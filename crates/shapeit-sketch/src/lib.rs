@@ -358,7 +358,18 @@ impl Sketch {
     /// Changes a dimension's value; text is a number or an expression
     /// with a decimal comma or point (`12,5`, `40/2`).
     pub fn set_dimension(&mut self, id: DimensionId, text: &str) -> Result<(), SketchError> {
-        let value = shapeit_numbers::evaluate_plain(text)
+        self.set_dimension_with(id, text, &|_| None)
+    }
+
+    /// Like [`Sketch::set_dimension`], where the text may also name
+    /// variables (`width/2`) that `known` gives the values of.
+    pub fn set_dimension_with(
+        &mut self,
+        id: DimensionId,
+        text: &str,
+        known: &dyn Fn(&str) -> Option<f64>,
+    ) -> Result<(), SketchError> {
+        let value = shapeit_numbers::evaluate(text, known)
             .map_err(|_| SketchError::BadValue(text.to_owned()))?;
         let dimension = self
             .dimensions
@@ -370,6 +381,26 @@ impl Sketch {
         let plain = shapeit_numbers::parse(text).is_ok();
         dimension.expression = (!plain).then(|| text.trim().to_owned());
         Ok(())
+    }
+
+    /// Works out the dimensions written as expressions again, with the
+    /// values `known` gives now. Says whether any value changed; the
+    /// caller then solves. A dimension that has no value keeps the old one.
+    pub fn reevaluate(&mut self, known: &dyn Fn(&str) -> Option<f64>) -> Result<bool, SketchError> {
+        let mut changed = false;
+        for dimension in &mut self.dimensions {
+            let Some(text) = &dimension.expression else {
+                continue;
+            };
+            let value = shapeit_numbers::evaluate(text, known)
+                .map_err(|e| SketchError::BadValue(format!("{text}: {e}")))?;
+            check_value(&dimension.measure, value)?;
+            if (dimension.value - value).abs() > 1e-9 {
+                dimension.value = value;
+                changed = true;
+            }
+        }
+        Ok(changed)
     }
 
     /// Removes points, curves, constraints or dimensions by id, and what
