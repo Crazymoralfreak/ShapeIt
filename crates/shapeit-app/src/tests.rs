@@ -4347,3 +4347,66 @@ fn shapes_are_dragged_out_and_clicked_with_the_mouse() {
     settle(&mut h);
     assert!(h.state().sketch.as_ref().unwrap().editing.is_some());
 }
+
+#[test]
+fn a_circle_pulled_through_a_box_by_the_arrow_makes_a_hole() {
+    use crate::handles::Grip;
+    use crate::sketch_mode::SketchAction;
+    use crate::viewport::HandleEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [30, 30, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    // Drawn on the ground plane, not on a face of the box.
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.state_mut().sketch_action(SketchAction::Run(
+        "sketch.circle",
+        serde_json::json!({"sketch": "s2", "center": [15, 15], "radius": 5}),
+    ));
+    settle(&mut h);
+    h.get_by_label("Extrude").click();
+    settle(&mut h);
+    let volume = |h: &Harness<'static, ShapeItApp>| h.state().workspace.built.mass[&block].volume;
+    let hole = |d: f64| 30.0 * 30.0 * 10.0 - std::f64::consts::PI * 25.0 * d;
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    assert_eq!(h.state().feature.as_ref().unwrap().cuts, Some(block));
+    h.get_by_label("Auto: a body is in the way, cutting it");
+
+    // The arrow pulls it on, through the whole box.
+    let arrow = h.state().viewport.card_handle.clone().unwrap();
+    let Grip::Depth { start } = arrow.grip else {
+        panic!("{arrow:?}");
+    };
+    h.state_mut().handle_event(HandleEvent::Start(arrow.grip));
+    h.state_mut().handle_event(HandleEvent::Drag(16.0 - start));
+    settle(&mut h);
+    h.state_mut().handle_event(HandleEvent::End);
+    settle(&mut h);
+    assert!(
+        h.state().feature.is_some(),
+        "the card waits to be confirmed"
+    );
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    assert!((volume(&h) - hole(10.0)).abs() < 5.0, "{}", volume(&h));
+    assert!(h.state().workspace.built.errors.is_empty());
+
+    // Away from the box there is nothing to cut: a new body.
+    h.state_mut().feature.as_mut().unwrap().distance = "-8".into();
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    assert_eq!(h.state().feature.as_ref().unwrap().cuts, None);
+    assert_eq!(h.state().workspace.built.meshes.len(), 2);
+    assert!((volume(&h) - 9000.0).abs() < 1.0, "{}", volume(&h));
+}

@@ -64,6 +64,8 @@ pub struct ViewportPanel {
     /// Moves along the dragged axis that would line the body up with
     /// another, found when the drag began.
     snap_to: Vec<f64>,
+    /// The arrow of an open card, shown instead of the selection's grips.
+    pub card_handle: Option<crate::handles::Handle>,
     /// The view's area and its response in the last frame, for sketch
     /// mode, which draws over it.
     pub last: Option<(egui::Rect, egui::Response)>,
@@ -411,6 +413,8 @@ impl ViewportPanel {
         }
         let handles = if sketching || placing.is_some() || self.size_edit.is_some() {
             Vec::new()
+        } else if let Some(handle) = &self.card_handle {
+            vec![handle.clone()]
         } else {
             crate::handles::of_selection(workspace)
         };
@@ -649,6 +653,8 @@ impl ViewportPanel {
                             _ => "R",
                         };
                         format!("{sign} {}", sizes.length(size))
+                    } else if let crate::handles::Grip::Depth { start } = handle.grip {
+                        sizes.length(start + *value)
                     } else {
                         sizes.length(*value)
                     };

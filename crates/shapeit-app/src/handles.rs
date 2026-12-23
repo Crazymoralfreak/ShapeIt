@@ -27,6 +27,10 @@ const RING_GRIP: f64 = 45.0;
 /// What a handle does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Grip {
+    /// The arrow of an open extrusion, from the distance it had when taken.
+    Depth {
+        start: f64,
+    },
     PushPull {
         body: StepId,
         at: [f64; 3],
@@ -76,6 +80,7 @@ impl Grip {
                 body: *body,
                 at: *at,
             },
+            Grip::Depth { .. } => Kind::Extrude,
             Grip::Move { body, axis } => Kind::Move {
                 body: *body,
                 axis: *axis,

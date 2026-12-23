@@ -45,6 +45,7 @@ mod sketch_mode;
 mod sketch_places;
 mod strength_ui;
 mod subd_ui;
+mod sweep_aim;
 mod table_ui;
 mod theme_editor;
 mod timeline;

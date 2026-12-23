@@ -435,6 +435,7 @@ feature-axis-x = Ось X эскиза
 feature-axis-y = Ось Y эскиза
 feature-axis-line = Линия { $line }
 feature-degrees = Угол, °
+feature-auto-cuts = Авто: тело на пути — вырезаем
 feature-combine = Результат
 feature-combine-auto = Автоматически
 feature-combine-new = Новое тело

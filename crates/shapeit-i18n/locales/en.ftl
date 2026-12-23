@@ -435,6 +435,7 @@ feature-axis-x = Sketch X axis
 feature-axis-y = Sketch Y axis
 feature-axis-line = Line { $line }
 feature-degrees = Angle, °
+feature-auto-cuts = Auto: a body is in the way, cutting it
 feature-combine = Result
 feature-combine-auto = Automatic
 feature-combine-new = New body

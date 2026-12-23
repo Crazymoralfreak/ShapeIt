@@ -231,6 +231,26 @@ pub struct FeatureCard {
     /// The plane a construction plane starts from: one of the kind's
     /// `bases`, or `face`.
     pub base: String,
+    /// What an extrusion goes into, for `Auto` to cut.
+    pub aim: Option<crate::sweep_aim::Aim>,
+    /// The body `Auto` cuts now.
+    pub cuts: Option<StepId>,
+}
+
+impl FeatureCard {
+    /// How far the extrusion goes, in millimetres along the sketch's normal.
+    pub fn reach(&self) -> Option<crate::sweep_aim::Reach> {
+        use crate::sweep_aim::Reach;
+        if self.through {
+            return Some(Reach::Through { forward: self.flip });
+        }
+        let d = shapeit_numbers::evaluate_plain(&self.distance).ok()? * self.units.millimetres();
+        Some(if self.symmetric {
+            Reach::Symmetric(d)
+        } else {
+            Reach::One(d)
+        })
+    }
 }
 
 const COMBINES: [Combine; 5] = [
@@ -285,6 +305,8 @@ impl FeatureCard {
             } else {
                 "6".into()
             },
+            aim: None,
+            cuts: None,
             base: match &kind {
                 Kind::Plane { face: Some(_), .. } => "face".into(),
                 _ => "xy".into(),
@@ -762,16 +784,16 @@ impl FeatureCard {
                         if sweeps {
                             let label = ui.label(tr.tr("feature-combine"));
                             let before = self.combine;
-                            egui::ComboBox::from_id_salt("feature-combine")
-                                .selected_text(combine_name(tr, self.combine))
-                                .show_ui(ui, |ui| {
-                                    for combine in COMBINES {
-                                        let name = combine_name(tr, combine);
-                                        ui.selectable_value(&mut self.combine, combine, name);
-                                    }
-                                })
-                                .response
-                                .labelled_by(label.id);
+                            ui.horizontal_wrapped(|ui| {
+                                for combine in COMBINES {
+                                    let name = combine_name(tr, combine);
+                                    ui.selectable_value(&mut self.combine, combine, name)
+                                        .labelled_by(label.id);
+                                }
+                            });
+                            if self.combine == Combine::Auto && self.cuts.is_some() {
+                                ui.weak(tr.tr("feature-auto-cuts"));
+                            }
                             if self.combine != before {
                                 action = Some(CardAction::Changed);
                             }

@@ -1534,10 +1534,25 @@ impl ShapeItApp {
     ) {
         // An axis must be a line; other selected curves are not.
         let axis = axis.filter(|id| self.sketch_lines(sketch).contains(id));
-        self.feature = Some(
-            crate::feature_card::FeatureCard::new(kind, sketch, regions, axis)
-                .with_units(self.workspace.document().units),
-        );
+        let mut card = crate::feature_card::FeatureCard::new(kind, sketch, regions.clone(), axis)
+            .with_units(self.workspace.document().units);
+        if card.kind == crate::feature_card::Kind::Extrude
+            && let Some(Operation::Sketch { sketch }) =
+                self.workspace.document().step(sketch).map(|s| &s.operation)
+        {
+            let bodies = self
+                .workspace
+                .built
+                .meshes
+                .iter()
+                .map(|(id, m)| (*id, m.clone()))
+                .collect();
+            card.aim = Some(crate::sweep_aim::Aim::new(sketch.clone(), &regions, bodies));
+            // Seen from above, the depth and its arrow would not show.
+            self.viewport
+                .set_view(shapeit_render::camera::StandardView::Isometric);
+        }
+        self.feature = Some(card);
         self.feature_action(crate::feature_card::CardAction::Changed);
     }
 
@@ -1568,7 +1583,19 @@ impl ShapeItApp {
                 self.feature = None;
             }
             CardAction::Changed => {
-                let (name, args) = card.command();
+                let (name, mut args) = card.command();
+                // Auto cuts the body the extrusion goes into, whatever
+                // plane the sketch is on.
+                card.cuts = None;
+                if card.combine == shapeit_document::features::Combine::Auto
+                    && let Some(aim) = &card.aim
+                    && let Some(reach) = card.reach()
+                    && let Some(body) = aim.target(reach)
+                {
+                    card.cuts = Some(body);
+                    args["combine"] = serde_json::json!("cut");
+                    args["target"] = serde_json::json!(format!("b{}", body.0));
+                }
                 let label = self.tr.tr(card.kind.label_key());
                 match shapeit_document::commands::command(self.workspace.document(), name, &args) {
                     Err(e) => card.error = Some(e.message),
@@ -1591,7 +1618,58 @@ impl ShapeItApp {
         }
     }
 
+    /// The arrow that pulls an open extrusion, and the outline of what it
+    /// sweeps.
+    fn extrude_arrow(
+        &mut self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        palette: &shapeit_ui_kit::Palette,
+    ) {
+        self.viewport.card_handle = None;
+        let Some(card) = &self.feature else {
+            return;
+        };
+        let Some(aim) = &card.aim else {
+            return;
+        };
+        let Some(crate::sweep_aim::Reach::One(depth) | crate::sweep_aim::Reach::Symmetric(depth)) =
+            card.reach()
+        else {
+            return;
+        };
+        let colour =
+            if card.cuts.is_some() || card.combine == shapeit_document::features::Combine::Cut {
+                ui.visuals().warn_fg_color
+            } else {
+                palette.accent
+            };
+        aim.draw(
+            &ui.painter_at(rect),
+            rect,
+            &self.viewport.camera,
+            depth,
+            egui::Stroke::new(1.5, colour),
+        );
+        // While it is held, the arrow moves from where it was taken.
+        let start = match self.grip {
+            Some(crate::handles::Grip::Depth { start }) => start,
+            _ => depth,
+        };
+        self.viewport.card_handle = Some(crate::handles::Handle {
+            grip: crate::handles::Grip::Depth { start },
+            origin: aim.at(aim.middle, start),
+            direction: aim.normal(),
+            tint: 3,
+            ring: false,
+            turned: 0.0,
+        });
+    }
+
     pub(crate) fn feature_frame(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {
+        if let Some((rect, _)) = self.viewport.last.clone() {
+            self.extrude_arrow(ui, rect, palette);
+        }
         let Some(card) = &self.feature else {
             return;
         };
@@ -1995,6 +2073,11 @@ impl ShapeItApp {
                 if self.refuse_read_only() {
                     return;
                 }
+                // The arrow of an open card keeps that card.
+                if let crate::handles::Grip::Depth { .. } = grip {
+                    self.grip = Some(grip);
+                    return;
+                }
                 // A card left open keeps its step; the drag starts another.
                 if self.feature.is_some() {
                     self.feature_action(CardAction::Apply);
@@ -2007,6 +2090,24 @@ impl ShapeItApp {
                 let Some(mut grip) = self.grip.clone() else {
                     return;
                 };
+                if let crate::handles::Grip::Depth { start } = grip {
+                    let units = self.workspace.document().units;
+                    let text = crate::units::length_text(start + moved, units);
+                    let Some(card) = &mut self.feature else {
+                        return;
+                    };
+                    let changed = card.distance != text;
+                    card.distance = text;
+                    if (changed || self.grip_pending) && start + moved != 0.0 {
+                        if self.workspace.busy() {
+                            self.grip_pending = true;
+                        } else {
+                            self.grip_pending = false;
+                            self.feature_action(CardAction::Changed);
+                        }
+                    }
+                    return;
+                }
                 let mut value = moved;
                 if let Some((now, size)) = grip.edge(moved) {
                     value = size;
@@ -2057,6 +2158,11 @@ impl ShapeItApp {
                     self.grip_pending = false;
                     self.feature_action(CardAction::Changed);
                 }
+                if matches!(self.grip, Some(crate::handles::Grip::Depth { .. })) {
+                    // The card stays, to be adjusted and confirmed.
+                    self.grip = None;
+                    return;
+                }
                 let made = self.feature.as_ref().is_some_and(|c| c.step.is_some());
                 if made {
                     // Applied once the rebuild is in and has no error; an
@@ -2070,6 +2176,15 @@ impl ShapeItApp {
             HandleEvent::Cancel => {
                 self.grip_pending = false;
                 self.grip_closing = false;
+                if let Some(crate::handles::Grip::Depth { start }) = self.grip {
+                    let units = self.workspace.document().units;
+                    if let Some(card) = &mut self.feature {
+                        card.distance = crate::units::length_text(start, units);
+                        self.feature_action(CardAction::Changed);
+                    }
+                    self.grip = None;
+                    return;
+                }
                 self.feature_action(CardAction::Cancel);
                 self.grip = None;
             }
