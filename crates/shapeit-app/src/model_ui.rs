@@ -1583,7 +1583,7 @@ impl ShapeItApp {
         rect: egui::Rect,
         palette: &shapeit_ui_kit::Palette,
     ) {
-        self.viewport.card_handle = None;
+        self.viewport.card_handles.clear();
         let Some(card) = &self.feature else {
             return;
         };
@@ -1613,7 +1613,7 @@ impl ShapeItApp {
             Some(crate::handles::Grip::Depth { start }) => start,
             _ => depth,
         };
-        self.viewport.card_handle = Some(crate::handles::Handle {
+        self.viewport.card_handles.push(crate::handles::Handle {
             grip: crate::handles::Grip::Depth { start },
             origin: aim.at(aim.middle, start),
             direction: aim.normal(),
@@ -1623,9 +1623,108 @@ impl ShapeItApp {
         });
     }
 
+    /// The arrows of a pattern or a mirror card, at the middle of the body:
+    /// pull one for the way and the spacing, or for the number of copies.
+    fn copy_arrows(&mut self) {
+        use crate::handles::{Grip, Handle};
+        use shapeit_render::glam::DVec3;
+        let Some(card) = &self.feature else {
+            return;
+        };
+        let Some(anchor) = card.anchor.map(DVec3::from) else {
+            return;
+        };
+        let (body, mirror) = match card.kind {
+            crate::feature_card::Kind::Pattern { body } if !card.circular => (body, false),
+            crate::feature_card::Kind::Mirror { body } => (body, true),
+            _ => return,
+        };
+        let units = self.workspace.document().units;
+        let spacing = shapeit_numbers::evaluate_plain(&card.distance)
+            .map_or(0.0, |v| v * units.millimetres());
+        let count = shapeit_numbers::evaluate_plain(&card.count).unwrap_or(2.0);
+        for axis in 0..3 {
+            let mut direction = DVec3::ZERO;
+            direction[axis] = 1.0;
+            let chosen = axis == card.world_axis;
+            let handle = |grip, origin| Handle {
+                grip,
+                origin,
+                direction,
+                tint: axis,
+                ring: false,
+                turned: 0.0,
+            };
+            if mirror {
+                let grip = Grip::Mirror { body, axis };
+                self.viewport.card_handles.push(handle(grip, anchor));
+                continue;
+            }
+            // While it is held, an arrow moves from where it was taken.
+            let start = match self.grip {
+                Some(Grip::Spacing { axis: a, start, .. }) if a == axis => start,
+                _ if chosen => spacing,
+                _ => 0.0,
+            };
+            let grip = Grip::Spacing { body, axis, start };
+            self.viewport
+                .card_handles
+                .push(handle(grip, anchor + direction * start));
+            if chosen && spacing != 0.0 {
+                let (step, start) = match self.grip {
+                    Some(Grip::Count { spacing, start, .. }) => (spacing, start),
+                    _ => (spacing, count),
+                };
+                let grip = Grip::Count {
+                    body,
+                    axis,
+                    spacing: step,
+                    start,
+                };
+                self.viewport
+                    .card_handles
+                    .push(handle(grip, anchor + direction * (step * start)));
+            }
+        }
+    }
+
+    /// What an arrow of an open card sets after a drag of `moved`.
+    fn drag_copies(&mut self, grip: &crate::handles::Grip, moved: f64) {
+        use crate::handles::Grip;
+        let units = self.workspace.document().units;
+        let Some(card) = &mut self.feature else {
+            return;
+        };
+        let (changed, ready) = match *grip {
+            Grip::Spacing { start, .. } => {
+                let text = crate::units::length_text(start + moved, units);
+                let changed = card.distance != text;
+                card.distance = text;
+                (changed, start + moved != 0.0)
+            }
+            Grip::Count { spacing, start, .. } => {
+                let n = (start + moved / spacing).round().clamp(2.0, 100.0);
+                let text = format!("{n}");
+                let changed = card.count != text;
+                card.count = text;
+                (changed, true)
+            }
+            _ => return,
+        };
+        if (changed || self.grip_pending) && ready {
+            if self.workspace.busy() {
+                self.grip_pending = true;
+            } else {
+                self.grip_pending = false;
+                self.feature_action(crate::feature_card::CardAction::Changed);
+            }
+        }
+    }
+
     pub(crate) fn feature_frame(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {
         if let Some((rect, _)) = self.viewport.last.clone() {
             self.extrude_arrow(ui, rect, palette);
+            self.copy_arrows();
         }
         if self.feature.is_none() {
             return;
@@ -1975,11 +2074,21 @@ impl ShapeItApp {
         let Some(body) = self.one_body() else {
             return;
         };
+        // Where the arrows start, taken before the preview changes the body.
+        let anchor = self
+            .workspace
+            .built
+            .mass
+            .get(&body)
+            .map(|m| [0, 1, 2].map(|i| (m.min[i] + m.max[i]) / 2.0));
         self.open_body_card(if pattern {
             crate::feature_card::Kind::Pattern { body }
         } else {
             crate::feature_card::Kind::Mirror { body }
         });
+        if let Some(card) = &mut self.feature {
+            card.anchor = anchor;
+        }
     }
 
     /// Scale, copy or split of the one body selected.
@@ -2067,6 +2176,22 @@ impl ShapeItApp {
                     self.grip = Some(grip);
                     return;
                 }
+                // So do the arrows of a pattern and a mirror, which also
+                // choose the way.
+                if let crate::handles::Grip::Spacing { axis, .. }
+                | crate::handles::Grip::Count { axis, .. }
+                | crate::handles::Grip::Mirror { axis, .. } = grip
+                {
+                    let changed = self
+                        .feature
+                        .as_mut()
+                        .is_some_and(|c| std::mem::replace(&mut c.world_axis, axis) != axis);
+                    self.grip = Some(grip);
+                    if changed {
+                        self.feature_action(CardAction::Changed);
+                    }
+                    return;
+                }
                 // A card left open keeps its step; the drag starts another.
                 if self.feature.is_some() {
                     self.feature_action(CardAction::Apply);
@@ -2085,6 +2210,15 @@ impl ShapeItApp {
                 let Some(mut grip) = self.grip.clone() else {
                     return;
                 };
+                if matches!(
+                    grip,
+                    crate::handles::Grip::Spacing { .. }
+                        | crate::handles::Grip::Count { .. }
+                        | crate::handles::Grip::Mirror { .. }
+                ) {
+                    self.drag_copies(&grip, moved);
+                    return;
+                }
                 if let crate::handles::Grip::Depth { start } = grip {
                     let units = self.workspace.document().units;
                     let text = crate::units::length_text(start + moved, units);
@@ -2153,7 +2287,15 @@ impl ShapeItApp {
                     self.grip_pending = false;
                     self.feature_action(CardAction::Changed);
                 }
-                if matches!(self.grip, Some(crate::handles::Grip::Depth { .. })) {
+                if matches!(
+                    self.grip,
+                    Some(
+                        crate::handles::Grip::Depth { .. }
+                            | crate::handles::Grip::Spacing { .. }
+                            | crate::handles::Grip::Count { .. }
+                            | crate::handles::Grip::Mirror { .. }
+                    )
+                ) {
                     // The card stays, to be adjusted and confirmed.
                     self.grip = None;
                     return;

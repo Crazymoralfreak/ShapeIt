@@ -4412,7 +4412,7 @@ fn a_circle_pulled_through_a_box_by_the_arrow_makes_a_hole() {
     h.get_by_label("Auto: a body is in the way, cutting it");
 
     // The arrow pulls it on, through the whole box.
-    let arrow = h.state().viewport.card_handle.clone().unwrap();
+    let arrow = h.state().viewport.card_handles.first().cloned().unwrap();
     let Grip::Depth { start } = arrow.grip else {
         panic!("{arrow:?}");
     };
@@ -5243,4 +5243,50 @@ fn a_deletion_is_offered_back_and_steps_are_moved_in_the_history() {
     assert_eq!(order, [ids[1], ids[0]]);
     h.get_by_label("Step moved.");
     assert_eq!(h.state().workspace.document().touched(ids[0]), [ids[0]]);
+}
+
+#[test]
+fn a_pattern_is_spaced_and_counted_by_its_arrows() {
+    use crate::handles::Grip;
+    use crate::viewport::HandleEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [10, 10, 10]}),
+    );
+    h.state_mut().start_closed = true;
+    let body = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.select(Some(body), false);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Pattern);
+    settle(&mut h);
+    // Three arrows for the spacing and one past the last copy.
+    assert_eq!(h.state().viewport.card_handles.len(), 4);
+
+    // The arrow of another axis turns the row and spaces it.
+    fn take(h: &mut Harness<'static, ShapeItApp>, wanted: fn(&Grip) -> bool, moved: f64) {
+        let grip = h
+            .state()
+            .viewport
+            .card_handles
+            .iter()
+            .map(|a| a.grip.clone())
+            .find(wanted)
+            .unwrap();
+        h.state_mut().handle_event(HandleEvent::Start(grip));
+        h.state_mut().handle_event(HandleEvent::Drag(moved));
+        h.state_mut().handle_event(HandleEvent::End);
+        settle(h);
+    }
+    take(&mut h, |g| matches!(g, Grip::Spacing { axis: 1, .. }), 30.0);
+    let card = h.state().feature.as_ref().unwrap();
+    assert_eq!((card.world_axis, card.distance.as_str()), (1, "30"));
+
+    take(&mut h, |g| matches!(g, Grip::Count { .. }), 60.0);
+    let card = h.state().feature.as_ref().unwrap();
+    let before: f64 = 2.0;
+    assert!(card.count.parse::<f64>().unwrap() > before);
+    assert!(card.error.is_none(), "{:?}", card.error);
 }

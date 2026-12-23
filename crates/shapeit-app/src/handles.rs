@@ -27,6 +27,25 @@ const RING_GRIP: f64 = 45.0;
 /// What a handle does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Grip {
+    /// The arrows of an open pattern card: how far apart the copies stand,
+    /// from the spacing it had when taken.
+    Spacing {
+        body: StepId,
+        axis: usize,
+        start: f64,
+    },
+    /// How many copies there are, one arrow past the last of them.
+    Count {
+        body: StepId,
+        axis: usize,
+        spacing: f64,
+        start: f64,
+    },
+    /// The way a mirror faces, taken by its arrow.
+    Mirror {
+        body: StepId,
+        axis: usize,
+    },
     /// The arrow of an open extrusion, from the distance it had when taken.
     Depth {
         start: f64,
@@ -76,6 +95,8 @@ impl Grip {
     /// The operation card the drag drives.
     pub fn kind(&self) -> Kind {
         match self {
+            Grip::Spacing { body, .. } | Grip::Count { body, .. } => Kind::Pattern { body: *body },
+            Grip::Mirror { body, .. } => Kind::Mirror { body: *body },
             Grip::PushPull { body, at } => Kind::PushPull {
                 body: *body,
                 at: *at,

@@ -217,6 +217,8 @@ pub struct FeatureCard {
     /// A pattern round an axis rather than in a row.
     pub circular: bool,
     pub count: String,
+    /// The middle of the body being repeated, where its arrows start.
+    pub anchor: Option<[f64; 3]>,
     /// Why the values give no body.
     pub error: Option<String>,
     /// The units lengths are typed in.
@@ -328,6 +330,7 @@ impl FeatureCard {
             factor: "1.5".into(),
             combine: Combine::Auto,
             axis: axis.unwrap_or_else(|| "y".into()),
+            anchor: None,
             error: None,
             units: shapeit_document::Units::Mm,
         }
