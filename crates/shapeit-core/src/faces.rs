@@ -385,20 +385,24 @@ impl Body {
         let mut body = self.clone();
         for &at in points {
             // Found on the body as it is by now.
-            let (
-                k,
-                Kind::Round {
-                    base,
-                    axis,
-                    radius,
-                    height,
-                    convex: false,
-                },
-            ) = body.face_kind(at, reach)?
+            let (k, kind) = body.face_kind(at, reach)?;
+            // A flat face, such as a chamfer: the faces round it are run
+            // on until they meet.
+            if matches!(kind, Kind::Flat) {
+                body = body.replanned(&[(at, None)], reach)?;
+                continue;
+            }
+            let Kind::Round {
+                base,
+                axis,
+                radius,
+                height,
+                convex: false,
+            } = kind
             else {
                 return Err(CoreError::new(
                     ErrorKind::Unsupported,
-                    "only the round face of a hole can be deleted for now",
+                    "a flat face or the round face of a hole can be deleted",
                 ));
             };
             if let Some(solid) = body.unholed(k, base, axis, height) {
@@ -415,8 +419,8 @@ impl Body {
         Ok(body)
     }
 
-    /// Tilts each flat face at `points` by `degrees` (0 to 45) towards the
-    /// inside, about the line where it meets the lowest (or, with `top`,
+    /// Tilts each flat face at `points` by `degrees` (up to 45) towards the
+    /// inside, or outwards when negative, about the line where it meets the lowest (or, with `top`,
     /// the highest) point along `pull`. The faces must stand along `pull`.
     pub fn draft(
         &self,
@@ -429,8 +433,8 @@ impl Body {
         if points.is_empty() {
             return Err(bad("name at least one face"));
         }
-        if !degrees.is_finite() || degrees <= 0.0 || degrees > 45.0 {
-            return Err(bad("the draft angle must be above 0° and at most 45°"));
+        if !degrees.is_finite() || degrees == 0.0 || degrees.abs() > 45.0 {
+            return Err(bad("the draft angle must be from −45° to 45° and not 0"));
         }
         let length = dot(pull, pull).sqrt();
         if !length.is_finite() || length < 1e-9 {
@@ -474,6 +478,11 @@ impl Body {
             let q = add(any, p, hinge - dot(any, p));
             let sign = if top { -1.0 } else { 1.0 };
             let tilted = [0, 1, 2].map(|i| n[i] * c + p[i] * s * sign);
+            // Outwards adds material: the corners are moved instead.
+            if degrees < 0.0 {
+                body = body.replanned(&[(at, Some((q, tilted)))], reach)?;
+                continue;
+            }
             // Everything beyond the tilted plane goes.
             body = body
                 .split(q, tilted)

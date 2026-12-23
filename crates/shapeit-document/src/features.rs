@@ -204,7 +204,7 @@ pub(crate) const SPECS: &[Spec] = &[
     },
     Spec {
         name: "model.delete_faces",
-        summary: "Fills round holes, each by a point on its wall.",
+        summary: "Takes faces away, each by a point on it: a round hole is filled, a flat face (a chamfer) goes and its neighbours run on until they meet.",
         args: &[arg("body", "body", ""), arg("faces", "points3", "mm")],
     },
     Spec {
@@ -798,8 +798,10 @@ fn body_operation(
         }),
         "model.draft" => {
             let degrees = number(spec, args, "degrees", None)?;
-            if !(degrees > 0.0 && degrees <= 45.0) {
-                return Err(bad("`degrees` is above 0 and at most 45"));
+            if !(degrees != 0.0 && degrees.abs() <= 45.0) {
+                return Err(bad(
+                    "`degrees` is from -45 to 45 and not 0; negative tilts outwards",
+                ));
             }
             let top = match args.get("top") {
                 None | Some(Value::Null) => false,

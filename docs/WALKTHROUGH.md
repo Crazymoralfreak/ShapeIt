@@ -102,7 +102,7 @@
 | Вытянуть грань | `model.push_pull` | `a_face_arrow_dragged_10_mm_pulls_the_face_like_the_command`, `an_edge_grip_rounds_one_way_and_chamfers_the_other_and_push_pull_and_move_are_in_the_menu` |
 | Перенос по оси | `model.move` | `an_edge_grip_rounds_one_way_and_chamfers_the_other_and_push_pull_and_move_are_in_the_menu`, `objects_are_renamed_grouped_frozen_pinned_and_deleted_from_the_tree` |
 | Сместить грани | `model.offset_faces` | `faces_are_offset_drafted_and_a_hole_deleted_from_the_model_menu`, `what_broke_in_the_trial_stays_fixed` |
-| Удалить отверстие | `model.delete_faces` | `faces_are_offset_drafted_and_a_hole_deleted_from_the_model_menu`, `what_broke_in_the_trial_stays_fixed` |
+| Удалить грань | `model.delete_faces` | `faces_are_offset_drafted_and_a_hole_deleted_from_the_model_menu`, `what_broke_in_the_trial_stays_fixed` |
 | Переместить отверстие | `model.move_hole` | `what_broke_in_the_trial_stays_fixed` |
 | Уклон | `model.draft` | `faces_are_offset_drafted_and_a_hole_deleted_from_the_model_menu` |
 | Вспомогательная плоскость | `model.plane` | `a_construction_plane_from_the_menu_takes_a_sketch_and_can_be_deleted` |

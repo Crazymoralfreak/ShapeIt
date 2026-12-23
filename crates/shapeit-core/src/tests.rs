@@ -1425,8 +1425,25 @@ mod face_tools {
             "{}",
             volume(&filled)
         );
-        // A flat face is not a hole.
+        // A face whose neighbours never meet cannot be taken away.
         assert!(plate().delete_faces(&[[20.0, 20.0, 10.0]], 0.5).is_err());
+    }
+
+    #[test]
+    fn a_chamfer_is_taken_away_and_the_edge_comes_back() {
+        let cube = ok(Primitive::Box {
+            size: [20.0, 20.0, 20.0],
+        }
+        .build([0.0; 3]));
+        let cut = ok(cube.fillet(
+            &[[10.0, 0.0, 20.0]],
+            3.0,
+            crate::fillet::EdgeProfile::Chamfer,
+            0.5,
+        ));
+        assert!(volume(&cut) < 7950.0);
+        let back = ok(cut.delete_faces(&[[10.0, 1.5, 18.5]], 0.5));
+        assert!((volume(&back) - 8000.0).abs() < 0.5, "{}", volume(&back));
     }
 
     #[test]
@@ -1454,6 +1471,13 @@ mod face_tools {
             block
                 .draft(&[[20.0, 10.0, 5.0]], 60.0, [0.0, 0.0, 1.0], false, 0.5)
                 .is_err()
+        );
+        // Outwards: the same wedge is added.
+        let out = ok(block.draft(&[[20.0, 10.0, 5.0]], -10.0, [0.0, 0.0, 1.0], false, 0.5));
+        assert!(
+            (volume(&out) - (4000.0 + wedge)).abs() < 1.0,
+            "{}",
+            volume(&out)
         );
         // From the top hinge the wedge is at the bottom, the same size.
         let up = ok(block.draft(&[[20.0, 10.0, 5.0]], 10.0, [0.0, 0.0, 1.0], true, 0.5));

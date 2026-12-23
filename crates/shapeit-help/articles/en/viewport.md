@@ -118,7 +118,7 @@ Pick faces (the **Faces** filter) and an item in the **Model** menu:
 
 - **Push/pull face** — a flat face along its normal, as with its arrow.
 - **Offset faces** — each picked face moves along its own normal by the distance: a flat one like a push or pull, a round one changes its radius (a hole narrows or widens, a boss grows or thins).
-- **Delete hole** — fills a round hole for the height of its wall. The drill point at the bottom of a blind hole stays for now.
+- **Delete face** — fills a round hole for the height of its wall, or takes away a flat face such as a chamfer: the faces round it run on until they meet. The drill point at the bottom of a blind hole stays for now.
 - **Draft** — flat side faces lean in by up to 45° about their lowest edge (or highest, with "Hinge at the top") against the pull direction X, Y or Z: the taper for moulding and for printing without supports.
 - **Move along axis** — a move along X, Y or Z, as with an arrow.
 

@@ -16,6 +16,9 @@ use crate::facets::{Facets, MIN_TOLERANCE, RELATIVE_TOLERANCE};
 /// Normals closer than this (cosine) are one plane at a vertex.
 const SAME_PLANE: f64 = 0.9999;
 
+/// A plane, as a point on it and the normal outwards.
+pub(crate) type Plane = ([f64; 3], [f64; 3]);
+
 /// Keeps a vertex near its normal offset where its planes are close to
 /// parallel (on curved faces), relative to the squared normals.
 const DAMPING: f64 = 1e-4;
@@ -280,4 +283,152 @@ impl Body {
         };
         Ok(Body { shape })
     }
+}
+
+impl Body {
+    /// Moves flat faces of the body to other planes, or takes them away,
+    /// with the faces round them stretched or shortened to meet: every
+    /// corner goes where the planes now meeting there cross. `changes`
+    /// gives a point on each face and its new plane (a point and the normal
+    /// outwards), or `None` to take the face away. The result is a mesh.
+    pub(crate) fn replanned(
+        &self,
+        changes: &[([f64; 3], Option<Plane>)],
+        reach: f64,
+    ) -> Result<Body> {
+        let failed = |why: &str| CoreError::new(ErrorKind::InvalidResult, why);
+        let size = self.size();
+        let tolerance = (size * RELATIVE_TOLERANCE).max(MIN_TOLERANCE);
+        let facets = self.facets(tolerance)?;
+        let points = &facets.positions;
+        let mut changed = std::collections::BTreeMap::new();
+        for (at, plane) in changes {
+            let nearest = facets
+                .triangles
+                .iter()
+                .zip(&facets.faces)
+                .map(|(t, f)| (triangle_distance(*at, t.map(|i| points[i as usize])), *f))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            match nearest {
+                Some((d, face)) if d <= reach => changed.insert(face, *plane),
+                _ => return Err(failed("there is no face at that point")),
+            };
+        }
+        // The planes at each corner, as normal and distance from the origin.
+        let mut planes: Vec<Vec<([f64; 3], f64)>> = vec![Vec::new(); points.len()];
+        let mut moves = vec![false; points.len()];
+        for (t, face) in facets.triangles.iter().zip(&facets.faces) {
+            let n = area_normal(points, *t);
+            let l = dot(n, n).sqrt();
+            if l <= f64::MIN_POSITIVE {
+                continue;
+            }
+            let plane = match changed.get(face) {
+                None => Some((n.map(|v| v / l), dot(n, points[t[0] as usize]) / l)),
+                Some(Some((q, m))) => Some((*m, dot(*m, *q))),
+                Some(None) => None,
+            };
+            for &v in t {
+                if changed.contains_key(face) {
+                    moves[v as usize] = true;
+                }
+                if let Some((n, d)) = plane {
+                    let list = &mut planes[v as usize];
+                    if !list.iter().any(|(m, _)| dot(*m, n) > SAME_PLANE) {
+                        list.push((n, d));
+                    }
+                }
+            }
+        }
+        // A corner of a face that goes away has lost a plane: it takes the
+        // nearest ones of the faces round that face until three cross.
+        for (face, _) in changed.iter().filter(|(_, plane)| plane.is_none()) {
+            let mine: Vec<usize> = facets
+                .triangles
+                .iter()
+                .zip(&facets.faces)
+                .filter(|(_, f)| *f == face)
+                .flat_map(|(t, _)| t.map(|v| v as usize))
+                .collect();
+            let around: Vec<([f64; 3], f64)> =
+                mine.iter().flat_map(|&v| planes[v].clone()).collect();
+            for &v in &mine {
+                let off = |(n, d): &([f64; 3], f64)| (d - dot(*n, points[v])).abs();
+                let mut near = around.clone();
+                near.sort_by(|a, b| off(a).total_cmp(&off(b)));
+                for plane in near {
+                    if spans(&planes[v], plane.0) {
+                        planes[v].push(plane);
+                    }
+                }
+            }
+        }
+        let mut moved = points.clone();
+        for (v, list) in planes.iter().enumerate() {
+            if !moves[v] {
+                continue;
+            }
+            let mut m = [[0.0; 3]; 3];
+            let mut r = [0.0; 3];
+            for (n, d) in list {
+                let off = d - dot(*n, points[v]);
+                for i in 0..3 {
+                    for j in 0..3 {
+                        m[i][j] += n[i] * n[j];
+                    }
+                    r[i] += n[i] * off;
+                }
+            }
+            for (i, row) in m.iter_mut().enumerate() {
+                row[i] += 1e-9;
+            }
+            let delta = solve(m, r).ok_or_else(|| failed("a corner has no place"))?;
+            moved[v] = [0, 1, 2].map(|i| points[v][i] + delta[i]);
+        }
+        let flat = size * size * 1e-7;
+        for (t, face) in facets.triangles.iter().zip(&facets.faces) {
+            let (before, after) = (area_normal(points, *t), area_normal(&moved, *t));
+            let area = dot(after, after).sqrt();
+            match changed.get(face) {
+                Some(None) if area > flat => {
+                    return Err(failed(
+                        "the faces round it do not meet: this face cannot be taken away",
+                    ));
+                }
+                Some(None) => {}
+                _ if area > flat && dot(before, after) <= 0.0 => {
+                    return Err(failed("the faces would cross each other"));
+                }
+                _ => {}
+            }
+        }
+        let triangles: Vec<([usize; 3], u32)> = facets
+            .triangles
+            .iter()
+            .zip(&facets.faces)
+            .filter(|(_, face)| !matches!(changed.get(face), Some(None)))
+            .map(|(t, face)| (t.map(|v| v as usize), *face))
+            .collect();
+        Body::from_triangles(&moved, &triangles)
+            .map_err(|_| failed("the faces round it do not close up"))
+    }
+}
+
+/// Whether `n` points where no mix of the normals of `planes` does.
+fn spans(planes: &[([f64; 3], f64)], n: [f64; 3]) -> bool {
+    let mut basis: Vec<[f64; 3]> = Vec::with_capacity(3);
+    let rest = |basis: &[[f64; 3]], mut v: [f64; 3]| {
+        for b in basis {
+            let along = dot(v, *b);
+            v = [0, 1, 2].map(|i| v[i] - along * b[i]);
+        }
+        let l = dot(v, v).sqrt();
+        (l > 0.05).then(|| v.map(|x| x / l))
+    };
+    for (m, _) in planes {
+        if let Some(b) = rest(&basis, *m) {
+            basis.push(b);
+        }
+    }
+    rest(&basis, n).is_some()
 }
