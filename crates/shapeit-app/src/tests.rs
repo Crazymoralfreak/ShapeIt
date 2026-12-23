@@ -4139,6 +4139,21 @@ fn a_bar_is_checked_and_lightened_from_the_card() {
     h.step();
     wait(&mut h);
     assert!(h.state().workspace.document().study.is_some());
+    // The answer is painted on the body, finely enough to show where.
+    let heat = h.state().workspace.heat.clone().unwrap();
+    assert_eq!(heat.body, body);
+    assert!(heat.field.at([1.0, 2.5, 14.0]).unwrap() > heat.field.at([29.0, 2.5, 7.5]).unwrap());
+    let palette = h.state().palette(&h.ctx);
+    let meshes = crate::viewport::ViewportPanel::meshes(&h.state().workspace, &palette, false).0;
+    let colours: std::collections::HashSet<[u32; 4]> = meshes[0]
+        .vertices
+        .iter()
+        .map(|v| v.colour.map(f32::to_bits))
+        .collect();
+    assert!(meshes[0].vertices.len() > 100 && colours.len() > 5);
+    h.get_by_label("Paint the stress on the part").click();
+    settle(&mut h);
+    assert!(h.state().workspace.heat.is_none());
     h.get_by_label("Optimise the shape").click();
     h.step();
     wait(&mut h);

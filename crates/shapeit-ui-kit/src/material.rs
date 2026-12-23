@@ -27,6 +27,28 @@ pub fn material_colour([r, g, b]: [u8; 3]) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+/// The colour of a value from 0 to 1 on the scale of a stress map: blue,
+/// cyan, green, yellow, red. A scale of data, the same in every theme.
+pub fn heat_colour(t: f32) -> Color32 {
+    let t = if t.is_finite() {
+        t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let stops: [[f32; 3]; 5] = [
+        [40.0, 70.0, 220.0],
+        [30.0, 180.0, 210.0],
+        [60.0, 180.0, 75.0],
+        [240.0, 205.0, 40.0],
+        [220.0, 45.0, 40.0],
+    ];
+    let at = t * 4.0;
+    let i = (at as usize).min(3);
+    let f = at - i as f32;
+    let mix = |k: usize| (stops[i][k] + (stops[i + 1][k] - stops[i][k]) * f) as u8;
+    Color32::from_rgb(mix(0), mix(1), mix(2))
+}
+
 /// A little lit ball of `look`: the sample of a material.
 pub fn material_ball(painter: &egui::Painter, centre: egui::Pos2, r: f32, look: Sample) {
     let base = material_colour(look.colour);

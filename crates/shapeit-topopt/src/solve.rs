@@ -23,6 +23,7 @@ pub(crate) struct Model {
     place: Vec<[usize; 3]>,
     counts: [usize; 3],
     cell: f64,
+    origin: [f64; 3],
     strength: f64,
 }
 
@@ -135,6 +136,7 @@ impl Model {
             keep,
             counts: grid.counts,
             cell: grid.cell,
+            origin: grid.origin,
             strength: study.material.strength,
         })
     }
@@ -263,8 +265,13 @@ impl Model {
         let solid = |e: usize| density[e] > 0.5;
         let mut used = vec![false; self.points.len()];
         let mut stress: f64 = 0.0;
+        let mut values = vec![-1.0_f32; self.counts.iter().product()];
         for e in (0..self.elements()).filter(|e| solid(*e)) {
-            stress = stress.max(self.element.von_mises(&self.local(e, u)));
+            let here = self.element.von_mises(&self.local(e, u));
+            stress = stress.max(here);
+            if let Some(v) = values.get_mut(self.cells[e]) {
+                *v = here as f32;
+            }
             for n in self.nodes[e] {
                 used[n as usize] = true;
             }
@@ -285,6 +292,12 @@ impl Model {
             compliance: self.force.iter().zip(u.iter()).map(|(f, u)| f * u).sum(),
             volume: cells as f64 * self.cell.powi(3),
             cells,
+            field: std::sync::Arc::new(crate::Field {
+                origin: self.origin,
+                cell: self.cell,
+                counts: self.counts,
+                values,
+            }),
         })
     }
 

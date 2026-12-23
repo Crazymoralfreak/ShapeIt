@@ -1673,6 +1673,7 @@ strength-running = Считаю… шаг { $n }
 strength-stale = Условия или модель изменились: посчитайте заново.
 strength-answer = Прогиб { $deflection } мм · напряжение { $stress } МПа · запас { $safety } · объём { $volume } см³
 strength-breaks = Напряжение выше предела текучести.
+strength-map = Показать напряжения на детали
 strength-before = Было:
 strength-after = Стало:
 strength-add = Добавить как новый объект

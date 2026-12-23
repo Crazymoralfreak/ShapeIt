@@ -1666,6 +1666,7 @@ strength-running = Computing… round { $n }
 strength-stale = The study or the model changed: compute again.
 strength-answer = Deflection { $deflection } mm · stress { $stress } MPa · safety { $safety } · volume { $volume } cm³
 strength-breaks = The stress is above yield.
+strength-map = Paint the stress on the part
 strength-before = Before:
 strength-after = After:
 strength-add = Add as a new body

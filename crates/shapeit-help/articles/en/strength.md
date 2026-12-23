@@ -6,7 +6,7 @@
 
 1. Choose the material (PLA, aluminium, steel).
 2. Click a face and press **Hold**. Pick another face, give the force in newtons and press **Load with this force**.
-3. **Check strength** gives deflection, stress, safety against yield and volume.
+3. **Check strength** gives deflection, stress, safety against yield and volume. **Paint the stress on the part** colours it from blue (none) to red (the highest); a scale in MPa stands under it.
 
 ## Optimising the shape
 

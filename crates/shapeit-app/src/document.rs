@@ -140,6 +140,17 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
     built
 }
 
+/// A body coloured by the stress in it.
+#[derive(Clone)]
+pub struct Heat {
+    pub body: StepId,
+    pub field: std::sync::Arc<shapeit_topopt::Field>,
+    /// The stress the top of the scale stands for, MPa.
+    pub peak: f64,
+    /// Which answer it is, so the view redraws for a new one.
+    pub run: u64,
+}
+
 /// The document of the window.
 pub struct Workspace {
     pub editor: Editor,
@@ -163,6 +174,8 @@ pub struct Workspace {
     pub section: Option<crate::section::Cut>,
     /// Bodies touched by the step of the history under the pointer.
     pub touched: Vec<StepId>,
+    /// The stress map shown on a body, if the strength card asks for one.
+    pub heat: Option<Heat>,
     /// The bodies singled out, if any.
     pub isolation: Option<crate::section::Isolation>,
     pub built: Built,
@@ -228,6 +241,7 @@ impl Workspace {
             section: None,
             touched: Vec::new(),
             isolation: None,
+            heat: None,
             built: Built::default(),
             rebuilder: Rebuilder::start(ctx.clone()),
             ctx,

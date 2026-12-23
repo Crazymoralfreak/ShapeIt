@@ -4,6 +4,7 @@
 
 mod calculix;
 mod element;
+mod field;
 mod grid;
 mod solve;
 mod surface;
@@ -11,6 +12,7 @@ mod surface;
 use serde::{Deserialize, Serialize};
 
 pub use calculix::{deck, read_dat};
+pub use field::Field;
 pub use grid::Grid;
 pub use surface::surface;
 
@@ -123,6 +125,9 @@ pub struct Stress {
     pub compliance: f64,
     pub volume: f64,
     pub cells: usize,
+    /// Where the stress is, for colouring the part.
+    #[serde(skip)]
+    pub field: std::sync::Arc<Field>,
 }
 
 /// The optimised shape.

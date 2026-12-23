@@ -1747,6 +1747,11 @@ impl ShapeItApp {
         self.machining_card(&ctx, viewport_rect);
         self.subd_card(&ctx, viewport_rect);
         self.strength_card(&ctx, viewport_rect);
+        let shown = self.workspace.heat.as_ref().map(|h| h.run);
+        self.show_heat();
+        if shown != self.workspace.heat.as_ref().map(|h| h.run) {
+            ctx.request_repaint();
+        }
         self.drawing_window(&ctx);
         self.drawing_check_window(&ctx);
         self.trace_window(&ctx);

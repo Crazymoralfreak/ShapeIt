@@ -248,6 +248,9 @@ impl ViewportPanel {
         let hidden = |id: &StepId| document.looks.get(id).is_some_and(|l| l.hidden);
         realistic.hash(&mut key);
         workspace.touched.hash(&mut key);
+        if let Some(heat) = &workspace.heat {
+            (heat.body, heat.run).hash(&mut key);
+        }
         if let Some(isolation) = &workspace.isolation {
             isolation.keep.hash(&mut key);
             isolation.ghost.hash(&mut key);
@@ -364,6 +367,10 @@ impl ViewportPanel {
             let opacity = if helper { opacity.min(0.35) } else { opacity };
             let opacity = if left_out { 0.14 } else { opacity };
             let glass = opacity < 0.999;
+            if let Some(heat) = workspace.heat.as_ref().filter(|h| h.body == *id) {
+                out.push(heat_mesh(mesh, heat, linear_colour(v.edges), look));
+                continue;
+            }
             out.push(body_mesh(
                 mesh,
                 |face| {
@@ -1764,6 +1771,67 @@ fn body_mesh(
                     colour,
                     look: PLAIN_LOOK,
                 });
+            }
+        }
+    }
+    data
+}
+
+/// A body coloured by its stress: the triangles cut fine enough to carry
+/// the map, each corner in the colour of the stress just under it.
+fn heat_mesh(
+    mesh: &shapeit_core::Mesh,
+    heat: &crate::document::Heat,
+    edge: [f32; 4],
+    look: [f32; 4],
+) -> MeshData {
+    let mut data = body_mesh(mesh, |_| [0.0; 4], |_| edge, look, false);
+    let fine = heat.field.cell.max(1e-3);
+    let coarse = std::mem::take(&mut data.vertices);
+    data.indices.clear();
+    let colour = |p: [f32; 3], n: [f32; 3]| {
+        let inside = std::array::from_fn(|i| f64::from(p[i]) - f64::from(n[i]) * fine * 0.25);
+        let value = heat.field.at(inside).unwrap_or(0.0);
+        let t = (value / heat.peak.max(1e-9)) as f32;
+        linear_colour(shapeit_ui_kit::heat_colour(t))
+    };
+    for corner in coarse.as_chunks::<3>().0 {
+        let longest = (0..3)
+            .map(|k| {
+                let (a, b) = (corner[k].position, corner[(k + 1) % 3].position);
+                (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2])
+            })
+            .fold(0.0, f32::max);
+        let n = ((f64::from(longest) / fine).ceil() as usize).clamp(1, 48);
+        let at = |i: usize, j: usize| {
+            let (u, v) = (i as f32 / n as f32, j as f32 / n as f32);
+            let blend = |f: fn(&Vertex) -> [f32; 3]| -> [f32; 3] {
+                std::array::from_fn(|k| {
+                    f(&corner[0])[k] * (1.0 - u - v) + f(&corner[1])[k] * u + f(&corner[2])[k] * v
+                })
+            };
+            let (position, normal) = (blend(|c| c.position), blend(|c| c.normal));
+            Vertex {
+                position,
+                normal,
+                colour: colour(position, normal),
+                look,
+            }
+        };
+        // Row by row: an upright triangle at every place, and a turned one
+        // between it and the next.
+        for i in 0..n {
+            for j in 0..n - i {
+                let mut triangle = |three: [Vertex; 3]| {
+                    for vertex in three {
+                        data.indices.push(data.vertices.len() as u32);
+                        data.vertices.push(vertex);
+                    }
+                };
+                triangle([at(i, j), at(i + 1, j), at(i, j + 1)]);
+                if i + j + 1 < n {
+                    triangle([at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+                }
             }
         }
     }

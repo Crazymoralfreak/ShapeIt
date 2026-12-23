@@ -37,6 +37,10 @@ pub(crate) struct StrengthUi {
     running: Option<Receiver<Done>>,
     cancel: Arc<AtomicBool>,
     rounds: Arc<AtomicUsize>,
+    /// Whether the stress is painted on the part.
+    map: bool,
+    /// Counts the answers, so the view tells a new one from the last.
+    runs: u64,
 }
 
 impl Default for StrengthUi {
@@ -49,6 +53,8 @@ impl Default for StrengthUi {
             running: None,
             cancel: Arc::default(),
             rounds: Arc::default(),
+            map: true,
+            runs: 0,
         }
     }
 }
@@ -82,7 +88,52 @@ fn stress_lines(tr: &shapeit_i18n::Localizer, ui: &mut egui::Ui, s: &Stress) {
     ));
 }
 
+/// The bar that says which colour is how much stress.
+fn scale(ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette, peak: f64) {
+    let width = ui.available_width().min(260.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 10.0), egui::Sense::hover());
+    let steps = 48_u8;
+    for i in 0..steps {
+        let t = f32::from(i) / f32::from(steps);
+        let left = rect.left() + rect.width() * t;
+        let part = egui::Rect::from_min_size(
+            egui::pos2(left, rect.top()),
+            egui::vec2(rect.width() / f32::from(steps) + 0.5, rect.height()),
+        );
+        ui.painter()
+            .rect_filled(part, 0.0, shapeit_ui_kit::heat_colour(t));
+    }
+    ui.horizontal(|ui| {
+        caption(ui, palette, "0".to_owned());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            caption(ui, palette, format!("{peak:.1} MPa"));
+        });
+    });
+}
+
 impl ShapeItApp {
+    /// Puts the stress of the answer on screen onto its body, while that
+    /// answer still holds.
+    pub(crate) fn show_heat(&mut self) {
+        let revision = self.workspace.editor.revision();
+        let state = &self.strength;
+        self.workspace.heat = state
+            .done
+            .as_ref()
+            .filter(|d| {
+                state.map && d.revision == revision && state.study.as_ref() == Some(&d.study)
+            })
+            .and_then(|d| match &d.result {
+                Ok(Answer::Stress(s)) => Some(crate::document::Heat {
+                    body: d.body,
+                    field: s.field.clone(),
+                    peak: s.stress,
+                    run: state.runs,
+                }),
+                _ => None,
+            });
+    }
+
     /// The body studied: that of the picked faces, the selected one, or
     /// the only one.
     fn studied_body(&self) -> Option<StepId> {
@@ -172,6 +223,7 @@ impl ShapeItApp {
             ctx.request_repaint();
         });
         self.strength.running = Some(receive);
+        self.strength.runs += 1;
     }
 
     /// The optimised shape as a new body; the studied one is hidden.
@@ -264,6 +316,7 @@ impl ShapeItApp {
         }
         if !self.strength.open {
             self.strength.study = None;
+            self.workspace.heat = None;
             return;
         }
         if self.strength.study.is_none() {
@@ -406,6 +459,10 @@ impl ShapeItApp {
                                 }
                                 Ok(Answer::Stress(s)) => {
                                     stress_lines(tr, ui, s);
+                                    ui.checkbox(&mut state.map, tr.tr("strength-map"));
+                                    if state.map {
+                                        scale(ui, &palette, s.stress);
+                                    }
                                     if s.safety < 1.0 {
                                         ui.colored_label(palette.danger, tr.tr("strength-breaks"));
                                     }
