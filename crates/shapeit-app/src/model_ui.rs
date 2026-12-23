@@ -655,6 +655,17 @@ impl ShapeItApp {
         if self.refuse_read_only() || self.feature.is_some() {
             return;
         }
+        if let Some((name, args)) = self.datum_from_selection(axis) {
+            match shapeit_document::commands::command(self.workspace.document(), name, &args) {
+                Ok(command) => {
+                    let label = self.tr.tr(if axis { "cmd-axis" } else { "cmd-plane" });
+                    self.workspace
+                        .change(&label, |d| shapeit_document::commands::apply(d, command));
+                }
+                Err(e) => self.notices.push(e.message),
+            }
+            return;
+        }
         let face = self
             .workspace
             .parts
@@ -698,6 +709,54 @@ impl ShapeItApp {
         }
         self.feature = Some(card);
         self.feature_action(CardAction::Changed);
+    }
+
+    /// A selection that says by itself where the plane or axis goes: three
+    /// corners or two parallel faces for a plane, two corners for an axis.
+    fn datum_from_selection(&self, axis: bool) -> Option<(&'static str, serde_json::Value)> {
+        use shapeit_document::commands::Part;
+        let meshes = &self.workspace.built.meshes;
+        let parts = &self.workspace.parts;
+        let corners: Vec<[f64; 3]> = parts
+            .iter()
+            .filter_map(|&(body, part)| match part {
+                Part::Vertex(k) => Some(meshes.get(&body)?.corners().get(k)?.map(f64::from)),
+                _ => None,
+            })
+            .collect();
+        let faces: Vec<_> = parts
+            .iter()
+            .filter_map(|&(body, part)| match part {
+                Part::Face(k) => Some(meshes.get(&body)?.face_info(k)),
+                _ => None,
+            })
+            .filter(|f| f.flat)
+            .collect();
+        match (parts.len(), corners.as_slice(), faces.as_slice()) {
+            (2, [a, b], _) if axis => Some((
+                "model.axis",
+                serde_json::json!({ "how": "two_points", "points": [a, b] }),
+            )),
+            (3, [a, b, c], _) if !axis => Some((
+                "model.plane",
+                serde_json::json!({ "how": "three_points", "points": [a, b, c] }),
+            )),
+            (2, _, [a, b]) if !axis => {
+                let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+                if dot(a.normal, b.normal).abs() < 0.9999 {
+                    return None;
+                }
+                let gap = dot([0, 1, 2].map(|i| b.centre[i] - a.centre[i]), a.normal);
+                let origin = [0, 1, 2].map(|i| a.centre[i] + a.normal[i] * gap / 2.0);
+                Some((
+                    "model.plane",
+                    serde_json::json!({
+                        "how": "point_normal", "origin": origin, "normal": a.normal
+                    }),
+                ))
+            }
+            _ => None,
+        }
     }
 
     /// The document's sketches; a click opens one in sketch mode.

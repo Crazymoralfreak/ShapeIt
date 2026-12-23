@@ -5810,3 +5810,74 @@ fn a_template_starts_a_document_with_its_sizes() {
         assert!(wrong.is_empty(), "{wrong:?}");
     }
 }
+
+/// Picks `parts` of `body`, runs `id` and returns the step it made.
+fn take_datum(
+    h: &mut egui_kittest::Harness<'static, ShapeItApp>,
+    body: shapeit_document::StepId,
+    parts: Vec<shapeit_document::commands::Part>,
+    id: shapeit_commands::CommandId,
+) -> shapeit_document::Operation {
+    h.state_mut().workspace.parts = parts.into_iter().map(|p| (body, p)).collect();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, id);
+    settle(h);
+    let steps = &h.state().workspace.document().steps;
+    steps.last().unwrap().operation.clone()
+}
+
+#[test]
+fn a_plane_and_an_axis_are_taken_from_the_selection() {
+    use shapeit_commands::CommandId;
+    use shapeit_document::Operation;
+    use shapeit_document::commands::Part;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({ "size": [20, 20, 10] }),
+    );
+    let body = h.state().workspace.document().steps[0].id;
+    let mesh = &h.state().workspace.built.meshes[&body];
+    let top: Vec<usize> = (0..mesh.corners().len())
+        .filter(|&k| (mesh.corners()[k][2] - 10.0).abs() < 1e-3)
+        .take(3)
+        .collect();
+    let ends: Vec<usize> = mesh
+        .face_roots()
+        .filter(|&k| mesh.face_info(k).normal[2].abs() > 0.9)
+        .collect();
+    match take_datum(
+        &mut h,
+        body,
+        top.iter().map(|&k| Part::Vertex(k)).collect(),
+        CommandId::ConstructionPlane,
+    ) {
+        Operation::Plane { plane } => assert!((plane.origin[2] - 10.0).abs() < 1e-6),
+        other => panic!("{other:?}"),
+    }
+    match take_datum(
+        &mut h,
+        body,
+        ends.iter().map(|&k| Part::Face(k)).collect(),
+        CommandId::ConstructionPlane,
+    ) {
+        Operation::Plane { plane } => {
+            assert!((plane.origin[2] - 5.0).abs() < 1e-6, "{plane:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        take_datum(
+            &mut h,
+            body,
+            top.iter().take(2).map(|&k| Part::Vertex(k)).collect(),
+            CommandId::ConstructionAxis,
+        ),
+        Operation::Axis { .. }
+    ));
+}
