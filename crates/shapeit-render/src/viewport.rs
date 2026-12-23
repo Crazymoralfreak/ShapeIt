@@ -56,7 +56,13 @@ pub struct Scene {
     pub content: u64,
     /// A plane that cuts the bodies open.
     pub section: Option<Section>,
+    /// Soft shadows on the ground under the bodies: the footprint as
+    /// min x, min y, max x, max y, and the height of its underside.
+    pub shadows: [Option<[f64; 5]>; SHADOWS],
 }
+
+/// How many bodies cast a shadow at once.
+pub const SHADOWS: usize = 16;
 
 /// Everything on the far side of the plane is left out: where
 /// `point · normal > offset`, in world millimetres.
@@ -157,6 +163,10 @@ struct Uniforms {
     /// xyz: the normal of the cutting plane, zero without one; w: its
     /// offset.
     section: [f32; 4],
+    /// The footprint of each shadow.
+    shadows: [[f32; 4]; SHADOWS],
+    /// x: its height above the ground; y: 1 where there is a shadow.
+    shadow_heights: [[f32; 4]; SHADOWS],
 }
 
 fn linear(c: Color32) -> [f32; 4] {
@@ -245,6 +255,14 @@ fn uniforms(scene: &Scene, max_mip: f32) -> Uniforms {
             let [x, y, z] = s.normal;
             [x as f32, y as f32, z as f32, s.offset as f32]
         }),
+        shadows: scene.shadows.map(|s| {
+            s.map_or([0.0; 4], |[x0, y0, x1, y1, _]| {
+                [x0 as f32, y0 as f32, x1 as f32, y1 as f32]
+            })
+        }),
+        shadow_heights: scene
+            .shadows
+            .map(|s| s.map_or([0.0; 4], |[.., h]| [h.max(0.0) as f32, 1.0, 0.0, 0.0])),
     }
 }
 
@@ -1020,6 +1038,7 @@ mod tests {
         };
         gpu.set_meshes(&[square]);
         let scene = Scene {
+            shadows: Default::default(),
             camera,
             style: style(),
             width: w,
@@ -1074,6 +1093,7 @@ mod tests {
             square(1.0, [0.0, 1.0, 0.0, 1.0], false),
         ]);
         let scene = Scene {
+            shadows: Default::default(),
             camera,
             style: style(),
             width: w,
@@ -1117,6 +1137,7 @@ mod tests {
             ghost: false,
         }]);
         let scene = Scene {
+            shadows: Default::default(),
             camera,
             style: style(),
             width: w,
@@ -1164,6 +1185,7 @@ mod tests {
         let mut camera = Camera::default();
         camera.set_view(StandardView::Top);
         let scene = Scene {
+            shadows: Default::default(),
             camera,
             style: style(),
             width: w,
@@ -1198,6 +1220,7 @@ mod tests {
             return;
         };
         let scene = Scene {
+            shadows: Default::default(),
             camera: Camera::default(),
             style: style(),
             width: 64,
@@ -1224,6 +1247,7 @@ mod tests {
         camera.set_view(StandardView::Top);
         camera.distance = 200.0;
         let near = Scene {
+            shadows: Default::default(),
             camera,
             style: style(),
             width: w,
@@ -1283,6 +1307,7 @@ mod tests {
         camera.set_view(StandardView::Top);
         camera.frame(DVec3::ZERO, 30.0);
         let mut scene = Scene {
+            shadows: Default::default(),
             camera,
             style: style(),
             width: 64,

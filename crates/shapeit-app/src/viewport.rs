@@ -672,6 +672,7 @@ impl ViewportPanel {
                     normal: c.normal.to_array(),
                     offset: c.offset,
                 }),
+            shadows: Self::shadows(workspace),
             content,
         };
         match render.and_then(|r| self.texture(r, &scene, &meshes)) {
@@ -1014,6 +1015,26 @@ impl ViewportPanel {
 
     /// What a click would pick, outlined: an edge or a vertex near the
     /// pointer.
+    /// The footprints of the bodies on view, the lowest first.
+    fn shadows(workspace: &Workspace) -> [Option<[f64; 5]>; shapeit_render::viewport::SHADOWS] {
+        let looks = &workspace.document().looks;
+        let mut all: Vec<[f64; 5]> = workspace
+            .built
+            .mass
+            .iter()
+            .filter(|(id, _)| !looks.get(id).is_some_and(|l| l.hidden))
+            .filter(|(id, _)| {
+                workspace
+                    .isolation
+                    .as_ref()
+                    .is_none_or(|i| i.keep.contains(id))
+            })
+            .map(|(_, m)| [m.min[0], m.min[1], m.max[0], m.max[1], m.min[2]])
+            .collect();
+        all.sort_by(|a, b| a[4].total_cmp(&b[4]));
+        std::array::from_fn(|i| all.get(i).copied())
+    }
+
     fn draw_hover(
         painter: &egui::Painter,
         workspace: &Workspace,

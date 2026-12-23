@@ -32,6 +32,12 @@ struct Uniforms {
     look: vec4<f32>,
     // x: 1 for a transparent background.
     misc: vec4<f32>,
+    // The cutting plane; the grid does not use it.
+    section: vec4<f32>,
+    // Footprints of the bodies: min x, min y, max x, max y.
+    shadows: array<vec4<f32>, 16>,
+    // x: the height of the underside; y: 1 where there is a footprint.
+    shadow_heights: array<vec4<f32>, 16>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -95,6 +101,27 @@ fn depth_of(p: vec3<f32>) -> f32 {
     return clamp(clip.z / clip.w, 0.0, 1.0);
 }
 
+// How dark the ground is at `world`: each body shades its footprint, more
+// softly and more faintly the higher it hangs.
+fn shadow_at(world: vec2<f32>) -> f32 {
+    var shade = 0.0;
+    for (var i = 0; i < 16; i++) {
+        if u.shadow_heights[i].y < 0.5 {
+            continue;
+        }
+        let r = u.shadows[i];
+        let half = max((r.zw - r.xy) * 0.5, vec2<f32>(1e-3));
+        let size = max(half.x, half.y);
+        let height = u.shadow_heights[i].x;
+        let soft = size * 0.25 + height * 0.6;
+        let q = abs(world - (r.xy + r.zw) * 0.5) - half;
+        let outside = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
+        let cover = 1.0 - smoothstep(-soft, soft, outside);
+        shade = max(shade, cover * 0.3 / (1.0 + height / size));
+    }
+    return shade;
+}
+
 struct FsOut {
     @location(0) color: vec4<f32>,
     @builtin(frag_depth) depth: f32,
@@ -151,6 +178,9 @@ fn fs_grid(in: VsOut) -> FsOut {
         * select(0.0, 1.0, plane);
 
     var color = vec4<f32>(0.0);
+    if plane {
+        color.a = shadow_at(world);
+    }
     color = over(color, u.grid_minor.rgb, minor * (1.0 - u.grid.y) * fade);
     color = over(color, mix(u.grid_major.rgb, u.grid_minor.rgb, u.grid.y), mid * fade);
     color = over(color, u.grid_major.rgb, major * fade);
