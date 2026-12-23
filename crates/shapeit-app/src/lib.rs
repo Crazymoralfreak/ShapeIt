@@ -46,6 +46,7 @@ mod size_edit;
 mod size_labels;
 mod sketch_mode;
 mod sketch_places;
+mod start_ui;
 mod strength_ui;
 mod subd_ui;
 mod sweep_aim;
@@ -221,6 +222,7 @@ struct ShapeItApp {
     render: Option<eframe::egui_wgpu::RenderState>,
     /// The start card was closed.
     start_closed: bool,
+    start: start_ui::StartUi,
     workspace: document::Workspace,
     /// What waits for the answer to "Save changes?".
     unsaved: Option<model_ui::Pending>,
@@ -420,6 +422,7 @@ impl ShapeItApp {
             viewport: ViewportPanel::default(),
             render: None,
             start_closed: false,
+            start: start_ui::StartUi::default(),
             workspace: document::Workspace::new(),
             unsaved: None,
             quitting: false,
@@ -825,6 +828,24 @@ impl ShapeItApp {
     }
 
     fn run_command(&mut self, ctx: &egui::Context, id: CommandId) {
+        // Most commands work on the model: the start screen makes way.
+        if !matches!(
+            id,
+            CommandId::Open
+                | CommandId::OpenSettings
+                | CommandId::ExportSettings
+                | CommandId::ImportSettings
+                | CommandId::Help
+                | CommandId::About
+                | CommandId::FindCommand
+                | CommandId::CheckUpdates
+                | CommandId::ReportProblem
+                | CommandId::Lessons
+                | CommandId::Cancel
+                | CommandId::Quit
+        ) {
+            self.start_closed = true;
+        }
         if self.run_document_command(ctx, id) {
             return;
         }
@@ -1429,143 +1450,6 @@ impl ShapeItApp {
             });
         self.about_open = open;
     }
-
-    /// The start card over the 3D view until it is closed.
-    fn start_card(&mut self, ctx: &egui::Context, rect: egui::Rect) {
-        if self.start_closed {
-            return;
-        }
-        // The card stays inside the 3D view, never over the side panels.
-        let width = (rect.width() - 48.0).clamp(120.0, 360.0);
-        egui::Area::new(egui::Id::unique("start-card"))
-            .fixed_pos(rect.left_top() + egui::vec2(16.0, 16.0))
-            .constrain_to(rect)
-            .order(egui::Order::Middle)
-            .show(ctx, |ui| {
-                ui.set_clip_rect(rect);
-                egui::Frame::window(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(width);
-                    // A low window scrolls; the close button stays in sight.
-                    egui::ScrollArea::vertical()
-                        .max_height((rect.height() - 110.0).max(120.0))
-                        .show(ui, |ui| self.start_screen(ui));
-                    ui.add_space(8.0);
-                    if ui.button(self.tr.tr("start-close")).clicked() {
-                        self.start_closed = true;
-                    }
-                });
-            });
-    }
-
-    fn start_screen(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        ui.heading(self.tr.tr("start-heading"));
-        ui.add_space(12.0);
-        let size = egui::vec2(160.0, 44.0);
-        ui.horizontal(|ui| {
-            if ui
-                .add(egui::Button::new(self.tr.tr("start-new-document")).min_size(size))
-                .clicked()
-            {
-                self.ask_or(model_ui::Pending::New, &ctx);
-            }
-            if ui
-                .add(egui::Button::new(self.tr.tr("cmd-open")).min_size(size))
-                .clicked()
-            {
-                self.run_command(&ctx, CommandId::Open);
-            }
-        });
-        ui.horizontal(|ui| {
-            let label = ui
-                .label(self.tr.tr("settings-preset"))
-                .on_hover_text(self.tr.tr("settings-preset-hint"))
-                .id;
-            if self.preset_choice(ui, label) {
-                self.save_settings();
-            }
-        });
-        ui.add_space(12.0);
-        ui.strong(self.tr.tr("start-recent"));
-        if self.settings.recent.is_empty() {
-            ui.weak(self.tr.tr("start-empty"));
-        }
-        let mut open = None;
-        for path in &self.settings.recent {
-            let path = std::path::PathBuf::from(path);
-            let name = path
-                .file_stem()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let exists = path.is_file();
-            let response = ui
-                .add_enabled(exists, egui::Button::new(name).frame(false))
-                .on_hover_text(path.display().to_string())
-                .on_disabled_hover_text(self.tr.tr("start-recent-missing"));
-            if response.clicked() {
-                open = Some(path);
-            }
-        }
-        if let Some(path) = open {
-            self.ask_or(model_ui::Pending::Open(path), &ctx);
-        }
-        ui.add_space(12.0);
-        ui.strong(self.tr.tr("start-examples"));
-        if self.examples.is_none() {
-            self.examples = Some(match &self.assets {
-                Some(root) => examples::Examples::open(root).map_err(|e| e.to_string()),
-                None => Err(String::new()),
-            });
-        }
-        let language = self.tr.language();
-        let mut chosen = None;
-        match &self.examples {
-            Some(Ok(examples)) => {
-                ui.horizontal_wrapped(|ui| {
-                    for (index, example) in examples.list.iter().enumerate() {
-                        let response = ui
-                            .button(example.title.get(language))
-                            .on_hover_text(example.about.get(language));
-                        if response.clicked() {
-                            chosen = Some(index);
-                        }
-                    }
-                });
-            }
-            _ => {
-                ui.weak(self.tr.tr("start-examples-missing"));
-            }
-        }
-        if let Some(index) = chosen {
-            self.ask_or(model_ui::Pending::Example(index), &ctx);
-        }
-        let lessons: Vec<(String, String)> = self
-            .lessons()
-            .iter()
-            .map(|l| {
-                (
-                    l.title.get(language).to_owned(),
-                    l.about.get(language).to_owned(),
-                )
-            })
-            .collect();
-        if !lessons.is_empty() {
-            ui.add_space(12.0);
-            ui.strong(self.tr.tr("start-lessons"));
-            let mut chosen = None;
-            ui.horizontal_wrapped(|ui| {
-                for (index, (title, about)) in lessons.iter().enumerate() {
-                    if ui.button(title).on_hover_text(about).clicked() {
-                        chosen = Some(index);
-                    }
-                }
-            });
-            if let Some(index) = chosen {
-                self.start_lesson(index, false);
-                self.start_closed = true;
-            }
-        }
-    }
 }
 
 impl eframe::App for ShapeItApp {
@@ -1635,44 +1519,53 @@ impl ShapeItApp {
             self.proposal_bar(ui, &palette);
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_line(ui));
-        if self.settings.toolbar {
+        let start = self.start_screen_shown();
+        if start {
+            self.start_screen(ui, &palette);
+        }
+        if !start && self.settings.toolbar {
             self.dock(ui, &palette, layout::PanelId::Tools);
         }
-        self.dock(ui, &palette, layout::PanelId::Objects);
-        if self.chat.open {
+        if !start {
+            self.dock(ui, &palette, layout::PanelId::Objects);
+        }
+        if !start && self.chat.open {
             self.dock(ui, &palette, layout::PanelId::Chat);
         }
-        if self.has_properties() {
+        if !start && self.has_properties() {
             self.dock(ui, &palette, layout::PanelId::Properties);
         }
-        if self.settings.timeline && self.sketch.is_none() {
+        if !start && self.settings.timeline && self.sketch.is_none() {
             self.dock(ui, &palette, layout::PanelId::History);
         }
-        let mut viewport_rect = egui::Rect::NOTHING;
+        // Where the cards go while the start screen stands in for the view.
+        let mut viewport_rect = ctx.content_rect();
         let mut actions = Vec::new();
         self.viewport.scripts = self.saved_scripts();
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| {
-                viewport_rect = ui.max_rect();
-                let sizes = units::Sizes {
-                    units: self.workspace.document().units,
-                    decimals: usize::from(self.settings.decimals.min(6)),
-                    tr: &self.tr,
-                };
-                actions = self.viewport.show(
-                    ui,
-                    self.render.as_ref(),
-                    &palette,
-                    &self.tr,
-                    &self.workspace,
-                    self.sketch.is_some(),
-                    self.settings.show_sizes.then_some(&sizes),
-                );
-                self.sketch_frame(ui, &palette);
-                self.feature_frame(ui, &palette);
-                self.context_bar(ui, viewport_rect, &palette);
-            });
+        if !start {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    viewport_rect = ui.max_rect();
+                    let sizes = units::Sizes {
+                        units: self.workspace.document().units,
+                        decimals: usize::from(self.settings.decimals.min(6)),
+                        tr: &self.tr,
+                    };
+                    actions = self.viewport.show(
+                        ui,
+                        self.render.as_ref(),
+                        &palette,
+                        &self.tr,
+                        &self.workspace,
+                        self.sketch.is_some(),
+                        self.settings.show_sizes.then_some(&sizes),
+                    );
+                    self.sketch_frame(ui, &palette);
+                    self.feature_frame(ui, &palette);
+                    self.context_bar(ui, viewport_rect, &palette);
+                });
+        }
         for action in actions {
             self.viewport_action(&ctx, action);
         }
@@ -1702,7 +1595,6 @@ impl ShapeItApp {
         self.script_card(&ctx, viewport_rect);
         self.script_editor(&ctx);
         self.command_finder(&ctx);
-        self.start_card(&ctx, viewport_rect);
         self.lesson_card(&ctx, viewport_rect);
         self.lessons_window(&ctx);
         self.slow_window(&ctx);

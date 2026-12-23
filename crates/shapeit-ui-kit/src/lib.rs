@@ -467,6 +467,9 @@ fn add_symbol_font(ctx: &egui::Context) {
 /// Corner radius of buttons, fields and segments.
 pub const RADIUS: u8 = 8;
 /// Corner radius of windows and cards.
+/// The tint that leaves a picture's own colours.
+pub const UNTINTED: egui::Color32 = egui::Color32::WHITE;
+
 pub const CARD_RADIUS: u8 = 12;
 
 /// The one shape of every control: the same sizes, spacing and corners in

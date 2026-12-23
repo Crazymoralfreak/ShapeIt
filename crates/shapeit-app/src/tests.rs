@@ -26,6 +26,7 @@ fn app_in(dir: &std::path::Path) -> ShapeItApp {
             open: None,
         },
     );
+    app.start.pictures = false;
     // Tests never touch the keyring of the machine.
     app.secrets = std::sync::Arc::new(shapeit_secrets::MemoryStore::default());
     app
@@ -70,7 +71,7 @@ fn shortcut_opens_settings_and_choices_are_saved() {
 
     h.get_by_label("Русский").click();
     h.run();
-    h.get_by_label("Настройки");
+    h.get_all_by_label("Настройки").next().unwrap();
 
     let file = Paths::portable_in(dir.path()).settings_file();
     let (saved, _) = shapeit_settings::load(&file);
@@ -200,6 +201,8 @@ fn view_commands_turn_the_camera() {
     use shapeit_render::camera::{Projection, StandardView};
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(app_in(dir.path()));
+    h.state_mut().start_closed = true;
+    h.run();
     h.get_by_label("3D view");
     h.get_by_label("View").click();
     h.run();
@@ -347,7 +350,7 @@ fn closing_with_unsaved_changes_asks_first() {
 fn an_example_opens_as_a_new_document() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(app_in(dir.path()));
-    h.get_by_label("Examples");
+    h.get_all_by_label("Examples").next().unwrap();
     h.get_by_label("Game die").click();
     settle(&mut h);
     let state = h.state();
@@ -376,8 +379,9 @@ fn opened_and_saved_files_become_recent() {
     settle(&mut h);
     assert_eq!(h.state().settings.recent, vec![path.display().to_string()]);
     // The start card lists it.
+    h.state_mut().workspace.clear();
     h.state_mut().start_closed = false;
-    h.run();
+    settle(&mut h);
     h.get_by_label("Плита");
 }
 
@@ -960,6 +964,8 @@ fn without_an_address_the_chat_uses_the_local_model() {
     app.chat = chat::ChatPanel::with_transport(model.clone());
     app.chat.open = true;
     let mut h = harness(app);
+    h.state_mut().start_closed = true;
+    h.run();
     settle(&mut h);
     assert!(h.query_by_label("No chat model yet").is_none());
     h.get_by_label(
@@ -3775,6 +3781,8 @@ fn the_print_button_of_the_toolbar_opens_its_menu() {
     let mut app = app_in(dir.path());
     app.settings.toolbar = true;
     let mut h = harness(app);
+    h.state_mut().start_closed = true;
+    h.run();
     h.get_by_label("Printing and making").click();
     h.run();
     h.get_by_label("Print mass, cost and time").click();
@@ -4511,6 +4519,8 @@ fn panels_are_moved_folded_and_put_back() {
     let mut app = app_in(dir.path());
     app.settings.toolbar = true;
     let mut h = harness(app);
+    h.state_mut().start_closed = true;
+    h.run();
     assert_eq!(h.state().panel_place(PanelId::Objects), (Side::Left, false));
 
     // Folded by its button, unfolded by the strip left behind.
@@ -4791,4 +4801,31 @@ fn menus_and_dialogs_fit_a_small_window() {
     h.key_press(egui::Key::Escape);
     h.run();
     assert!(h.query_by_label("Settings").is_none());
+}
+
+#[test]
+fn the_start_screen_fills_the_window_and_leaves_with_the_first_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    // Its own pages; no panels of the workspace behind it.
+    h.get_by_label("Where do we start?");
+    assert!(h.query_by_label("3D view").is_none());
+    h.get_all_by_label("Lessons").next().unwrap().click();
+    h.run();
+    assert!(h.query_by_label("Game die").is_none());
+    h.get_all_by_label("Start").next().unwrap().click();
+    h.run();
+    h.get_by_label("Game die");
+    // Settings over it keep it; a command on the model puts it away.
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::OpenSettings);
+    h.run();
+    assert!(!h.state().start_closed);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.get_by_label("New sketch").click();
+    settle(&mut h);
+    assert!(h.state().sketch.is_some());
+    assert!(h.state().start_closed);
+    h.get_by_label("3D view");
 }
