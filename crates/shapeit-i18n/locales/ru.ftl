@@ -1888,3 +1888,5 @@ step-spacing = Шаг
 step-count = Количество
 step-nothing-to-change = У этого шага нет чисел для изменения.
 step-distance = Расстояние
+save-finish-card = Завершите или отмените открытую карточку, затем сохраните.
+step-offset = Смещение

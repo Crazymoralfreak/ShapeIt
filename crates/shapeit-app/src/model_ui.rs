@@ -479,6 +479,16 @@ impl ShapeItApp {
 
     /// Saves; `ask` or a new document asks where. Returns whether it saved.
     fn save(&mut self, ask: bool) -> bool {
+        // An open card has a step in the document only to show it. Saving
+        // confirms it, as Enter does; with something wrong in the card the
+        // file must not get what was never confirmed.
+        if self.feature.as_ref().is_some_and(|c| c.step.is_some()) {
+            if self.feature.as_ref().is_some_and(|c| c.error.is_some()) {
+                self.notices.push(self.tr.tr("save-finish-card"));
+                return false;
+            }
+            self.feature_action(crate::feature_card::CardAction::Apply);
+        }
         let path = match (&self.workspace.path, ask, self.workspace.read_only) {
             (Some(path), false, false) => path.clone(),
             _ => {

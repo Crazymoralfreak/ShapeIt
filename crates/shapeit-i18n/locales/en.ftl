@@ -1881,3 +1881,5 @@ step-spacing = Spacing
 step-count = Count
 step-nothing-to-change = This step has no numbers to change.
 step-distance = Distance
+save-finish-card = Finish or cancel the open card, then save.
+step-offset = Offset

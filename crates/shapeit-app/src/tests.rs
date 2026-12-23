@@ -6205,3 +6205,33 @@ fn a_quickly_drawn_box_starts_where_the_button_went_down() {
     settle(&mut h);
     assert_eq!(h.state().workspace.selection.len(), 1);
 }
+
+#[test]
+fn saving_with_a_card_open_writes_what_the_card_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .checked_step("model.box", &serde_json::json!({"size": [20, 20, 20]}), "x")
+        .unwrap();
+    settle(&mut h);
+    let path = dir.path().join("card.shapeit");
+    assert!(h.state_mut().save_at(&path));
+    let body = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.select(Some(body), false);
+    h.state_mut().run_command(&ctx, CommandId::Pattern);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    // The preview is in the document; a card that is wrong stops the save.
+    h.state_mut().feature.as_mut().unwrap().error = Some("wrong".into());
+    h.state_mut().run_command(&ctx, CommandId::Save);
+    assert!(h.state().feature.is_some());
+    assert_eq!(shapeit_document::file::load(&path).unwrap().steps.len(), 1);
+    // A sound one is confirmed, then saved.
+    h.state_mut().feature.as_mut().unwrap().error = None;
+    h.state_mut().run_command(&ctx, CommandId::Save);
+    assert!(h.state().feature.is_none());
+    assert_eq!(shapeit_document::file::load(&path).unwrap().steps.len(), 2);
+}

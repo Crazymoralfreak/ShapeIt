@@ -130,7 +130,7 @@ impl ShapeItApp {
             "spacing" => tr.tr("step-spacing"),
             "count" => tr.tr("step-count"),
             "at" => tr.tr("feature-hole-centre"),
-            "offset" | "by" => tr.tr("prop-position"),
+            "offset" | "by" => tr.tr("step-offset"),
             other => other.to_owned(),
         }
     }

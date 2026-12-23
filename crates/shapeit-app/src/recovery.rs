@@ -44,6 +44,10 @@ impl ShapeItApp {
 
     /// Writes the copy when it is due; called every frame.
     pub(crate) fn autosave(&mut self, ctx: &egui::Context) {
+        // A card's preview is not work to recover.
+        if self.feature.as_ref().is_some_and(|c| c.step.is_some()) {
+            return;
+        }
         let Some(dir) = self.autosave_dir() else {
             return;
         };
