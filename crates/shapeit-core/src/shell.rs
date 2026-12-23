@@ -178,6 +178,10 @@ impl Body {
                 }
             }
         }
+        // On flat faces the corners are exactly where the planes cross; the
+        // damping is only for curved ones.
+        let flat = self.is_exact() && crate::exchange::all_flat(&facets);
+        let damping = if flat { 1e-10 } else { DAMPING };
         let mut moved = points.clone();
         for (v, list) in planes.iter().enumerate() {
             // Least squares of n·(x − p) = shift over the planes, damped.
@@ -191,7 +195,7 @@ impl Body {
                     r[i] += n[i] * shift;
                 }
             }
-            let damping = DAMPING * list.len() as f64;
+            let damping = damping * list.len() as f64;
             for (i, row) in m.iter_mut().enumerate() {
                 row[i] += damping;
             }
@@ -240,7 +244,7 @@ impl Body {
                 "the shell came out larger than the body",
             ));
         }
-        Ok(shelled)
+        Ok(if flat { shelled.sharpened() } else { shelled })
     }
 
     /// The body reflected in the plane through `origin` with `normal`.
@@ -409,8 +413,10 @@ impl Body {
             .filter(|(_, face)| !matches!(changed.get(face), Some(None)))
             .map(|(t, face)| (t.map(|v| v as usize), *face))
             .collect();
-        Body::from_triangles(&moved, &triangles)
-            .map_err(|_| failed("the faces round it do not close up"))
+        let flat = self.is_exact() && crate::exchange::all_flat(&facets);
+        let body = Body::from_triangles(&moved, &triangles)
+            .map_err(|_| failed("the faces round it do not close up"))?;
+        Ok(if flat { body.sharpened() } else { body })
     }
 }
 

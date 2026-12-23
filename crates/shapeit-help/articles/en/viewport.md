@@ -88,7 +88,7 @@ A click on a label copies its value. A double click on a size that can be change
 
 Numbers in the side panel, operation cards and sketch dimensions are in the document's units too. Expressions with variables are worked out in millimetres.
 
-A "≈" means the number comes from the mesh rather than the exact shape (after a shell, for example). **View ▸ Units** changes the document's units; it is a step of the history and can be undone, and the model itself does not change. The number of decimal places is in the settings, and **View ▸ Sizes** hides the labels.
+A "≈" means the number comes from the mesh rather than the exact shape (after the shell of a curved body, for example). **View ▸ Units** changes the document's units; it is a step of the history and can be undone, and the model itself does not change. The number of decimal places is in the settings, and **View ▸ Sizes** hides the labels.
 
 ## Fillet and chamfer
 
@@ -106,7 +106,7 @@ When the kernel cannot round the edges exactly — a body left as a mesh by a bo
 
 **Loft**: draw each section in a sketch of its own, then **Model ▸ Loft** and tick the sections. The body runs through them in history order. The profile and each section are one loop without holes; a circle and a square join smoothly.
 
-**Shell** hollows a body. Select the body or, with the **Faces** filter, the faces to leave open (Shift for another), then **Model ▸ Shell** and set the wall thickness. The wall is measured inward. A shelled body is a mesh.
+**Shell** hollows a body. Select the body or, with the **Faces** filter, the faces to leave open (Shift for another), then **Model ▸ Shell** and set the wall thickness. The wall is measured inward. A shelled body of flat faces stays exact; one with curved faces becomes a mesh.
 
 **Mirror** reflects the selected body in the plane across the chosen axis through the origin. The reflection joins the body; with **As a new body** it becomes a body of its own.
 

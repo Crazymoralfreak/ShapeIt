@@ -240,20 +240,38 @@ impl Body {
             .sum::<f64>()
             .sqrt();
         let tolerance = (size * RELATIVE_TOLERANCE).max(MIN_TOLERANCE);
+        let mut flat = self.is_exact() && other.is_exact();
         let result = self
             .facets(tolerance)
             .and_then(|a| Ok((a, other.facets(tolerance)?)))
-            .and_then(|(a, b)| a.boolean(operation, &b));
+            .and_then(|(a, b)| {
+                flat = flat && crate::exchange::all_flat(&a) && crate::exchange::all_flat(&b);
+                a.boolean(operation, &b)
+            });
         match (result, exact_error) {
-            (Ok(facets), _) => Ok(Body {
-                shape: Shape::Faceted(facets),
-            }),
+            (Ok(facets), _) => {
+                let body = Body {
+                    shape: Shape::Faceted(facets),
+                };
+                Ok(if flat { body.sharpened() } else { body })
+            }
             (Err(e), Some(exact)) if e.kind != ErrorKind::InvalidInput => Err(CoreError::new(
                 exact.kind,
                 format!("{}; then {}", exact.detail, e.detail),
             )),
             (Err(e), _) => Err(e),
         }
+    }
+
+    /// A mesh made from polyhedra, back as exact planes. It stays a mesh
+    /// when the kernel does not take it.
+    pub(crate) fn sharpened(self) -> Body {
+        if let Shape::Faceted(facets) = &self.shape
+            && let Some(exact) = crate::exchange::polyhedron(facets)
+        {
+            return exact;
+        }
+        self
     }
 
     /// The body as a closed mesh at `tolerance` millimetres with shared

@@ -33,6 +33,105 @@ fn bad(message: impl Into<String>) -> CoreError {
     CoreError::new(ErrorKind::InvalidInput, message)
 }
 
+/// Whether every face of the mesh is flat: a polyhedron, which exact planes
+/// describe without loss.
+pub(crate) fn all_flat(facets: &Facets) -> bool {
+    let (lo, hi) = facets.bounds();
+    let tolerance = (0..3).map(|i| hi[i] - lo[i]).fold(0.0, f64::max) * 1e-7;
+    let point = |i: u32| {
+        let p = facets.positions[i as usize];
+        Point3::new(p[0], p[1], p[2])
+    };
+    // The plane of the largest triangle of each face.
+    let mut planes: HashMap<u32, (f64, Point3, Vector3)> = HashMap::new();
+    for (t, f) in facets.triangles.iter().zip(&facets.faces) {
+        let [a, b, c] = t.map(point);
+        let n = (b - a).cross(c - a);
+        let size = n.magnitude();
+        let entry = planes.entry(*f).or_insert((0.0, a, n));
+        if size > entry.0 {
+            *entry = (size, a, n / size);
+        }
+    }
+    facets.triangles.iter().zip(&facets.faces).all(|(t, f)| {
+        planes.get(f).is_some_and(|(_, origin, normal)| {
+            t.iter()
+                .all(|&i| (point(i) - *origin).dot(*normal).abs() <= tolerance)
+        })
+    })
+}
+
+/// The polyhedron of the mesh as an exact body, when the kernel takes it:
+/// one surface for each closed part of the mesh.
+pub(crate) fn polyhedron(facets: &Facets) -> Option<Body> {
+    // Which closed part each triangle belongs to, by shared points.
+    let mut root: Vec<u32> = (0..facets.positions.len() as u32).collect();
+    fn find(root: &mut [u32], mut i: u32) -> u32 {
+        while root[i as usize] != i {
+            root[i as usize] = root[root[i as usize] as usize];
+            i = root[i as usize];
+        }
+        i
+    }
+    for t in &facets.triangles {
+        for k in 1..3 {
+            let (a, b) = (find(&mut root, t[0]), find(&mut root, t[k]));
+            root[b as usize] = a;
+        }
+    }
+    let mut parts: std::collections::BTreeMap<u32, Facets> = std::collections::BTreeMap::new();
+    for (t, f) in facets.triangles.iter().zip(&facets.faces) {
+        let part = parts
+            .entry(find(&mut root, t[0]))
+            .or_insert_with(|| Facets {
+                triangles: Vec::new(),
+                faces: Vec::new(),
+                ..facets.clone()
+            });
+        part.triangles.push(*t);
+        part.faces.push(*f);
+    }
+    let boundaries = parts.values().map(planar_shell_of_used).collect();
+    let solid = catch_unwind(AssertUnwindSafe(|| {
+        Solid::extract(CompressedSolid {
+            boundaries,
+            id_allocator: None,
+            attributes: None,
+        })
+    }))
+    .ok()?
+    .ok()?;
+    let body = Body::checked(solid).ok()?;
+    let expected = facets.mass_properties().volume;
+    let (lo, hi) = facets.bounds();
+    let tolerance = (0..3).map(|i| hi[i] - lo[i]).fold(1.0, f64::max) * 1e-3;
+    let volume = body.mass_properties(tolerance).volume;
+    ((volume - expected).abs() <= expected.abs() * 1e-6 + 1e-9).then_some(body)
+}
+
+/// [`planar_shell`] of one part, with only the points that part uses.
+fn planar_shell_of_used(part: &Facets) -> CompressedShell<Point3, Curve, Surface> {
+    let mut index: HashMap<u32, u32> = HashMap::new();
+    let mut positions = Vec::new();
+    let triangles = part
+        .triangles
+        .iter()
+        .map(|t| {
+            t.map(|i| {
+                *index.entry(i).or_insert_with(|| {
+                    positions.push(part.positions[i as usize]);
+                    positions.len() as u32 - 1
+                })
+            })
+        })
+        .collect();
+    planar_shell(&Facets {
+        positions,
+        triangles,
+        ..part.clone()
+    })
+}
+
 /// The faces of a faceted body as a shell of the kernel's own kinds that
 /// STEP writes as `ADVANCED_FACE`s on `PLANE`s: a flat face of the body is
 /// one polygon (with its holes), a curved one stays triangles.
