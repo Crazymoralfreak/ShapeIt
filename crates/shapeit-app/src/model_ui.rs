@@ -764,6 +764,7 @@ impl ShapeItApp {
                     self.workspace.rebuild();
                 }
             }
+            let mut repair = None;
             for (step, error) in self.workspace.built.errors.clone() {
                 let what = self.tr.tr(error.kind.message_key());
                 let hint = self.tr.tr(error.kind.hint_key());
@@ -774,6 +775,16 @@ impl ShapeItApp {
                 )
                 .on_hover_text(format!("{what}\n{hint}\n\n{}", error.detail));
                 ui.label(format!("{what} {hint}"));
+                // The way out, next to what went wrong.
+                if ui.button(self.tr.tr("status-fix-off")).clicked() {
+                    repair = Some(crate::timeline::TimelineAction::Suppress(step, true));
+                }
+                if ui.button(self.tr.tr("status-fix-delete")).clicked() {
+                    repair = Some(crate::timeline::TimelineAction::Delete(step));
+                }
+            }
+            if let Some(action) = repair {
+                self.timeline_action(action);
             }
             let mass: Vec<_> = self
                 .workspace

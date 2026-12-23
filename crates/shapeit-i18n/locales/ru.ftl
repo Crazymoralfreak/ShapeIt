@@ -1839,3 +1839,5 @@ toast-step-moved = Шаг перемещён.
 toast-undo = Отменить
 toast-close = Закрыть
 timeline-move = Переместить шаг
+status-fix-off = Отключить шаг
+status-fix-delete = Удалить шаг

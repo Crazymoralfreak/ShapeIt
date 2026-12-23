@@ -5315,3 +5315,28 @@ fn a_button_held_still_lists_what_lies_under_it() {
     assert!(h.state().under.is_some());
     assert!(h.state().workspace.selection.is_empty());
 }
+
+#[test]
+fn a_failed_step_is_turned_off_from_the_line_that_says_so() {
+    use crate::timeline::TimelineAction;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [10, 10, 10]}),
+    );
+    add_step(
+        &mut h,
+        "model.move",
+        serde_json::json!({"bodies": ["b1"], "offset": [5, 0, 0]}),
+    );
+    h.state_mut().start_closed = true;
+    let first = h.state().workspace.document().steps[0].id;
+    h.state_mut().timeline_action(TimelineAction::Delete(first));
+    settle(&mut h);
+    assert!(!h.state().workspace.built.errors.is_empty());
+    h.get_by_label("Turn the step off").click();
+    settle(&mut h);
+    assert!(h.state().workspace.built.errors.is_empty());
+}
