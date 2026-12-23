@@ -99,17 +99,6 @@ impl Path {
         });
     }
 
-    /// Down at the first point of a closed line and once around it.
-    fn around(&mut self, line: &[P2], z: f64) {
-        let Some(first) = line.first() else { return };
-        self.rapid_to(*first);
-        self.plunge(*first, z);
-        for p in &line[1..] {
-            self.cut(*p, z);
-        }
-        self.cut(*first, z);
-    }
-
     fn finish(mut self) -> Vec<Move> {
         if let Some(last) = self.moves.last().map(|m| m.to) {
             self.moves.push(Move {
@@ -144,13 +133,14 @@ fn section_at(part: &Mesh, z: f64) -> Vec<Segment> {
     part.section((z + 2e-3).clamp(lo[2] + 2e-3, hi[2] - 2e-3))
 }
 
-/// Lines of the tool centre around the outside, with bridges on the last
-/// passes.
+/// Lines of the tool centre around the outside, entered along a ramp, with
+/// bridges on the last passes.
 fn contour(path: &mut Path, part: &Mesh, stock: &Stock, tool: &Tool, tabs: u32, levels: &[f64]) {
     let radius = tool.diameter / 2.0;
     let grid = grid(stock, radius);
     let bottom = stock.min[2];
     let height = (part.bounds().1[2] - bottom).min(2.0);
+    let mut above = stock.max[2];
     for &z in levels {
         let field = Field::new(grid, &section_at(part, z));
         let regions = field.regions();
@@ -160,50 +150,76 @@ fn contour(path: &mut Path, part: &Mesh, stock: &Stock, tool: &Tool, tabs: u32, 
                 continue;
             }
             if tabs == 0 || z >= bottom + height - 1e-6 {
-                path.around(&line, z);
+                ramp(path, &line, above, z);
             } else {
-                around_with_tabs(path, &line, z, bottom + height, tabs, tool.diameter + 3.0);
+                let tabs = Tabs {
+                    count: tabs,
+                    over: bottom + height,
+                    width: tool.diameter + 3.0,
+                };
+                around_with_tabs(path, &line, above, z, &tabs);
             }
         }
+        above = z;
     }
 }
 
-/// Around the line at `z`, lifting to `over` for `tabs` stretches `width`
-/// long.
-fn around_with_tabs(path: &mut Path, line: &[P2], z: f64, over: f64, tabs: u32, width: f64) {
+/// The bridges that hold the part: how many, how high their tops lie and how
+/// long each is.
+struct Tabs {
+    count: u32,
+    over: f64,
+    width: f64,
+}
+
+/// Down from `from` to `z` along the line as [`ramp`] does, then once
+/// round it, never below the top of a tab where one stands.
+fn around_with_tabs(path: &mut Path, line: &[P2], from: f64, z: f64, tabs: &Tabs) {
     let mut closed = line.to_vec();
     closed.extend(line.first().copied());
     let length: f64 = closed
         .windows(2)
         .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
         .sum();
-    let spacing = length / f64::from(tabs);
-    let in_tab = |s: f64| (s % spacing - spacing / 2.0).abs() < width / 2.0;
     let Some(first) = closed.first().copied() else {
         return;
     };
+    if length <= 1e-6 {
+        return;
+    }
+    let spacing = length / f64::from(tabs.count);
+    let in_tab = |s: f64| (s % spacing - spacing / 2.0).abs() < tabs.width / 2.0;
+    let run = ((from - z).max(0.0) * 15.0).max(1e-6);
     path.rapid_to(first);
-    path.plunge(first, z);
+    path.plunge(first, from);
     let mut s = 0.0;
     let mut high = false;
-    let mut last = first;
-    for w in closed.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let l = (b[0] - a[0]).hypot(b[1] - a[1]);
-        let n = (l / 0.5).ceil().max(1.0) as usize;
-        for k in 1..=n {
-            let f = k as f64 / n as f64;
-            let p = [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])];
-            let now = in_tab(s + l * f);
-            if now != high {
-                // Straight up or down at the end of the last stretch.
-                path.cut(last, if now { over } else { z });
-                high = now;
+    let mut last = (first, from);
+    // The ramp, and a whole turn after it so no slope is left behind.
+    'turns: loop {
+        for w in closed.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let n = (l / 0.5).ceil().max(1.0) as usize;
+            for k in 1..=n {
+                let f = k as f64 / n as f64;
+                let p = [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])];
+                s += l / n as f64;
+                let down = from + (z - from) * (s / run).min(1.0);
+                let lifted = in_tab(s) && down < tabs.over;
+                let deep = if lifted { tabs.over } else { down };
+                if lifted != high {
+                    // Straight up or down at the end of the last stretch.
+                    path.cut(last.0, if lifted { tabs.over } else { last.1 });
+                    high = lifted;
+                }
+                path.cut(p, deep);
+                last = (p, down);
+                if s >= run + length {
+                    break 'turns;
+                }
             }
-            path.cut(p, if high { over } else { z });
-            last = p;
         }
-        s += l;
     }
 }
 
@@ -592,7 +608,50 @@ pub fn toolpaths(job: &Job, part: &Mesh) -> Result<(Vec<Toolpath>, Vec<Warning>)
 
 #[cfg(test)]
 mod tests {
-    use super::{depths, spiral};
+    use super::{MoveKind, Path, Tabs, around_with_tabs, depths, ramp, spiral};
+
+    /// Every cutting move of the path goes down no steeper than the ramp.
+    fn gentle(path: &Path, floor: f64) -> bool {
+        path.moves.windows(2).all(|w| {
+            let (a, b) = (w[0].to, w[1].to);
+            let drop = a[2] - b[2];
+            let run = (b[0] - a[0]).hypot(b[1] - a[1]);
+            // Straight down only from the top of a tab into air already cut.
+            w[1].kind != MoveKind::Cut || drop <= run / 15.0 + 1e-9 || run == 0.0 && a[2] <= floor
+        })
+    }
+
+    #[test]
+    fn a_contour_is_entered_along_a_ramp() {
+        let square = vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]];
+        let mut path = Path {
+            moves: Vec::new(),
+            safe: 10.0,
+        };
+        ramp(&mut path, &square, 5.0, 3.0);
+        assert!(gentle(&path, f64::MIN));
+        assert_eq!(path.moves.last().map(|m| m.to[2]), Some(3.0));
+
+        let tabs = Tabs {
+            count: 4,
+            over: 2.0,
+            width: 8.0,
+        };
+        let mut path = Path {
+            moves: Vec::new(),
+            safe: 10.0,
+        };
+        around_with_tabs(&mut path, &square, 3.0, 0.0, &tabs);
+        assert!(gentle(&path, 2.0));
+        // Down to the bottom between the tabs, and over each of them.
+        assert!(path.moves.iter().any(|m| m.to[2] == 0.0));
+        let lifts = path
+            .moves
+            .windows(2)
+            .filter(|w| w[0].to[2] < 2.0 && w[1].to[2] == 2.0)
+            .count();
+        assert!(lifts >= 4, "{lifts}");
+    }
 
     #[test]
     fn a_spiral_leaves_one_ring_and_arrives_at_the_next() {

@@ -20,7 +20,7 @@ ShapeIt sends nothing to a machine. Check the path and the zero point on the mac
 ## Limitations
 
 - From above only: undercuts and sloped surfaces are not machined.
-- The tool plunges straight down, without a helix or ramp; pockets are cleared in rings, not adaptively.
+- Pockets and the outside contour are entered along a ramp on the path (no steeper than 1 in 15), which in a small ring is a helix. Facing starts outside the stock; engraving and drilling plunge straight. Pockets are cleared in rings, not adaptively.
 - The simulation checks gouges and rapid moves on a height map; the holder and the vice are not modelled.
 - The route card is a simplified form: the same columns in meaning, not the exact ГОСТ blank.
 
