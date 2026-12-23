@@ -5362,3 +5362,21 @@ fn a_step_of_the_history_has_a_picture() {
     // There is no step past the last.
     assert!(h.state_mut().step_picture(&ctx, &palette, 1).is_none());
 }
+
+#[test]
+fn a_sketch_is_started_on_the_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [20, 20, 10]}),
+    );
+    h.state_mut().start_closed = true;
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::ViewSection);
+    settle(&mut h);
+    h.get_by_label("Sketch on the cut").click();
+    settle(&mut h);
+    assert!(h.state().sketch.is_some());
+}

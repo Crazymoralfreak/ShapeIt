@@ -1245,10 +1245,15 @@ impl ShapeItApp {
             }),
             None => serde_json::json!({ "plane": "xy" }),
         };
+        self.open_sketch(&args);
+    }
+
+    /// Adds the sketch `args` describe and goes on to draw in it.
+    pub(crate) fn open_sketch(&mut self, args: &serde_json::Value) {
         let command = match shapeit_document::commands::command(
             self.workspace.document(),
             "sketch.new",
-            &args,
+            args,
         ) {
             Ok(command) => command,
             Err(e) => {

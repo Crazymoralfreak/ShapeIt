@@ -1841,3 +1841,4 @@ toast-close = Закрыть
 timeline-move = Переместить шаг
 status-fix-off = Отключить шаг
 status-fix-delete = Удалить шаг
+section-sketch = Эскиз по сечению

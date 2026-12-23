@@ -1834,3 +1834,4 @@ toast-close = Close
 timeline-move = Move the step
 status-fix-off = Turn the step off
 status-fix-delete = Delete the step
+section-sketch = Sketch on the cut

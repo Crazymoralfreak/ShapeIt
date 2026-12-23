@@ -211,6 +211,7 @@ impl ShapeItApp {
         };
         self.section_arrow(ctx, view_rect, palette, &mut cut);
         let mut open = true;
+        let mut draw = false;
         egui::Area::new(egui::Id::unique("section-card"))
             .fixed_pos(view_rect.left_top() + egui::vec2(12.0, 12.0))
             .show(ctx, |ui| {
@@ -238,6 +239,7 @@ impl ShapeItApp {
                         if ui.button(self.tr.tr("section-flip")).clicked() {
                             cut = cut.flipped();
                         }
+                        draw = ui.button(self.tr.tr("section-sketch")).clicked();
                         if ui.button(self.tr.tr("section-off")).clicked() {
                             open = false;
                         }
@@ -247,6 +249,13 @@ impl ShapeItApp {
         self.workspace.section = open.then_some(cut);
         if !open {
             self.run_command(ctx, CommandId::Cancel);
+        }
+        if draw {
+            let normal = cut.normal.to_array();
+            let origin = (cut.normal * cut.offset).to_array();
+            self.start_closed = true;
+            self.viewport.placing = None;
+            self.open_sketch(&serde_json::json!({ "origin": origin, "normal": normal }));
         }
     }
 
