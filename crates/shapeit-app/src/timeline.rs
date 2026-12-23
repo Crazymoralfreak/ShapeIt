@@ -346,13 +346,13 @@ impl ShapeItApp {
                 let label = self.tr.tr("timeline-delete");
                 self.workspace.change(&label, |d| d.delete_step(id));
                 self.workspace.select(None, false);
-                self.offer_undo("toast-step-deleted");
+                self.offer_undo(self.tr.tr("toast-step-deleted"));
             }
             TimelineAction::Move(id, onto) => {
                 if id != onto {
                     let label = self.tr.tr("timeline-move");
                     self.workspace.change(&label, |d| d.move_step(id, onto));
-                    self.offer_undo("toast-step-moved");
+                    self.offer_undo(self.tr.tr("toast-step-moved"));
                 }
             }
         }

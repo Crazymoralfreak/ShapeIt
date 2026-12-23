@@ -16,11 +16,8 @@ pub struct Toast {
 }
 
 impl ShapeItApp {
-    pub(crate) fn offer_undo(&mut self, key: &str) {
-        self.toast = Some(Toast {
-            text: self.tr.tr(key),
-            until: None,
-        });
+    pub(crate) fn offer_undo(&mut self, text: String) {
+        self.toast = Some(Toast { text, until: None });
     }
 
     pub(crate) fn toast_overlay(&mut self, ctx: &egui::Context, view_rect: egui::Rect) {
