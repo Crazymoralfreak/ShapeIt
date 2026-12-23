@@ -17,6 +17,7 @@ mod logical;
 pub mod mate;
 pub mod measure;
 pub mod mesh;
+mod mesh_fillet;
 pub mod mold;
 pub mod profile;
 pub mod push_pull;

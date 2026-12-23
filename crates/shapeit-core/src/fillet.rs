@@ -48,7 +48,7 @@ impl Body {
     ) -> Result<Body> {
         // Some shapes make the kernel give up in the middle of its own
         // work; that is a refusal like any other.
-        catch_unwind(AssertUnwindSafe(|| {
+        let exact = catch_unwind(AssertUnwindSafe(|| {
             self.rounded(points, radius, profile, reach)
         }))
         .unwrap_or_else(|_| {
@@ -56,7 +56,21 @@ impl Body {
                 ErrorKind::InvalidResult,
                 "these edges cannot be rounded with this size",
             ))
-        })
+        });
+        // What the kernel cannot round (a faceted body, a concave edge) is
+        // rounded on the mesh. A size that does not fit stays refused.
+        match exact {
+            Err(e) if e.kind != ErrorKind::InvalidInput => self
+                .mesh_fillet(points, radius, profile, reach)
+                .map_err(|mesh| {
+                    if mesh.kind == ErrorKind::InvalidInput {
+                        mesh
+                    } else {
+                        e
+                    }
+                }),
+            other => other,
+        }
     }
 
     fn rounded(
