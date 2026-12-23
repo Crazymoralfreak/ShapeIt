@@ -6179,3 +6179,29 @@ fn typing_a_size_keeps_the_body_picked() {
     assert_eq!(h.state().workspace.selection, vec![id]);
     assert_eq!(h.state().workspace.editor.revision(), before + 1);
 }
+
+#[test]
+fn a_quickly_drawn_box_starts_where_the_button_went_down() {
+    let (mut h, _dir, _camera) = picking_scene();
+    let rect = h.state().viewport.last.as_ref().unwrap().0;
+    // Press on one side of everything, then jump to the other in one move.
+    let from = rect.min + egui::vec2(5.0, 5.0);
+    let to = rect.max - egui::vec2(5.0, 60.0);
+    h.event(egui::Event::PointerMoved(from));
+    h.run();
+    for (at, pressed) in [(from, true), (to, false)] {
+        if !pressed {
+            h.event(egui::Event::PointerMoved(at));
+            h.run();
+        }
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        });
+        h.run();
+    }
+    settle(&mut h);
+    assert_eq!(h.state().workspace.selection.len(), 1);
+}

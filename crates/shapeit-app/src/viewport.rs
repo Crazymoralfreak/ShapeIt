@@ -446,7 +446,8 @@ impl ViewportPanel {
         self.copy_held = ui.input(|i| i.modifiers.command);
         if response.drag_started() {
             // Turning goes round what the drag began on.
-            self.pivot = response.interact_pointer_pos().and_then(|p| {
+            // Where the button went down, not where the pointer is by now.
+            self.pivot = ui.input(|i| i.pointer.press_origin()).and_then(|p| {
                 let camera = self.camera;
                 let view = View {
                     camera: &camera,
@@ -736,7 +737,7 @@ impl ViewportPanel {
         }
         // Left drag draws a box.
         if !sketching && !gripping && response.drag_started_by(egui::PointerButton::Primary) {
-            self.box_from = response.interact_pointer_pos();
+            self.box_from = ui.input(|i| i.pointer.press_origin());
         }
         let box_to = ui.input(|i| i.pointer.latest_pos());
         if let (Some(from), Some(to)) = (self.box_from, box_to)
