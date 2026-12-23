@@ -157,6 +157,8 @@ pub struct Workspace {
     pub filter: crate::picking::Filter,
     /// The plane that cuts the view open.
     pub section: Option<crate::section::Cut>,
+    /// Bodies touched by the step of the history under the pointer.
+    pub touched: Vec<StepId>,
     /// The bodies singled out, if any.
     pub isolation: Option<crate::section::Isolation>,
     pub built: Built,
@@ -220,6 +222,7 @@ impl Workspace {
             parts: Vec::new(),
             filter: crate::picking::Filter::default(),
             section: None,
+            touched: Vec::new(),
             isolation: None,
             built: Built::default(),
             rebuilder: Rebuilder::start(ctx.clone()),

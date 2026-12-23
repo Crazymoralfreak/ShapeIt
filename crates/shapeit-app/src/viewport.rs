@@ -235,6 +235,7 @@ impl ViewportPanel {
         }
         let hidden = |id: &StepId| document.looks.get(id).is_some_and(|l| l.hidden);
         realistic.hash(&mut key);
+        workspace.touched.hash(&mut key);
         if let Some(isolation) = &workspace.isolation {
             isolation.keep.hash(&mut key);
             isolation.ghost.hash(&mut key);
@@ -328,7 +329,9 @@ impl ViewportPanel {
             }
             let selected = workspace.selection.contains(id);
             let (colour, look, opacity) = appearance(id);
-            let base = if selected {
+            let base = if workspace.touched.contains(id) {
+                colour.lerp_to_gamma(changed, 0.6)
+            } else if selected {
                 // The realistic view keeps the material readable: the
                 // selection shows mostly by its edges.
                 colour.lerp_to_gamma(v.selection, if realistic { 0.18 } else { 0.45 })

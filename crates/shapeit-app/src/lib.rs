@@ -57,6 +57,7 @@ mod sweep_aim;
 mod table_ui;
 mod theme_editor;
 mod timeline;
+mod toast;
 mod toolbar;
 mod trace_ui;
 mod transfer;
@@ -214,6 +215,8 @@ struct ShapeItApp {
     clipboard: Vec<shapeit_document::StepId>,
     /// Clicks pick the two things to measure between.
     ruler: bool,
+    /// The note with "Undo" after something was taken away.
+    toast: Option<toast::Toast>,
     /// The interface size being dragged in the settings.
     scale_draft: Option<u32>,
     shortcuts_open: bool,
@@ -435,6 +438,7 @@ impl ShapeItApp {
             animations_allowed: false,
             clipboard: Vec::new(),
             ruler: false,
+            toast: None,
             scale_draft: None,
             shortcuts_open: false,
             capturing: None,
@@ -1712,6 +1716,7 @@ impl ShapeItApp {
         if !start {
             self.view_cards(&ctx, viewport_rect, &palette);
             self.hint_overlay(&ctx, viewport_rect, &palette);
+            self.toast_overlay(&ctx, viewport_rect);
         }
         self.shortcuts_window(&ctx);
         self.parts_window(&ctx, viewport_rect);

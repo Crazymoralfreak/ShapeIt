@@ -89,6 +89,8 @@ pub enum TimelineAction {
     Suppress(StepId, bool),
     RollBack(Option<StepId>),
     Delete(StepId),
+    /// Take the first step to where the second stands.
+    Move(StepId, StepId),
     NewVariant(StepId),
     CopyToVariant(StepId, u32),
 }
@@ -145,6 +147,7 @@ impl ShapeItApp {
             .map(|v| (v.id, v.name.clone()))
             .collect();
         let mut action = None;
+        let mut hovered = None;
         ui.horizontal(|ui| {
             self.variants_strip(ui, palette);
             ui.add_space(4.0);
@@ -210,6 +213,14 @@ impl ShapeItApp {
                                 error.is_some(),
                             )
                             .on_hover_text(tip);
+                            // A step is dragged onto another to move there.
+                            response.dnd_set_drag_payload(step.id);
+                            if let Some(dragged) = response.dnd_release_payload::<StepId>() {
+                                action = Some(TimelineAction::Move(*dragged, step.id));
+                            }
+                            if response.hovered() {
+                                hovered = Some(step.id);
+                            }
                             if response.clicked() {
                                 action = Some(TimelineAction::Select(step.id));
                             }
@@ -282,6 +293,12 @@ impl ShapeItApp {
         {
             action = Some(TimelineAction::RollBack(None));
         }
+        // What the step under the pointer touched lights up in the view.
+        let touched = hovered.map_or_else(Vec::new, |id| self.workspace.document().touched(id));
+        if touched != self.workspace.touched {
+            self.workspace.touched = touched;
+            ui.ctx().request_repaint();
+        }
         if let Some(action) = action {
             self.timeline_action(action);
         }
@@ -329,6 +346,14 @@ impl ShapeItApp {
                 let label = self.tr.tr("timeline-delete");
                 self.workspace.change(&label, |d| d.delete_step(id));
                 self.workspace.select(None, false);
+                self.offer_undo("toast-step-deleted");
+            }
+            TimelineAction::Move(id, onto) => {
+                if id != onto {
+                    let label = self.tr.tr("timeline-move");
+                    self.workspace.change(&label, |d| d.move_step(id, onto));
+                    self.offer_undo("toast-step-moved");
+                }
             }
         }
     }
@@ -347,7 +372,7 @@ fn chip(
     failed: bool,
 ) -> egui::Response {
     let size = egui::vec2(44.0, 30.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, true, lit, format!("{number}. {name}"))
     });

@@ -5194,3 +5194,53 @@ fn the_interface_is_scaled_and_tools_are_taken_off_the_rail() {
     h.run_steps(2);
     assert!((h.ctx.zoom_factor() - 1.5).abs() < 1e-3);
 }
+
+#[test]
+fn a_deletion_is_offered_back_and_steps_are_moved_in_the_history() {
+    use crate::timeline::TimelineAction;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [20, 20, 10]}),
+    );
+    add_step(
+        &mut h,
+        "model.sphere",
+        serde_json::json!({"radius": 5, "at": [40, 0, 0]}),
+    );
+    h.state_mut().start_closed = true;
+    let ids: Vec<_> = h
+        .state()
+        .workspace
+        .document()
+        .steps
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    h.state_mut().delete_objects(vec![ids[0]]);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    h.get_by_label("Deleted.");
+    h.get_all_by_label("Undo").last().unwrap().click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 2);
+    assert!(h.query_by_label("Deleted.").is_none());
+
+    // The sphere's step goes before the box's.
+    h.state_mut()
+        .timeline_action(TimelineAction::Move(ids[1], ids[0]));
+    settle(&mut h);
+    let order: Vec<_> = h
+        .state()
+        .workspace
+        .document()
+        .steps
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(order, [ids[1], ids[0]]);
+    h.get_by_label("Step moved.");
+    assert_eq!(h.state().workspace.document().touched(ids[0]), [ids[0]]);
+}

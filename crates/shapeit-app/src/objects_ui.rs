@@ -660,6 +660,7 @@ impl ShapeItApp {
         }
         self.objects_ui.focus = None;
         self.workspace.select(None, false);
+        self.offer_undo("toast-deleted");
     }
 
     pub(crate) fn is_frozen(&self, id: StepId) -> bool {

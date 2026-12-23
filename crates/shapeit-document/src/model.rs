@@ -698,6 +698,52 @@ impl Document {
         true
     }
 
+    /// Takes step `id` to the place where `onto` stands. Returns false if
+    /// either is missing or nothing moves.
+    pub fn move_step(&mut self, id: StepId, onto: StepId) -> bool {
+        let place = |id| self.steps.iter().position(|s| s.id == id);
+        let (Some(from), Some(to)) = (place(id), place(onto)) else {
+            return false;
+        };
+        if from == to {
+            return false;
+        }
+        let step = self.steps.remove(from);
+        self.steps.insert(to, step);
+        true
+    }
+
+    /// The bodies step `id` makes or works on.
+    pub fn touched(&self, id: StepId) -> Vec<StepId> {
+        fn collect(value: &serde_json::Value, named: bool, out: &mut Vec<StepId>) {
+            match value {
+                serde_json::Value::Object(fields) => {
+                    for (key, v) in fields {
+                        let named = matches!(key.as_str(), "body" | "bodies" | "target" | "tools");
+                        collect(v, named, out);
+                    }
+                }
+                serde_json::Value::Array(all) => {
+                    for v in all {
+                        collect(v, named, out);
+                    }
+                }
+                _ => {
+                    if let Some(n) = value.as_u64().filter(|_| named) {
+                        out.push(StepId(n));
+                    }
+                }
+            }
+        }
+        let mut out = vec![id];
+        if let Some(step) = self.step(id)
+            && let Ok(value) = serde_json::to_value(&step.operation)
+        {
+            collect(&value, false, &mut out);
+        }
+        out
+    }
+
     /// Suppresses or brings back step `id`.
     pub fn set_suppressed(&mut self, id: StepId, suppressed: bool) -> bool {
         match self.steps.iter_mut().find(|s| s.id == id) {
