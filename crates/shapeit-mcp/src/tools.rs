@@ -1390,7 +1390,10 @@ impl Server {
             return ToolResult::error("unknown_format", "ShapeIt does not write this format");
         };
         let bytes = match bytes {
-            Ok(b) => b,
+            Ok(b) => {
+                let notes = shapeit_document::drawing::pmi(session.document());
+                shapeit_document::import::annotate(format, b, &notes)
+            }
             Err(e) => return ToolResult::error("export_failed", &e.detail),
         };
         let mut partial = out.as_os_str().to_owned();

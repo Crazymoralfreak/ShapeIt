@@ -457,6 +457,18 @@ pub fn near(points: &[[f64; 3]], at: [f64; 3], radius: f64) -> Cloud {
     }
 }
 
+/// An exported STEP file with the document's annotations (PMI) in it; the
+/// other formats have no place for them.
+pub fn annotate(format: Format, bytes: Vec<u8>, notes: &[([f64; 3], String)]) -> Vec<u8> {
+    if format != Format::Step || notes.is_empty() {
+        return bytes;
+    }
+    match String::from_utf8(bytes) {
+        Ok(step) => shapeit_core::exchange::with_notes(step, notes).into_bytes(),
+        Err(e) => e.into_bytes(),
+    }
+}
+
 /// The bodies written as `format`. Meshes are made at `tolerance` mm.
 pub fn export(
     format: Format,

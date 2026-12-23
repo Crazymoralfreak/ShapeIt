@@ -335,6 +335,92 @@ pub fn write_step(bodies: &[&Body], name: &str) -> Result<String> {
     .map_err(|_| CoreError::new(ErrorKind::Crashed, "the kernel failed writing STEP"))
 }
 
+/// Text as STEP writes it: ASCII as it is, the rest as UTF-16 in `\X2\`.
+fn step_string(text: &str) -> String {
+    let mut out = String::new();
+    let mut wide = String::new();
+    let close = |out: &mut String, wide: &mut String| {
+        if !wide.is_empty() {
+            out.push_str("\\X2\\");
+            out.push_str(wide);
+            out.push_str("\\X0\\");
+            wide.clear();
+        }
+    };
+    for ch in text.chars() {
+        if ch.is_ascii() && !ch.is_ascii_control() {
+            close(&mut out, &mut wide);
+            match ch {
+                '\'' => out.push_str("''"),
+                '\\' => out.push_str("\\\\"),
+                _ => out.push(ch),
+            }
+        } else {
+            for unit in ch.encode_utf16(&mut [0; 2]) {
+                wide.push_str(&format!("{unit:04X}"));
+            }
+        }
+    }
+    close(&mut out, &mut wide);
+    out
+}
+
+/// A STEP file of [`write_step`] with the model's annotations: each is a
+/// point and a text, written as a property of an aspect of the first
+/// part's shape (the form for user defined attributes). The text travels
+/// with the model; no graphics are drawn for it.
+pub fn with_notes(step: String, notes: &[([f64; 3], String)]) -> String {
+    let id = |line: &str| -> Option<u64> {
+        let rest = line.trim_start().strip_prefix('#')?;
+        rest.split(['=', ' ']).next()?.parse().ok()
+    };
+    let shape = step
+        .lines()
+        .find(|l| l.contains("= PRODUCT_DEFINITION_SHAPE("))
+        .and_then(id);
+    // `ADVANCED_BREP_SHAPE_REPRESENTATION('', (...), #context);`
+    let context = step
+        .lines()
+        .find(|l| l.contains("SHAPE_REPRESENTATION(") && !l.contains("DEFINITION"))
+        .and_then(|l| {
+            l.rsplit_once('#')?
+                .1
+                .split([')', ';'])
+                .next()?
+                .parse::<u64>()
+                .ok()
+        });
+    let (Some(shape), Some(context), Some(end)) = (shape, context, step.rfind("ENDSEC;")) else {
+        return step;
+    };
+    let mut next = step.lines().filter_map(id).max().unwrap_or(0) + 1;
+    let mut added = String::new();
+    for (k, (at, text)) in notes.iter().enumerate() {
+        if !at.iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        let [point, aspect, property, item, representation, link] =
+            std::array::from_fn(|i| next + i as u64);
+        next += 6;
+        added.push_str(&format!(
+            "#{point} = CARTESIAN_POINT('', ({:?}, {:?}, {:?}));\n\
+             #{aspect} = SHAPE_ASPECT('annotation {}', '', #{shape}, .F.);\n\
+             #{property} = PROPERTY_DEFINITION('pmi', 'annotation', #{aspect});\n\
+             #{item} = DESCRIPTIVE_REPRESENTATION_ITEM('text', '{}');\n\
+             #{representation} = REPRESENTATION('pmi', (#{point}, #{item}), #{context});\n\
+             #{link} = PROPERTY_DEFINITION_REPRESENTATION(#{property}, #{representation});\n",
+            at[0],
+            at[1],
+            at[2],
+            k + 1,
+            step_string(text),
+        ));
+    }
+    let mut out = step;
+    out.insert_str(end, &added);
+    out
+}
+
 /// A spline net that is a straight profile turned a whole turn (a cone, a
 /// disc, a cylinder), as the surface of revolution it was written from. As
 /// a net the kernel loses the tip of a cone and the body reads back with

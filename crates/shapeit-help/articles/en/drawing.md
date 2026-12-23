@@ -22,7 +22,7 @@ Under **Add to the drawing**, pick an edge, a face or corners in the model and a
 
 **Standard** switches the conventions: ЕСКД (first angle, the ГОСТ 2.104 title block), ISO, or ASME (third angle, decimal points). The standards check covers ЕСКД only.
 
-The same annotations show as labels in the HTML viewer of the model. They are not written into STEP.
+The same annotations show as labels in the HTML viewer of the model. STEP carries them as text properties with their points (no graphics); IGES and meshes do not.
 
 ## A part from a drawing
 

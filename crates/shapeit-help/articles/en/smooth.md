@@ -13,7 +13,7 @@ It is all one history step: after the cage changes, everything made later is reb
 
 ## Limitations
 
-The body is built as a fine mesh, not as NURBS surfaces. Booleans with it run on the mesh, and STEP gets triangle faces.
+The body is made of bicubic surfaces and goes into STEP as surfaces. Where other than four faces of the cage meet at a point, the surface is close to the smooth one but not exactly it. A cage of more than 150 four-sided faces is built as a fine mesh.
 
 ## Over MCP
 

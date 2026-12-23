@@ -559,6 +559,7 @@ impl ShapeItApp {
         let (tx, rx) = channel();
         let target = path.to_path_buf();
         let card2 = card.clone();
+        let notes = shapeit_document::drawing::pmi(self.workspace.document());
         let ctx = self.repaint.clone();
         std::thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -566,6 +567,7 @@ impl ShapeItApp {
                     bodies.iter().map(|(n, b)| (n.clone(), b)).collect();
                 let bytes = shapeit_document::import::export(card2.format, &list, card2.tolerance)
                     .map_err(|e| e.detail)?;
+                let bytes = shapeit_document::import::annotate(card2.format, bytes, &notes);
                 write_atomic(&target, &bytes).map_err(|e| e.to_string())?;
                 Ok(bytes.len())
             }))

@@ -184,7 +184,11 @@ pub fn export(path: &Path, out: &Path, tolerance: f64) -> Result<Written, Refusa
             shapeit_document::import::export(format, &list, tolerance)
         })
         .map_err(|e| format!("{}: {}", path.display(), e.detail))?;
-        (bytes, count)
+        let notes = shapeit_document::drawing::pmi(&read(path)?.0);
+        (
+            shapeit_document::import::annotate(format, bytes, &notes),
+            count,
+        )
     };
     // Written beside the target and renamed over it, so a failure never
     // leaves half a file.
