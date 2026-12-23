@@ -163,11 +163,19 @@ impl ShapeItApp {
             CommandId::Cancel if self.viewport.placing.is_some() => {
                 self.viewport.placing = None;
             }
+            // Escape ends the line: what is drawn stays.
+            CommandId::Cancel if self.viewport.path.is_some() => self.finish_path(false),
             CommandId::Cancel if self.feature.is_some() => {
                 self.feature_action(crate::feature_card::CardAction::Cancel);
             }
             CommandId::Cancel if self.sketch.is_some() => self.sketch_cancel(),
             CommandId::NewSketch => self.start_sketch(),
+            CommandId::SpaceLine => {
+                if !self.refuse_read_only() {
+                    self.viewport.placing = None;
+                    self.viewport.path = Some(Vec::new());
+                }
+            }
             CommandId::Extrude | CommandId::Revolve => self.start_sweep(id == CommandId::Revolve),
             CommandId::Fillet | CommandId::Chamfer => self.start_fillet(id == CommandId::Chamfer),
             CommandId::Shell => self.start_shell(),
@@ -284,6 +292,55 @@ impl ShapeItApp {
         });
         self.workspace.select(Some(id), false);
         self.frame_after_build = true;
+    }
+
+    /// A click while drawing a line in space: the next corner, the first
+    /// one again to close the line, the last one again to end it.
+    pub(crate) fn path_point(&mut self, at: [f64; 3]) {
+        let Some(path) = &mut self.viewport.path else {
+            return;
+        };
+        let same = |p: &[f64; 3]| (0..3).all(|i| (p[i] - at[i]).abs() < 1e-6);
+        if path.len() > 2 && path.first().is_some_and(same) {
+            self.finish_path(true);
+        } else if path.last().is_some_and(same) {
+            self.finish_path(false);
+        } else {
+            path.push(at);
+        }
+    }
+
+    /// Makes a sketch in space of the corners clicked, if there are two.
+    pub(crate) fn finish_path(&mut self, closed: bool) {
+        let Some(path) = self.viewport.path.take() else {
+            return;
+        };
+        if path.len() < 2 {
+            return;
+        }
+        let label = self.tr.tr("cmd-space-line");
+        let made = self.workspace.change(&label, |document| {
+            use shapeit_document::commands::{apply, command};
+            let new = command(
+                document,
+                "sketch.new",
+                &serde_json::json!({"plane": "space"}),
+            )?;
+            let step = apply(document, new);
+            let line = command(
+                document,
+                "sketch.polyline",
+                &serde_json::json!({
+                    "sketch": format!("s{}", step.0), "points": path, "closed": closed
+                }),
+            )?;
+            apply(document, line);
+            Ok::<_, shapeit_document::commands::CommandError>(step)
+        });
+        match made {
+            Ok(step) => self.workspace.select(Some(step), false),
+            Err(e) => self.notices.push(e.message),
+        }
     }
 
     fn boolean(&mut self, operation: Boolean) {

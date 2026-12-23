@@ -45,6 +45,8 @@ pub struct ViewportPanel {
     pub navigation: Navigation,
     /// A primitive waiting for a click on the grid to be placed there.
     pub placing: Option<shapeit_core::Primitive>,
+    /// The corners of a line in space being drawn.
+    pub path: Option<Vec<[f64; 3]>>,
     /// A click picks a point of a scan to fit a surface to (Д-37).
     pub fitting: bool,
     /// Ctrl is held: an object dragged by its arrow leaves a copy behind.
@@ -138,6 +140,8 @@ pub enum ViewportAction {
     /// Put the primitive being placed with its base centre here, standing
     /// along this normal: a face's, or +z on the grid.
     Place([f64; 3], [f64; 3]),
+    /// The next corner of the line in space.
+    PathPoint([f64; 3]),
 }
 
 /// What a drag of a handle does, in order: one start, drags, one end or
@@ -519,6 +523,47 @@ impl ViewportPanel {
             }
             (normal != DVec3::ZERO).then_some((p, normal))
         };
+        // A line in space: the next corner snaps to a corner of a body,
+        // else lies on a face or the grid; with Shift it rises straight
+        // up from the last one.
+        let next_corner = self.path.as_ref().filter(|_| !sketching).and_then(|path| {
+            ui.input(|i| i.pointer.latest_pos())
+                .filter(|p| rect.contains(*p))
+                .and_then(|at| {
+                    let step = crate::handles::step(workspace.document().units);
+                    if let Some(&[x, y, z]) = path.last()
+                        && ui.input(|i| i.modifiers.shift)
+                    {
+                        // The point of the upright line nearest the ray.
+                        let (o, d) = view.ray_of(local(at));
+                        let flat = d.x * d.x + d.y * d.y;
+                        let t = ((x - o.x) * d.x + (y - o.y) * d.y) / flat.max(1e-9);
+                        let up = (o.z + d.z * t - z) / step;
+                        return Some(DVec3::new(x, y, z + up.round() * step));
+                    }
+                    let corner = workspace
+                        .built
+                        .meshes
+                        .values()
+                        .flat_map(|m| m.corners())
+                        .map(|p| DVec3::new(p[0].into(), p[1].into(), p[2].into()))
+                        .filter_map(|p| {
+                            let near = screen(p)?.distance(at);
+                            (near < 10.0).then_some((near, p))
+                        })
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .map(|(_, p)| p);
+                    corner
+                        .or_else(|| face(at).map(|(p, _)| p))
+                        .or_else(|| ground(at))
+                })
+        });
+        if let Some(p) = next_corner {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            if response.clicked_by(egui::PointerButton::Primary) {
+                actions.push(ViewportAction::PathPoint(p.to_array()));
+            }
+        }
         let ghost = placing.as_ref().and_then(|_| {
             let at = ui
                 .input(|i| i.pointer.latest_pos())
@@ -531,7 +576,8 @@ impl ViewportPanel {
                 actions.push(ViewportAction::Place(p.to_array(), n.to_array()));
             }
         }
-        let handles = if sketching || placing.is_some() || self.size_edit.is_some() {
+        let drawing = placing.is_some() || self.path.is_some();
+        let handles = if sketching || drawing || self.size_edit.is_some() {
             Vec::new()
         } else if !self.card_handles.is_empty() {
             self.card_handles.clone()
@@ -623,7 +669,7 @@ impl ViewportPanel {
             self.held = false;
         }
         if !sketching
-            && placing.is_none()
+            && !drawing
             && !self.fitting
             && !gripping
             && hot.is_none()
@@ -642,7 +688,7 @@ impl ViewportPanel {
             }
         }
         if !sketching
-            && placing.is_none()
+            && !drawing
             && !self.fitting
             && !gripping
             && hot.is_none()
@@ -742,6 +788,26 @@ impl ViewportPanel {
         if !sketching {
             let mm_per_point = camera.units_per_point(f64::from(rect.height()));
             Self::draw_datums(&painter, workspace, palette, mm_per_point, screen);
+        }
+        // The line in space so far, and where its next corner would be.
+        if let Some(path) = self.path.as_ref().filter(|_| !sketching) {
+            let stroke = egui::Stroke::new(2.0, palette.accent);
+            let corners: Vec<egui::Pos2> = path
+                .iter()
+                .map(|p| DVec3::from(*p))
+                .chain(next_corner)
+                .filter_map(&screen)
+                .collect();
+            for p in &corners {
+                painter.circle_filled(*p, 3.0, palette.accent);
+            }
+            painter.add(egui::Shape::line(corners, stroke));
+            if let Some(p) = next_corner
+                && let (Some(c), Some(sizes)) = (screen(p), sizes)
+            {
+                let text = sizes.point(p.to_array());
+                Self::badge(&painter, palette, c + egui::vec2(12.0, 12.0), &text);
+            }
         }
         // The outline of a primitive being placed, where it would go.
         if let (Some(primitive), Some((p, n))) = (&placing, ghost) {

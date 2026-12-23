@@ -270,6 +270,8 @@ pub enum CommandId {
     Subtract,
     Intersect,
     NewSketch,
+    /// A line in space drawn by clicks: a path or a frame.
+    SpaceLine,
     Extrude,
     Revolve,
     Sweep,
@@ -386,6 +388,7 @@ impl CommandId {
             CommandId::Subtract => "model.subtract",
             CommandId::Intersect => "model.intersect",
             CommandId::NewSketch => "sketch.new",
+            CommandId::SpaceLine => "sketch.space-line",
             CommandId::Extrude => "model.extrude",
             CommandId::Revolve => "model.revolve",
             CommandId::Sweep => "model.sweep",
@@ -700,6 +703,12 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::Model,
         label_key: "cmd-sketch",
         shortcut: Some(Shortcut::key(Key::S)),
+    },
+    Command {
+        id: CommandId::SpaceLine,
+        menu: Menu::Model,
+        label_key: "cmd-space-line",
+        shortcut: None,
     },
     Command {
         id: CommandId::Extrude,

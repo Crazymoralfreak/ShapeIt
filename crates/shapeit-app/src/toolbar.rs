@@ -126,6 +126,7 @@ pub fn short_key(id: CommandId) -> &'static str {
         CommandId::AddCone => "tb-cone",
         CommandId::AddTorus => "tb-torus",
         CommandId::NewSketch => "tb-sketch",
+        CommandId::SpaceLine => "tb-space-line",
         CommandId::ConstructionPlane => "tb-plane",
         CommandId::PushPull => "tb-push-pull",
         CommandId::Fillet => "tb-fillet",

@@ -1847,3 +1847,6 @@ hint-sketch-text = Щёлкните, откуда начинать текст.
 sketch-text = Надпись
 sketch-text-height = Высота
 sketch-text-add = Добавить текст
+cmd-space-line = Линия в пространстве
+tb-space-line = 3D-линия
+hint-space-line = Щёлкайте вершины на сетке, гранях или углах тел; Shift — вверх. Enter заканчивает.

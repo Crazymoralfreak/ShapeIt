@@ -851,6 +851,7 @@ impl ShapeItApp {
             ViewportAction::SetSize(target, value) => self.set_size(target, value),
             ViewportAction::Handle(event) => self.handle_event(event),
             ViewportAction::Place(at, normal) => self.place(Some((at, normal))),
+            ViewportAction::PathPoint(at) => self.path_point(at),
             ViewportAction::FitScan { scan, at } => self.fit_scan(scan, at),
             // Pinned sizes are kept in the document, not in its history.
             ViewportAction::PinSizes => {
@@ -1659,6 +1660,10 @@ impl ShapeItApp {
             && ctx.input(|i| i.key_pressed(egui::Key::Enter))
         {
             self.place(None);
+        }
+        if self.viewport.path.is_some() && !typing && ctx.input(|i| i.key_pressed(egui::Key::Enter))
+        {
+            self.finish_path(false);
         }
         let palette = self.palette(&ctx);
         egui::Panel::top("menu").show(ui, |ui| {

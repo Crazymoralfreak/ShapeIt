@@ -17,7 +17,7 @@
 
 ## Команды
 
-Всего 110; без оконного теста 11.
+Всего 111; без оконного теста 11.
 
 | Команда | Имя | Чем проверена |
 |---|---|---|
@@ -80,6 +80,7 @@
 | Вычесть | `model.subtract` | `bodies_are_made_combined_undone_and_saved`, `a_proposal_is_shown_compared_and_accepted_as_one_step` |
 | Пересечь | `model.intersect` | `the_remaining_commands_do_what_they_say` |
 | Эскиз | `sketch.new` | `a_sketch_is_drawn_sized_and_left`, `a_sketch_is_extruded_from_the_window_as_one_step` |
+| Линия в пространстве | `sketch.space-line` | `a_line_in_space_is_drawn_by_clicks` |
 | Выдавить | `model.extrude` | `a_sketch_is_extruded_from_the_window_as_one_step`, `a_lesson_moves_on_as_its_steps_are_done_and_remembers_where_it_was` |
 | Повернуть | `model.revolve` | `a_sketch_is_extruded_from_the_window_as_one_step` |
 | Протяжка | `model.sweep` | `a_sweep_and_a_loft_are_made_from_the_model_menu` |

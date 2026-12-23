@@ -41,6 +41,8 @@ impl ShapeItApp {
             Some(tool_key(sketch.tool))
         } else if self.viewport.placing.is_some() {
             Some("hint-place")
+        } else if self.viewport.path.is_some() {
+            Some("hint-space-line")
         } else if self.viewport.fitting {
             Some("hint-fit")
         } else if self.feature.is_some() {

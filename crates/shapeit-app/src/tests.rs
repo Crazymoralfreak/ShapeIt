@@ -5763,3 +5763,32 @@ fn the_text_tool_writes_outlines_into_the_sketch() {
     let sketch = h.state().workspace.sketch_of(step).unwrap();
     assert!(sketch.even_odd && sketch.curves.len() > 20);
 }
+
+#[test]
+fn a_line_in_space_is_drawn_by_clicks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::SpaceLine);
+    h.run_steps(2);
+    let middle = h.state().viewport.last.as_ref().unwrap().0.center();
+    for at in [middle, middle + egui::vec2(120.0, 0.0)] {
+        h.hover_at(at);
+        h.run_steps(2);
+        h.drag_at(at);
+        h.drop_at(at);
+        h.run_steps(3);
+    }
+    assert_eq!(h.state().viewport.path.as_ref().map(Vec::len), Some(2));
+    // A corner straight up, as a click with Shift would give.
+    let [x, y, _] = h.state().viewport.path.as_ref().unwrap()[1];
+    h.state_mut().path_point([x, y, 30.0]);
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    assert!(h.state().viewport.path.is_none());
+    let document = h.state().workspace.document();
+    let shapeit_document::Operation::SpaceSketch { sketch } = &document.steps[0].operation else {
+        panic!("a sketch in space");
+    };
+    assert_eq!(sketch.curves.len(), 2);
+}

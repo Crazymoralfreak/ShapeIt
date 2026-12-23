@@ -1840,3 +1840,6 @@ hint-sketch-text = Click where the text starts.
 sketch-text = Words
 sketch-text-height = Height
 sketch-text-add = Add text
+cmd-space-line = 3D line
+tb-space-line = 3D line
+hint-space-line = Click the corners on the grid, faces or bodies; Shift goes up. Enter ends the line.
