@@ -6235,3 +6235,37 @@ fn saving_with_a_card_open_writes_what_the_card_says() {
     assert!(h.state().feature.is_none());
     assert_eq!(shapeit_document::file::load(&path).unwrap().steps.len(), 2);
 }
+
+#[test]
+fn a_part_is_taken_by_a_click_on_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    // The shared style, as the window sets it every frame.
+    let ctx = h.ctx.clone();
+    h.state().apply_theme(&ctx);
+    h.state_mut().parts.open = true;
+    h.run_steps(12);
+    h.run_steps(12);
+    let name = h.state().tr.tr(shapeit_library::GENERATORS[0].label_key);
+    let at = h
+        .get_all_by_label(&name)
+        .map(|n| n.rect().center())
+        .next()
+        .unwrap();
+    // Down and up within the time a click takes.
+    h.event(egui::Event::PointerMoved(at));
+    h.step();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        });
+        h.step();
+    }
+    h.run_steps(8);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+}

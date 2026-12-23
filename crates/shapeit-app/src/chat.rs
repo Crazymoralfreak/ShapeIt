@@ -290,12 +290,12 @@ fn show_entry(ui: &mut egui::Ui, tr: &Localizer, entry: &Entry) {
         Entry::User(text) => {
             ui.add_space(6.0);
             ui.label(egui::RichText::new(tr.tr("chat-you")).strong());
-            ui.label(text);
+            ui.add(egui::Label::new(text).selectable(true));
         }
         Entry::Assistant(text) => {
             ui.add_space(6.0);
             ui.label(egui::RichText::new(tr.tr("chat-assistant")).strong());
-            ui.label(text);
+            ui.add(egui::Label::new(text).selectable(true));
         }
         Entry::Tool {
             name,

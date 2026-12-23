@@ -483,6 +483,9 @@ fn apply_shape(ctx: &egui::Context) {
         spacing.interact_size.y = 28.0;
         spacing.window_margin = egui::Margin::same(14);
         spacing.menu_margin = egui::Margin::same(8);
+        // A label over a card must not take the card's click. Text that is
+        // worth copying asks for it itself.
+        style.interaction.selectable_labels = false;
         for (name, size) in [
             (TextStyle::Heading, 18.0),
             (TextStyle::Body, 14.0),
