@@ -4023,7 +4023,9 @@ fn a_smooth_body_is_shaped_from_the_card() {
     settle(&mut h);
     h.get_by_label("From a box").click();
     settle(&mut h);
-    h.get_by_label("Pick a face of a smooth body to edit its cage.");
+    h.get_by_label(
+        "Pick a face of a smooth body to edit its cage. Drag the points and edges of the cage.",
+    );
     let body = h.state().workspace.document().steps[0].id;
     // The second face of the box cage is its top.
     let top = shapeit_document::commands::Part::Face(1);
@@ -4043,6 +4045,44 @@ fn a_smooth_body_is_shaped_from_the_card() {
     h.get_by_label("Sharp edges").click();
     settle(&mut h);
     assert_eq!(cage(&h).creases.len(), 4);
+
+    // A point of the cage is dragged with the mouse, in one step of undo.
+    h.state_mut().workspace.pick_part(None, false);
+    h.state_mut().workspace.selection = vec![body];
+    settle(&mut h);
+    let before = cage(&h);
+    let from = h.get_by_label("Cage point 5").rect().center();
+    let to = from + egui::vec2(0.0, -60.0);
+    h.drag_at(from);
+    h.step();
+    h.hover_at(from + egui::vec2(0.0, -30.0));
+    h.step();
+    h.hover_at(to);
+    h.step();
+    h.drop_at(to);
+    settle(&mut h);
+    let after = cage(&h);
+    let changed: Vec<usize> = (0..before.points.len())
+        .filter(|i| before.points[*i] != after.points[*i])
+        .collect();
+    assert_eq!(changed, vec![4], "only the dragged point moves");
+    assert!(
+        after.points[4][2] > before.points[4][2],
+        "up on screen is up"
+    );
+    h.get_by_label("Move the point");
+    h.state_mut().workspace.undo();
+    settle(&mut h);
+    assert_eq!(cage(&h), before);
+
+    // An edge is picked with a click and smoothed from the card.
+    let (a, b) = *before.creases.iter().next().unwrap();
+    let name = format!("Cage edge {}–{}", a + 1, b + 1);
+    h.get_by_label(&name).click();
+    settle(&mut h);
+    h.get_by_label("Smooth the edge").click();
+    settle(&mut h);
+    assert_eq!(cage(&h).creases.len(), 3);
 }
 
 #[test]

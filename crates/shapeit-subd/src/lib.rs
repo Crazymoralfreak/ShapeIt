@@ -560,6 +560,92 @@ impl Cage {
         Ok(())
     }
 
+    /// Every edge of the cage once, lower index first.
+    pub fn edges(&self) -> Vec<(u32, u32)> {
+        let all: BTreeSet<(u32, u32)> = self
+            .faces
+            .iter()
+            .flat_map(|f| sides(f).map(|(a, b)| key(a, b)))
+            .collect();
+        all.into_iter().collect()
+    }
+
+    /// The point of the cage nearest to `at`.
+    pub fn point_near(&self, at: V3) -> Result<u32, String> {
+        let far = |p: &V3| {
+            let d = sub(*p, at);
+            d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+        };
+        (0..self.points.len())
+            .min_by(|a, b| far(&self.points[*a]).total_cmp(&far(&self.points[*b])))
+            .map(|i| i as u32)
+            .ok_or_else(|| "the cage is empty".into())
+    }
+
+    /// The edge of the cage whose middle is nearest to `at`.
+    pub fn edge_near(&self, at: V3) -> Result<(u32, u32), String> {
+        let far = |e: &(u32, u32)| {
+            let d = sub(mean([self.point(e.0), self.point(e.1)]), at);
+            d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+        };
+        self.edges()
+            .into_iter()
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+            .ok_or_else(|| "the cage is empty".into())
+    }
+
+    /// The point mirrored over the plane x = 0, if the cage has one there.
+    pub fn mirrored_point(&self, point: u32) -> Option<u32> {
+        let mut target = *self.points.get(point as usize)?;
+        target[0] = -target[0];
+        self.points
+            .iter()
+            .position(|p| sub(*p, target).iter().all(|v| v.abs() < 1e-3))
+            .map(|i| i as u32)
+    }
+
+    /// Moves the given points. With `mirror`, their twins over x = 0 move
+    /// the mirrored way, and a point on the plane stays on it.
+    pub fn move_points(&mut self, picked: &[u32], offset: V3, mirror: bool) -> Result<(), String> {
+        let mut moves: Vec<(u32, V3)> = Vec::new();
+        for &i in picked {
+            let p = *self
+                .points
+                .get(i as usize)
+                .ok_or("the cage has no such point")?;
+            let mut by = offset;
+            if mirror && p[0].abs() < 1e-3 {
+                by[0] = 0.0;
+            }
+            moves.push((i, by));
+        }
+        if mirror {
+            for &i in picked {
+                let twin = self
+                    .mirrored_point(i)
+                    .ok_or("there is no point mirrored over x = 0")?;
+                if !moves.iter().any(|m| m.0 == twin) {
+                    moves.push((twin, [-offset[0], offset[1], offset[2]]));
+                }
+            }
+        }
+        for (i, by) in moves {
+            if let Some(p) = self.points.get_mut(i as usize) {
+                *p = add(*p, by);
+            }
+        }
+        self.check()
+    }
+
+    /// Sharpens or smooths one edge.
+    pub fn crease_edge(&mut self, edge: (u32, u32), sharp: bool) {
+        if sharp {
+            self.creases.insert(key(edge.0, edge.1));
+        } else {
+            self.creases.remove(&key(edge.0, edge.1));
+        }
+    }
+
     /// Takes two faces away and joins their rims with walls.
     pub fn bridge(&mut self, from: usize, to: usize) -> Result<(), String> {
         let (a, b) = (self.face(from)?, self.face(to)?);

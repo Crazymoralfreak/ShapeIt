@@ -5236,6 +5236,7 @@ dependencies = [
  "shapeit-sheetmetal",
  "shapeit-showcase",
  "shapeit-sketch",
+ "shapeit-subd",
  "shapeit-system",
  "shapeit-table",
  "shapeit-topopt",

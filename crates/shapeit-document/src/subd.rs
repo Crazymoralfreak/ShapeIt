@@ -49,6 +49,36 @@ pub static SPECS: &[Spec] = &[
         ],
     },
     Spec {
+        name: "subd.move_point",
+        summary: "Move the cage point nearest `at`.",
+        args: &[
+            arg("body", "body", ""),
+            arg("at", "vector", "mm"),
+            arg("offset", "vector", "mm"),
+            optional("mirror", "boolean", "", "false"),
+        ],
+    },
+    Spec {
+        name: "subd.move_edge",
+        summary: "Move the cage edge nearest `at`.",
+        args: &[
+            arg("body", "body", ""),
+            arg("at", "vector", "mm"),
+            arg("offset", "vector", "mm"),
+            optional("mirror", "boolean", "", "false"),
+        ],
+    },
+    Spec {
+        name: "subd.crease_edge",
+        summary: "Sharpen or smooth the cage edge nearest `at`.",
+        args: &[
+            arg("body", "body", ""),
+            arg("at", "vector", "mm"),
+            optional("sharp", "boolean", "", "true"),
+            optional("mirror", "boolean", "", "false"),
+        ],
+    },
+    Spec {
         name: "subd.bridge",
         summary: "Join two faces with walls.",
         args: &[
@@ -150,9 +180,40 @@ pub(crate) fn command(
         .cloned()
         .ok_or_else(|| bad("`body` must be a body made by subd.new"))?;
     let at = vector(spec, args, "at", [0.0; 3])?;
-    let face = cage.face_at(at).map_err(bad)?;
     let flag =
         |name: &str, default: bool| args.get(name).and_then(Value::as_bool).unwrap_or(default);
+    if matches!(
+        spec.name,
+        "subd.move_point" | "subd.move_edge" | "subd.crease_edge"
+    ) {
+        let mirror = flag("mirror", false);
+        if spec.name == "subd.crease_edge" {
+            let edge = cage.edge_near(at).map_err(bad)?;
+            let sharp = flag("sharp", true);
+            cage.crease_edge(edge, sharp);
+            if mirror {
+                let twin = |i| {
+                    cage.mirrored_point(i)
+                        .ok_or_else(|| bad("there is no edge mirrored over x = 0"))
+                };
+                let other = (twin(edge.0)?, twin(edge.1)?);
+                cage.crease_edge(other, sharp);
+            }
+        } else {
+            let picked = if spec.name == "subd.move_point" {
+                vec![cage.point_near(at).map_err(bad)?]
+            } else {
+                let edge = cage.edge_near(at).map_err(bad)?;
+                vec![edge.0, edge.1]
+            };
+            let offset = vector(spec, args, "offset", [0.0; 3])?;
+            cage.move_points(&picked, offset, mirror).map_err(bad)?;
+        }
+        cage.check().map_err(bad)?;
+        let faces = cage.faces.len();
+        return Ok(done(Some(id), cage, serde_json::json!({ "faces": faces })));
+    }
+    let face = cage.face_at(at).map_err(bad)?;
     let mirrored = if flag("mirror", false) {
         let other = cage
             .mirrored_face(face)
