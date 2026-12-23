@@ -342,7 +342,7 @@ fn fill_holes(soup: &mut Soup, report: &mut Report) {
 
 /// Triangles of a polygon counter-clockwise about `normal`, as indices into
 /// it; `None` when it is not simple seen along `normal`.
-fn ear_clip(corners: &[V3], normal: V3) -> Option<Vec<[usize; 3]>> {
+pub fn ear_clip(corners: &[V3], normal: V3) -> Option<Vec<[usize; 3]>> {
     if norm(normal) == 0.0 {
         return None;
     }

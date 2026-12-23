@@ -27,3 +27,5 @@ Floors are the levels that walls, slabs and stairs stand on.
 ## Over MCP
 
 The commands `bim.wall`, `bim.door`, `bim.window`, `bim.slab`, `bim.roof`, `bim.stair` go to the `run` tool. A floor plan: `drawing` with `floor`. IFC: `export` with an `.ifc` path.
+
+**IFC import** goes through File → Import: every element of the building arrives as a mesh body with its name. Face sets, faceted bodies, extruded profiles and mapped copies are read; curved exact surfaces are not, and openings are not cut out of their walls — the program says so after the import.

@@ -284,6 +284,10 @@ pub fn read(
         Holds::Meshes | Holds::Scans => {
             let parts = shapeit_io::read_meshes(format, bytes, resolve).map_err(from_io)?;
             let mut out = Read::default();
+            // What of a building could not be read is said too.
+            if format == Format::Ifc {
+                out.skipped = shapeit_io::ifc_read::read(bytes).map_err(from_io)?.1;
+            }
             for (i, part) in parts.iter().enumerate() {
                 let name = if part.name.is_empty() {
                     format!("{} {}", format.label(), i + 1)

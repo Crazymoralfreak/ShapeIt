@@ -14,6 +14,7 @@ pub mod dxf;
 pub mod e57;
 pub mod gltf;
 pub mod ifc;
+pub mod ifc_read;
 pub mod obj;
 pub mod pdf;
 pub mod ply;
@@ -92,6 +93,7 @@ pub enum Format {
     Bmp,
     KicadPcb,
     Idf,
+    Ifc,
 }
 
 /// What a format holds.
@@ -109,7 +111,7 @@ pub enum Holds {
 }
 
 impl Format {
-    pub const ALL: [Format; 16] = [
+    pub const ALL: [Format; 17] = [
         Format::Shapeit,
         Format::Step,
         Format::Stl,
@@ -126,6 +128,7 @@ impl Format {
         Format::Bmp,
         Format::KicadPcb,
         Format::Idf,
+        Format::Ifc,
     ];
 
     /// The file name extensions, the usual one first.
@@ -147,6 +150,7 @@ impl Format {
             Format::Bmp => &["bmp"],
             Format::KicadPcb => &["kicad_pcb"],
             Format::Idf => &["emn", "brd", "bdf", "idb"],
+            Format::Ifc => &["ifc"],
         }
     }
 
@@ -157,6 +161,7 @@ impl Format {
             Format::Stl => "STL",
             Format::Obj => "OBJ",
             Format::Ply => "PLY",
+            Format::Ifc => "IFC",
             Format::ThreeMf => "3MF",
             Format::Glb => "glTF (GLB)",
             Format::Gltf => "glTF",
@@ -175,9 +180,12 @@ impl Format {
         match self {
             Format::Shapeit => Holds::Document,
             Format::Step => Holds::Solids,
-            Format::Stl | Format::Obj | Format::ThreeMf | Format::Glb | Format::Gltf => {
-                Holds::Meshes
-            }
+            Format::Stl
+            | Format::Obj
+            | Format::ThreeMf
+            | Format::Glb
+            | Format::Gltf
+            | Format::Ifc => Holds::Meshes,
             Format::Ply | Format::E57 => Holds::Scans,
             Format::Dxf | Format::Svg => Holds::Drawing,
             Format::Png | Format::Jpeg | Format::Bmp => Holds::Picture,
@@ -221,6 +229,7 @@ pub fn read_meshes(
             }]
         }),
         Format::Obj => obj::read(bytes),
+        Format::Ifc => ifc_read::read(bytes).map(|(parts, _)| parts),
         Format::ThreeMf => threemf::read(bytes),
         Format::Glb | Format::Gltf => gltf::read(bytes, resolve),
         Format::Ply => match ply::read(bytes)? {
