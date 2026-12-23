@@ -5792,3 +5792,21 @@ fn a_line_in_space_is_drawn_by_clicks() {
     };
     assert_eq!(sketch.curves.len(), 2);
 }
+
+#[test]
+fn a_template_starts_a_document_with_its_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().start_closed = false;
+    settle(&mut h);
+    h.get_by_label("For 3D printing").click();
+    settle(&mut h);
+    let document = h.state().workspace.document();
+    assert_eq!(document.variables.len(), 3);
+    assert!(document.steps.is_empty() && h.state().start_closed);
+    for index in 0..crate::templates::COUNT {
+        let made = crate::templates::document(index);
+        let (_, wrong) = shapeit_document::variables::values(&made);
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+}

@@ -562,6 +562,13 @@ impl Workspace {
     }
 
     /// Replaces the document with an empty one.
+    /// A new document that begins as `document`: nothing to undo yet.
+    pub fn start_from(&mut self, document: Document) {
+        self.clear();
+        self.editor = Editor::new(document);
+        self.rebuild();
+    }
+
     pub fn clear(&mut self) {
         self.editor = Editor::new(Document::new());
         self.name = None;

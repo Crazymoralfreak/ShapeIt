@@ -377,6 +377,7 @@ impl ShapeItApp {
                             Page::Home => {
                                 self.start_actions(ui, palette);
                                 self.start_recent(ui, palette);
+                                self.start_templates(ui, palette);
                                 self.start_examples(ui, palette);
                                 self.start_lessons(ui, palette);
                             }
@@ -599,6 +600,28 @@ impl ShapeItApp {
         });
         if let Some(path) = open {
             self.ask_or(model_ui::Pending::Open(path), &ctx);
+        }
+    }
+
+    fn start_templates(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        let ctx = ui.ctx().clone();
+        Self::section(ui, palette, self.tr.tr("start-templates"));
+        let mut chosen = None;
+        ui.horizontal_wrapped(|ui| {
+            for index in 0..crate::templates::COUNT {
+                let button = egui::Button::new(self.tr.tr(crate::templates::name_key(index)))
+                    .min_size(egui::vec2(190.0, 36.0));
+                if ui
+                    .add(button)
+                    .on_hover_text(self.tr.tr(crate::templates::about_key(index)))
+                    .clicked()
+                {
+                    chosen = Some(index);
+                }
+            }
+        });
+        if let Some(index) = chosen {
+            self.ask_or(model_ui::Pending::Template(index), &ctx);
         }
     }
 

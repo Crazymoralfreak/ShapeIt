@@ -20,6 +20,8 @@ pub enum Pending {
     Open(PathBuf),
     /// An example, by its place in the list.
     Example(usize),
+    /// A template, by its number.
+    Template(usize),
     Quit,
 }
 
@@ -421,6 +423,10 @@ impl ShapeItApp {
             }
             Pending::Open(path) => self.open_file(&path),
             Pending::Example(index) => self.open_example(index),
+            Pending::Template(index) => {
+                self.workspace.start_from(crate::templates::document(index));
+                self.start_closed = true;
+            }
             Pending::Quit => {
                 self.quitting = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
