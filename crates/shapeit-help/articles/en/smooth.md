@@ -11,10 +11,12 @@
 
 It is all one history step: after the cage changes, everything made later is rebuilt — holes, subtractions, fillets.
 
+Points and edges of the cage can be taken with the mouse in the view: a click picks one, a drag moves it across the view. The card then moves it by numbers, and sharpens or smooths an edge. With symmetry ticked its twin over the YZ plane moves too.
+
 ## Limitations
 
 The body is made of bicubic surfaces and goes into STEP as surfaces. Where other than four faces of the cage meet at a point, the surface is close to the smooth one but not exactly it. A cage of more than 150 four-sided faces is built as a fine mesh.
 
 ## Over MCP
 
-`subd.new`, `subd.extrude`, `subd.move`, `subd.scale`, `subd.loop`, `subd.crease`, `subd.bridge`; a face is named by a point near it.
+`subd.new`, `subd.extrude`, `subd.move`, `subd.scale`, `subd.loop`, `subd.crease`, `subd.bridge`, `subd.move_point`, `subd.move_edge`, `subd.crease_edge`; a face is named by a point near it.

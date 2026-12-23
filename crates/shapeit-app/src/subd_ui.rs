@@ -332,9 +332,11 @@ impl ShapeItApp {
                 }
                 if matches!(grip, Grip::Edge(..)) {
                     ui.horizontal(|ui| {
-                        for (sharp, key) in [(true, "subd-edge-sharp"), (false, "subd-edge-smooth")]
-                        {
-                            if ui.button(tr.tr(key)).clicked() {
+                        for (sharp, text) in [
+                            (true, tr.tr("subd-edge-sharp")),
+                            (false, tr.tr("subd-edge-smooth")),
+                        ] {
+                            if ui.button(text).clicked() {
                                 ask = Some(("subd.crease_edge", on(json!({"sharp": sharp}))));
                             }
                         }
