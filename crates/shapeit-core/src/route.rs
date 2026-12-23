@@ -5,7 +5,7 @@ use std::f64::consts::{PI, TAU};
 
 use crate::body::Body;
 use crate::error::{CoreError, ErrorKind, Result};
-use crate::loft::skin_tube;
+use crate::loft::skin_hollow;
 use crate::profile::{Profile, Segment};
 
 type V3 = [f64; 3];
@@ -167,7 +167,11 @@ impl Body {
             return outer.sweep(&run.path);
         }
         let inner = circle(run.path[0], direction, diameter / 2.0 - wall);
-        skin_tube(&outer.carried(&run.path)?, &inner.carried(&run.path)?)
+        skin_hollow(
+            &outer.carried(&run.path)?,
+            &[inner.carried(&run.path)?],
+            false,
+        )
     }
 }
 

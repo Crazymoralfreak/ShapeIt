@@ -1232,6 +1232,57 @@ mod lofts {
     }
 
     #[test]
+    fn a_sweep_keeps_the_holes_and_goes_round_a_closed_path() {
+        let square = |half: f64, cw: bool| {
+            let mut p = [[-half, -half], [half, -half], [half, half], [-half, half]];
+            if cw {
+                p.reverse();
+            }
+            (0..4)
+                .map(|i| crate::profile::Segment::Line {
+                    a: p[i],
+                    b: p[(i + 1) % 4],
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut section = Profile {
+            origin: [0.0; 3],
+            x_axis: [1.0, 0.0, 0.0],
+            y_axis: [0.0, 1.0, 0.0],
+            outer: square(5.0, false),
+            holes: vec![square(2.0, true)],
+        };
+        let straight = section.sweep(&[[0.0; 3], [0.0, 0.0, 50.0]]).unwrap();
+        let volume = straight.mass_properties(0.01).volume;
+        assert!((volume - (100.0 - 16.0) * 50.0).abs() < 5.0, "{volume}");
+
+        // A square frame: the profile stands across the first side.
+        section.y_axis = [0.0, 0.0, 1.0];
+        section.x_axis = [1.0, 0.0, 0.0];
+        let side = 100.0;
+        let path = [
+            [0.0, 0.0, 0.0],
+            [0.0, side, 0.0],
+            [side, side, 0.0],
+            [side, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ];
+        let frame = section.sweep(&path).unwrap();
+        let volume = frame.mass_properties(0.01).volume;
+        assert!(
+            (volume - 84.0 * 4.0 * side).abs() / volume < 0.01,
+            "{volume}"
+        );
+        section.holes.clear();
+        let solid = section.sweep(&path).unwrap();
+        let volume = solid.mass_properties(0.01).volume;
+        assert!(
+            (volume - 100.0 * 4.0 * side).abs() / volume < 0.01,
+            "{volume}"
+        );
+    }
+
+    #[test]
     fn a_sweep_follows_a_path_with_mitred_corners() {
         let section = square([0.0; 3], X, Y, 5.0);
         let straight = section.sweep(&[[0.0; 3], [0.0, 0.0, 50.0]]).unwrap();

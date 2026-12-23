@@ -88,8 +88,33 @@ impl Profile {
 
     /// The profile carried along `path` (points in space), keeping its
     /// place relative to the path's first point and turning with it.
+    /// Holes of the profile run through the whole body; a path that ends
+    /// where it starts makes a ring.
     pub fn sweep(&self, path: &[[f64; 3]]) -> Result<Body> {
-        skin(&self.carried(path)?)
+        let closed = closes(path);
+        let alone = |outer: Vec<crate::profile::Segment>| Profile {
+            outer,
+            holes: Vec::new(),
+            ..self.clone()
+        };
+        let outer = alone(self.outer.clone()).carried(path)?;
+        let mut holes = Vec::new();
+        for hole in &self.holes {
+            let mut sections = alone(hole.clone()).carried(path)?;
+            // A hole runs the other way round; the walls are made like the
+            // outer ones and turned afterwards.
+            if clockwise(hole) {
+                for section in &mut sections {
+                    section.reverse();
+                }
+            }
+            holes.push(sections);
+        }
+        if holes.is_empty() && !closed {
+            skin(&outer)
+        } else {
+            skin_hollow(&outer, &holes, closed)
+        }
     }
 
     /// The sections of a sweep along `path`, one at each of its points.
@@ -107,14 +132,20 @@ impl Profile {
         if points.len() < 2 {
             return Err(bad("the path needs at least two points apart"));
         }
-        let closed_path = (points[0] - points[points.len() - 1]).magnitude() < MIN_SIZE * 10.0;
-        if closed_path {
-            return Err(bad("a closed path cannot be swept yet; leave a gap"));
+        let closed = closes(path);
+        if closed {
+            points.pop();
+            if points.len() < 3 {
+                return Err(bad("a closed path needs at least three corners"));
+            }
         }
-        let directions: Vec<Vector3> = points
+        let mut directions: Vec<Vector3> = points
             .windows(2)
             .map(|w| (w[1] - w[0]).normalize())
             .collect();
+        if closed {
+            directions.push((points[0] - points[points.len() - 1]).normalize());
+        }
         let n = v(self.normal());
         if directions[0].dot(n).abs() < 1e-3 {
             return Err(bad("the path must leave the profile's plane"));
@@ -131,29 +162,77 @@ impl Profile {
                 .collect();
             runs.push(turned);
         }
-        let mut sections = Vec::with_capacity(points.len());
-        sections.push(runs[0].iter().map(|q| points[0] + q).collect::<Vec<_>>());
-        for i in 1..points.len() - 1 {
-            // The mitre plane halves the corner; the incoming run's section
-            // is carried along its direction onto it.
-            let (d0, d1) = (directions[i - 1], directions[i]);
-            let mitre = (d0 + d1).normalize();
+        // The mitre plane halves a corner; the incoming run's section is
+        // carried along its direction onto it.
+        let mitred = |at: Vector3, run: &[Vector3], d0: Vector3, d1: Vector3| {
             if (d0 + d1).magnitude() < 1e-6 {
                 return Err(bad("the path turns straight back on itself"));
             }
-            let section = runs[i - 1]
+            let mitre = (d0 + d1).normalize();
+            Ok(run
                 .iter()
                 .map(|q| {
-                    let p = points[i] + q;
-                    p - d0 * ((p - points[i]).dot(mitre) / d0.dot(mitre))
+                    let p = at + q;
+                    p - d0 * ((p - at).dot(mitre) / d0.dot(mitre))
                 })
-                .collect();
-            sections.push(section);
-        }
+                .collect::<Vec<_>>())
+        };
         let last = points.len() - 1;
-        sections.push(runs[last - 1].iter().map(|q| points[last] + q).collect());
+        let mut sections = Vec::with_capacity(points.len());
+        if closed {
+            let end = directions[last];
+            let back = runs[last].iter().map(|q| turn(*q, end, directions[0]));
+            let size = runs[0].iter().map(|q| q.magnitude()).fold(1.0, f64::max);
+            if back
+                .zip(&runs[0])
+                .any(|(a, b)| (a - *b).magnitude() > size * 1e-6)
+            {
+                return Err(bad(
+                    "this closed path would twist the profile; keep it flat",
+                ));
+            }
+            sections.push(mitred(points[0], &runs[last], end, directions[0])?);
+        } else {
+            sections.push(runs[0].iter().map(|q| points[0] + q).collect::<Vec<_>>());
+        }
+        let corners = if closed { last + 1 } else { last };
+        for i in 1..corners {
+            sections.push(mitred(
+                points[i],
+                &runs[i - 1],
+                directions[i - 1],
+                directions[i],
+            )?);
+        }
+        if !closed {
+            sections.push(runs[last - 1].iter().map(|q| points[last] + q).collect());
+        }
         Ok(sections)
     }
+}
+
+/// Whether the path ends where it starts.
+fn closes(path: &[[f64; 3]]) -> bool {
+    path.len() > 2
+        && path
+            .first()
+            .zip(path.last())
+            .is_some_and(|(a, b)| (v(*a) - v(*b)).magnitude() < MIN_SIZE * 10.0)
+}
+
+/// Whether a loop runs clockwise on its plane.
+fn clockwise(segments: &[crate::profile::Segment]) -> bool {
+    let points: Vec<[f64; 2]> = segments
+        .iter()
+        .flat_map(|s| (0..8).map(|i| s.point(f64::from(i) / 8.0)))
+        .collect();
+    let twice: f64 = (0..points.len())
+        .map(|i| {
+            let (a, b) = (points[i], points[(i + 1) % points.len()]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum();
+    twice < 0.0
 }
 
 /// `q` turned by the least rotation that takes `from` to `to` (both unit).
@@ -211,28 +290,75 @@ fn rings(sections: &[Vec<Vector3>]) -> Vec<Wire> {
         .collect()
 }
 
-/// A hollow sweep: the walls of `outer` and `inner` and a ring at each end.
-pub(crate) fn skin_tube(outer: &[Vec<Vector3>], inner: &[Vec<Vector3>]) -> Result<Body> {
+/// A hollow sweep: the walls of `outer` and of each of `holes`, closed by
+/// a ring at each end, or joined end to start when the path is closed.
+pub(crate) fn skin_hollow(
+    outer: &[Vec<Vector3>],
+    holes: &[Vec<Vec<Vector3>>],
+    closed: bool,
+) -> Result<Body> {
     let failed = |e: String| CoreError::new(ErrorKind::InvalidResult, e);
-    let (outer, inner) = (rings(outer), rings(inner));
     let walls = |wires: &[Wire]| -> Result<Vec<Face>> {
+        let mut around = wires.to_vec();
+        if closed {
+            around.push(wires[0].clone());
+        }
         let shell: Shell =
-            builder::try_skin_wires(wires).map_err(|e| failed(format!("the sides: {e}")))?;
+            builder::try_skin_wires(&around).map_err(|e| failed(format!("the sides: {e}")))?;
         Ok(shell.face_iter().cloned().collect())
     };
-    let ring = |at: usize| -> Result<Face> {
-        builder::try_attach_plane(&[outer[at].clone(), inner[at].inverse()])
-            .map_err(|e| failed(format!("an end: {e}")))
+    let outer = rings(outer);
+    let holes: Vec<Vec<Wire>> = holes.iter().map(|h| rings(h)).collect();
+    let mut parts = vec![walls(&outer)?];
+    for hole in &holes {
+        parts.push(walls(hole)?);
+    }
+    if !closed {
+        for at in [0, outer.len() - 1] {
+            let mut around = vec![outer[at].clone()];
+            around.extend(holes.iter().map(|h| h[at].inverse()));
+            let end =
+                builder::try_attach_plane(around).map_err(|e| failed(format!("an end: {e}")))?;
+            parts.push(vec![end]);
+        }
+    }
+    let turned = |faces: &[Face], yes: bool| -> Vec<Face> {
+        faces
+            .iter()
+            .map(|f| if yes { f.inverse() } else { f.clone() })
+            .collect()
     };
-    let (out, within) = (walls(&outer)?, walls(&inner)?);
-    let (first, last) = (ring(0)?, ring(outer.len() - 1)?);
-    let turned = |f: &Face, yes: bool| if yes { f.inverse() } else { f.clone() };
-    for way in 0..16u8 {
-        let bit = |k: u8| way & (1 << k) != 0;
-        let mut faces: Vec<Face> = out.iter().map(|f| turned(f, bit(0))).collect();
-        faces.extend(within.iter().map(|f| turned(f, bit(1))));
-        faces.push(turned(&first, bit(2)));
-        faces.push(turned(&last, bit(3)));
+    let crossed = || failed("the walls of the sweep cross each other".to_owned());
+    if closed {
+        // Each wall is a closed shell of its own: the outer one encloses,
+        // the others are cavities.
+        let mut shells = Vec::new();
+        for (i, faces) in parts.iter().enumerate() {
+            let plain: Shell = faces.iter().cloned().collect();
+            let solid = Solid::try_new(vec![plain.clone()]).map_err(|_| crossed())?;
+            let inside_out = Body::checked(solid)
+                .map_err(|_| crossed())?
+                .mass_properties(0.1)
+                .volume
+                < 0.0;
+            shells.push(if inside_out != (i > 0) {
+                turned(faces, true).into_iter().collect()
+            } else {
+                plain
+            });
+        }
+        let solid = Solid::try_new(shells).map_err(|_| crossed())?;
+        return Body::checked(solid).map_err(|_| crossed());
+    }
+    // Which parts must be turned for the shell to close: found by trying,
+    // there are only a few.
+    let tries = 1u32 << parts.len().min(8);
+    for way in 0..tries {
+        let faces: Vec<Face> = parts
+            .iter()
+            .enumerate()
+            .flat_map(|(i, p)| turned(p, way & (1 << i.min(7)) != 0))
+            .collect();
         let shell: Shell = faces.into_iter().collect();
         let Ok(solid) = Solid::try_new(vec![shell]) else {
             continue;
@@ -244,7 +370,7 @@ pub(crate) fn skin_tube(outer: &[Vec<Vector3>], inner: &[Vec<Vector3>]) -> Resul
             return Ok(body);
         }
     }
-    Err(failed("the pipe's walls cross each other".to_owned()))
+    Err(crossed())
 }
 
 /// The closed solid through `sections`: ruled faces between neighbours and
