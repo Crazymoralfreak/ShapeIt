@@ -7,63 +7,114 @@ use egui::{Color32, Painter, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2};
 use shapeit_commands::CommandId;
 use shapeit_ui_kit::Palette;
 
-/// The buttons, in groups divided by a line.
-pub const GROUPS: &[&[CommandId]] = &[
-    &[
-        CommandId::AddBox,
-        CommandId::AddCylinder,
-        CommandId::AddSphere,
-        CommandId::AddCone,
-        CommandId::AddTorus,
-        CommandId::NewSketch,
-        CommandId::ConstructionPlane,
-        CommandId::Parts,
-        CommandId::Frame,
-        CommandId::Script,
-    ],
-    &[
-        CommandId::PushPull,
-        CommandId::Fillet,
-        CommandId::Chamfer,
-        CommandId::Shell,
-        CommandId::Hole,
-        CommandId::Draft,
-    ],
-    &[
-        CommandId::Union,
-        CommandId::Subtract,
-        CommandId::Intersect,
-        CommandId::MoveBody,
-        CommandId::RotateBody,
-        CommandId::Scale,
-        CommandId::Mirror,
-        CommandId::Pattern,
-    ],
-    &[
-        CommandId::SheetBase,
-        CommandId::Flange,
-        CommandId::Fold,
-        CommandId::FlatPattern,
-    ],
-    &[
-        CommandId::Drawing,
-        CommandId::Material,
-        CommandId::ViewRealistic,
-        CommandId::Environment,
-    ],
-    &[CommandId::Undo, CommandId::Redo],
-    &[CommandId::ViewFrame, CommandId::ViewIsometric],
-];
+/// A place on the tool rail: one command, or several behind one button.
+pub enum Entry {
+    One(CommandId),
+    /// The picture of the first stands for them all.
+    Many {
+        icon: CommandId,
+        /// Its name, and the short one under the picture.
+        name: &'static str,
+        short: &'static str,
+        commands: &'static [CommandId],
+    },
+}
 
-/// The commands of printing and making, behind one button of the toolbar.
-pub const PRINT_MENU: &[CommandId] = &[
-    CommandId::PrintOrientation,
-    CommandId::PrintEstimate,
-    CommandId::Lattice,
-    CommandId::Relief,
-    CommandId::Mold,
-    CommandId::SlicerExport,
-    CommandId::SendToPrinter,
+use Entry::{Many, One};
+
+/// The rail, in groups divided by a line.
+pub const RAIL: &[&[Entry]] = &[
+    &[
+        One(CommandId::NewSketch),
+        Many {
+            icon: CommandId::AddBox,
+            name: "tools-shapes",
+            short: "tb-shapes",
+            commands: &[
+                CommandId::AddBox,
+                CommandId::AddCylinder,
+                CommandId::AddSphere,
+                CommandId::AddCone,
+                CommandId::AddTorus,
+                CommandId::ConstructionPlane,
+                CommandId::Parts,
+                CommandId::Frame,
+                CommandId::Script,
+            ],
+        },
+    ],
+    &[
+        One(CommandId::PushPull),
+        One(CommandId::Fillet),
+        One(CommandId::Chamfer),
+        One(CommandId::Hole),
+        Many {
+            icon: CommandId::Shell,
+            name: "tools-faces",
+            short: "tb-faces",
+            commands: &[CommandId::Shell, CommandId::Draft],
+        },
+    ],
+    &[
+        One(CommandId::MoveBody),
+        Many {
+            icon: CommandId::RotateBody,
+            name: "tools-turn",
+            short: "tb-turn",
+            commands: &[CommandId::RotateBody, CommandId::Scale],
+        },
+        Many {
+            icon: CommandId::Union,
+            name: "tools-boolean",
+            short: "tb-boolean",
+            commands: &[CommandId::Union, CommandId::Subtract, CommandId::Intersect],
+        },
+        Many {
+            icon: CommandId::Pattern,
+            name: "tools-repeat",
+            short: "tb-repeat",
+            commands: &[CommandId::Mirror, CommandId::Pattern],
+        },
+    ],
+    &[
+        Many {
+            icon: CommandId::SheetBase,
+            name: "tools-sheet",
+            short: "tb-sheet",
+            commands: &[
+                CommandId::SheetBase,
+                CommandId::Flange,
+                CommandId::Fold,
+                CommandId::FlatPattern,
+            ],
+        },
+        Many {
+            icon: CommandId::SlicerExport,
+            name: "menu-print",
+            short: "tb-print",
+            commands: &[
+                CommandId::PrintOrientation,
+                CommandId::PrintEstimate,
+                CommandId::Lattice,
+                CommandId::Relief,
+                CommandId::Mold,
+                CommandId::SlicerExport,
+                CommandId::SendToPrinter,
+            ],
+        },
+        Many {
+            icon: CommandId::Material,
+            name: "tools-look",
+            short: "tb-look",
+            commands: &[
+                CommandId::Material,
+                CommandId::ViewRealistic,
+                CommandId::Environment,
+                CommandId::Drawing,
+            ],
+        },
+    ],
+    &[One(CommandId::ViewFrame), One(CommandId::ViewIsometric)],
 ];
 
 /// The short name under a button.
@@ -188,6 +239,64 @@ pub fn button(
         painter.galley(at, galley, ink);
     }
     response.on_hover_text(tip)
+}
+
+/// A picture button of the top bar, named by its tooltip.
+pub fn small_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: CommandId,
+    name: &str,
+    enabled: bool,
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    let painter = ui.painter_at(rect.expand(2.0));
+    if enabled && (response.hovered() || response.has_focus()) {
+        painter.rect_filled(rect, 7.0, palette.surface_sunken);
+    }
+    let ink = if enabled {
+        palette.text
+    } else {
+        palette.text_muted.gamma_multiply(0.5)
+    };
+    let icon = Rect::from_center_size(rect.center(), Vec2::splat(18.0));
+    let line = Stroke::new(1.6, ink);
+    match id {
+        CommandId::OpenSettings => {
+            let c = icon.center();
+            painter.circle_stroke(c, 4.0, line);
+            for k in 0..8 {
+                let a = std::f32::consts::TAU * k as f32 / 8.0;
+                let out = Vec2::angled(a);
+                painter.line_segment([c + out * 5.5, c + out * 8.5], Stroke::new(2.2, ink));
+            }
+        }
+        CommandId::ToggleChat => {
+            painter.add(Shape::line(
+                [
+                    (0.05, 0.1),
+                    (0.95, 0.1),
+                    (0.95, 0.72),
+                    (0.45, 0.72),
+                    (0.2, 0.95),
+                    (0.2, 0.72),
+                    (0.05, 0.72),
+                    (0.05, 0.1),
+                ]
+                .map(|(x, y)| at(icon, x, y))
+                .to_vec(),
+                line,
+            ));
+        }
+        _ => paint(&painter, id, icon, ink, palette.accent, palette.surface),
+    }
+    response.on_hover_text(name)
 }
 
 /// A point of the unit square `[0, 1]²` in `r`.

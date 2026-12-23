@@ -151,6 +151,16 @@ pub struct Settings {
     pub printers: Vec<PrinterSettings>,
     /// The value each tool was last confirmed with, by the tool's name.
     pub last: std::collections::BTreeMap<String, String>,
+    /// Where the panels were put, by name; the rest are at home.
+    pub layout: std::collections::BTreeMap<String, PanelPlace>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelPlace {
+    /// `left`, `right`, `top` or `bottom`.
+    pub side: String,
+    pub folded: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +228,7 @@ impl Default for Settings {
             preset: "shapeit".to_owned(),
             printers: Vec::new(),
             last: std::collections::BTreeMap::new(),
+            layout: std::collections::BTreeMap::new(),
         }
     }
 }

@@ -545,8 +545,45 @@ impl ShapeItApp {
         }
         self.sketches_list(ui);
         self.datums_list(ui);
-        ui.separator();
-        self.properties(ui);
+    }
+
+    /// The selected body's name and values, or the sizes of the selected
+    /// parts.
+    fn selection_panel(&mut self, ui: &mut egui::Ui) {
+        if let [body] = self.workspace.selection.as_slice() {
+            let body = *body;
+            self.properties(ui);
+            if let Some(mass) = self.workspace.built.mass.get(&body) {
+                let sizes = crate::units::Sizes {
+                    units: self.workspace.document().units,
+                    decimals: usize::from(self.settings.decimals.min(6)),
+                    tr: &self.tr,
+                };
+                let across = [0, 1, 2].map(|i| mass.max[i] - mass.min[i]);
+                ui.label(sizes.sides(&across));
+                ui.label(format!("V {}", sizes.volume(mass.volume)));
+            }
+        }
+        let parts = self.workspace.parts.clone();
+        if parts.len() > 1 {
+            ui.label(
+                self.tr
+                    .tr_count("context-selected", "count", parts.len() as f64),
+            );
+        }
+        for (body, part) in parts.into_iter().take(4) {
+            let Some(measured) = self.workspace.measure(body, part) else {
+                continue;
+            };
+            let sizes = crate::units::Sizes {
+                units: self.workspace.document().units,
+                decimals: usize::from(self.settings.decimals.min(6)),
+                tr: &self.tr,
+            };
+            for line in sizes.of(&measured) {
+                ui.label(line);
+            }
+        }
     }
 
     /// Construction planes and axes, each with a sketch button (planes)
@@ -1684,43 +1721,56 @@ impl ShapeItApp {
         if let Some((rect, _)) = self.viewport.last.clone() {
             self.extrude_arrow(ui, rect, palette);
         }
-        let Some(card) = &self.feature else {
+        if self.feature.is_none() {
             return;
-        };
-        let Some((rect, _)) = self.viewport.last.clone() else {
+        }
+        if self.grip_closing && !self.workspace.busy() {
+            self.grip_closing = false;
+            let refused = self.feature.as_ref().is_some_and(|c| c.error.is_some());
+            if self.card_error().is_none() && !refused {
+                self.feature_action(crate::feature_card::CardAction::Apply);
+            }
+        }
+    }
+
+    /// Whether there is anything for the properties panel to show.
+    pub(crate) fn has_properties(&self) -> bool {
+        self.feature.is_some()
+            || (self.sketch.is_none()
+                && (!self.workspace.selection.is_empty() || !self.workspace.parts.is_empty()))
+    }
+
+    /// The open tool's values, or else what is selected.
+    pub(crate) fn properties_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &shapeit_ui_kit::Palette,
+    ) {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if self.feature.is_some() {
+                    self.feature_panel(ui, palette);
+                } else {
+                    self.selection_panel(ui);
+                }
+            });
+    }
+
+    fn feature_panel(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {
+        let Some(card) = &self.feature else {
             return;
         };
         let lines = self.sketch_lines(card.sketch);
         // What the rebuild says about the step, unless the values are wrong.
-        let built_error = card.step.and_then(|step| {
-            self.workspace
-                .built
-                .errors
-                .iter()
-                .find(|(id, _)| *id == step)
-                .map(|(_, e)| {
-                    format!(
-                        "{} {}",
-                        self.tr.tr(e.kind.message_key()),
-                        self.tr.tr(e.kind.hint_key())
-                    )
-                })
-        });
-        if self.grip_closing && !self.workspace.busy() {
-            self.grip_closing = false;
-            let refused = self.feature.as_ref().is_some_and(|c| c.error.is_some());
-            if built_error.is_none() && !refused {
-                self.feature_action(crate::feature_card::CardAction::Apply);
-                return;
-            }
-        }
+        let built_error = self.card_error();
         let tr = &self.tr;
         let Some(card) = &mut self.feature else {
             return;
         };
         let refused = card.error.clone();
         card.error = refused.clone().or(built_error);
-        let action = card.show(ui.ctx(), rect, palette, tr, &lines);
+        let action = card.show(ui, palette, tr, &lines);
         if refused.is_none()
             && let Some(card) = &mut self.feature
         {
@@ -1730,6 +1780,23 @@ impl ShapeItApp {
         if let Some(action) = action {
             self.feature_action(action);
         }
+    }
+
+    /// Why the rebuild refused the open card's step.
+    fn card_error(&self) -> Option<String> {
+        let step = self.feature.as_ref()?.step?;
+        self.workspace
+            .built
+            .errors
+            .iter()
+            .find(|(id, _)| *id == step)
+            .map(|(_, e)| {
+                format!(
+                    "{} {}",
+                    self.tr.tr(e.kind.message_key()),
+                    self.tr.tr(e.kind.hint_key())
+                )
+            })
     }
 }
 

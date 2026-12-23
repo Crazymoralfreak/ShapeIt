@@ -146,9 +146,36 @@ impl ThemeEditor {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                // The colours scroll; the buttons stay in sight.
-                let room = (ui.ctx().content_rect().height() - 150.0).max(120.0);
+                // The buttons stay at the top; the colours scroll under them.
+                ui.horizontal(|ui| {
+                    let valid = !self.name.trim().is_empty();
+                    if ui
+                        .add_enabled(valid, egui::Button::new(tr.tr("theme-editor-save")))
+                        .clicked()
+                    {
+                        self.sync_names();
+                        action = EditorAction::Save(Box::new(self.draft.clone()));
+                    }
+                    if ui.button(tr.tr("theme-editor-cancel")).clicked() {
+                        action = EditorAction::Cancel;
+                    }
+                    if ui.button(tr.tr("theme-editor-export")).clicked() {
+                        self.sync_names();
+                        self.status = Some(self.export(tr));
+                    }
+                    if let Some(id) = &self.editing
+                        && ui.button(tr.tr("theme-editor-delete")).clicked()
+                    {
+                        action = EditorAction::Delete(id.clone());
+                    }
+                });
+                if let Some(status) = &self.status {
+                    ui.weak(status);
+                }
+                ui.separator();
+                let room = (ui.ctx().content_rect().height() - 210.0).max(120.0);
                 egui::ScrollArea::vertical()
                     .max_height(room)
                     .show(ui, |ui| {
@@ -228,33 +255,6 @@ impl ThemeEditor {
                             }
                         }
                     });
-
-                ui.separator();
-                ui.horizontal(|ui| {
-                    let valid = !self.name.trim().is_empty();
-                    if ui
-                        .add_enabled(valid, egui::Button::new(tr.tr("theme-editor-save")))
-                        .clicked()
-                    {
-                        self.sync_names();
-                        action = EditorAction::Save(Box::new(self.draft.clone()));
-                    }
-                    if ui.button(tr.tr("theme-editor-cancel")).clicked() {
-                        action = EditorAction::Cancel;
-                    }
-                    if ui.button(tr.tr("theme-editor-export")).clicked() {
-                        self.sync_names();
-                        self.status = Some(self.export(tr));
-                    }
-                    if let Some(id) = &self.editing
-                        && ui.button(tr.tr("theme-editor-delete")).clicked()
-                    {
-                        action = EditorAction::Delete(id.clone());
-                    }
-                });
-                if let Some(status) = &self.status {
-                    ui.weak(status);
-                }
             });
         if !open {
             action = EditorAction::Cancel;

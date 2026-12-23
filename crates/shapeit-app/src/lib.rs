@@ -23,6 +23,7 @@ mod feature_card;
 mod from_drawing_ui;
 mod handles;
 mod help_window;
+mod layout;
 mod lessons;
 mod machining_ui;
 mod make_ui;
@@ -270,6 +271,8 @@ struct ShapeItApp {
     grip_pending: bool,
     /// A drag ended: apply its card once the rebuild shows no error.
     grip_closing: bool,
+    /// The panel being carried to another side.
+    moving_panel: Option<layout::PanelId>,
     /// Files in and out (phase 7).
     exchange: exchange_ui::ExchangeUi,
     /// A picture being traced into a sketch (Д-12).
@@ -385,6 +388,7 @@ impl ShapeItApp {
             grip: None,
             grip_pending: false,
             grip_closing: false,
+            moving_panel: None,
             exchange: exchange_ui::ExchangeUi::default(),
             trace: None,
             enclosure: None,
@@ -871,87 +875,180 @@ impl ShapeItApp {
         }
     }
 
-    /// Plan Д-41: the toolbar; it wraps onto a second row in a narrow
-    /// window rather than hide buttons.
-    fn toolbar(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {
+    /// Plan Д-41: the tool rail; a column at a side, a row above or below.
+    fn toolbar(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette, upright: bool) {
+        let mut chosen = None;
+        let mut groups = |app: &mut Self, ui: &mut egui::Ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+            for (n, group) in toolbar::RAIL.iter().enumerate() {
+                if n > 0 {
+                    ui.separator();
+                }
+                for entry in *group {
+                    chosen = app.rail_entry(ui, palette, entry).or(chosen);
+                }
+            }
+        };
+        if upright {
+            egui::ScrollArea::vertical()
+                .scroll_bar_visibility(
+                    egui::containers::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                )
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| groups(self, ui));
+                });
+        } else {
+            ui.horizontal_wrapped(|ui| groups(self, ui));
+        }
+        if let Some(id) = chosen {
+            self.run_command(ui.ctx(), id);
+        }
+    }
+
+    /// Whether a command of the rail can run now.
+    fn runs_now(&self, id: CommandId) -> bool {
+        match id {
+            CommandId::Union | CommandId::Subtract | CommandId::Intersect => {
+                self.workspace.selection.len() >= 2
+            }
+            _ => true,
+        }
+    }
+
+    fn rail_entry(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &shapeit_ui_kit::Palette,
+        entry: &toolbar::Entry,
+    ) -> Option<CommandId> {
         let mac = cfg!(target_os = "macos");
         let lit = self.lesson_highlight();
         let labels = self.settings.toolbar_labels;
-        let bodies = self.workspace.selection.len();
-        let can_undo = self.workspace.editor.undo_label().is_some();
-        let can_redo = self.workspace.editor.redo_label().is_some();
         let mut chosen = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (n, group) in toolbar::GROUPS.iter().enumerate() {
-                if n > 0 {
-                    ui.add_space(4.0);
-                    ui.separator();
-                    ui.add_space(4.0);
+        match entry {
+            toolbar::Entry::One(id) => {
+                let id = *id;
+                let command = shapeit_commands::find(id)?;
+                let name = self.tr.tr(command.label_key);
+                let tip = match self.preset().shortcut(id) {
+                    Some(s) => format!("{name}  ({})", s.label_in(mac, &self.layout)),
+                    None => name.clone(),
+                };
+                let response = toolbar::button(
+                    ui,
+                    palette,
+                    id,
+                    &name,
+                    &self.tr.tr(toolbar::short_key(id)),
+                    &tip,
+                    self.runs_now(id),
+                    labels,
+                    lit.as_deref() == Some(id.name()),
+                );
+                if response.clicked() {
+                    chosen = Some(id);
                 }
-                // Printing sits before the look of the model.
-                if group.contains(&CommandId::Material) {
-                    let name = self.tr.tr("menu-print");
-                    let response = toolbar::button(
-                        ui,
-                        palette,
-                        CommandId::SlicerExport,
-                        &name,
-                        &self.tr.tr("tb-print"),
-                        &name,
-                        true,
-                        labels,
-                        false,
-                    );
-                    egui::Popup::menu(&response).show(|ui| {
-                        for &id in toolbar::PRINT_MENU {
-                            if let Some(command) = shapeit_commands::find(id)
-                                && ui.button(self.tr.tr(command.label_key)).clicked()
-                            {
-                                chosen = Some(id);
-                            }
+            }
+            toolbar::Entry::Many {
+                icon,
+                name,
+                short,
+                commands,
+            } => {
+                let name = self.tr.tr(name);
+                let holds_lit = commands.iter().any(|c| lit.as_deref() == Some(c.name()))
+                    || (self.viewport.realistic && commands.contains(&CommandId::ViewRealistic));
+                let response = toolbar::button(
+                    ui,
+                    palette,
+                    *icon,
+                    &name,
+                    &self.tr.tr(short),
+                    &name,
+                    true,
+                    labels,
+                    holds_lit,
+                );
+                // A corner mark: more behind.
+                let corner = response.rect.right_bottom() - egui::vec2(3.0, 3.0);
+                ui.painter().add(egui::Shape::convex_polygon(
+                    vec![
+                        corner,
+                        corner - egui::vec2(6.0, 0.0),
+                        corner - egui::vec2(0.0, 6.0),
+                    ],
+                    palette.text_muted,
+                    egui::Stroke::NONE,
+                ));
+                egui::Popup::menu(&response).show(|ui| {
+                    for &id in *commands {
+                        let Some(command) = shapeit_commands::find(id) else {
+                            continue;
+                        };
+                        let mut button = egui::Button::new(self.tr.tr(command.label_key));
+                        if let Some(s) = self.preset().shortcut(id) {
+                            button = button.shortcut_text(s.label_in(mac, &self.layout));
                         }
-                    });
-                    ui.add_space(4.0);
-                    ui.separator();
-                    ui.add_space(4.0);
-                }
-                for &id in *group {
-                    let Some(command) = shapeit_commands::find(id) else {
-                        continue;
-                    };
-                    let name = self.tr.tr(command.label_key);
-                    let tip = match self.preset().shortcut(id) {
-                        Some(s) => format!("{name}  ({})", s.label_in(mac, &self.layout)),
-                        None => name.clone(),
-                    };
-                    let enabled = match id {
-                        CommandId::Union | CommandId::Subtract | CommandId::Intersect => {
-                            bodies >= 2
+                        if ui.add_enabled(self.runs_now(id), button).clicked() {
+                            chosen = Some(id);
                         }
-                        CommandId::Undo => can_undo,
-                        CommandId::Redo => can_redo,
-                        _ => true,
-                    };
-                    let short = self.tr.tr(toolbar::short_key(id));
-                    let response = toolbar::button(
-                        ui,
-                        palette,
-                        id,
-                        &name,
-                        &short,
-                        &tip,
-                        enabled,
-                        labels,
-                        lit.as_deref() == Some(id.name())
-                            || (id == CommandId::ViewRealistic && self.viewport.realistic),
-                    );
-                    if response.clicked() {
+                    }
+                });
+            }
+        }
+        chosen
+    }
+
+    /// The row above everything: menus, the document, finding a command,
+    /// undo and redo, the chat and the settings.
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = None;
+        let size = egui::vec2(ui.available_width(), 30.0);
+        // Laid from the right, so that the menus, which take all the width
+        // left to them, come last.
+        ui.allocate_ui_with_layout(
+            size,
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                let can_undo = self.workspace.editor.undo_label().is_some();
+                let can_redo = self.workspace.editor.redo_label().is_some();
+                let palette = self.palette(ui.ctx());
+                for (key, on, id) in [
+                    ("top-settings", true, CommandId::OpenSettings),
+                    ("top-chat", true, CommandId::ToggleChat),
+                    ("top-redo", can_redo, CommandId::Redo),
+                    ("top-undo", can_undo, CommandId::Undo),
+                ] {
+                    let name = self.tr.tr(key);
+                    if toolbar::small_button(ui, &palette, id, &name, on).clicked() {
                         chosen = Some(id);
                     }
                 }
-            }
-        });
+                // In a narrow window the menus come first.
+                let room = ui.available_width() - 320.0;
+                if room > 120.0 {
+                    let text = self.tr.tr("top-search");
+                    let search = egui::Button::new(egui::RichText::new(&text).weak())
+                        .min_size(egui::vec2(240.0_f32.min(room), 28.0));
+                    if ui.add(search).clicked() {
+                        chosen = Some(CommandId::FindCommand);
+                    }
+                }
+                let room = ui.available_width() - 320.0;
+                if room > 80.0 {
+                    ui.add_space(8.0);
+                    ui.scope(|ui| {
+                        ui.set_max_width(room);
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&self.title).strong()).truncate(),
+                        );
+                    });
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    self.menu_bar(ui);
+                });
+            },
+        );
         if let Some(id) = chosen {
             self.run_command(ui.ctx(), id);
         }
@@ -1428,37 +1525,24 @@ impl ShapeItApp {
         }
         let palette = self.palette(&ctx);
         egui::Panel::top("menu").show(ui, |ui| {
-            self.menu_bar(ui);
-            if self.settings.toolbar {
-                ui.separator();
-                self.toolbar(ui, &palette);
-            }
+            self.top_bar(ui);
             self.newer_file_bar(ui);
             self.notices(ui);
             self.proposal_bar(ui, &palette);
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_line(ui));
-        if self.settings.timeline && self.sketch.is_none() {
-            egui::Panel::bottom("timeline")
-                .frame(
-                    egui::Frame::new()
-                        .fill(palette.surface)
-                        .inner_margin(egui::Margin::symmetric(8, 5)),
-                )
-                .show(ui, |ui| self.timeline(ui, &palette));
+        if self.settings.toolbar {
+            self.dock(ui, &palette, layout::PanelId::Tools);
         }
-        egui::Panel::left("bodies")
-            .resizable(true)
-            .default_size(290.0)
-            .min_size(220.0)
-            .show(ui, |ui| {
-                self.sidebar(ui);
-            });
+        self.dock(ui, &palette, layout::PanelId::Objects);
         if self.chat.open {
-            egui::Panel::right("chat")
-                .resizable(true)
-                .default_size(320.0)
-                .show(ui, |ui| self.chat_panel(ui));
+            self.dock(ui, &palette, layout::PanelId::Chat);
+        }
+        if self.has_properties() {
+            self.dock(ui, &palette, layout::PanelId::Properties);
+        }
+        if self.settings.timeline && self.sketch.is_none() {
+            self.dock(ui, &palette, layout::PanelId::History);
         }
         let mut viewport_rect = egui::Rect::NOTHING;
         let mut actions = Vec::new();
@@ -1483,6 +1567,7 @@ impl ShapeItApp {
                 );
                 self.sketch_frame(ui, &palette);
                 self.feature_frame(ui, &palette);
+                self.context_bar(ui, viewport_rect, &palette);
             });
         for action in actions {
             self.viewport_action(&ctx, action);
@@ -1521,6 +1606,7 @@ impl ShapeItApp {
         self.versions_window(&ctx);
         self.autosave(&ctx);
         self.unsaved_dialog(&ctx);
+        self.carry_panel(&ctx, &palette);
         self.settings_window(&ctx);
         self.path_dialog_window(&ctx);
         self.about_window(&ctx);
@@ -1545,6 +1631,9 @@ impl ShapeItApp {
 /// The document's units and whether sizes are shown.
 impl ShapeItApp {
     fn units_menu(&mut self, ui: &mut egui::Ui) {
+        if ui.button(self.tr.tr("menu-reset-layout")).clicked() {
+            self.reset_layout();
+        }
         let mut changed = ui
             .checkbox(&mut self.settings.toolbar, self.tr.tr("menu-toolbar"))
             .changed();

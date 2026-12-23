@@ -32,7 +32,10 @@ fn app_in(dir: &std::path::Path) -> ShapeItApp {
 }
 
 fn harness(app: ShapeItApp) -> Harness<'static, ShapeItApp> {
-    let mut h = Harness::new_ui_state(|ui, app: &mut ShapeItApp| app.draw(ui), app);
+    // A window of an ordinary size: the panels and the view both fit.
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui_state(|ui, app: &mut ShapeItApp| app.draw(ui), app);
     // The window falls back to system fonts for symbols such as ⌘; the test
     // harness has no system fonts, so symbols it cannot draw become boxes
     // here instead of failing the test.
@@ -2613,9 +2616,16 @@ fn the_toolbar_places_a_box_and_dims_what_cannot_run() {
     h.run();
     h.get_by_label("Close").click_accesskit();
     h.run();
-    // One "Box" is the toolbar's; booleans wait for two bodies.
+    // The solids are behind one button of the rail, the booleans behind
+    // another, where they wait for two bodies.
+    h.get_by_label("Boolean operations").click();
+    h.run();
     let union = h.get_by_label("Union");
     assert!(egui_kittest::kittest::NodeT::accesskit_node(&union).is_disabled());
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.get_by_label("Solids and construction").click();
+    h.run();
     h.get_by_label("Box").click();
     h.run();
     assert!(h.state().viewport.placing.is_some());
@@ -2626,7 +2636,7 @@ fn the_toolbar_places_a_box_and_dims_what_cannot_run() {
     let rect = h.state().viewport.last.as_ref().unwrap().0;
     h.get_by_role(egui::Role::Canvas).click_secondary();
     h.run();
-    assert!(h.get_all_by_label("Box").count() >= 2);
+    assert_eq!(h.get_all_by_label("Box").count(), 1);
     assert_eq!(h.get_all_by_label("Fillet").count(), 1);
     h.key_press(egui::Key::Escape);
     h.run();
@@ -2645,16 +2655,17 @@ fn the_toolbar_places_a_box_and_dims_what_cannot_run() {
         .workspace
         .pick_part(Some((block, Part::Edge(0))), false);
     h.run();
+    // The rail, the bar by the selection and now the menu.
     right_click(&mut h, rect.left_top() + egui::vec2(30.0, 30.0));
-    assert_eq!(h.get_all_by_label("Fillet").count(), 2);
-    assert_eq!(h.get_all_by_label("Chamfer").count(), 2);
+    assert_eq!(h.get_all_by_label("Fillet").count(), 3);
+    assert_eq!(h.get_all_by_label("Chamfer").count(), 3);
     h.key_press(egui::Key::Escape);
     h.run();
 
     // Hidden, the toolbar is not drawn, and the setting is kept.
     h.state_mut().settings.toolbar = false;
     h.run();
-    assert!(h.query_by_label("Union").is_none());
+    assert!(h.query_by_label("Boolean operations").is_none());
 }
 
 #[test]
@@ -4484,4 +4495,83 @@ fn a_tool_starts_from_the_value_it_was_last_confirmed_with() {
     settle(&mut h);
     shell(&mut h);
     assert_eq!(h.state().feature.as_ref().unwrap().distance, "3");
+}
+
+#[test]
+fn panels_are_moved_folded_and_put_back() {
+    use crate::layout::{PanelId, Side};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    app.settings.toolbar = true;
+    let mut h = harness(app);
+    assert_eq!(h.state().panel_place(PanelId::Objects), (Side::Left, false));
+
+    // Folded by its button, unfolded by the strip left behind.
+    h.get_by_label("Fold the Objects panel").click();
+    h.run();
+    assert_eq!(h.state().panel_place(PanelId::Objects), (Side::Left, true));
+    h.get_by_label("Unfold the Objects panel").click();
+    h.run();
+    assert!(!h.state().panel_place(PanelId::Objects).1);
+
+    // Taken by the title to the other side.
+    let from = h.get_by_label("Move the Tools panel").rect().center();
+    let to = egui::pos2(600.0, 25.0);
+    let button = |h: &mut Harness<'static, ShapeItApp>, at, pressed| {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    };
+    h.event(egui::Event::PointerMoved(from));
+    h.step();
+    button(&mut h, from, true);
+    for t in [0.3, 0.7, 1.0] {
+        h.event(egui::Event::PointerMoved(from.lerp(to, t)));
+        h.step();
+    }
+    button(&mut h, to, false);
+    h.run();
+    assert_eq!(h.state().panel_place(PanelId::Tools).0, Side::Top);
+
+    // The history does not stand on end.
+    h.state_mut().put_panel(PanelId::History, Side::Left, false);
+    assert_eq!(h.state().panel_place(PanelId::History).0, Side::Bottom);
+
+    // Kept in the settings file, and put back by one command.
+    let file = Paths::portable_in(dir.path()).settings_file();
+    let (saved, _) = shapeit_settings::load(&file);
+    assert_eq!(saved.layout["tools"].side, "top");
+    h.state_mut().reset_layout();
+    h.run();
+    assert_eq!(h.state().panel_place(PanelId::Tools), (Side::Left, false));
+}
+
+#[test]
+fn the_selection_shows_its_values_and_what_can_be_done_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [20, 30, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    assert!(h.query_by_label("Move the Properties panel").is_none());
+    let body = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.selection = vec![body];
+    h.run();
+    h.get_by_label("Move the Properties panel");
+    h.get_by_label("Name");
+    // From the bar by the selection.
+    h.get_by_label("Delete").click();
+    settle(&mut h);
+    assert!(h.state().workspace.built.meshes.is_empty());
 }

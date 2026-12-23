@@ -650,178 +650,167 @@ impl FeatureCard {
         }
     }
 
-    /// The card at the top left of the view. `lines` are the sketch's
-    /// lines a revolution can turn about.
+    /// The card, in the properties panel. `lines` are the sketch's lines a
+    /// revolution can turn about.
     pub fn show(
         &mut self,
-        ctx: &egui::Context,
-        rect: egui::Rect,
+        ui: &mut egui::Ui,
         palette: &Palette,
         tr: &Localizer,
         lines: &[String],
     ) -> Option<CardAction> {
         let mut action = None;
-        egui::Area::new(egui::Id::unique("feature-card"))
-            .fixed_pos(rect.left_top() + egui::vec2(12.0, 8.0))
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style())
-                    .fill(palette.surface_raised)
-                    .show(ui, |ui| {
-                        ui.set_max_width(280.0);
-                        ui.heading(tr.tr(self.kind.label_key()));
-                        let changed = match self.kind {
-                            Kind::Revolve => self.revolve_fields(ui, tr, lines),
-                            Kind::Extrude => self.extrude_fields(ui, tr),
-                            Kind::Sweep { .. } => self.path_fields(ui, tr),
-                            Kind::Loft { .. } => self.section_fields(ui, tr),
-                            Kind::Fillet { .. } => Self::length_field(
-                                ui,
-                                &tr.tr("feature-radius"),
-                                &mut self.distance,
-                                &crate::units::unit_name(tr, self.units),
-                            ),
-                            Kind::Chamfer { .. } => Self::length_field(
-                                ui,
-                                &tr.tr("feature-setback"),
-                                &mut self.distance,
-                                &crate::units::unit_name(tr, self.units),
-                            ),
-                            Kind::Shell { .. } => Self::length_field(
-                                ui,
-                                &tr.tr("feature-thickness"),
-                                &mut self.distance,
-                                &crate::units::unit_name(tr, self.units),
-                            ),
-                            Kind::Mirror { .. } => self.mirror_fields(ui, tr),
-                            Kind::Scale { .. } => {
-                                Self::number_field(ui, &tr.tr("feature-factor"), &mut self.factor)
-                            }
-                            Kind::Rotate { .. } => {
-                                let label = tr.tr("feature-rotate-axis");
-                                self.axis_field(ui, &label, tr)
-                                    | Self::number_field(
-                                        ui,
-                                        &tr.tr("feature-degrees"),
-                                        &mut self.degrees,
-                                    )
-                            }
-                            Kind::Copy { .. } => {
-                                let label = tr.tr("feature-copy-direction");
-                                self.axis_field(ui, &label, tr)
-                                    | Self::length_field(
-                                        ui,
-                                        &tr.tr("feature-distance"),
-                                        &mut self.distance,
-                                        &crate::units::unit_name(tr, self.units),
-                                    )
-                            }
-                            Kind::Split { .. } => {
-                                let label = tr.tr("feature-split-plane");
-                                self.axis_field(ui, &label, tr)
-                                    | Self::length_field(
-                                        ui,
-                                        &tr.tr("feature-offset"),
-                                        &mut self.distance,
-                                        &crate::units::unit_name(tr, self.units),
-                                    )
-                            }
-                            Kind::Move { .. } => {
-                                let label = tr.tr("feature-copy-direction");
-                                self.axis_field(ui, &label, tr)
-                                    | Self::length_field(
-                                        ui,
-                                        &tr.tr("feature-distance"),
-                                        &mut self.distance,
-                                        &crate::units::unit_name(tr, self.units),
-                                    )
-                            }
-                            Kind::PushPull { .. } => Self::length_field(
+        let ctx = ui.ctx().clone();
+        egui::Frame::new()
+            .fill(palette.surface_raised)
+            .corner_radius(10.0)
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.heading(tr.tr(self.kind.label_key()));
+                let changed = match self.kind {
+                    Kind::Revolve => self.revolve_fields(ui, tr, lines),
+                    Kind::Extrude => self.extrude_fields(ui, tr),
+                    Kind::Sweep { .. } => self.path_fields(ui, tr),
+                    Kind::Loft { .. } => self.section_fields(ui, tr),
+                    Kind::Fillet { .. } => Self::length_field(
+                        ui,
+                        &tr.tr("feature-radius"),
+                        &mut self.distance,
+                        &crate::units::unit_name(tr, self.units),
+                    ),
+                    Kind::Chamfer { .. } => Self::length_field(
+                        ui,
+                        &tr.tr("feature-setback"),
+                        &mut self.distance,
+                        &crate::units::unit_name(tr, self.units),
+                    ),
+                    Kind::Shell { .. } => Self::length_field(
+                        ui,
+                        &tr.tr("feature-thickness"),
+                        &mut self.distance,
+                        &crate::units::unit_name(tr, self.units),
+                    ),
+                    Kind::Mirror { .. } => self.mirror_fields(ui, tr),
+                    Kind::Scale { .. } => {
+                        Self::number_field(ui, &tr.tr("feature-factor"), &mut self.factor)
+                    }
+                    Kind::Rotate { .. } => {
+                        let label = tr.tr("feature-rotate-axis");
+                        self.axis_field(ui, &label, tr)
+                            | Self::number_field(ui, &tr.tr("feature-degrees"), &mut self.degrees)
+                    }
+                    Kind::Copy { .. } => {
+                        let label = tr.tr("feature-copy-direction");
+                        self.axis_field(ui, &label, tr)
+                            | Self::length_field(
                                 ui,
                                 &tr.tr("feature-distance"),
                                 &mut self.distance,
                                 &crate::units::unit_name(tr, self.units),
-                            ),
-                            Kind::Pattern { .. } => self.pattern_fields(ui, tr),
-                            Kind::Plane { .. } => self.plane_fields(ui, tr),
-                            Kind::OffsetFaces { .. } => Self::length_field(
+                            )
+                    }
+                    Kind::Split { .. } => {
+                        let label = tr.tr("feature-split-plane");
+                        self.axis_field(ui, &label, tr)
+                            | Self::length_field(
+                                ui,
+                                &tr.tr("feature-offset"),
+                                &mut self.distance,
+                                &crate::units::unit_name(tr, self.units),
+                            )
+                    }
+                    Kind::Move { .. } => {
+                        let label = tr.tr("feature-copy-direction");
+                        self.axis_field(ui, &label, tr)
+                            | Self::length_field(
                                 ui,
                                 &tr.tr("feature-distance"),
                                 &mut self.distance,
                                 &crate::units::unit_name(tr, self.units),
-                            ),
-                            Kind::MoveHole { .. } => {
-                                let label = tr.tr("feature-copy-direction");
-                                self.axis_field(ui, &label, tr)
-                                    | Self::length_field(
-                                        ui,
-                                        &tr.tr("feature-distance"),
-                                        &mut self.distance,
-                                        &crate::units::unit_name(tr, self.units),
-                                    )
-                            }
-                            Kind::DeleteFaces { .. } => {
-                                ui.label(tr.tr("feature-delete-faces-hint"));
-                                false
-                            }
-                            Kind::Draft { .. } => {
-                                let label = tr.tr("feature-draft-pull");
-                                self.axis_field(ui, &label, tr)
-                                    | Self::number_field(
-                                        ui,
-                                        &tr.tr("feature-degrees"),
-                                        &mut self.degrees,
-                                    )
-                                    | ui.checkbox(&mut self.flip, tr.tr("feature-draft-top"))
-                                        .changed()
-                            }
-                            Kind::Axis { .. } => self.axis_kind_fields(ui, tr),
-                            Kind::Hole { .. } => self.hole_fields(ui, tr),
-                            Kind::SheetBase
-                            | Kind::Flange { .. }
-                            | Kind::Fold { .. }
-                            | Kind::SheetCut { .. } => self.sheet_fields(ui, palette, tr),
-                        };
-                        if changed {
-                            action = Some(CardAction::Changed);
+                            )
+                    }
+                    Kind::PushPull { .. } => Self::length_field(
+                        ui,
+                        &tr.tr("feature-distance"),
+                        &mut self.distance,
+                        &crate::units::unit_name(tr, self.units),
+                    ),
+                    Kind::Pattern { .. } => self.pattern_fields(ui, tr),
+                    Kind::Plane { .. } => self.plane_fields(ui, tr),
+                    Kind::OffsetFaces { .. } => Self::length_field(
+                        ui,
+                        &tr.tr("feature-distance"),
+                        &mut self.distance,
+                        &crate::units::unit_name(tr, self.units),
+                    ),
+                    Kind::MoveHole { .. } => {
+                        let label = tr.tr("feature-copy-direction");
+                        self.axis_field(ui, &label, tr)
+                            | Self::length_field(
+                                ui,
+                                &tr.tr("feature-distance"),
+                                &mut self.distance,
+                                &crate::units::unit_name(tr, self.units),
+                            )
+                    }
+                    Kind::DeleteFaces { .. } => {
+                        ui.label(tr.tr("feature-delete-faces-hint"));
+                        false
+                    }
+                    Kind::Draft { .. } => {
+                        let label = tr.tr("feature-draft-pull");
+                        self.axis_field(ui, &label, tr)
+                            | Self::number_field(ui, &tr.tr("feature-degrees"), &mut self.degrees)
+                            | ui.checkbox(&mut self.flip, tr.tr("feature-draft-top"))
+                                .changed()
+                    }
+                    Kind::Axis { .. } => self.axis_kind_fields(ui, tr),
+                    Kind::Hole { .. } => self.hole_fields(ui, tr),
+                    Kind::SheetBase
+                    | Kind::Flange { .. }
+                    | Kind::Fold { .. }
+                    | Kind::SheetCut { .. } => self.sheet_fields(ui, palette, tr),
+                };
+                if changed {
+                    action = Some(CardAction::Changed);
+                }
+                let sweeps = matches!(
+                    self.kind,
+                    Kind::Extrude | Kind::Revolve | Kind::Sweep { .. } | Kind::Loft { .. }
+                );
+                if sweeps {
+                    let label = ui.label(tr.tr("feature-combine"));
+                    let before = self.combine;
+                    ui.horizontal_wrapped(|ui| {
+                        for combine in COMBINES {
+                            let name = combine_name(tr, combine);
+                            ui.selectable_value(&mut self.combine, combine, name)
+                                .labelled_by(label.id);
                         }
-                        let sweeps = matches!(
-                            self.kind,
-                            Kind::Extrude | Kind::Revolve | Kind::Sweep { .. } | Kind::Loft { .. }
-                        );
-                        if sweeps {
-                            let label = ui.label(tr.tr("feature-combine"));
-                            let before = self.combine;
-                            ui.horizontal_wrapped(|ui| {
-                                for combine in COMBINES {
-                                    let name = combine_name(tr, combine);
-                                    ui.selectable_value(&mut self.combine, combine, name)
-                                        .labelled_by(label.id);
-                                }
-                            });
-                            if self.combine == Combine::Auto && self.cuts.is_some() {
-                                ui.weak(tr.tr("feature-auto-cuts"));
-                            }
-                            if self.combine != before {
-                                action = Some(CardAction::Changed);
-                            }
-                        }
-                        if let Some(error) = &self.error {
-                            ui.colored_label(ui.visuals().warn_fg_color, error);
-                        }
-                        ui.horizontal(|ui| {
-                            let done = ui.add_enabled(
-                                self.step.is_some() && self.error.is_none(),
-                                egui::Button::new(tr.tr("feature-done")),
-                            );
-                            if done.clicked() {
-                                action = Some(CardAction::Apply);
-                            }
-                            if ui.button(tr.tr("feature-cancel")).clicked() {
-                                action = Some(CardAction::Cancel);
-                            }
-                        });
                     });
+                    if self.combine == Combine::Auto && self.cuts.is_some() {
+                        ui.weak(tr.tr("feature-auto-cuts"));
+                    }
+                    if self.combine != before {
+                        action = Some(CardAction::Changed);
+                    }
+                }
+                if let Some(error) = &self.error {
+                    ui.colored_label(ui.visuals().warn_fg_color, error);
+                }
+                ui.horizontal(|ui| {
+                    let done = ui.add_enabled(
+                        self.step.is_some() && self.error.is_none(),
+                        egui::Button::new(tr.tr("feature-done")),
+                    );
+                    if done.clicked() {
+                        action = Some(CardAction::Apply);
+                    }
+                    if ui.button(tr.tr("feature-cancel")).clicked() {
+                        action = Some(CardAction::Cancel);
+                    }
+                });
             });
         if action.is_none()
             && self.step.is_some()
