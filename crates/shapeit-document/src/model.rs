@@ -374,7 +374,13 @@ pub struct BodyLook {
     pub name: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
-    /// Folder in the list of bodies; empty: none.
+    /// Not picked in the view and not changed, until thawed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frozen: bool,
+    /// Fixed where it is: not moved, turned or scaled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// Group in the list of objects; empty: none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,
     /// The material's id (plan phase 9); empty: the default one.

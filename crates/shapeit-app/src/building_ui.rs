@@ -131,7 +131,7 @@ impl ShapeItApp {
             .steps
             .iter()
             .filter(|s| !s.suppressed && matches!(s.operation, Operation::Wall { .. }))
-            .map(|s| (s.id, document.body_name(s.id)))
+            .map(|s| (s.id, crate::objects_ui::name(&self.tr, document, s.id)))
             .collect()
     }
 

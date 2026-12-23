@@ -24,6 +24,7 @@ enum Action {
     Main(u32),
     Compare(u32),
     Delete(u32),
+    Copy(u32),
 }
 
 impl ShapeItApp {
@@ -145,7 +146,11 @@ impl ShapeItApp {
             *action = Some(Action::Compare(id));
             ui.close();
         }
-        if !on {
+        if ui.button(self.tr.tr("variant-copy")).clicked() {
+            *action = Some(Action::Copy(id));
+            ui.close();
+        }
+        {
             ui.separator();
             let asking = self.variants_ui.confirm_delete == Some(id);
             let text = if asking {
@@ -161,6 +166,65 @@ impl ShapeItApp {
                     self.variants_ui.confirm_delete = Some(id);
                 }
             }
+        }
+    }
+
+    /// The variants as a list under the objects, each with its menu in sight.
+    pub(crate) fn variants_list(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        let document = self.workspace.document();
+        let variants: Vec<(u32, String)> = document
+            .variants
+            .iter()
+            .map(|v| (v.id, v.name.clone()))
+            .collect();
+        if variants.is_empty() {
+            return;
+        }
+        let active = document.variant;
+        let main = variants.first().map(|v| v.0);
+        let mut action = None;
+        ui.add_space(8.0);
+        ui.separator();
+        ui.label(
+            RichText::new(self.tr.tr("variants-heading"))
+                .small()
+                .strong()
+                .color(palette.text_muted),
+        );
+        for (id, name) in &variants {
+            let on = *id == active;
+            ui.horizontal(|ui| {
+                let spoken = self.tr.tr_args("variant-row", &[("name", name)]);
+                let row = ui.selectable_label(on, name.as_str());
+                row.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, on, spoken.clone())
+                });
+                if row.clicked() && !on {
+                    action = Some(Action::Switch(*id));
+                }
+                if Some(*id) == main {
+                    ui.label(
+                        RichText::new(self.tr.tr("variant-main"))
+                            .small()
+                            .color(palette.text_muted),
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let more = self.tr.tr_args("variant-actions", &[("name", name)]);
+                    let button = ui.button("…").on_hover_text(&more);
+                    button.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, more.clone())
+                    });
+                    egui::Popup::menu(&button)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            self.variant_menu(ui, *id, name, on, Some(*id) == main, &mut action);
+                        });
+                });
+            });
+        }
+        if let Some(action) = action {
+            self.variant_action(action);
         }
     }
 
@@ -211,7 +275,22 @@ impl ShapeItApp {
             Action::Delete(id) => {
                 self.variants_ui.confirm_delete = None;
                 let label = self.tr.tr("variant-delete");
-                self.workspace.change(&label, |d| d.delete_variant(id))
+                self.workspace.change(&label, |d| {
+                    // The one in use gives way to another first.
+                    if d.variant == id
+                        && let Some(other) = d.variants.iter().map(|v| v.id).find(|v| *v != id)
+                    {
+                        d.switch_variant(other)?;
+                    }
+                    d.delete_variant(id)
+                })
+            }
+            Action::Copy(id) => {
+                let label = self.tr.tr("variant-copy");
+                self.workspace.change(&label, |d| {
+                    d.switch_variant(id)?;
+                    d.create_variant(None, "", russian).map(|_| ())
+                })
             }
             Action::Compare(id) => {
                 self.compare_variant(id);

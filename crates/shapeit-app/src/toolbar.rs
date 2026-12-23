@@ -14,8 +14,8 @@ pub enum Entry {
     Many {
         icon: CommandId,
         /// Its name, and the short one under the picture.
-        name: &'static str,
-        short: &'static str,
+        name_key: &'static str,
+        short_key: &'static str,
         commands: &'static [CommandId],
     },
 }
@@ -28,8 +28,8 @@ pub const RAIL: &[&[Entry]] = &[
         One(CommandId::NewSketch),
         Many {
             icon: CommandId::AddBox,
-            name: "tools-shapes",
-            short: "tb-shapes",
+            name_key: "tools-shapes",
+            short_key: "tb-shapes",
             commands: &[
                 CommandId::AddBox,
                 CommandId::AddCylinder,
@@ -50,8 +50,8 @@ pub const RAIL: &[&[Entry]] = &[
         One(CommandId::Hole),
         Many {
             icon: CommandId::Shell,
-            name: "tools-faces",
-            short: "tb-faces",
+            name_key: "tools-faces",
+            short_key: "tb-faces",
             commands: &[CommandId::Shell, CommandId::Draft],
         },
     ],
@@ -59,28 +59,28 @@ pub const RAIL: &[&[Entry]] = &[
         One(CommandId::MoveBody),
         Many {
             icon: CommandId::RotateBody,
-            name: "tools-turn",
-            short: "tb-turn",
+            name_key: "tools-turn",
+            short_key: "tb-turn",
             commands: &[CommandId::RotateBody, CommandId::Scale],
         },
         Many {
             icon: CommandId::Union,
-            name: "tools-boolean",
-            short: "tb-boolean",
+            name_key: "tools-boolean",
+            short_key: "tb-boolean",
             commands: &[CommandId::Union, CommandId::Subtract, CommandId::Intersect],
         },
         Many {
             icon: CommandId::Pattern,
-            name: "tools-repeat",
-            short: "tb-repeat",
+            name_key: "tools-repeat",
+            short_key: "tb-repeat",
             commands: &[CommandId::Mirror, CommandId::Pattern],
         },
     ],
     &[
         Many {
             icon: CommandId::SheetBase,
-            name: "tools-sheet",
-            short: "tb-sheet",
+            name_key: "tools-sheet",
+            short_key: "tb-sheet",
             commands: &[
                 CommandId::SheetBase,
                 CommandId::Flange,
@@ -90,8 +90,8 @@ pub const RAIL: &[&[Entry]] = &[
         },
         Many {
             icon: CommandId::SlicerExport,
-            name: "menu-print",
-            short: "tb-print",
+            name_key: "menu-print",
+            short_key: "tb-print",
             commands: &[
                 CommandId::PrintOrientation,
                 CommandId::PrintEstimate,
@@ -104,8 +104,8 @@ pub const RAIL: &[&[Entry]] = &[
         },
         Many {
             icon: CommandId::Material,
-            name: "tools-look",
-            short: "tb-look",
+            name_key: "tools-look",
+            short_key: "tb-look",
             commands: &[
                 CommandId::Material,
                 CommandId::ViewRealistic,

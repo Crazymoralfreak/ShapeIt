@@ -172,8 +172,8 @@ fn i18n_check(root: &Path) -> Vec<String> {
     // and the string results of functions named `*_key`.
     let call = Regex::new(r#"\btr(?:_args|_count)?\(\s*"([a-z][a-z0-9-]*)""#)
         .unwrap_or_else(|_| unreachable!());
-    let field =
-        Regex::new(r#"label_key:\s*"([a-z][a-z0-9-]*)""#).unwrap_or_else(|_| unreachable!());
+    let field = Regex::new(r#"(?:label|name|short)_key:\s*"([a-z][a-z0-9-]*)""#)
+        .unwrap_or_else(|_| unreachable!());
     let key_fn = Regex::new(r"(?s)fn \w+_keys?\(.*?\n    \}").unwrap_or_else(|_| unreachable!());
     let literal = Regex::new(r#""([a-z][a-z0-9]*-[a-z0-9-]+)""#).unwrap_or_else(|_| unreachable!());
     // Text literals handed to widgets in interface crates.

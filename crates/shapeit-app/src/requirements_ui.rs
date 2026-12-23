@@ -240,7 +240,7 @@ impl ShapeItApp {
             .built
             .meshes
             .keys()
-            .map(|id| (*id, self.workspace.document().body_name(*id)))
+            .map(|id| (*id, self.object_name(*id)))
             .collect();
         let mut changed: Option<(u32, Rule)> = None;
         let mut delete = None;
@@ -280,7 +280,7 @@ impl ShapeItApp {
                 let mut rule = r.rule.clone();
                 if let Some(body) = body_of(&mut rule) {
                     let shown = match body {
-                        Some(b) => self.workspace.document().body_name(*b),
+                        Some(b) => self.object_name(*b),
                         None => self.tr.tr("req-all-bodies"),
                     };
                     let before = *body;
@@ -442,13 +442,7 @@ impl ShapeItApp {
             Status::Collides(pairs) => {
                 let names: Vec<String> = pairs
                     .iter()
-                    .map(|(a, b)| {
-                        format!(
-                            "{} ∩ {}",
-                            self.workspace.document().body_name(*a),
-                            self.workspace.document().body_name(*b)
-                        )
-                    })
+                    .map(|(a, b)| format!("{} ∩ {}", self.object_name(*a), self.object_name(*b)))
                     .collect();
                 self.tr
                     .tr_args("req-collides", &[("pairs", &names.join(", "))])

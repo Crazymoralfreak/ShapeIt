@@ -389,6 +389,10 @@ fn centre(workspace: &Workspace, body: StepId) -> Option<DVec3> {
 }
 
 fn body_handles(workspace: &Workspace, body: StepId) -> Vec<Handle> {
+    let look = workspace.document().looks.get(&body);
+    if look.is_some_and(|l| l.frozen || l.pinned) {
+        return Vec::new();
+    }
     let Some(origin) = centre(workspace, body) else {
         return Vec::new();
     };

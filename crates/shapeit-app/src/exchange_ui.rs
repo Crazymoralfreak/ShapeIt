@@ -536,7 +536,12 @@ impl ShapeItApp {
                     !document.looks.get(id).is_some_and(|l| l.hidden)
                 }
             })
-            .map(|(id, body)| (document.body_name(*id), body.clone()))
+            .map(|(id, body)| {
+                (
+                    crate::objects_ui::name(&self.tr, document, *id),
+                    body.clone(),
+                )
+            })
             .collect()
     }
 
@@ -992,7 +997,7 @@ impl ShapeItApp {
                 .bodies
                 .keys()
                 .copied()
-                .find(|id| document.body_name(*id) == name);
+                .find(|id| crate::objects_ui::name(&self.tr, document, *id) == name);
             if let Some(id) = found {
                 self.workspace.select(Some(id), false);
             }

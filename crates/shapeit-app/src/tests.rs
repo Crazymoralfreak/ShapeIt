@@ -2210,10 +2210,11 @@ fn a_construction_plane_from_the_menu_takes_a_sketch_and_can_be_deleted() {
         Operation::Plane { plane } => assert!((plane.origin[2] - 20.0).abs() < 1e-9),
         other => panic!("{other:?}"),
     }
-    // It is listed; its sketch button opens a sketch on it.
+    // It is listed; its menu opens a sketch on it.
     let name = format!("Plane d{}", plane.0);
-    h.get_by_label(&name);
-    h.get_by_label("Sketch").click();
+    let at = h.get_by_label(&name).rect().center();
+    right_click(&mut h, at);
+    h.get_all_by_label("Sketch").last().unwrap().click();
     settle(&mut h);
     assert!(h.state().sketch.is_some());
     match &h.state().workspace.document().steps[1].operation {
@@ -2233,8 +2234,12 @@ fn a_construction_plane_from_the_menu_takes_a_sketch_and_can_be_deleted() {
         2
     );
     // Deleting the plane leaves the axis, with no rebuild error.
-    // The first delete button is the plane's.
-    h.get_all_by_label("Delete").next().unwrap().click();
+    // From the menu of its row in the list of objects.
+    let plane = shapeit_document::datums::live(h.state().workspace.document())[0].0;
+    let name = h.state().object_name(plane);
+    let at = h.get_by_label(&name).rect().center();
+    right_click(&mut h, at);
+    h.get_by_label("Delete").click();
     settle(&mut h);
     assert!(h.state().workspace.built.errors.is_empty());
     let left = shapeit_document::datums::live(h.state().workspace.document());
@@ -2624,7 +2629,7 @@ fn the_toolbar_places_a_box_and_dims_what_cannot_run() {
     assert!(egui_kittest::kittest::NodeT::accesskit_node(&union).is_disabled());
     h.key_press(egui::Key::Escape);
     h.run();
-    h.get_by_label("Solids and construction").click();
+    h.get_by_label("Shapes and construction").click();
     h.run();
     h.get_by_label("Box").click();
     h.run();
@@ -4574,4 +4579,181 @@ fn the_selection_shows_its_values_and_what_can_be_done_with_it() {
     h.get_by_label("Delete").click();
     settle(&mut h);
     assert!(h.state().workspace.built.meshes.is_empty());
+}
+
+fn click_at(h: &mut Harness<'static, ShapeItApp>, at: egui::Pos2) {
+    h.event(egui::Event::PointerMoved(at));
+    h.step();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    settle(h);
+}
+
+#[test]
+fn objects_are_renamed_grouped_frozen_pinned_and_deleted_from_the_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    for at in [[0, 0, 0], [40, 0, 0]] {
+        add_step(
+            &mut h,
+            "model.box",
+            serde_json::json!({"size": [10, 10, 10], "at": at}),
+        );
+    }
+    let ids: Vec<_> = h
+        .state()
+        .workspace
+        .document()
+        .steps
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    let row = |h: &Harness<'static, ShapeItApp>, name: &str| h.get_by_label(name).rect().center();
+    let ctx = h.ctx.clone();
+
+    // Renamed with F2; the file takes the new name.
+    let at = row(&h, "Body 1");
+    click_at(&mut h, at);
+    h.key_press(egui::Key::F2);
+    settle(&mut h);
+    settle(&mut h);
+    h.key_press_modifiers(Modifiers::COMMAND, egui::Key::A);
+    settle(&mut h);
+    h.event(egui::Event::Text("Piston".to_owned()));
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().object_name(ids[0]), "Piston");
+
+    // Frozen: not deleted.
+    h.state_mut().workspace.selection.clear();
+    settle(&mut h);
+    let at = row(&h, "Piston");
+    right_click(&mut h, at);
+    h.get_by_label("Freeze").click();
+    settle(&mut h);
+    assert!(h.state().is_frozen(ids[0]));
+    h.state_mut().workspace.selection = vec![ids[0]];
+    h.state_mut().run_command(&ctx, CommandId::Delete);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 2);
+    assert_eq!(h.state().notices.len(), 1);
+    h.state_mut().notices.clear();
+    h.state_mut().workspace.selection.clear();
+    settle(&mut h);
+    let at = row(&h, "Piston");
+    right_click(&mut h, at);
+    h.get_by_label("Unfreeze").click();
+    settle(&mut h);
+
+    // Fixed in place: Move refuses.
+    let at = row(&h, "Piston");
+    right_click(&mut h, at);
+    h.get_by_label("Fix in place").click();
+    settle(&mut h);
+    h.state_mut().workspace.selection = vec![ids[0]];
+    h.state_mut().run_command(&ctx, CommandId::MoveBody);
+    settle(&mut h);
+    assert!(h.state().feature.is_none());
+    assert_eq!(h.state().notices.len(), 1);
+    h.state_mut().notices.clear();
+
+    // Grouped, both eyes shut at once.
+    h.state_mut().workspace.selection = ids.clone();
+    settle(&mut h);
+    let at = row(&h, "Body 2");
+    right_click(&mut h, at);
+    h.get_by_label("Group together").click();
+    settle(&mut h);
+    let at = row(&h, "Group 1");
+    right_click(&mut h, at);
+    h.get_by_label("Hide the group").click();
+    settle(&mut h);
+    let looks = &h.state().workspace.document().looks;
+    assert!(
+        ids.iter()
+            .all(|id| looks[id].hidden && looks[id].folder == "Group 1")
+    );
+    let at = row(&h, "Group 1");
+    right_click(&mut h, at);
+    h.get_by_label("Show the group").click();
+    settle(&mut h);
+
+    // Deleted from the menu of a row.
+    h.state_mut().workspace.selection.clear();
+    settle(&mut h);
+    let at = row(&h, "Body 2");
+    right_click(&mut h, at);
+    h.get_by_label("Delete").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+}
+
+#[test]
+fn a_sketch_in_use_is_not_deleted_and_a_free_one_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(&mut h, "sketch.new", serde_json::json!({"plane": "xy"}));
+    add_step(&mut h, "sketch.new", serde_json::json!({"plane": "xz"}));
+    let first = h.state().workspace.document().steps[0].id;
+    let second = h.state().workspace.document().steps[1].id;
+    add_step(
+        &mut h,
+        "sketch.rectangle",
+        serde_json::json!({"sketch": format!("s{}", first.0), "corner": [0, 0], "opposite": [10, 10]}),
+    );
+    add_step(
+        &mut h,
+        "model.extrude",
+        serde_json::json!({"sketch": format!("s{}", first.0), "distance": 5}),
+    );
+    let has = |h: &Harness<'static, ShapeItApp>, id| {
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .any(|s| s.id == id)
+    };
+    h.state_mut().delete_objects(vec![first]);
+    settle(&mut h);
+    assert_eq!(h.state().notices.len(), 1);
+    assert!(has(&h, first));
+    h.state_mut().delete_objects(vec![second]);
+    settle(&mut h);
+    assert!(!has(&h, second));
+}
+
+#[test]
+fn variants_are_listed_copied_and_deleted_even_the_one_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [10, 10, 10]}),
+    );
+    h.get_by_label("+ Variant").click();
+    settle(&mut h);
+    h.get_by_label("Actions of variant B").click();
+    h.run();
+    h.get_by_label("Copy").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().variants.len(), 3);
+    assert_eq!(h.state().workspace.document().variant, 3);
+    // The one in use goes too, after asking.
+    h.get_by_label("Actions of variant C").click();
+    h.run();
+    h.get_by_label("Delete variant").click();
+    h.run();
+    h.get_by_label("Delete for good?").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().variants.len(), 2);
 }

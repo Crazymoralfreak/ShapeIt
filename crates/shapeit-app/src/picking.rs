@@ -121,7 +121,7 @@ fn shown(workspace: &Workspace) -> impl Iterator<Item = (StepId, &Mesh)> {
         .built
         .meshes
         .iter()
-        .filter(move |(id, _)| !document.looks.get(id).is_some_and(|l| l.hidden))
+        .filter(move |(id, _)| !document.looks.get(id).is_some_and(|l| l.hidden || l.frozen))
         .map(|(id, mesh)| (*id, mesh))
 }
 

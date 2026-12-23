@@ -740,6 +740,14 @@ impl ViewportPanel {
         let fill = palette.accent.gamma_multiply(0.12);
         let font = egui::FontId::proportional(12.0);
         for (id, op) in shapeit_document::datums::live(workspace.document()) {
+            if workspace
+                .document()
+                .looks
+                .get(&id)
+                .is_some_and(|l| l.hidden)
+            {
+                continue;
+            }
             let name = shapeit_document::datums::datum_id(id);
             match op {
                 Operation::Plane { plane } => {

@@ -134,7 +134,11 @@ impl ShapeItApp {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| match self.side_tab {
-                SideTab::Bodies => self.bodies_panel(ui),
+                SideTab::Bodies => {
+                    let palette = self.palette(ui.ctx());
+                    self.objects_tree(ui, &palette);
+                    self.variants_list(ui, &palette);
+                }
                 SideTab::Variables => self.variables_tab(ui, &palette),
                 SideTab::Requirements => self.requirements_tab(ui, &palette),
             });

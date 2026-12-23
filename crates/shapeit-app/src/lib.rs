@@ -29,6 +29,7 @@ mod machining_ui;
 mod make_ui;
 pub mod measure;
 mod model_ui;
+mod objects_ui;
 mod parts_ui;
 mod path_dialog;
 mod picking;
@@ -265,6 +266,7 @@ struct ShapeItApp {
     blanks: blanks_ui::BlanksUi,
     scripts: scripts_ui::ScriptsUi,
     variants_ui: variants_ui::VariantsUi,
+    objects_ui: objects_ui::ObjectsUi,
     /// What the handle being dragged does, and whether its last value
     /// waits for the rebuild before it.
     grip: Option<handles::Grip>,
@@ -296,6 +298,16 @@ struct ShapeItApp {
     pending_export: Option<exchange_ui::ExportCard>,
     /// The window's context, for threads that finish work to wake it.
     repaint: std::sync::Arc<std::sync::OnceLock<egui::Context>>,
+}
+
+/// The name of a picture button of the top bar.
+fn top_key(id: CommandId) -> &'static str {
+    match id {
+        CommandId::OpenSettings => "top-settings",
+        CommandId::ToggleChat => "top-chat",
+        CommandId::Redo => "top-redo",
+        _ => "top-undo",
+    }
 }
 
 impl ShapeItApp {
@@ -385,6 +397,7 @@ impl ShapeItApp {
             blanks: blanks_ui::BlanksUi::default(),
             scripts: scripts_ui::ScriptsUi::new(scripts_dir),
             variants_ui: variants_ui::VariantsUi::default(),
+            objects_ui: objects_ui::ObjectsUi::default(),
             grip: None,
             grip_pending: false,
             grip_closing: false,
@@ -951,11 +964,11 @@ impl ShapeItApp {
             }
             toolbar::Entry::Many {
                 icon,
-                name,
-                short,
+                name_key,
+                short_key,
                 commands,
             } => {
-                let name = self.tr.tr(name);
+                let name = self.tr.tr(name_key);
                 let holds_lit = commands.iter().any(|c| lit.as_deref() == Some(c.name()))
                     || (self.viewport.realistic && commands.contains(&CommandId::ViewRealistic));
                 let response = toolbar::button(
@@ -963,7 +976,7 @@ impl ShapeItApp {
                     palette,
                     *icon,
                     &name,
-                    &self.tr.tr(short),
+                    &self.tr.tr(short_key),
                     &name,
                     true,
                     labels,
@@ -1013,13 +1026,13 @@ impl ShapeItApp {
                 let can_undo = self.workspace.editor.undo_label().is_some();
                 let can_redo = self.workspace.editor.redo_label().is_some();
                 let palette = self.palette(ui.ctx());
-                for (key, on, id) in [
-                    ("top-settings", true, CommandId::OpenSettings),
-                    ("top-chat", true, CommandId::ToggleChat),
-                    ("top-redo", can_redo, CommandId::Redo),
-                    ("top-undo", can_undo, CommandId::Undo),
+                for (on, id) in [
+                    (true, CommandId::OpenSettings),
+                    (true, CommandId::ToggleChat),
+                    (can_redo, CommandId::Redo),
+                    (can_undo, CommandId::Undo),
                 ] {
-                    let name = self.tr.tr(key);
+                    let name = self.tr.tr(top_key(id));
                     if toolbar::small_button(ui, &palette, id, &name, on).clicked() {
                         chosen = Some(id);
                     }

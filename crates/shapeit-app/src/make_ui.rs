@@ -515,7 +515,7 @@ impl ShapeItApp {
             };
             let print = look.map(|l| l.print).unwrap_or_default();
             volumes.push(Volume {
-                name: document.body_name(*id),
+                name: crate::objects_ui::name(&self.tr, document, *id),
                 soup,
                 role: role(print),
                 extruder: look.map_or(0, |l| l.extruder),
@@ -892,7 +892,7 @@ impl ShapeItApp {
                         let look = self.workspace.document().looks.get(&id);
                         (
                             id,
-                            self.workspace.document().body_name(id),
+                            self.object_name(id),
                             look.map_or(0, |l| l.extruder),
                             look.map(|l| l.print).unwrap_or_default(),
                         )

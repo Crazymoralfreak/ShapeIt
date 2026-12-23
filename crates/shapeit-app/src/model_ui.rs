@@ -176,6 +176,12 @@ impl ShapeItApp {
             CommandId::Sweep => self.start_along(false),
             CommandId::Loft => self.start_along(true),
             CommandId::Mirror | CommandId::Pattern => self.start_copies(id == CommandId::Pattern),
+            CommandId::MoveBody | CommandId::RotateBody | CommandId::Scale
+                if self.selection_is_fixed() =>
+            {
+                let text = self.tr.tr("object-is-fixed");
+                self.notices.push(text);
+            }
             CommandId::Scale | CommandId::Copy | CommandId::Split | CommandId::RotateBody => {
                 self.start_body_tool(id)
             }
@@ -191,6 +197,7 @@ impl ShapeItApp {
             CommandId::ConstructionPlane | CommandId::ConstructionAxis => {
                 self.start_datum(id == CommandId::ConstructionAxis)
             }
+            CommandId::Rename => self.rename_picked(),
             CommandId::Delete => self.delete_selected(),
             CommandId::Cancel => {
                 if self.workspace.busy() {
@@ -286,15 +293,22 @@ impl ShapeItApp {
         self.workspace.select(Some(target), false);
     }
 
+    fn selection_is_fixed(&self) -> bool {
+        self.workspace.selection.iter().any(|id| {
+            self.workspace
+                .document()
+                .looks
+                .get(id)
+                .is_some_and(|l| l.frozen || l.pinned)
+        })
+    }
+
     fn delete_selected(&mut self) {
-        if self.workspace.selection.is_empty() || self.refuse_read_only() {
-            return;
+        let mut ids = self.workspace.selection.clone();
+        if ids.is_empty() {
+            ids.extend(self.objects_ui.focus);
         }
-        let bodies = self.workspace.selection.clone();
-        let label = self.tr.tr("cmd-delete");
-        self.workspace
-            .change(&label, |d| d.push(Operation::Delete { bodies }));
-        self.workspace.select(None, false);
+        self.delete_objects(ids);
     }
 
     pub(crate) fn refuse_read_only(&mut self) -> bool {
@@ -506,47 +520,6 @@ impl ShapeItApp {
     }
 
     /// The list of bodies and the properties of the selected one.
-    pub(crate) fn bodies_panel(&mut self, ui: &mut egui::Ui) {
-        let ids: Vec<StepId> = self.workspace.built.meshes.keys().copied().collect();
-        if ids.is_empty() {
-            ui.label(self.tr.tr("bodies-empty"));
-        }
-        let mut pick = None;
-        let mut toggle = None;
-        for id in &ids {
-            let document = self.workspace.document();
-            let name = document.body_name(*id);
-            let hidden = document.looks.get(id).is_some_and(|l| l.hidden);
-            ui.horizontal(|ui| {
-                let eye = if hidden { "◌" } else { "●" };
-                let tip = if hidden {
-                    self.tr.tr("body-show")
-                } else {
-                    self.tr.tr("body-hide")
-                };
-                if ui.small_button(eye).on_hover_text(tip).clicked() {
-                    toggle = Some(*id);
-                }
-                let selected = self.workspace.selection.contains(id);
-                let response = ui.selectable_label(selected, &name);
-                if response.clicked() {
-                    let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-                    pick = Some((*id, add));
-                }
-            });
-        }
-        if let Some(id) = toggle {
-            // Showing and hiding is not a step of the history.
-            let look = self.workspace.editor.look_mut(id);
-            look.hidden = !look.hidden;
-        }
-        if let Some((id, add)) = pick {
-            self.workspace.select(Some(id), add);
-        }
-        self.sketches_list(ui);
-        self.datums_list(ui);
-    }
-
     /// The selected body's name and values, or the sizes of the selected
     /// parts.
     fn selection_panel(&mut self, ui: &mut egui::Ui) {
@@ -588,47 +561,6 @@ impl ShapeItApp {
 
     /// Construction planes and axes, each with a sketch button (planes)
     /// and a delete button.
-    fn datums_list(&mut self, ui: &mut egui::Ui) {
-        let datums: Vec<(StepId, bool)> = shapeit_document::datums::live(self.workspace.document())
-            .into_iter()
-            .map(|(id, op)| (id, matches!(op, Operation::Plane { .. })))
-            .collect();
-        if datums.is_empty() {
-            return;
-        }
-        ui.separator();
-        ui.label(egui::RichText::new(self.tr.tr("datums-heading")).strong());
-        let mut sketch = None;
-        let mut delete = None;
-        for (id, plane) in datums {
-            let name = shapeit_document::datums::datum_id(id);
-            ui.horizontal(|ui| {
-                let kind = if plane {
-                    self.tr.tr("datum-plane")
-                } else {
-                    self.tr.tr("datum-axis")
-                };
-                ui.label(format!("{kind} {name}"));
-                if plane && ui.small_button(self.tr.tr("datum-sketch")).clicked() {
-                    sketch = Some(name.clone());
-                }
-                if ui.small_button(self.tr.tr("datum-delete")).clicked() {
-                    delete = Some(id);
-                }
-            });
-        }
-        if let Some(name) = sketch {
-            self.start_sketch_on(Some(name));
-        }
-        if let Some(id) = delete
-            && !self.refuse_read_only()
-        {
-            let label = self.tr.tr("cmd-delete");
-            self.workspace
-                .change(&label, |d| d.push(Operation::Delete { bodies: vec![id] }));
-        }
-    }
-
     /// A construction plane or axis card, from what is selected: a flat
     /// face gives its plane and normal, a body its centre.
     pub(crate) fn start_datum(&mut self, axis: bool) {
@@ -680,46 +612,17 @@ impl ShapeItApp {
     }
 
     /// The document's sketches; a click opens one in sketch mode.
-    fn sketches_list(&mut self, ui: &mut egui::Ui) {
-        let sketches: Vec<StepId> = self
-            .workspace
-            .document()
-            .steps
-            .iter()
-            .filter(|s| matches!(s.operation, Operation::Sketch { .. }))
-            .map(|s| s.id)
-            .collect();
-        if sketches.is_empty() {
-            return;
-        }
-        ui.separator();
-        ui.heading(self.tr.tr("sketches-heading"));
-        let mut open = None;
-        for (number, id) in sketches.iter().enumerate() {
-            let editing = self.sketch.as_ref().is_some_and(|m| m.step == *id);
-            let name = self
-                .tr
-                .tr_args("sketch-name", &[("number", &(number + 1).to_string())]);
-            if ui.selectable_label(editing, name).clicked() {
-                open = Some(*id);
-            }
-        }
-        if let Some(id) = open {
-            self.edit_sketch(id);
-        }
-    }
-
     fn properties(&mut self, ui: &mut egui::Ui) {
         let [body] = self.workspace.selection.as_slice() else {
             return;
         };
         let body = *body;
         // Name.
-        let mut name = self.workspace.document().body_name(body);
+        let mut name = self.object_name(body);
         ui.horizontal(|ui| {
             let label = ui.label(self.tr.tr("body-name"));
             let response = ui.text_edit_singleline(&mut name).labelled_by(label.id);
-            if response.lost_focus() && name != self.workspace.document().body_name(body) {
+            if response.lost_focus() && name != self.object_name(body) {
                 let label = self.tr.tr("body-rename");
                 self.workspace
                     .change(&label, |d| d.look_mut(body).name = name.trim().to_owned());
@@ -881,7 +784,7 @@ impl ShapeItApp {
                 tr: &self.tr,
             };
             if let [(body, part)] = self.workspace.parts.as_slice() {
-                let name = self.workspace.document().body_name(*body);
+                let name = self.object_name(*body);
                 let text = self
                     .workspace
                     .measure(*body, *part)

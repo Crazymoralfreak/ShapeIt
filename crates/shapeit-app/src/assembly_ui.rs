@@ -188,7 +188,7 @@ impl ShapeItApp {
         for line in &mut lines {
             let first = line.bodies[0];
             if line.name == body_id(first) {
-                line.name = document.body_name(first);
+                line.name = crate::objects_ui::name(&self.tr, document, first);
             }
             line.material = crate::show_ui::material_name(&self.tr, document.material_of(first));
         }

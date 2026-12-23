@@ -229,6 +229,7 @@ pub enum CommandId {
     Undo,
     Redo,
     Delete,
+    Rename,
     NextFace,
     PreviousFace,
     Cancel,
@@ -336,6 +337,7 @@ impl CommandId {
             CommandId::Undo => "edit.undo",
             CommandId::Redo => "edit.redo",
             CommandId::Delete => "edit.delete",
+            CommandId::Rename => "edit.rename",
             CommandId::NextFace => "select.next-face",
             CommandId::PreviousFace => "select.previous-face",
             CommandId::Cancel => "edit.cancel",
@@ -566,6 +568,12 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::Edit,
         label_key: "cmd-delete",
         shortcut: Some(Shortcut::key(Key::Delete)),
+    },
+    Command {
+        id: CommandId::Rename,
+        menu: Menu::Edit,
+        label_key: "cmd-rename",
+        shortcut: Some(Shortcut::key(Key::F2)),
     },
     Command {
         id: CommandId::NextFace,
