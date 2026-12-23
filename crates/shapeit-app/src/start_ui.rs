@@ -32,6 +32,8 @@ pub enum Page {
 enum Key {
     Recent(PathBuf),
     Example(usize),
+    /// The model as it stood after a step, by a mark of the steps to there.
+    Step(u64),
 }
 
 /// A model seen from a corner: how much light each pixel of a square gets,
@@ -304,11 +306,16 @@ impl ShapeItApp {
         shown
     }
 
-    pub(crate) fn start_screen(&mut self, root: &mut egui::Ui, palette: &Palette) {
-        let ctx = root.ctx().clone();
+    /// Takes in the pictures the background has finished.
+    fn collect_pictures(&mut self) {
         while let Ok((key, picture)) = self.start.made.try_recv() {
             self.start.thumbs.insert(key, Thumb::Made(picture, None));
         }
+    }
+
+    pub(crate) fn start_screen(&mut self, root: &mut egui::Ui, palette: &Palette) {
+        let ctx = root.ctx().clone();
+        self.collect_pictures();
         egui::Panel::left("start-nav")
             .resizable(false)
             .exact_size(168.0)
@@ -484,6 +491,33 @@ impl ShapeItApp {
             }
         });
         None
+    }
+
+    /// A picture of the model as it stood after step `index`, made in the
+    /// background; `None` until it is there.
+    pub(crate) fn step_picture(
+        &mut self,
+        ctx: &egui::Context,
+        palette: &Palette,
+        index: usize,
+    ) -> Option<egui::TextureId> {
+        use std::hash::{Hash as _, Hasher as _};
+        self.collect_pictures();
+        let steps = self.workspace.document().steps.get(..=index)?;
+        let mut mark = std::collections::hash_map::DefaultHasher::new();
+        serde_json::to_string(steps).ok()?.hash(&mut mark);
+        let key = Key::Step(mark.finish());
+        // The pictures of steps since changed are not wanted again.
+        let kept = self.start.thumbs.len();
+        if kept > 60 && !self.start.thumbs.contains_key(&key) {
+            self.start
+                .thumbs
+                .retain(|k, t| !matches!((k, t), (Key::Step(_), Thumb::Made(..))));
+        }
+        let mut document = self.workspace.document().clone();
+        document.steps.truncate(index + 1);
+        document.rollback = None;
+        self.thumb(ctx, palette, key, move || Some(document))
     }
 
     fn painted(

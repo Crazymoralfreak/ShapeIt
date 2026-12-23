@@ -5340,3 +5340,25 @@ fn a_failed_step_is_turned_off_from_the_line_that_says_so() {
     settle(&mut h);
     assert!(h.state().workspace.built.errors.is_empty());
 }
+
+#[test]
+fn a_step_of_the_history_has_a_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [10, 10, 10]}),
+    );
+    h.state_mut().start.pictures = true;
+    let ctx = h.ctx.clone();
+    let palette = h.state().palette(&ctx);
+    let started = std::time::Instant::now();
+    while h.state_mut().step_picture(&ctx, &palette, 0).is_none() {
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        h.run_steps(1);
+    }
+    // There is no step past the last.
+    assert!(h.state_mut().step_picture(&ctx, &palette, 1).is_none());
+}

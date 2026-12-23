@@ -94,6 +94,14 @@ impl ShapeItApp {
         view_rect: egui::Rect,
         palette: &Palette,
     ) {
+        // The ruler aims at a point.
+        if self.ruler
+            && ctx
+                .input(|i| i.pointer.hover_pos())
+                .is_some_and(|p| view_rect.contains(p))
+        {
+            ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
         if let Some(key) = self.hint_key() {
             let text = self.tr.tr(key);
             egui::Area::new(egui::Id::unique("step-hint"))

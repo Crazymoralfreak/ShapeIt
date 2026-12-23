@@ -211,8 +211,17 @@ impl ShapeItApp {
                                 lit,
                                 step.suppressed || after,
                                 error.is_some(),
-                            )
-                            .on_hover_text(tip);
+                            );
+                            let picture = response
+                                .hovered()
+                                .then(|| self.step_picture(ui.ctx(), palette, i))
+                                .flatten();
+                            let response = response.on_hover_ui(|ui| {
+                                if let Some(id) = picture {
+                                    ui.image((id, egui::vec2(140.0, 140.0)));
+                                }
+                                ui.label(&tip);
+                            });
                             // A step is dragged onto another to move there.
                             response.dnd_set_drag_payload(step.id);
                             if let Some(dragged) = response.dnd_release_payload::<StepId>() {
