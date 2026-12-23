@@ -25,6 +25,7 @@ pub(crate) const SPECS: &[Spec] = &[
             optional("normal", "vector", "", "none"),
             optional("line", "text", "", "none"),
             optional("points", "points", "mm", "none"),
+            optional("face", "text", "", "none"),
         ],
     },
     Spec {
@@ -261,7 +262,21 @@ pub(crate) fn operation(
             "point_normal" => {
                 let n =
                     vector(args, "normal")?.ok_or_else(|| bad("point_normal needs `normal`"))?;
-                custom(origin, n, None)?
+                // On a face of a body (`distance` above it) the plane
+                // goes with the face.
+                match text(args, "face") {
+                    None => custom(origin, n, None)?,
+                    Some(face) => {
+                        let offset = number(args, "distance")?;
+                        let mut p = custom(origin, n, None)?;
+                        p.origin = add(p.origin, scale(p.normal(), offset));
+                        p.source = PlaneSource::Face {
+                            face: face.to_owned(),
+                            offset,
+                        };
+                        p
+                    }
+                }
             }
             "angle" => {
                 let b = base()?;

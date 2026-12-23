@@ -77,7 +77,7 @@ pub struct SketchPlane {
     pub y_axis: [f64; 3],
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlaneSource {
     Xy,
@@ -86,6 +86,9 @@ pub enum PlaneSource {
     /// A flat face of a body, by its id (`b1.f3`).
     Face {
         face: String,
+        /// How far above the face the plane lies, along its normal.
+        #[serde(default)]
+        offset: f64,
     },
     /// A plane set by hand.
     Custom,

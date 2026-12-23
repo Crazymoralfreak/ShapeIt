@@ -37,10 +37,13 @@ struct Cached {
 }
 
 fn set_plane(document: &mut Document, step: StepId, plane: &SketchPlane) {
-    if let Some(found) = document.steps.iter_mut().find(|s| s.id == step)
-        && let Operation::Sketch { sketch } = &mut found.operation
-    {
-        sketch.plane = plane.clone();
+    let Some(found) = document.steps.iter_mut().find(|s| s.id == step) else {
+        return;
+    };
+    match &mut found.operation {
+        Operation::Sketch { sketch } => sketch.plane = plane.clone(),
+        Operation::Plane { plane: datum } => *datum = plane.clone(),
+        _ => {}
     }
 }
 
@@ -48,8 +51,21 @@ fn set_plane(document: &mut Document, step: StepId, plane: &SketchPlane) {
 /// have been built: `None` when it has not moved, or its face cannot be
 /// told. The face is the one with the same direction that still lies in
 /// the plane, else the one with the same number, else the nearest.
-fn follow(plane: &SketchPlane, bodies: &Bodies) -> Option<SketchPlane> {
-    let PlaneSource::Face { face } = &plane.source else {
+/// A sketch on a construction plane goes where that plane has gone.
+fn follow(plane: &SketchPlane, bodies: &Bodies, document: &Document) -> Option<SketchPlane> {
+    if let PlaneSource::Datum { datum } = &plane.source {
+        let now = crate::datums::plane(document, datum).ok()?;
+        let moved = SketchPlane {
+            source: plane.source.clone(),
+            ..now
+        };
+        return (moved != *plane).then_some(moved);
+    }
+    let PlaneSource::Face {
+        face,
+        offset: above,
+    } = &plane.source
+    else {
         return None;
     };
     let (body, number) = face.split_once(".f")?;
@@ -66,6 +82,7 @@ fn follow(plane: &SketchPlane, bodies: &Bodies) -> Option<SketchPlane> {
             (0..3)
                 .map(|i| (face.centre[i] - plane.origin[i]) * normal[i])
                 .sum::<f64>()
+                + above
         })
     };
     let found: Vec<(usize, f64)> = mesh
@@ -132,7 +149,10 @@ impl Model {
                 .map(|c| c.bodies.clone())
                 .unwrap_or_default();
             let plane = match &step.operation {
-                Operation::Sketch { sketch } if !step.suppressed => follow(&sketch.plane, &before),
+                Operation::Sketch { sketch } if !step.suppressed => {
+                    follow(&sketch.plane, &before, &followed)
+                }
+                Operation::Plane { plane } if !step.suppressed => follow(plane, &before, &followed),
                 _ => None,
             };
             if let Some(plane) = &plane {

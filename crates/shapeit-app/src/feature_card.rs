@@ -117,7 +117,8 @@ pub enum Kind {
     /// the card's distance and turned by its degrees.
     Plane {
         bases: Vec<String>,
-        face: Option<([f64; 3], [f64; 3])>,
+        /// A picked flat face: its centre, normal and id (`b1.f3`).
+        face: Option<([f64; 3], [f64; 3], String)>,
     },
     /// A construction axis through `origin` along a world axis, or along
     /// `normal` (a flat face's) when the card's world axis is 3.
@@ -499,11 +500,16 @@ impl FeatureCard {
                 let mm = shapeit_numbers::evaluate_plain(&self.distance)
                     .map(|v| v * self.units.millimetres())
                     .unwrap_or(0.0);
-                if let (Some((centre, normal)), "face") = (face, self.base.as_str()) {
-                    let origin: Vec<f64> = (0..3).map(|i| centre[i] + normal[i] * mm).collect();
+                if let (Some((centre, normal, id)), "face") = (face, self.base.as_str()) {
                     return (
                         "model.plane",
-                        json!({ "how": "point_normal", "origin": origin, "normal": normal }),
+                        json!({
+                            "how": "point_normal",
+                            "origin": centre,
+                            "normal": normal,
+                            "face": id,
+                            "distance": mm,
+                        }),
                     );
                 }
                 let degrees = shapeit_numbers::evaluate_plain(&self.degrees).unwrap_or(0.0);

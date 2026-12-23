@@ -310,7 +310,7 @@ fn new_sketch(document: &Document, spec: &Spec, args: &Value) -> Result<Operatio
         chosen.origin = origin;
     }
     if let Some(face) = face {
-        chosen.source = PlaneSource::Face { face };
+        chosen.source = PlaneSource::Face { face, offset: 0.0 };
     }
     Ok(Operation::Sketch {
         sketch: Sketch::new(chosen),

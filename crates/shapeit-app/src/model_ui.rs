@@ -662,19 +662,21 @@ impl ShapeItApp {
             .find_map(|&(body, part)| match part {
                 shapeit_document::commands::Part::Face(k) => {
                     let info = self.workspace.built.meshes.get(&body)?.face_info(k);
-                    info.flat.then_some((info.centre, info.normal))
+                    info.flat
+                        .then(|| (info.centre, info.normal, format!("b{}.f{k}", body.0)))
                 }
                 _ => None,
             });
-        let centre = face.map(|f| f.0).or_else(|| {
+        let centre = face.as_ref().map(|f| f.0).or_else(|| {
             let body = self.workspace.selection.first()?;
             let m = self.workspace.built.mass.get(body)?;
             Some([0, 1, 2].map(|i| (m.min[i] + m.max[i]) / 2.0))
         });
+        let flat = face.is_some();
         let kind = if axis {
             Kind::Axis {
                 origin: centre.unwrap_or([0.0; 3]),
-                normal: face.map(|f| f.1),
+                normal: face.as_ref().map(|f| f.1),
             }
         } else {
             let mut bases: Vec<String> = ["xy", "xz", "yz"].map(String::from).to_vec();
@@ -690,8 +692,8 @@ impl ShapeItApp {
         let mut card = FeatureCard::new(kind, StepId(0), Vec::new(), None).with_units(units);
         if axis {
             // Along the face's normal if one is selected, else upright.
-            card.world_axis = if face.is_some() { 3 } else { 2 };
-        } else if face.is_none() {
+            card.world_axis = if flat { 3 } else { 2 };
+        } else if !flat {
             card.distance = crate::units::length_text(20.0, units);
         }
         self.feature = Some(card);

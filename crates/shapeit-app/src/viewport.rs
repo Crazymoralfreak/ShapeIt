@@ -1000,6 +1000,7 @@ impl ViewportPanel {
             let name = shapeit_document::datums::datum_id(id);
             match op {
                 Operation::Plane { plane } => {
+                    let plane = workspace.built.planes.get(&id).unwrap_or(plane);
                     let half = 90.0 * mm_per_point;
                     let o = DVec3::from_array(plane.origin);
                     let x = DVec3::from_array(plane.x_axis) * half;

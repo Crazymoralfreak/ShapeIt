@@ -426,7 +426,7 @@ fn region_points(args: &Value, sketch: &Sketch) -> Result<Vec<[f64; 2]>, Command
 /// The body whose face the sketch lies on.
 fn face_body(sketch: &Sketch) -> Option<StepId> {
     match &sketch.plane.source {
-        PlaneSource::Face { face } => parse_id(face).map(|(id, _)| id),
+        PlaneSource::Face { face, .. } => parse_id(face).map(|(id, _)| id),
         _ => None,
     }
 }
