@@ -66,6 +66,8 @@ pub struct Facts {
     pub language: String,
     pub theme: String,
     pub crash: Option<String>,
+    /// The end of the diagnostic log.
+    pub log: Option<String>,
 }
 
 /// The text of the report, redacted.
@@ -86,6 +88,11 @@ pub fn report_text(facts: &Facts, redactor: &Redactor) -> String {
     if let Some(crash) = &facts.crash {
         text.push_str("\n## Last crash\n\n```\n");
         text.push_str(crash.trim());
+        text.push_str("\n```\n");
+    }
+    if let Some(log) = &facts.log {
+        text.push_str("\n## Diagnostics\n\n```\n");
+        text.push_str(log.trim());
         text.push_str("\n```\n");
     }
     redactor.redact(&text)
@@ -168,8 +175,10 @@ mod tests {
             crash: Some(
                 r"panicked at C:\Users\Ann\src\x.rs key=sk-ant-0123456789abcdefghij".into(),
             ),
+            log: Some(r"1 error step 2 model.hole: C:\Users\Ann\a".into()),
         };
         let text = report_text(&facts, &redactor);
+        assert!(text.contains("## Diagnostics"));
         assert!(text.contains("~\\src\\x.rs"));
         assert!(!text.contains("Ann"));
         assert!(!text.contains("sk-ant"));

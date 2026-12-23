@@ -5495,3 +5495,25 @@ fn what_broke_in_the_trial_stays_fixed() {
     sound(&h);
     assert!(volume(&h) > before + 100.0);
 }
+
+#[test]
+fn a_step_that_fails_is_written_to_the_diagnostic_log_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [40, 40, 40]}),
+    );
+    add_step(
+        &mut h,
+        "model.fillet",
+        serde_json::json!({"body": "b1", "edges": [[20, 0, 40]], "radius": 57}),
+    );
+    // Another change rebuilds; the same trouble is not said again.
+    add_step(&mut h, "model.sphere", serde_json::json!({"radius": 5}));
+    let data = Paths::portable_in(dir.path()).data;
+    let log = std::fs::read_to_string(crate::diagnostics::path(&data)).unwrap();
+    assert_eq!(log.matches("model.fillet").count(), 1, "{log}");
+    assert!(log.contains("at most"), "{log}");
+}

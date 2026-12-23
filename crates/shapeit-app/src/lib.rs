@@ -16,6 +16,7 @@ mod bridge;
 mod building_ui;
 mod chat;
 mod clipboard;
+mod diagnostics;
 mod document;
 mod drawing_ui;
 mod examples;
@@ -217,6 +218,7 @@ struct ShapeItApp {
     ruler: bool,
     /// The note with "Undo" after something was taken away.
     toast: Option<toast::Toast>,
+    diagnostics: diagnostics::Diagnostics,
     /// The interface size being dragged in the settings.
     scale_draft: Option<u32>,
     shortcuts_open: bool,
@@ -439,6 +441,7 @@ impl ShapeItApp {
             clipboard: Vec::new(),
             ruler: false,
             toast: None,
+            diagnostics: diagnostics::Diagnostics::default(),
             scale_draft: None,
             shortcuts_open: false,
             capturing: None,
@@ -589,6 +592,7 @@ impl ShapeItApp {
             },
             theme: self.settings.theme.clone(),
             crash,
+            log: self.paths.as_ref().and_then(|p| diagnostics::tail(&p.data)),
         };
         let text = report::report_text(&facts, &shapeit_redact::Redactor::for_current_user());
         self.report = Some(ReportWindow::new(text));
@@ -1614,6 +1618,7 @@ impl ShapeItApp {
             self.frame_after_build = false;
             self.viewport.frame_all(self.workspace.bounds());
         }
+        self.note_diagnostics();
         self.serve_clients(&ctx);
         let title = self.workspace.title();
         if title != self.title {
