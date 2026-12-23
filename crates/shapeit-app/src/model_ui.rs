@@ -236,13 +236,13 @@ impl ShapeItApp {
         self.viewport.placing = Some(primitive);
     }
 
-    /// Puts the primitive being placed with its base centre at `centre`
-    /// on the grid, or beside the other bodies.
-    pub(crate) fn place(&mut self, centre: Option<[f64; 3]>) {
+    /// Puts the primitive being placed with its base centre at a point,
+    /// standing along the normal there, or beside the other bodies.
+    pub(crate) fn place(&mut self, on: Option<([f64; 3], [f64; 3])>) {
         let Some(primitive) = self.viewport.placing.take() else {
             return;
         };
-        let at = match centre {
+        let at = match on.map(|(c, _)| c) {
             // The anchor of each kind: a box by its corner, a sphere and a
             // torus by their middle, the others by the base centre.
             Some(c) => match primitive {
@@ -258,9 +258,30 @@ impl ShapeItApp {
             },
         };
         let label = self.tr.tr(label_key(&primitive));
-        let id = self
-            .workspace
-            .change(&label, |d| d.push(Operation::Primitive { primitive, at }));
+        // Built upright, then turned about the clicked point so that its
+        // base lies on the face.
+        let turn = on.and_then(|(about, [x, y, z])| {
+            let across = x.hypot(y);
+            let degrees = across.atan2(z).to_degrees();
+            let axis = if across > 1e-9 {
+                [-y / across, x / across, 0.0]
+            } else {
+                [1.0, 0.0, 0.0]
+            };
+            (degrees > 1e-6).then_some((about, axis, degrees))
+        });
+        let id = self.workspace.change(&label, |d| {
+            let id = d.push(Operation::Primitive { primitive, at });
+            if let Some((about, axis, degrees)) = turn {
+                d.push(Operation::Rotate {
+                    bodies: vec![id],
+                    about,
+                    axis,
+                    degrees,
+                });
+            }
+            id
+        });
         self.workspace.select(Some(id), false);
         self.frame_after_build = true;
     }

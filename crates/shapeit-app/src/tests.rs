@@ -5661,3 +5661,27 @@ fn an_empty_sketch_says_nothing_about_being_defined() {
     assert!(h.state().sketch.is_some());
     assert!(h.query_by_label("Fully defined").is_none());
 }
+
+#[test]
+fn a_shape_placed_on_a_side_face_stands_on_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [20, 20, 20]}),
+    );
+    h.state_mut().run_command(&ctx, CommandId::AddCylinder);
+    h.state_mut()
+        .place(Some(([20.0, 10.0, 10.0], [1.0, 0.0, 0.0])));
+    settle(&mut h);
+    let document = h.state().workspace.document();
+    assert_eq!(document.steps.len(), 3);
+    let cylinder = document.steps[1].id;
+    let mesh = &h.state().workspace.built.meshes[&cylinder];
+    let lowest = mesh.positions.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+    let highest = mesh.positions.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+    assert!((lowest - 20.0).abs() < 1e-3, "{lowest}");
+    assert!(highest > 25.0);
+}

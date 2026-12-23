@@ -850,7 +850,7 @@ impl ShapeItApp {
             ViewportAction::Filter(filter) => self.workspace.filter = filter,
             ViewportAction::SetSize(target, value) => self.set_size(target, value),
             ViewportAction::Handle(event) => self.handle_event(event),
-            ViewportAction::Place(at) => self.place(Some(at)),
+            ViewportAction::Place(at, normal) => self.place(Some((at, normal))),
             ViewportAction::FitScan { scan, at } => self.fit_scan(scan, at),
             // Pinned sizes are kept in the document, not in its history.
             ViewportAction::PinSizes => {

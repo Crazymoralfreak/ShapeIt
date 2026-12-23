@@ -135,8 +135,9 @@ pub enum ViewportAction {
     UnpinAll,
     /// A handle on the selection.
     Handle(HandleEvent),
-    /// Put the primitive being placed with its base centre here.
-    Place([f64; 3]),
+    /// Put the primitive being placed with its base centre here, standing
+    /// along this normal: a face's, or +z on the grid.
+    Place([f64; 3], [f64; 3]),
 }
 
 /// What a drag of a handle does, in order: one start, drags, one end or
@@ -485,15 +486,49 @@ impl ViewportPanel {
                 )
             })
         };
+        // A face under the pointer, nearer than the grid, takes the shape.
+        let face = |at: egui::Pos2| -> Option<(DVec3, DVec3)> {
+            let (o, d) = view.ray_of(local(at));
+            let (distance, body, _) = workspace.hit(o, d)?;
+            if d.z.abs() >= 1e-9 && -o.z / d.z > 0.0 && -o.z / d.z < distance - 1e-6 {
+                return None;
+            }
+            let mesh = workspace.built.meshes.get(&body)?;
+            let normal = mesh
+                .indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter_map(|t| {
+                    let [a, b, c] = [0, 1, 2].map(|k| {
+                        let p = mesh.positions[t[k] as usize];
+                        DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))
+                    });
+                    let t = crate::document::hit(o, d, [a, b, c])?;
+                    ((t - distance).abs() < 1e-9).then(|| (b - a).cross(c - a).normalize_or_zero())
+                })
+                .next()?;
+            let normal = if normal.dot(d) > 0.0 { -normal } else { normal };
+            let step = crate::handles::step(workspace.document().units);
+            let mut p = o + d * distance;
+            // Whole steps across the face; the height is the face's own.
+            for axis in 0..3 {
+                if normal[axis].abs() < 0.5 {
+                    p[axis] = (p[axis] / step).round() * step;
+                }
+            }
+            (normal != DVec3::ZERO).then_some((p, normal))
+        };
         let ghost = placing.as_ref().and_then(|_| {
-            ui.input(|i| i.pointer.latest_pos())
-                .filter(|p| rect.contains(*p))
-                .and_then(ground)
+            let at = ui
+                .input(|i| i.pointer.latest_pos())
+                .filter(|p| rect.contains(*p))?;
+            face(at).or_else(|| ground(at).map(|p| (p, DVec3::Z)))
         });
-        if let Some(p) = ghost {
+        if let Some((p, n)) = ghost {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
             if response.clicked_by(egui::PointerButton::Primary) {
-                actions.push(ViewportAction::Place(p.to_array()));
+                actions.push(ViewportAction::Place(p.to_array(), n.to_array()));
             }
         }
         let handles = if sketching || placing.is_some() || self.size_edit.is_some() {
@@ -709,11 +744,12 @@ impl ViewportPanel {
             Self::draw_datums(&painter, workspace, palette, mm_per_point, screen);
         }
         // The outline of a primitive being placed, where it would go.
-        if let (Some(primitive), Some(p)) = (&placing, ghost) {
+        if let (Some(primitive), Some((p, n))) = (&placing, ghost) {
             let stroke = egui::Stroke::new(2.0, palette.accent);
+            let turn = shapeit_render::glam::DQuat::from_rotation_arc(DVec3::Z, n);
             let outline: Vec<egui::Pos2> = footprint(primitive)
                 .into_iter()
-                .filter_map(|[x, y]| screen(p + DVec3::new(x, y, 0.0)))
+                .filter_map(|[x, y]| screen(p + turn * DVec3::new(x, y, 0.0)))
                 .collect();
             painter.add(egui::Shape::closed_line(outline, stroke));
             if let Some(c) = screen(p) {
