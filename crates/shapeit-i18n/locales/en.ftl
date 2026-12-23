@@ -422,6 +422,7 @@ sketch-tool-polygon = Polygon
 sketch-tool-point = Point
 sketch-tool-dimension = Dimension
 sketch-tool-trim = Trim
+sketch-tool-project = Project a body edge
 sketch-tool-construction = Construction
 sketch-done = Done
 sketch-sweep-hint = Extrude the chosen regions (a click inside a region chooses it; with none chosen, all)

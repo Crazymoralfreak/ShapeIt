@@ -422,6 +422,7 @@ sketch-tool-polygon = Многоугольник
 sketch-tool-point = Точка
 sketch-tool-dimension = Размер
 sketch-tool-trim = Обрезать
+sketch-tool-project = Спроецировать ребро тела
 sketch-tool-construction = Вспомогательная
 sketch-done = Готово
 sketch-sweep-hint = Выдавить выбранные области (щелчок внутри области выбирает её; без выбора — все)

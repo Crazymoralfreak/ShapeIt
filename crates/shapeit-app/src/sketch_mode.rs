@@ -31,10 +31,12 @@ pub enum Tool {
     Dimension,
     Trim,
     Construction,
+    /// Copies an edge of a body into the sketch.
+    Project,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 10] = [
+    pub const ALL: [Tool; 11] = [
         Tool::Select,
         Tool::Line,
         Tool::Rectangle,
@@ -45,6 +47,7 @@ impl Tool {
         Tool::Dimension,
         Tool::Trim,
         Tool::Construction,
+        Tool::Project,
     ];
 
     pub fn label_key(self) -> &'static str {
@@ -59,6 +62,7 @@ impl Tool {
             Tool::Dimension => "sketch-tool-dimension",
             Tool::Trim => "sketch-tool-trim",
             Tool::Construction => "sketch-tool-construction",
+            Tool::Project => "sketch-tool-project",
         }
     }
 
@@ -75,6 +79,7 @@ impl Tool {
             Tool::Dimension => egui::Key::D,
             Tool::Trim => egui::Key::T,
             Tool::Construction => egui::Key::X,
+            Tool::Project => egui::Key::J,
         }
     }
 
@@ -199,6 +204,8 @@ pub struct Frame<'a> {
     pub sketch: &'a Sketch,
     /// Places of the bodies on the sketch's plane.
     pub places: &'a [(snap::Reference, [f64; 2])],
+    /// The bodies' edges as they fall on the plane.
+    pub edges: &'a [crate::sketch_places::Projected],
 }
 
 impl Frame<'_> {
@@ -496,6 +503,19 @@ fn draw_tool(painter: &egui::Painter, tool: Tool, r: egui::Rect, ink: egui::Stro
             line(p(0.9, 0.05), p(0.25, 0.7));
             painter.circle_stroke(p(0.2, 0.82), r.width() * 0.16, ink);
             painter.circle_stroke(p(0.8, 0.82), r.width() * 0.16, ink);
+        }
+        // An edge dropping onto a line.
+        Tool::Project => {
+            painter.extend(egui::Shape::dashed_line(
+                &[p(0.1, 0.1), p(0.9, 0.1)],
+                ink,
+                3.0,
+                2.0,
+            ));
+            line(p(0.5, 0.25), p(0.5, 0.7));
+            line(p(0.5, 0.7), p(0.33, 0.52));
+            line(p(0.5, 0.7), p(0.67, 0.52));
+            line(p(0.0, 0.95), p(1.0, 0.95));
         }
         // A dashed line.
         Tool::Construction => {
@@ -831,6 +851,13 @@ impl SketchMode {
             if back {
                 self.typed.pop();
             }
+            // Tab goes to the second number.
+            if !self.typed.is_empty()
+                && !self.typed.contains(';')
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
+            {
+                self.typed.push(';');
+            }
             if escape && !self.cancel() {
                 actions.push(SketchAction::Exit);
             }
@@ -1027,6 +1054,9 @@ impl SketchMode {
                 }
             }
         }
+        if self.tool == Tool::Project {
+            actions.extend(self.project(ui, &painter, frame, response, radius, palette));
+        }
         // Every spot clicked so far shows.
         for spot in &self.spots {
             if let Some(at) = frame.to_screen(spot.at(sketch)) {
@@ -1085,6 +1115,78 @@ impl SketchMode {
         self.toolbar(ui, frame.rect, palette, tr, &mut actions);
         self.status(ui, frame.rect, &solved, palette, tr);
         actions
+    }
+
+    /// Shows the bodies' edges; a click copies the one under the pointer
+    /// into the sketch.
+    fn project(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        frame: Frame<'_>,
+        response: &egui::Response,
+        radius: f64,
+        palette: &Palette,
+    ) -> Option<SketchAction> {
+        use crate::sketch_places::Projected;
+        let pointer = ui
+            .input(|i| i.pointer.latest_pos())
+            .filter(|p| frame.rect.contains(*p))
+            .and_then(|p| frame.to_sketch(p));
+        let hot = pointer.and_then(|p| {
+            frame
+                .edges
+                .iter()
+                .map(|e| {
+                    let d = e
+                        .points()
+                        .windows(2)
+                        .map(|w| distance_to_segment(p, w[0], w[1]))
+                        .fold(f64::INFINITY, f64::min);
+                    (d, *e)
+                })
+                .filter(|(d, _)| *d <= radius)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, e)| e)
+        });
+        for edge in frame.edges {
+            let line: Vec<egui::Pos2> = edge
+                .points()
+                .into_iter()
+                .filter_map(|p| frame.to_screen(p))
+                .collect();
+            let width = if hot == Some(*edge) { 4.0 } else { 1.5 };
+            painter.extend(egui::Shape::dashed_line(
+                &line,
+                egui::Stroke::new(width, palette.accent),
+                7.0,
+                4.0,
+            ));
+        }
+        let edge = hot.filter(|_| response.clicked_by(egui::PointerButton::Primary))?;
+        // An end that is a point of the sketch already joins it.
+        let spot = |p: [f64; 2]| match nearest_point(frame.sketch, p, 1e-6) {
+            Some(id) => Spot::Point(id),
+            None => Spot::At(p),
+        };
+        Some(match edge {
+            Projected::Line([a, b]) => self.run(
+                "sketch.line",
+                json!({ "from": spot(a).arg(), "to": spot(b).arg() }),
+            ),
+            Projected::Circle { centre, radius } => self.run(
+                "sketch.circle",
+                json!({ "center": centre, "radius": radius }),
+            ),
+            Projected::Arc {
+                start,
+                through,
+                end,
+            } => self.run(
+                "sketch.arc",
+                json!({ "start": spot(start).arg(), "end": spot(end).arg(), "through": through }),
+            ),
+        })
     }
 
     /// The size of the shape from the last spot to `to`, in the document's

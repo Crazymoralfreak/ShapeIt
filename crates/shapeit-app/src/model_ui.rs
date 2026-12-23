@@ -1368,11 +1368,17 @@ impl ShapeItApp {
         };
         let camera = self.viewport.camera;
         let places = crate::sketch_places::on(&self.workspace, &sketch.plane);
+        let edges = if mode.tool == crate::sketch_mode::Tool::Project {
+            crate::sketch_places::edges(&self.workspace, &sketch.plane)
+        } else {
+            Vec::new()
+        };
         let frame = crate::sketch_mode::Frame {
             camera: &camera,
             rect,
             sketch: &sketch,
             places: &places,
+            edges: &edges,
         };
         let actions = mode.show(ui, &response, frame, palette, &self.tr);
         for action in actions {

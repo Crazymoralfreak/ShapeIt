@@ -4410,3 +4410,43 @@ fn a_circle_pulled_through_a_box_by_the_arrow_makes_a_hole() {
     assert_eq!(h.state().workspace.built.meshes.len(), 2);
     assert!((volume(&h) - 9000.0).abs() < 1.0, "{}", volume(&h));
 }
+
+#[test]
+fn edges_of_a_body_are_projected_and_tab_parts_two_typed_numbers() {
+    use crate::sketch_places::{Projected, edges};
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.cylinder",
+        &serde_json::json!({"radius": 6, "height": 10, "at": [40, 0, 0]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("cylinder", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let plane = shapeit_sketch::SketchPlane::xy();
+    // Both rims fall on the same circle of the ground plane.
+    let found = edges(&h.state().workspace, &plane);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        matches!(found[0], Projected::Circle { centre, radius }
+            if (centre[0] - 40.0).abs() < 0.1 && (radius - 6.0).abs() < 0.1),
+        "{found:?}"
+    );
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.key_press(egui::Key::R);
+    h.step();
+    for text in ["30", "", "10"] {
+        if text.is_empty() {
+            h.key_press(egui::Key::Tab);
+        } else {
+            h.event(egui::Event::Text(text.to_owned()));
+        }
+        h.step();
+    }
+    assert_eq!(h.state().sketch.as_ref().unwrap().typed, "30;10");
+}

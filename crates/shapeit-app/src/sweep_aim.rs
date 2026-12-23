@@ -181,7 +181,7 @@ fn wide(p: [f32; 3]) -> DVec3 {
 /// Whether `p` is inside the closed mesh: a ray from it crosses the surface
 /// an odd number of times. The ray leans so as to miss edges.
 pub fn contains(mesh: &Mesh, p: DVec3) -> bool {
-    let ray = DVec3::new(0.577_215, 0.591_134, 0.564_005).normalize();
+    let ray = DVec3::new(0.611_3, 0.591_2, 0.526_1).normalize();
     let mut crossings = 0;
     for t in mesh.indices.as_chunks::<3>().0 {
         let [a, b, c] = t.map(|i| wide(mesh.positions[i as usize]));
