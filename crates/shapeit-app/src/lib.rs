@@ -54,6 +54,7 @@ mod sketch_gizmo;
 mod sketch_mode;
 mod sketch_places;
 mod start_ui;
+mod step_edit;
 mod strength_ui;
 mod subd_ui;
 mod sweep_aim;
@@ -288,6 +289,8 @@ struct ShapeItApp {
     sketch: Option<sketch_mode::SketchMode>,
     /// An extrusion or revolution being set.
     feature: Option<feature_card::FeatureCard>,
+    /// The history step whose numbers are being changed.
+    edited: Option<step_edit::Edited>,
     side_tab: sidebar::SideTab,
     /// The "why is it slow" window (plan Д-35).
     slow_open: bool,
@@ -482,6 +485,7 @@ impl ShapeItApp {
             local_model: None,
             sketch: None,
             feature: None,
+            edited: None,
             side_tab: sidebar::SideTab::default(),
             slow_open: false,
             variables_ui: sidebar::VariablesUi::default(),
@@ -1689,7 +1693,8 @@ impl ShapeItApp {
         if !start && self.chat.open {
             self.dock(ui, &palette, layout::PanelId::Chat);
         }
-        if !start && self.has_properties() {
+        let editing = self.editing_step();
+        if !start && (self.has_properties() || editing) {
             self.dock(ui, &palette, layout::PanelId::Properties);
         }
         if !start && self.settings.timeline && self.sketch.is_none() {

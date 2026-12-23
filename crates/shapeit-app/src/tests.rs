@@ -6071,3 +6071,79 @@ fn a_sketch_opened_again_closes_the_card_that_showed_it() {
     assert!(h.state().feature.is_none());
     assert!(h.state().sketch.is_some());
 }
+
+#[test]
+fn a_hole_is_put_where_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    h.state_mut()
+        .checked_step(
+            "model.box",
+            &serde_json::json!({"size": [200, 100, 50]}),
+            "x",
+        )
+        .unwrap();
+    settle(&mut h);
+    let body = h.state().workspace.document().steps[0].id;
+    let top = {
+        let mesh = &h.state().workspace.built.meshes[&body];
+        (0..64)
+            .find(|&k| mesh.face_info(k).normal[2] > 0.5)
+            .unwrap()
+    };
+    h.state_mut().workspace.parts = vec![(body, shapeit_document::commands::Part::Face(top))];
+    h.state_mut().start_hole();
+    settle(&mut h);
+    let card = h.state_mut().feature.as_mut().unwrap();
+    let spot = card.spot.as_mut().unwrap();
+    assert_eq!(spot.axes, [0, 1]);
+    spot.text = ["30".into(), "40".into()];
+    let (command, args) = card.command();
+    assert_eq!(command, "model.hole");
+    assert_eq!(args["at"], serde_json::json!([30.0, 40.0, 50.0]));
+}
+
+#[test]
+fn a_step_is_reopened_and_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    h.state_mut()
+        .checked_step(
+            "model.box",
+            &serde_json::json!({"size": [200, 100, 50]}),
+            "x",
+        )
+        .unwrap();
+    h.state_mut()
+        .checked_step(
+            "model.hole",
+            &serde_json::json!({"body": "b1", "at": [100, 50, 50], "diameter": 10}),
+            "x",
+        )
+        .unwrap();
+    settle(&mut h);
+    let hole = h.state().workspace.document().steps[1].id;
+    h.state_mut()
+        .timeline_action(crate::timeline::TimelineAction::Edit(hole));
+    settle(&mut h);
+    // The diameter is the first of the step's numbers after its centre.
+    let shown = h
+        .query_all_by_role(egui::accesskit::Role::SpinButton)
+        .count();
+    assert_eq!(shown, 4);
+    h.get_by_label("Diameter").focus();
+    h.run();
+    h.event(egui::Event::Text("30".into()));
+    h.step();
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    let shapeit_document::Operation::Hole { hole, .. } =
+        &h.state().workspace.document().steps[1].operation
+    else {
+        panic!("the step is no longer a hole");
+    };
+    assert!((hole.diameter - 30.0).abs() < 1e-9, "{}", hole.diameter);
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+}

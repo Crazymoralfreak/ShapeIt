@@ -82,6 +82,8 @@ pub struct ViewportPanel {
     held: bool,
     /// The arrow of an open card, shown instead of the selection's grips.
     pub card_handles: Vec<crate::handles::Handle>,
+    /// An open card keeps the body's own handles away.
+    pub body_held: bool,
     /// The view's area and its response in the last frame, for sketch
     /// mode, which draws over it.
     pub last: Option<(egui::Rect, egui::Response)>,
@@ -586,7 +588,7 @@ impl ViewportPanel {
             }
         }
         let drawing = placing.is_some() || self.path.is_some();
-        let handles = if sketching || drawing || self.size_edit.is_some() {
+        let handles = if sketching || drawing || self.body_held || self.size_edit.is_some() {
             Vec::new()
         } else if !self.card_handles.is_empty() {
             self.card_handles.clone()

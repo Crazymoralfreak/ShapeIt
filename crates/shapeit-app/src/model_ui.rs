@@ -1810,6 +1810,11 @@ impl ShapeItApp {
         palette: &shapeit_ui_kit::Palette,
     ) {
         self.viewport.card_handles.clear();
+        // A hole or a shell is not a moment to move the whole body.
+        self.viewport.body_held = matches!(
+            self.feature.as_ref().map(|c| &c.kind),
+            Some(crate::feature_card::Kind::Hole { .. } | crate::feature_card::Kind::Shell { .. })
+        );
         let Some(card) = &self.feature else {
             return;
         };
@@ -1982,6 +1987,8 @@ impl ShapeItApp {
             .show(ui, |ui| {
                 if self.feature.is_some() {
                     self.feature_panel(ui, palette);
+                } else if self.edited.is_some() {
+                    self.step_panel(ui);
                 } else {
                     self.selection_panel(ui);
                 }
@@ -2279,18 +2286,21 @@ impl ShapeItApp {
             };
             match self.workspace.measure(body, part)?.measure {
                 Measure::Face {
-                    shape: FaceShape::Plane { .. },
+                    shape: FaceShape::Plane { normal, .. },
                     at,
                     ..
-                } => Some((body, at)),
+                } => Some((body, at, normal)),
                 _ => None,
             }
         });
-        let Some((body, at)) = face else {
+        let Some((body, at, normal)) = face else {
             self.notices.push(self.tr.tr("feature-needs-flat-face"));
             return;
         };
         self.open_body_card(crate::feature_card::Kind::Hole { body, at });
+        if let Some(card) = &mut self.feature {
+            card.place_on_face(normal);
+        }
     }
 
     pub(crate) fn start_copies(&mut self, pattern: bool) {

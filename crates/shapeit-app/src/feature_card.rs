@@ -231,6 +231,8 @@ pub struct FeatureCard {
     pub head: usize,
     pub head_size: String,
     pub head_depth: String,
+    /// Where a hole's centre is on its face, typed.
+    pub spot: Option<Spot>,
     /// The plane a construction plane starts from: one of the kind's
     /// `bases`, or `face`.
     pub base: String,
@@ -274,6 +276,36 @@ fn combine_name(tr: &Localizer, combine: Combine) -> String {
     }
 }
 
+/// A hole's centre on its face: the two coordinates that can be typed.
+pub struct Spot {
+    pub normal: [f64; 3],
+    pub axes: [usize; 2],
+    pub text: [String; 2],
+}
+
+impl Spot {
+    /// The point of the face's plane through `at` with the typed
+    /// coordinates; a value that is not a number leaves `at`'s.
+    pub fn point(&self, at: [f64; 3], units: shapeit_document::Units) -> [f64; 3] {
+        let mut point = at;
+        for (&axis, text) in self.axes.iter().zip(&self.text) {
+            if let Ok(value) = shapeit_numbers::evaluate_plain(text) {
+                point[axis] = value * units.millimetres();
+            }
+        }
+        let third = 3 - self.axes[0] - self.axes[1];
+        let off: f64 = self
+            .axes
+            .iter()
+            .map(|&i| self.normal[i] * (point[i] - at[i]))
+            .sum();
+        if self.normal[third].abs() > 1e-9 {
+            point[third] = at[third] - off / self.normal[third];
+        }
+        point
+    }
+}
+
 impl FeatureCard {
     pub fn new(kind: Kind, sketch: StepId, regions: Vec<[f64; 2]>, axis: Option<String>) -> Self {
         Self {
@@ -298,6 +330,7 @@ impl FeatureCard {
             count: "3".into(),
             depth: String::new(),
             head: 0,
+            spot: None,
             head_size: if kind.is_sheet() {
                 String::new()
             } else {
@@ -345,6 +378,24 @@ impl FeatureCard {
             self.distance.clone_from(value);
         }
         self
+    }
+
+    /// Lets a hole's centre be typed: the two world axes the face lies
+    /// most along, from the point clicked on it.
+    pub fn place_on_face(&mut self, normal: [f64; 3]) {
+        let Kind::Hole { at, .. } = self.kind else {
+            return;
+        };
+        let flattest = (0..3)
+            .max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs()))
+            .unwrap_or(2);
+        let axes = [(flattest + 1) % 3, (flattest + 2) % 3];
+        let axes = [axes[0].min(axes[1]), axes[0].max(axes[1])];
+        self.spot = Some(Spot {
+            normal,
+            axes,
+            text: axes.map(|i| crate::units::length_text(at[i], self.units)),
+        });
     }
 
     pub fn with_units(mut self, units: shapeit_document::Units) -> Self {
@@ -444,7 +495,7 @@ impl FeatureCard {
             Kind::Hole { body, at } => {
                 let mut args = json!({
                     "body": format!("b{}", body.0),
-                    "at": at,
+                    "at": self.spot.as_ref().map_or(*at, |s| s.point(*at, self.units)),
                     "diameter": length,
                 });
                 if !self.depth.trim().is_empty() {
@@ -944,6 +995,16 @@ impl FeatureCard {
             &mut self.distance,
             &unit,
         );
+        if let Some(spot) = &mut self.spot {
+            for (axis, text) in spot.axes.iter().zip(spot.text.iter_mut()) {
+                let name = format!(
+                    "{} {}",
+                    tr.tr("feature-hole-centre"),
+                    ["X", "Y", "Z"][*axis]
+                );
+                changed |= Self::length_field(ui, &name, text, &unit);
+            }
+        }
         let label = ui.label(tr.tr("feature-hole-depth"));
         let before = self.depth.clone();
         ui.horizontal(|ui| {

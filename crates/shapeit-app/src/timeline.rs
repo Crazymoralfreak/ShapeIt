@@ -237,15 +237,7 @@ impl ShapeItApp {
                                 action = Some(TimelineAction::Edit(step.id));
                             }
                             response.context_menu(|ui| {
-                                if matches!(
-                                    step.operation,
-                                    Operation::Sketch { .. }
-                                        | Operation::Part { .. }
-                                        | Operation::Frame { .. }
-                                        | Operation::Blank { .. }
-                                        | Operation::Script { .. }
-                                ) && ui.button(self.tr.tr("timeline-edit")).clicked()
-                                {
+                                if ui.button(self.tr.tr("timeline-edit")).clicked() {
                                     action = Some(TimelineAction::Edit(step.id));
                                 }
                                 let text = if step.suppressed {
@@ -333,7 +325,8 @@ impl ShapeItApp {
                     Some(Operation::Frame { .. }) => self.edit_frame(id),
                     Some(Operation::Blank { .. }) => self.edit_blank(id),
                     Some(Operation::Script { .. }) => self.edit_script(id),
-                    _ => {}
+                    Some(_) => self.open_step(id),
+                    None => {}
                 }
             }
             TimelineAction::Suppress(id, on) => {
