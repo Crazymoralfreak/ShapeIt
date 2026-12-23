@@ -94,11 +94,21 @@ pub fn cage_of(document: &Document, id: StepId) -> Option<&Cage> {
     }
 }
 
-/// The body of a cage: the faces of the body are the faces of the cage.
+/// The most patches kept exact; past that the kernel is too slow to mesh
+/// them on every change.
+const MAX_PATCHES: usize = 600;
+
+/// The body of a cage: its surface in patches, or as a fine mesh when the
+/// cage is too large or the kernel does not take the patches.
 pub(crate) fn build(cage: &Cage) -> Result<Body, CoreError> {
-    let surface = cage
-        .surface()
-        .map_err(|e| CoreError::new(ErrorKind::InvalidInput, e))?;
+    let invalid = |e| CoreError::new(ErrorKind::InvalidInput, e);
+    let corners: usize = cage.faces.iter().map(Vec::len).sum();
+    if corners <= MAX_PATCHES
+        && let Ok(exact) = Body::from_patches(&cage.patches().map_err(invalid)?)
+    {
+        return Ok(exact);
+    }
+    let surface = cage.surface().map_err(invalid)?;
     Body::from_triangles(&surface.points, &surface.triangles)
 }
 
@@ -245,6 +255,46 @@ mod tests {
         model.rebuild_all(&d);
         assert!(model.states().iter().all(|s| s.error.is_none()));
         assert!(volume(&model, id) > before);
+    }
+
+    #[test]
+    fn a_smooth_body_has_exact_surfaces() {
+        let cuboid = Cage::cuboid([20.0; 3], [-10.0; 3]).unwrap();
+        let mut bridged = cuboid.clone();
+        for face in [1, 0] {
+            bridged.extrude(face, 4.0).unwrap();
+            bridged.scale_face(face, 0.5).unwrap();
+        }
+        bridged.bridge(1, 0).unwrap();
+        let cylinder = Cage::cylinder(10.0, 20.0, [0.0; 3]).unwrap();
+        for (name, cage) in [("box", cuboid), ("hole", bridged), ("cylinder", cylinder)] {
+            let body = build(&cage).unwrap();
+            assert!(
+                body.is_exact(),
+                "{name}: {:?}",
+                Body::from_patches(&cage.patches().unwrap()).err()
+            );
+            // As large as the fine mesh of the same surface.
+            let surface = cage.surface().unwrap();
+            let mesh = Body::from_triangles(&surface.points, &surface.triangles).unwrap();
+            let (exact, fine) = (
+                body.mass_properties(0.02).volume,
+                mesh.mass_properties(0.02).volume,
+            );
+            assert!(
+                (exact - fine).abs() < fine * 0.03,
+                "{name}: {exact} against {fine}"
+            );
+            // And it leaves as surfaces, not as triangles.
+            let text = shapeit_core::exchange::write_step(&[&body], name).unwrap();
+            assert!(text.contains("B_SPLINE_SURFACE"), "{name}");
+            let back = shapeit_core::exchange::read_step(text.as_bytes()).unwrap();
+            let again = back.bodies[0].mass_properties(0.02).volume;
+            assert!(
+                (again - exact).abs() < exact * 0.01,
+                "{name}: {again} after STEP, {exact} before"
+            );
+        }
     }
 
     #[test]

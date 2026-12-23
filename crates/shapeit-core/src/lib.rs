@@ -20,6 +20,7 @@ pub mod measure;
 pub mod mesh;
 mod mesh_fillet;
 pub mod mold;
+mod patches;
 pub mod profile;
 pub mod push_pull;
 pub mod shell;

@@ -23,6 +23,10 @@ pub struct Cage {
     pub creases: BTreeSet<(u32, u32)>,
 }
 
+/// A bicubic Bezier patch: four rows of four control points. Rows run
+/// along `u`, points of a row along `v`; `u × v` points out of the body.
+pub type Patch = [[V3; 4]; 4];
+
 /// The surface as triangles, each with the face of the cage it came from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Surface {
@@ -336,6 +340,129 @@ impl Cage {
         })
     }
 
+    /// The surface as bicubic patches, one for each corner of each face:
+    /// exactly the Catmull-Clark surface where four quads meet at every
+    /// point, and a close match round the other points (Loop and
+    /// Schaefer's approximation). Patches that meet share their border
+    /// points bit for bit, so the body they bound is closed.
+    pub fn patches(&self) -> Result<Vec<Patch>, String> {
+        self.check()?;
+        let (fine, _) = self.divided();
+        Ok(fine.bezier())
+    }
+
+    /// One patch for each face of an all-quad cage.
+    fn bezier(&self) -> Vec<Patch> {
+        // The faces round each point, the points joined to it, and how
+        // many of those edges are sharp.
+        let mut faces_at: Vec<Vec<usize>> = vec![Vec::new(); self.points.len()];
+        let mut beside: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
+        for (f, face) in self.faces.iter().enumerate() {
+            for (a, b) in sides(face) {
+                faces_at[a as usize].push(f);
+                beside.entry(key(a, b)).or_default().push(f);
+            }
+        }
+        let mut sharp: Vec<Vec<u32>> = vec![Vec::new(); self.points.len()];
+        for &(a, b) in &self.creases {
+            if beside.contains_key(&(a, b)) {
+                sharp[a as usize].push(b);
+                sharp[b as usize].push(a);
+            }
+        }
+        // How many faces share the side of the creases that face `f` is on.
+        let sector = |f: usize, v: u32| {
+            let mut found = vec![f];
+            let mut k = 0;
+            while k < found.len() {
+                for (a, b) in sides(&self.faces[found[k]]) {
+                    let edge = key(a, b);
+                    if (a == v || b == v) && !self.creases.contains(&edge) {
+                        for &g in &beside[&edge] {
+                            if !found.contains(&g) {
+                                found.push(g);
+                            }
+                        }
+                    }
+                }
+                k += 1;
+            }
+            found.len()
+        };
+        // The inner control point of face `f` next to each of its corners.
+        let inner: Vec<[V3; 4]> = self
+            .faces
+            .iter()
+            .enumerate()
+            .map(|(f, face)| {
+                std::array::from_fn(|k| {
+                    let v = face[k];
+                    let n = if sharp[v as usize].len() >= 2 {
+                        (2 * sector(f, v)).max(4)
+                    } else {
+                        faces_at[v as usize].len()
+                    } as f64;
+                    let next = self.point(face[(k + 1) % 4]);
+                    let before = self.point(face[(k + 3) % 4]);
+                    let across = self.point(face[(k + 2) % 4]);
+                    let sum = add(
+                        add(scale(self.point(v), n), scale(add(next, before), 2.0)),
+                        across,
+                    );
+                    scale(sum, 1.0 / (n + 5.0))
+                })
+            })
+            .collect();
+        let inner_at = |f: usize, v: u32| {
+            let k = self.faces[f].iter().position(|&p| p == v).unwrap_or(0);
+            inner[f][k]
+        };
+        let corner: Vec<V3> = (0..self.points.len())
+            .map(|i| {
+                let v = i as u32;
+                match sharp[i].len() {
+                    0 | 1 => mean(faces_at[i].iter().map(|&f| inner_at(f, v))),
+                    2 => scale(
+                        add(
+                            add(self.point(sharp[i][0]), self.point(sharp[i][1])),
+                            scale(self.point(v), 4.0),
+                        ),
+                        1.0 / 6.0,
+                    ),
+                    _ => self.point(v),
+                }
+            })
+            .collect();
+        // The border control point on the edge from `v` to `w`, next to `v`.
+        let mut border: BTreeMap<(u32, u32), V3> = BTreeMap::new();
+        for (&(a, b), faces) in &beside {
+            for (v, w) in [(a, b), (b, a)] {
+                let creased = self.creases.contains(&(a, b)) && sharp[v as usize].len() >= 2;
+                let p = if creased {
+                    scale(add(scale(self.point(v), 2.0), self.point(w)), 1.0 / 3.0)
+                } else {
+                    mean(faces.iter().map(|&f| inner_at(f, v)))
+                };
+                border.insert((v, w), p);
+            }
+        }
+        self.faces
+            .iter()
+            .enumerate()
+            .map(|(f, face)| {
+                let [a, b, c, d] = std::array::from_fn(|k| face[k]);
+                let at = |v: u32| corner[v as usize];
+                let edge = |v: u32, w: u32| border[&(v, w)];
+                [
+                    [at(a), edge(a, d), edge(d, a), at(d)],
+                    [edge(a, b), inner[f][0], inner[f][3], edge(d, c)],
+                    [edge(b, a), inner[f][1], inner[f][2], edge(c, d)],
+                    [at(b), edge(b, c), edge(c, b), at(c)],
+                ]
+            })
+            .collect()
+    }
+
     /// The face of the cage whose part of the surface is nearest to `at`.
     pub fn face_at(&self, at: V3) -> Result<usize, String> {
         let surface = self.surface()?;
@@ -647,5 +774,37 @@ mod tests {
         let mut broken = cage.clone();
         broken.faces.pop();
         assert!(broken.surface().is_err());
+    }
+
+    #[test]
+    fn patches_meet_along_their_borders() {
+        let mut cage = Cage::cuboid([20.0; 3], [-10.0; 3]).unwrap();
+        let top = cage.face_at([0.0, 0.0, 10.0]).unwrap();
+        cage.extrude(top, 8.0).unwrap();
+        cage.crease_face(top, true).unwrap();
+        for cage in [cage, Cage::cylinder(10.0, 20.0, [0.0; 3]).unwrap()] {
+            let patches = cage.patches().unwrap();
+            assert_eq!(
+                patches.len(),
+                cage.faces.iter().map(Vec::len).sum::<usize>()
+            );
+            // Every border is walked once each way.
+            let bits = |p: V3| p.map(f64::to_bits);
+            let mut borders = BTreeSet::new();
+            let mut reversed = Vec::new();
+            for p in &patches {
+                let down: [V3; 4] = [p[0][0], p[1][0], p[2][0], p[3][0]];
+                let right: [V3; 4] = p[3];
+                let up: [V3; 4] = [p[3][3], p[2][3], p[1][3], p[0][3]];
+                let left: [V3; 4] = [p[0][3], p[0][2], p[0][1], p[0][0]];
+                for border in [down, right, up, left] {
+                    assert!(borders.insert(border.map(bits)));
+                    let mut back = border;
+                    back.reverse();
+                    reversed.push(back.map(bits));
+                }
+            }
+            assert!(reversed.iter().all(|b| borders.contains(b)));
+        }
     }
 }
