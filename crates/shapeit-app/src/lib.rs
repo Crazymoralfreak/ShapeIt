@@ -42,6 +42,7 @@ mod sidebar;
 mod size_edit;
 mod size_labels;
 mod sketch_mode;
+mod sketch_places;
 mod strength_ui;
 mod subd_ui;
 mod table_ui;

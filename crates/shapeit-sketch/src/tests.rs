@@ -306,7 +306,10 @@ fn snaps_prefer_points_then_centres_then_crossings() {
         snap::snap(&s, [30.2, 0.1], opts, &[]).unwrap().target,
         snap::Target::Center(circle)
     );
-    let on = snap::snap(&s, [34.3, 0.4], opts, &[]).unwrap();
+    // The side of a circle is found before the circle itself.
+    let side = snap::snap(&s, [34.3, 0.4], opts, &[]).unwrap();
+    assert_eq!(side.target, snap::Target::Quadrant(circle));
+    let on = snap::snap(&s, [33.0, 3.0], opts, &[]).unwrap();
     assert_eq!(on.target, snap::Target::On(circle));
     assert!((on.at[0] - 30.0).hypot(on.at[1]) - 4.0 < 1e-9);
     let grid = snap::snap(&s, [20.3, 9.8], opts, &[]).unwrap();
@@ -570,5 +573,42 @@ fn a_sketch_in_space_is_held_by_axes_and_lengths() {
     assert!(
         arc.iter()
             .all(|p| (p[0].hypot(p[1]) - 1.0).abs() < 1e-9 && p[1] >= -1e-9)
+    );
+}
+
+#[test]
+fn the_pointer_finds_the_model_quadrants_middles_and_guides() {
+    use snap::{Reference, Target};
+    let mut s = Sketch::new(SketchPlane::xy());
+    let opts = snap::Options {
+        radius: 0.5,
+        grid: None,
+    };
+    let refs = [
+        (Reference::EdgeMiddle, [20.0, 0.0]),
+        (Reference::CircleCentre, [0.0, 0.0]),
+        (Reference::CircleCentre, [10.0, 4.0]),
+    ];
+    let at = |s: &Sketch, p| snap::snap_with(s, p, opts, &[], &refs).map(|f| (f.target, f.at));
+    assert_eq!(
+        at(&s, [20.1, 0.1]),
+        Some((Target::Reference(Reference::EdgeMiddle), [20.0, 0.0]))
+    );
+    assert_eq!(at(&s, [5.1, 2.1]), Some((Target::Between, [5.0, 2.0])));
+    // Level with one place and over another.
+    let (target, to) = at(&s, [20.1, 4.1]).unwrap();
+    assert_eq!(to, [20.0, 4.0]);
+    assert!(matches!(
+        target,
+        Target::Aligned {
+            level: Some(_),
+            upright: Some(_)
+        }
+    ));
+    assert_eq!(at(&s, [7.0, 9.0]), None);
+    let circle = s.add_circle([30.0, 30.0], 5.0).unwrap();
+    assert_eq!(
+        at(&s, [30.1, 35.1]),
+        Some((Target::Quadrant(circle), [30.0, 35.0]))
     );
 }

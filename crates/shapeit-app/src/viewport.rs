@@ -643,13 +643,28 @@ impl ViewportPanel {
                         sizes.angle(*value)
                     } else if let Some(f) = handle.grip.factor(*value) {
                         format!("×{}", shapeit_numbers::format(f, 2, false))
+                    } else if let Some((edge, size)) = handle.grip.edge(*value) {
+                        let sign = match edge {
+                            crate::handles::Grip::Chamfer { .. } => "C",
+                            _ => "R",
+                        };
+                        format!("{sign} {}", sizes.length(size))
                     } else {
-                        format!("{}{}", handle.grip.prefix(), sizes.length(*value))
+                        sizes.length(*value)
                     };
                     Self::badge(&painter, palette, at + egui::vec2(16.0, 18.0), &text);
                 }
             }
-            None => crate::handles::draw(&painter, &handles, hot, colours, ink, &screen),
+            None => {
+                crate::handles::draw(&painter, &handles, hot, colours, ink, &screen);
+                // What the edge's grip does both ways.
+                if let (Some(at), Some(handle)) = (pointer, hot.and_then(|i| handles.get(i)))
+                    && handle.grip.edge(0.0).is_some()
+                {
+                    let hint = tr.tr("handle-edge-hint");
+                    Self::badge(&painter, palette, at + egui::vec2(16.0, 18.0), &hint);
+                }
+            }
         }
         if let (Some(from), Some(to)) = (self.box_from, box_to)
             && response.dragged_by(egui::PointerButton::Primary)

@@ -120,18 +120,19 @@ impl Grip {
         matches!(self, Grip::Rotate { .. })
     }
 
-    /// A rounding cannot go below zero; the others go both ways.
-    pub fn least(&self) -> Option<f64> {
-        matches!(self, Grip::Fillet { .. } | Grip::Chamfer { .. }).then_some(0.0)
-    }
-
-    /// "R " before a radius.
-    pub fn prefix(&self) -> &'static str {
-        match self {
-            Grip::Fillet { .. } => "R ",
-            Grip::Chamfer { .. } => "C ",
-            _ => "",
-        }
+    /// The one grip of an edge: pulled into the body it rounds, pushed
+    /// out of it it chamfers. What it is after a drag of `moved`, and the
+    /// size; `None` for the other grips.
+    pub fn edge(&self, moved: f64) -> Option<(Grip, f64)> {
+        let (Grip::Fillet { body, edges } | Grip::Chamfer { body, edges }) = self else {
+            return None;
+        };
+        let (body, edges) = (*body, edges.clone());
+        Some(if moved < 0.0 {
+            (Grip::Chamfer { body, edges }, -moved)
+        } else {
+            (Grip::Fillet { body, edges }, moved)
+        })
     }
 }
 
@@ -433,55 +434,10 @@ fn body_handles(workspace: &Workspace, body: StepId) -> Vec<Handle> {
     arrows.chain(rings).chain(scale).collect()
 }
 
-/// Two grips for all the selected edges, on the first, pointing into the
-/// body across the edge: in the middle one rounds (dragging it in makes
-/// the radius larger), a quarter along one chamfers.
+/// One grip for all the selected edges, in the middle of the first,
+/// pointing into the body across the edge (see [`Grip::edge`]).
 fn fillet_handles(workspace: &Workspace, body: StepId) -> Vec<Handle> {
-    let Some(round) = fillet_handle(workspace, body) else {
-        return Vec::new();
-    };
-    let Grip::Fillet { edges, .. } = &round.grip else {
-        return vec![round];
-    };
-    let first = workspace.parts.first().map(|(_, p)| *p);
-    let quarter = first
-        .and_then(|p| workspace.measure(body, p))
-        .and_then(|m| match m.measure {
-            Measure::Edge {
-                shape: EdgeShape::Line { start, end },
-                ..
-            } => Some(DVec3::from(start).lerp(DVec3::from(end), 0.25)),
-            Measure::Edge {
-                shape:
-                    EdgeShape::Circle {
-                        centre,
-                        axis,
-                        radius,
-                        ..
-                    },
-                at,
-                ..
-            } => {
-                // A quarter turn round the circle from the label point.
-                let (c, a) = (DVec3::from(centre), DVec3::from(axis).normalize_or_zero());
-                let out = (DVec3::from(at) - c).normalize_or_zero();
-                Some(c + a.cross(out).normalize_or_zero() * radius)
-            }
-            _ => None,
-        });
-    let mut list = Vec::new();
-    if let Some(origin) = quarter {
-        list.push(Handle {
-            grip: Grip::Chamfer {
-                body,
-                edges: edges.clone(),
-            },
-            origin,
-            ..round.clone()
-        });
-    }
-    list.insert(0, round);
-    list
+    fillet_handle(workspace, body).into_iter().collect()
 }
 
 fn fillet_handle(workspace: &Workspace, body: StepId) -> Option<Handle> {

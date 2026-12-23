@@ -1269,6 +1269,8 @@ impl ShapeItApp {
             return;
         }
         self.start_closed = true;
+        // A body waiting for its place is given up: clicks draw now.
+        self.viewport.placing = None;
         let face = self
             .workspace
             .parts
@@ -1365,10 +1367,12 @@ impl ShapeItApp {
             return;
         };
         let camera = self.viewport.camera;
+        let places = crate::sketch_places::on(&self.workspace, &sketch.plane);
         let frame = crate::sketch_mode::Frame {
             camera: &camera,
             rect,
             sketch: &sketch,
+            places: &places,
         };
         let actions = mode.show(ui, &response, frame, palette, &self.tr);
         for action in actions {
@@ -1962,8 +1966,29 @@ impl ShapeItApp {
 /// Handles on the selection (plan Д-39): a drag drives an operation card,
 /// so the step, its preview, Esc and undo are the card's.
 impl ShapeItApp {
+    /// The card a drag of `grip` fills in, at nothing moved yet.
+    fn grip_card(&self, grip: &crate::handles::Grip) -> crate::feature_card::FeatureCard {
+        let units = self.workspace.document().units;
+        let mut card = crate::feature_card::FeatureCard::new(
+            grip.kind(),
+            shapeit_document::StepId(0),
+            Vec::new(),
+            None,
+        )
+        .with_units(units);
+        card.distance = crate::units::length_text(0.0, units);
+        if let crate::handles::Grip::MoveHole { axis, .. } = grip {
+            card.world_axis = *axis;
+        }
+        if let crate::handles::Grip::Rotate { axis, .. } = grip {
+            card.world_axis = *axis;
+            card.degrees = "0".into();
+        }
+        card
+    }
+
     pub(crate) fn handle_event(&mut self, event: crate::viewport::HandleEvent) {
-        use crate::feature_card::{CardAction, FeatureCard};
+        use crate::feature_card::CardAction;
         use crate::viewport::HandleEvent;
         match event {
             HandleEvent::Start(grip) => {
@@ -1974,25 +1999,27 @@ impl ShapeItApp {
                 if self.feature.is_some() {
                     self.feature_action(CardAction::Apply);
                 }
-                let units = self.workspace.document().units;
-                let mut card =
-                    FeatureCard::new(grip.kind(), shapeit_document::StepId(0), Vec::new(), None)
-                        .with_units(units);
-                card.distance = crate::units::length_text(0.0, units);
-                if let crate::handles::Grip::MoveHole { axis, .. } = &grip {
-                    card.world_axis = *axis;
-                }
-                if let crate::handles::Grip::Rotate { axis, .. } = &grip {
-                    card.world_axis = *axis;
-                    card.degrees = "0".into();
-                }
-                self.feature = Some(card);
+                self.feature = Some(self.grip_card(&grip));
                 self.grip_closing = false;
                 self.grip = Some(grip);
             }
             HandleEvent::Drag(moved) => {
-                let Some(grip) = &self.grip else { return };
-                let value = grip.least().map_or(moved, |least| moved.max(least));
+                let Some(mut grip) = self.grip.clone() else {
+                    return;
+                };
+                let mut value = moved;
+                if let Some((now, size)) = grip.edge(moved) {
+                    value = size;
+                    // Rounding and chamfering are different steps, and
+                    // nothing at all is no step: the preview starts over.
+                    let made = self.feature.as_ref().is_some_and(|c| c.step.is_some());
+                    if now != grip || (size == 0.0 && made) {
+                        self.feature_action(CardAction::Cancel);
+                        self.feature = Some(self.grip_card(&now));
+                        self.grip = Some(now.clone());
+                        grip = now;
+                    }
+                }
                 let units = self.workspace.document().units;
                 let turns = grip.turns();
                 let factor = grip.factor(value);

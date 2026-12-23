@@ -2446,7 +2446,7 @@ fn brackets_walk_the_faces_of_the_selected_body() {
 }
 
 #[test]
-fn an_edge_has_a_chamfer_grip_and_push_pull_and_move_are_in_the_menu() {
+fn an_edge_grip_rounds_one_way_and_chamfers_the_other_and_push_pull_and_move_are_in_the_menu() {
     use crate::handles::Grip;
     use crate::viewport::HandleEvent;
     use shapeit_commands::CommandId;
@@ -2474,8 +2474,8 @@ fn an_edge_has_a_chamfer_grip_and_push_pull_and_move_are_in_the_menu() {
         assert!(h.state().workspace.built.errors.is_empty());
     };
 
-    // An edge: a round grip and a chamfer grip; the chamfer grip cuts a
-    // 2 mm chamfer along the 20 mm edge.
+    // An edge has one grip: out of the body it cuts a 2 mm chamfer along
+    // the 20 mm edge.
     let edge = (0..12)
         .find(|&k| {
             let m = h.state().workspace.measure(block, Part::Edge(k));
@@ -2486,15 +2486,15 @@ fn an_edge_has_a_chamfer_grip_and_push_pull_and_move_are_in_the_menu() {
         .workspace
         .pick_part(Some((block, Part::Edge(edge))), false);
     let handles = crate::handles::of_selection(&h.state().workspace);
-    assert_eq!(handles.len(), 2);
-    let chamfer = handles
-        .iter()
-        .find(|x| matches!(x.grip, Grip::Chamfer { .. }))
-        .unwrap()
-        .clone();
+    assert_eq!(handles.len(), 1);
+    let grip = handles[0].grip.clone();
+    assert!(matches!(grip, Grip::Fillet { .. }));
     let before = volume(&h);
-    h.state_mut().handle_event(HandleEvent::Start(chamfer.grip));
-    h.state_mut().handle_event(HandleEvent::Drag(2.0));
+    h.state_mut().handle_event(HandleEvent::Start(grip));
+    // In first, a rounding; then back out past the edge.
+    h.state_mut().handle_event(HandleEvent::Drag(3.0));
+    settle(&mut h);
+    h.state_mut().handle_event(HandleEvent::Drag(-2.0));
     settle(&mut h);
     h.state_mut().handle_event(HandleEvent::End);
     settle(&mut h);
@@ -4268,4 +4268,82 @@ fn a_hole_is_picked_whole_and_carried_by_its_rim() {
         "{centre_x:?}"
     );
     assert_eq!(mesh.face_roots().count(), 7);
+}
+
+#[test]
+fn shapes_are_dragged_out_and_clicked_with_the_mouse() {
+    use crate::sketch_mode::Tool;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.run();
+    let centre = h.state().viewport.last.as_ref().unwrap().0.center();
+    let button = |h: &mut Harness<'static, ShapeItApp>, at: egui::Pos2, pressed: bool| {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    };
+    let move_to = |h: &mut Harness<'static, ShapeItApp>, at: egui::Pos2| {
+        h.event(egui::Event::PointerMoved(at));
+        h.step();
+    };
+    let curves = |h: &Harness<'static, ShapeItApp>| match &h.state().workspace.document().steps[0]
+        .operation
+    {
+        shapeit_document::Operation::Sketch { sketch } => sketch.curves.len(),
+        _ => 0,
+    };
+
+    // A letter takes the tool.
+    h.key_press(egui::Key::R);
+    h.step();
+    assert_eq!(h.state().sketch.as_ref().unwrap().tool, Tool::Rectangle);
+
+    // One drag, from press to release, makes the rectangle.
+    let (a, b) = (
+        centre + egui::vec2(30.0, 30.0),
+        centre + egui::vec2(130.0, 100.0),
+    );
+    move_to(&mut h, a);
+    button(&mut h, a, true);
+    move_to(&mut h, a + egui::vec2(20.0, 20.0));
+    move_to(&mut h, b);
+    button(&mut h, b, false);
+    settle(&mut h);
+    assert_eq!(curves(&h), 4);
+
+    // Two clicks make a circle; the first already shows as a point.
+    h.key_press(egui::Key::C);
+    h.step();
+    let c = centre + egui::vec2(-150.0, -60.0);
+    move_to(&mut h, c);
+    button(&mut h, c, true);
+    button(&mut h, c, false);
+    let size = {
+        let mode = h.state().sketch.as_ref().unwrap();
+        let sketch = match &h.state().workspace.document().steps[0].operation {
+            shapeit_document::Operation::Sketch { sketch } => sketch,
+            _ => unreachable!(),
+        };
+        mode.live_size(sketch, [1000.0, 1000.0], &h.state().tr)
+    };
+    assert!(size.is_some_and(|s| s.starts_with("R ")), "no first point");
+    let d = c + egui::vec2(40.0, 0.0);
+    move_to(&mut h, d);
+    button(&mut h, d, true);
+    button(&mut h, d, false);
+    settle(&mut h);
+    assert_eq!(curves(&h), 5);
+
+    // The new circle shows its diameter; a click opens it for typing.
+    h.get_by_label_contains("Click to set the size: \u{d8}")
+        .click();
+    settle(&mut h);
+    assert!(h.state().sketch.as_ref().unwrap().editing.is_some());
 }

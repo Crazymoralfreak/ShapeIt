@@ -18,7 +18,29 @@ pub enum Target {
     Crossing(CurveId, CurveId),
     /// Somewhere on a curve.
     On(CurveId),
+    /// The top, bottom or side of a circle or arc.
+    Quadrant(CurveId),
+    /// Something of the bodies round the sketch.
+    Reference(Reference),
+    /// Halfway between two centres.
+    Between,
+    /// Level with one point, upright over another, or both: each is the
+    /// point a dashed guide runs from.
+    Aligned {
+        level: Option<[f64; 2]>,
+        upright: Option<[f64; 2]>,
+    },
     Grid,
+}
+
+/// A place of the model on the sketch's plane to draw to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reference {
+    Origin,
+    Vertex,
+    EdgeMiddle,
+    FaceCentre,
+    CircleCentre,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +59,14 @@ impl Snap {
             Target::Center(_) => "snap-center",
             Target::Crossing(..) => "snap-crossing",
             Target::On(_) => "snap-on",
+            Target::Quadrant(_) => "snap-quadrant",
+            Target::Reference(Reference::Origin) => "snap-origin",
+            Target::Reference(Reference::Vertex) => "snap-vertex",
+            Target::Reference(Reference::EdgeMiddle) => "snap-edge-middle",
+            Target::Reference(Reference::FaceCentre) => "snap-face-centre",
+            Target::Reference(Reference::CircleCentre) => "snap-center",
+            Target::Between => "snap-between",
+            Target::Aligned { .. } => "snap-aligned",
             Target::Grid => "snap-grid",
         }
     }
@@ -54,6 +84,18 @@ pub struct Options {
 /// The best snap for the pointer at `p`, leaving out points in `skip`
 /// (the one being dragged).
 pub fn snap(sketch: &Sketch, p: [f64; 2], options: Options, skip: &[PointId]) -> Option<Snap> {
+    snap_with(sketch, p, options, skip, &[])
+}
+
+/// The same with places of the model to land on. Failing everything, the
+/// pointer is brought level with or over a point it is nearly level with.
+pub fn snap_with(
+    sketch: &Sketch,
+    p: [f64; 2],
+    options: Options,
+    skip: &[PointId],
+    references: &[(Reference, [f64; 2])],
+) -> Option<Snap> {
     let near = |q: [f64; 2]| (q[0] - p[0]).hypot(q[1] - p[1]);
     let mut best: Option<(u8, f64, Snap)> = None;
     let mut offer = |rank: u8, at: [f64; 2], target: Target| {
@@ -88,6 +130,10 @@ pub fn snap(sketch: &Sketch, p: [f64; 2], options: Options, skip: &[PointId]) ->
             None => offer(0, point.at, Target::Point(point.id)),
         }
     }
+    for &(kind, at) in references {
+        let rank = if kind == Reference::FaceCentre { 1 } else { 0 };
+        offer(rank, at, Target::Reference(kind));
+    }
     let moving = |c: &Curve| c.geometry.points().iter().any(|q| skip.contains(q));
     for curve in sketch.curves.iter().filter(|c| !moving(c)) {
         if let Geometry::Line { a, b } = curve.geometry {
@@ -96,6 +142,34 @@ pub fn snap(sketch: &Sketch, p: [f64; 2], options: Options, skip: &[PointId]) ->
                 1,
                 [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0],
                 Target::Midpoint(curve.id),
+            );
+        }
+    }
+    // Quadrants of circles, and the middle between any two centres.
+    let mut middles: Vec<[f64; 2]> = references
+        .iter()
+        .filter(|(k, _)| *k == Reference::CircleCentre)
+        .map(|(_, at)| *at)
+        .collect();
+    for curve in sketch.curves.iter().filter(|c| !moving(c)) {
+        if let Geometry::Circle { center, radius } = curve.geometry {
+            let c = sketch.at(center);
+            middles.push(c);
+            for (x, y) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+                offer(
+                    2,
+                    [c[0] + x * radius, c[1] + y * radius],
+                    Target::Quadrant(curve.id),
+                );
+            }
+        }
+    }
+    for (i, a) in middles.iter().enumerate() {
+        for b in &middles[i + 1..] {
+            offer(
+                2,
+                [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0],
+                Target::Between,
             );
         }
     }
@@ -124,7 +198,37 @@ pub fn snap(sketch: &Sketch, p: [f64; 2], options: Options, skip: &[PointId]) ->
         let g = [(p[0] / step).round() * step, (p[1] / step).round() * step];
         offer(4, g, Target::Grid);
     }
-    best.map(|(_, _, s)| s)
+    if let Some((_, _, found)) = best {
+        return Some(found);
+    }
+    // Guides from the points and places of the model.
+    let guides: Vec<[f64; 2]> = sketch
+        .points
+        .iter()
+        .filter(|q| !skip.contains(&q.id))
+        .map(|q| q.at)
+        .chain(references.iter().map(|(_, at)| *at))
+        .collect();
+    let nearest = |axis: usize| {
+        guides
+            .iter()
+            .copied()
+            .filter(|g| (g[axis] - p[axis]).abs() <= options.radius * 0.6)
+            .min_by(|a, b| {
+                (a[axis] - p[axis])
+                    .abs()
+                    .total_cmp(&(b[axis] - p[axis]).abs())
+            })
+    };
+    let (upright, level) = (nearest(0), nearest(1));
+    if upright.is_none() && level.is_none() {
+        return None;
+    }
+    let at = [upright.map_or(p[0], |g| g[0]), level.map_or(p[1], |g| g[1])];
+    Some(Snap {
+        at,
+        target: Target::Aligned { level, upright },
+    })
 }
 
 /// The nearest point of a segment to `p`.
