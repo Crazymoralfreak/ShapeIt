@@ -9,7 +9,7 @@ fn run(document: &mut Document, name: &str, args: Value) {
 }
 
 /// The bushing of the report: two coaxial cylinders joined at their bases
-/// (which the kernel makes a mesh of) with a bore through both.
+/// (once a mesh, now exact) with a bore through both.
 fn bushing() -> Document {
     let mut d = Document::default();
     run(
@@ -70,7 +70,7 @@ fn close(got: f64, expected: f64) {
 }
 
 #[test]
-fn the_rim_of_a_bore_is_bevelled_and_rounded_on_a_mesh_body() {
+fn the_rim_of_a_bore_is_bevelled_and_rounded_of_a_bushing() {
     let plain = bushing();
     let before = volume(&plain);
     for (name, size, expected) in [

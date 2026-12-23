@@ -165,7 +165,7 @@ fn curve_length(curve: &Curve) -> f64 {
 }
 
 /// The circle through the curve, if every sample lies on it.
-fn circle(curve: &Curve) -> Option<(Point3, Vector3, f64)> {
+pub(crate) fn circle(curve: &Curve) -> Option<(Point3, Vector3, f64)> {
     let (t0, t1) = curve.range_tuple();
     let at = |f: f64| curve.subs(t0 + (t1 - t0) * f);
     let (a, b, c) = (at(0.0), at(0.37), at(0.71));

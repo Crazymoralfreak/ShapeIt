@@ -46,6 +46,13 @@ impl Body {
         profile: EdgeProfile,
         reach: f64,
     ) -> Result<Body> {
+        // The rims of a turned body are worked in its half-plane: exact, and
+        // the whole rim however the kernel split it.
+        if let Some(done) = crate::coaxial::fillet(self, points, radius, profile, reach)
+            && !matches!(&done, Err(e) if e.kind != ErrorKind::InvalidInput)
+        {
+            return done;
+        }
         // Some shapes make the kernel give up in the middle of its own
         // work; that is a refusal like any other.
         let exact = catch_unwind(AssertUnwindSafe(|| {
@@ -123,6 +130,24 @@ impl Body {
                     ));
                 }
             }
+        }
+        // A circle the kernel keeps as several arcs is one edge to the user,
+        // and the kernel would round the one arc only.
+        let split = chosen.iter().any(|c| {
+            crate::measure::circle(&c.curve()).is_some_and(|(centre, _, r)| {
+                edges.iter().any(|e| {
+                    e.id() != c.id()
+                        && crate::measure::circle(&e.curve()).is_some_and(|(other, _, q)| {
+                            other.distance(centre) < r * 1e-6 && (q - r).abs() < r * 1e-6
+                        })
+                })
+            })
+        });
+        if split {
+            return Err(CoreError::new(
+                ErrorKind::Unsupported,
+                "the kernel keeps this circle in parts",
+            ));
         }
         let size = self.size();
         let tolerance = (size * 1e-4).max(1e-4);

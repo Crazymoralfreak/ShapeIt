@@ -223,6 +223,11 @@ impl Body {
                     )),
                 };
             }
+            // Turned about one axis, they are combined exactly whatever
+            // faces coincide.
+            if let Some(Ok(body)) = crate::coaxial::boolean(self, other, operation) {
+                return Ok(body);
+            }
             match exact_boolean(a, b, operation) {
                 Ok(body) => return Ok(body),
                 Err(e) => exact_error = Some(e),
