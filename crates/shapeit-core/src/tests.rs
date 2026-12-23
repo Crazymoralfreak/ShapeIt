@@ -1457,3 +1457,24 @@ mod roundings_that_do_not_fit {
         assert!(refused(&disc, &[[5.0, 0.0, 30.0]], 8.0, EdgeProfile::Round));
     }
 }
+
+#[test]
+fn bodies_joined_where_they_touch_leave_no_seam() {
+    let cube = |at| {
+        Primitive::Box {
+            size: [10.0, 10.0, 10.0],
+        }
+        .build(at)
+        .unwrap()
+    };
+    let one = cube([0.0; 3])
+        .boolean(Boolean::Union, &cube([10.0, 0.0, 0.0]))
+        .unwrap();
+    let mesh = one.mesh(DISPLAY_TOLERANCE);
+    // Six faces and twelve edges to pick, not two of each on every side.
+    assert_eq!(mesh.face_roots().count(), 6);
+    let edges: std::collections::BTreeSet<usize> = (0..mesh.edges.len())
+        .filter_map(|k| mesh.edge_root(k))
+        .collect();
+    assert_eq!(edges.len(), 12);
+}
