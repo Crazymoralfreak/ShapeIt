@@ -25,6 +25,7 @@ mod from_drawing_ui;
 mod handles;
 mod help_window;
 mod hints;
+mod keys;
 mod layout;
 mod lessons;
 mod machining_ui;
@@ -213,6 +214,11 @@ struct ShapeItApp {
     clipboard: Vec<shapeit_document::StepId>,
     /// Clicks pick the two things to measure between.
     ruler: bool,
+    /// The interface size being dragged in the settings.
+    scale_draft: Option<u32>,
+    shortcuts_open: bool,
+    /// The command waiting for a new key.
+    capturing: Option<CommandId>,
     /// Everything under the pointer, listed to choose from.
     under: Option<(
         egui::Pos2,
@@ -429,6 +435,9 @@ impl ShapeItApp {
             animations_allowed: false,
             clipboard: Vec::new(),
             ruler: false,
+            scale_draft: None,
+            shortcuts_open: false,
+            capturing: None,
             under: None,
             about_open: false,
             updater: Updater::new(),
@@ -680,6 +689,21 @@ impl ShapeItApp {
                 &self.user_themes,
             ),
         }
+        self.apply_density(ctx);
+    }
+
+    /// Compact, usual or spacious controls, over the theme's style.
+    fn apply_density(&self, ctx: &egui::Context) {
+        let (height, gap, pad) = match self.settings.density {
+            0 => (18.0, 4.0, 1.0),
+            2 => (32.0, 10.0, 6.0),
+            _ => return,
+        };
+        ctx.all_styles_mut(|style| {
+            style.spacing.interact_size.y = height;
+            style.spacing.item_spacing = egui::vec2(gap, gap);
+            style.spacing.button_padding.y = pad;
+        });
     }
 
     fn all_themes(&self) -> impl Iterator<Item = &ThemeSpec> {
@@ -892,6 +916,7 @@ impl ShapeItApp {
             CommandId::ViewIsometric => self.viewport.set_view(StandardView::Isometric),
             CommandId::ViewProjection => self.viewport.toggle_projection(),
             CommandId::ViewSection => self.toggle_section(),
+            CommandId::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
             CommandId::Measure => self.toggle_ruler(),
             CommandId::CopyObjects => self.copy_objects(ctx),
             CommandId::PasteObjects => self.paste_objects(),
@@ -1021,7 +1046,7 @@ impl ShapeItApp {
     ) -> Option<CommandId> {
         let mac = cfg!(target_os = "macos");
         let mut button = egui::Button::new(self.tr.tr(command.label_key));
-        if let Some(s) = self.preset().shortcut(command.id) {
+        if let Some(s) = self.shortcut(command.id) {
             button = button.shortcut_text(s.label_in(mac, &self.layout));
         }
         let item = ui.add(button);
@@ -1042,6 +1067,9 @@ impl ShapeItApp {
                     ui.separator();
                 }
                 for entry in *group {
+                    if app.hidden_on_rail(entry) {
+                        continue;
+                    }
                     chosen = app.rail_entry(ui, palette, entry).or(chosen);
                 }
             }
@@ -1059,6 +1087,22 @@ impl ShapeItApp {
         }
         if let Some(id) = chosen {
             self.run_command(ui.ctx(), id);
+        }
+    }
+
+    /// Whether the user took the entry off the rail.
+    fn hidden_on_rail(&self, entry: &toolbar::Entry) -> bool {
+        matches!(entry, toolbar::Entry::One(id)
+            if self.settings.hidden_tools.iter().any(|n| n == id.name()))
+    }
+
+    fn rail_show_all(&mut self, ui: &mut egui::Ui) {
+        if !self.settings.hidden_tools.is_empty()
+            && ui.button(self.tr.tr("rail-show-all")).clicked()
+        {
+            self.settings.hidden_tools.clear();
+            self.save_settings();
+            ui.close();
         }
     }
 
@@ -1087,7 +1131,7 @@ impl ShapeItApp {
                 let id = *id;
                 let command = shapeit_commands::find(id)?;
                 let name = self.tr.tr(command.label_key);
-                let tip = match self.preset().shortcut(id) {
+                let tip = match self.shortcut(id) {
                     Some(s) => format!("{name}  ({})", s.label_in(mac, &self.layout)),
                     None => name.clone(),
                 };
@@ -1105,6 +1149,14 @@ impl ShapeItApp {
                 if response.clicked() {
                     chosen = Some(id);
                 }
+                response.context_menu(|ui| {
+                    if ui.button(self.tr.tr("rail-hide")).clicked() {
+                        self.settings.hidden_tools.push(id.name().to_owned());
+                        self.save_settings();
+                        ui.close();
+                    }
+                    self.rail_show_all(ui);
+                });
             }
             toolbar::Entry::Many {
                 icon,
@@ -1143,7 +1195,7 @@ impl ShapeItApp {
                             continue;
                         };
                         let mut button = egui::Button::new(self.tr.tr(command.label_key));
-                        if let Some(s) = self.preset().shortcut(id) {
+                        if let Some(s) = self.shortcut(id) {
                             button = button.shortcut_text(s.label_in(mac, &self.layout));
                         }
                         if ui.add_enabled(self.runs_now(id), button).clicked() {
@@ -1370,6 +1422,43 @@ impl ShapeItApp {
                             .changed();
                         ui.end_row();
 
+                        let label = ui.label(self.tr.tr("settings-scale")).id;
+                        // Applied when the slider is let go: resizing the
+                        // window under the pointer would fight the drag.
+                        let mut scale = self.scale_draft.unwrap_or(self.settings.ui_scale);
+                        let slider = ui
+                            .add(
+                                egui::Slider::new(&mut scale, 75..=200)
+                                    .step_by(5.0)
+                                    .suffix(" %"),
+                            )
+                            .labelled_by(label);
+                        if slider.dragged() {
+                            self.scale_draft = Some(scale);
+                        } else if scale != self.settings.ui_scale {
+                            self.scale_draft = None;
+                            self.settings.ui_scale = scale;
+                            changed_updates = true;
+                        }
+                        ui.end_row();
+
+                        ui.label(self.tr.tr("settings-density"));
+                        ui.horizontal(|ui| {
+                            for (value, text) in [
+                                (0, self.tr.tr("density-compact")),
+                                (1, self.tr.tr("density-usual")),
+                                (2, self.tr.tr("density-spacious")),
+                            ] {
+                                if ui
+                                    .selectable_value(&mut self.settings.density, value, text)
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                        ui.end_row();
+
                         ui.label(self.tr.tr("settings-graphics"));
                         changed_updates |= ui
                             .checkbox(
@@ -1491,6 +1580,10 @@ impl ShapeItApp {
     /// can drive it without a real window.
     fn draw(&mut self, ui: &mut egui::Ui) {
         self.viewport.animate = self.animations_allowed && self.settings.animations;
+        let zoom = self.settings.ui_scale.clamp(75, 200) as f32 / 100.0;
+        if (ui.ctx().zoom_factor() - zoom).abs() > 1e-3 {
+            ui.ctx().set_zoom_factor(zoom);
+        }
         let ctx = ui.ctx().clone();
         let _ = self.repaint.set(ctx.clone());
         self.take_dropped(&ctx);
@@ -1530,7 +1623,9 @@ impl ShapeItApp {
                 .is_some_and(sketch_mode::SketchMode::wants_keys);
         let preset = self.preset();
         self.viewport.navigation = preset.navigation();
-        for id in ctx.input(|i| shapeit_commands::triggered_in(i, typing, preset)) {
+        self.capture_keys(&ctx);
+        let typing = typing || self.capturing.is_some();
+        for id in ctx.input(|i| shapeit_commands::triggered_by(i, typing, |id| self.shortcut(id))) {
             self.run_command(&ctx, id);
         }
         // The window hands Ctrl+C and Ctrl+V over as copy and paste, not as
@@ -1618,6 +1713,7 @@ impl ShapeItApp {
             self.view_cards(&ctx, viewport_rect, &palette);
             self.hint_overlay(&ctx, viewport_rect, &palette);
         }
+        self.shortcuts_window(&ctx);
         self.parts_window(&ctx, viewport_rect);
         self.export_card(&ctx, viewport_rect);
         self.import_report(&ctx, viewport_rect);

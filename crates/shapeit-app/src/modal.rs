@@ -5,10 +5,14 @@ use eframe::egui;
 
 fn shape<'a>(window: egui::Window<'a>, ctx: &egui::Context) -> egui::Window<'a> {
     let screen = ctx.content_rect();
+    let room = (screen.height() - 110.0).max(160.0);
     window
         .collapsible(false)
         .vscroll(true)
-        .max_height((screen.height() - 110.0).max(160.0))
+        // Without it a scrolling window stops at egui's usual height, far
+        // short of the screen; with it, it still shrinks to what it holds.
+        .default_height(room)
+        .max_height(room)
         .max_width((screen.width() - 40.0).max(240.0))
         .pivot(egui::Align2::CENTER_CENTER)
         .default_pos(screen.center())

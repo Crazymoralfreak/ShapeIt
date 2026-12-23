@@ -128,6 +128,8 @@ fn help_menu_opens_about_and_the_update_setting_is_saved() {
 
     h.state_mut().settings_open = true;
     h.run();
+    h.get_by_label("Check for updates on start").scroll_to_me();
+    h.run();
     h.get_by_label("Check for updates on start").click();
     h.run();
     assert!(!h.state().settings.updates.check);
@@ -1128,7 +1130,7 @@ fn serve_shows_the_window_in_a_browser_and_takes_its_input() {
         Some(&format!("http://127.0.0.1:{port}")),
     )
     .unwrap();
-    let size = serde_json::json!({"t": "size", "w": 1024, "h": 700, "dpr": 1});
+    let size = serde_json::json!({"t": "size", "w": 1024, "h": 1100, "dpr": 1});
     socket
         .send(tungstenite::Message::Text(size.to_string().into()))
         .unwrap();
@@ -1143,7 +1145,7 @@ fn serve_shows_the_window_in_a_browser_and_takes_its_input() {
         let decoder = png::Decoder::new(std::io::Cursor::new(f.clone()));
         decoder
             .read_info()
-            .map(|r| (r.info().width, r.info().height) != (1024, 700))
+            .map(|r| (r.info().width, r.info().height) != (1024, 1100))
             .unwrap_or(true)
     }) && started.elapsed() < std::time::Duration::from_secs(60)
     {
@@ -1153,7 +1155,7 @@ fn serve_shows_the_window_in_a_browser_and_takes_its_input() {
     }
     let decoder = png::Decoder::new(std::io::Cursor::new(frame.clone().unwrap()));
     let info = decoder.read_info().unwrap();
-    assert_eq!((info.info().width, info.info().height), (1024, 700));
+    assert_eq!((info.info().width, info.info().height), (1024, 1100));
 
     // A click in the picture opens the menu.
     click(&mut socket, named(&nodes, "File").unwrap());
@@ -5135,4 +5137,60 @@ fn the_right_button_opens_a_wheel_of_what_suits_the_selection() {
     h.run();
     assert!(h.state().viewport.placing.is_some());
     assert!(h.query_by_label("Wheel: Sketch").is_none());
+}
+
+#[test]
+fn the_sheet_of_keys_changes_them_and_the_new_key_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().start_closed = true;
+    h.run();
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Slash);
+    h.run();
+    h.get_by_label("Keys of Ruler").scroll_to_me();
+    h.run();
+    h.get_by_label("Keys of Ruler").click();
+    h.run();
+    // B takes the ruler; S, which it takes next, leaves its old owner.
+    h.key_press(Key::B);
+    h.run();
+    assert_eq!(h.state().settings.keys["view.measure"], "B");
+    h.get_by_label("Keys of Ruler").scroll_to_me();
+    h.run();
+    h.get_by_label("Keys of Ruler").click();
+    h.run();
+    h.key_press(Key::S);
+    h.run();
+    assert_eq!(h.state().shortcut(CommandId::NewSketch), None);
+    h.key_press(Key::Escape);
+    h.run();
+    h.key_press(Key::S);
+    h.run();
+    assert!(h.state().ruler);
+    assert!(h.state().sketch.is_none());
+}
+
+#[test]
+fn the_interface_is_scaled_and_tools_are_taken_off_the_rail() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_in(dir.path());
+    app.settings.toolbar = true;
+    let mut h = harness(app);
+    h.state_mut().start_closed = true;
+    h.run();
+    h.get_by_label("Fillet").click_secondary();
+    h.run();
+    h.get_by_label("Take off the rail").click();
+    h.run();
+    assert!(h.query_by_label("Fillet").is_none());
+    assert_eq!(h.state().settings.hidden_tools, ["model.fillet"]);
+    h.get_by_label("Chamfer").click_secondary();
+    h.run();
+    h.get_by_label("Bring back removed tools").click();
+    h.run();
+    h.get_by_label("Fillet");
+
+    h.state_mut().settings.ui_scale = 150;
+    h.run_steps(2);
+    assert!((h.ctx.zoom_factor() - 1.5).abs() < 1e-3);
 }

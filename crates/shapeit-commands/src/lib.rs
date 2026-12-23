@@ -52,6 +52,32 @@ impl Shortcut {
         }
     }
 
+    /// As kept in the settings: `ctrl+shift+K`.
+    pub fn to_text(&self) -> String {
+        let mut text = String::new();
+        for (held, name) in [
+            (self.command, "ctrl+"),
+            (self.shift, "shift+"),
+            (self.alt, "alt+"),
+        ] {
+            if held {
+                text.push_str(name);
+            }
+        }
+        text + self.key.name()
+    }
+
+    pub fn from_text(text: &str) -> Option<Self> {
+        let mut parts: Vec<&str> = text.split('+').collect();
+        let key = Key::from_name(parts.pop()?)?;
+        Some(Self {
+            command: parts.contains(&"ctrl"),
+            shift: parts.contains(&"shift"),
+            alt: parts.contains(&"alt"),
+            key,
+        })
+    }
+
     /// Whether `modifiers` match exactly.
     pub fn matches_modifiers(&self, modifiers: Modifiers) -> bool {
         modifiers.command == self.command
@@ -292,6 +318,7 @@ pub enum CommandId {
     ViewIsolate,
     ViewSeeThrough,
     ViewNormalTo,
+    Shortcuts,
     Measure,
     ToggleChat,
 }
@@ -390,6 +417,7 @@ impl CommandId {
             CommandId::CheckUpdates => "app.check-updates",
             CommandId::About => "app.about",
             CommandId::Help => "app.help",
+            CommandId::Shortcuts => "app.shortcuts",
             CommandId::Lessons => "app.lessons",
             CommandId::ReportProblem => "app.report-problem",
             CommandId::ExportSettings => "app.export-settings",
@@ -1040,6 +1068,17 @@ pub const COMMANDS: &[Command] = &[
         shortcut: Some(Shortcut::command(Key::K)),
     },
     Command {
+        id: CommandId::Shortcuts,
+        menu: Menu::Help,
+        label_key: "cmd-shortcuts",
+        shortcut: Some(Shortcut {
+            command: false,
+            shift: true,
+            alt: false,
+            key: Key::Slash,
+        }),
+    },
+    Command {
         id: CommandId::Help,
         menu: Menu::Help,
         label_key: "cmd-help",
@@ -1270,6 +1309,15 @@ pub fn triggered(input: &egui::InputState, typing: bool) -> Vec<CommandId> {
 
 /// Commands whose shortcut in `preset` was pressed this frame.
 pub fn triggered_in(input: &egui::InputState, typing: bool, preset: Preset) -> Vec<CommandId> {
+    triggered_by(input, typing, |id| preset.shortcut(id))
+}
+
+/// The commands whose keys, as `keys` gives them, went down this frame.
+pub fn triggered_by(
+    input: &egui::InputState,
+    typing: bool,
+    keys: impl Fn(CommandId) -> Option<Shortcut>,
+) -> Vec<CommandId> {
     let mut out = Vec::new();
     for event in &input.events {
         if let egui::Event::Key {
@@ -1285,7 +1333,7 @@ pub fn triggered_in(input: &egui::InputState, typing: bool, preset: Preset) -> V
                 COMMANDS
                     .iter()
                     .filter(|c| {
-                        preset.shortcut(c.id).is_some_and(|s| {
+                        keys(c.id).is_some_and(|s| {
                             s.key == physical
                                 && s.matches_modifiers(*modifiers)
                                 && (!typing || s.works_while_typing())

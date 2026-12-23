@@ -142,6 +142,14 @@ pub struct Settings {
     pub toolbar_labels: bool,
     /// Views and panels move smoothly instead of jumping.
     pub animations: bool,
+    /// The size of the interface, per cent (75–200).
+    pub ui_scale: u32,
+    /// Room between controls: 0 compact, 1 usual, 2 spacious (touch, pen).
+    pub density: u8,
+    /// Keys changed by the user: command name to keys, empty for none.
+    pub keys: std::collections::BTreeMap<String, String>,
+    /// Commands taken off the tool rail.
+    pub hidden_tools: Vec<String>,
     /// The history timeline along the bottom of the view (plan phase 5).
     pub timeline: bool,
     /// How far each lesson went, by its id.
@@ -226,6 +234,10 @@ impl Default for Settings {
             toolbar: true,
             toolbar_labels: true,
             animations: true,
+            ui_scale: 100,
+            density: 1,
+            keys: Default::default(),
+            hidden_tools: Vec::new(),
             timeline: true,
             lessons: std::collections::BTreeMap::new(),
             preset: "shapeit".to_owned(),

@@ -992,12 +992,17 @@ impl ShapeItApp {
         }
         let palette = self.palette(ctx);
         let saved = self.scripts.saved.clone().unwrap_or_default();
+        let keys: std::collections::HashMap<CommandId, String> = shapeit_commands::COMMANDS
+            .iter()
+            .filter_map(|c| {
+                let s = self.shortcut(c.id)?;
+                Some((c.id, s.label_in(cfg!(target_os = "macos"), &self.layout)))
+            })
+            .collect();
         let Some(finder) = &mut self.scripts.find else {
             return;
         };
         let list = found(&self.tr, &saved, &finder.query);
-        let mac = cfg!(target_os = "macos");
-        let preset = shapeit_commands::Preset::from_id(&self.settings.preset);
         let (down, up, enter, escape) = ctx.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
@@ -1062,10 +1067,9 @@ impl ShapeItApp {
                                 for (n, (label, hint, what)) in list.iter().enumerate() {
                                     let chosen = n == finder.chosen;
                                     let shortcut = match what {
-                                        Found::Command(id) => preset
-                                            .shortcut(*id)
-                                            .map(|s| s.label_in(mac, &self.layout))
-                                            .unwrap_or_default(),
+                                        Found::Command(id) => {
+                                            keys.get(id).cloned().unwrap_or_default()
+                                        }
                                         _ => String::new(),
                                     };
                                     let (rect, response) = ui.allocate_exact_size(
