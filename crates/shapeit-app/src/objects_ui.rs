@@ -20,14 +20,6 @@ pub struct ObjectsUi {
     rename: Option<(Renamed, String, bool)>,
 }
 
-impl ObjectsUi {
-    /// Whether a name is being typed.
-    #[cfg(test)]
-    pub(crate) fn renaming(&self) -> bool {
-        self.rename.is_some()
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 enum Renamed {
     Object(StepId),
@@ -677,5 +669,13 @@ impl ShapeItApp {
             .looks
             .get(&id)
             .is_some_and(|l| l.frozen)
+    }
+}
+
+impl ObjectsUi {
+    /// Whether a name is being typed.
+    #[cfg(test)]
+    pub(crate) fn renaming(&self) -> bool {
+        self.rename.is_some()
     }
 }
