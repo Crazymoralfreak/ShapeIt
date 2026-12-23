@@ -3,7 +3,7 @@
 //! stands on; Z is up.
 
 use serde_json::Value;
-use shapeit_core::building::{self, Gap};
+use shapeit_core::building::{self, Gap, Meeting};
 use shapeit_core::{Body, CoreError, ErrorKind};
 
 use crate::commands::{CommandError, Spec, arg, body, number, optional, vector};
@@ -92,6 +92,65 @@ pub fn wall_line(document: &Document, id: StepId) -> Option<([f64; 3], [f64; 3],
         }) => Some((*from, *to, *thickness)),
         _ => None,
     }
+}
+
+/// The walls each end of the wall step `id` meets: a corner where exactly
+/// one other wall on the same floor ends there, a T where the end stands on
+/// the line of another.
+pub(crate) fn meetings(document: &Document, id: StepId) -> [Option<Meeting>; 2] {
+    let built = document
+        .built_until()
+        .unwrap_or(document.steps.len())
+        .min(document.steps.len());
+    let walls: Vec<([f64; 3], [f64; 3], f64, StepId)> = document.steps[..built]
+        .iter()
+        .filter(|s| !s.suppressed)
+        .filter_map(|s| wall_line(document, s.id).map(|(a, b, t)| (a, b, t, s.id)))
+        .collect();
+    let Some(&(from, to, ..)) = walls.iter().find(|w| w.3 == id) else {
+        return [None, None];
+    };
+    let away = |a: [f64; 3], b: [f64; 3]| {
+        let (x, y) = (b[0] - a[0], b[1] - a[1]);
+        let long = x.hypot(y);
+        (long > 1.0).then(|| [x / long, y / long])
+    };
+    [from, to].map(|end| {
+        let near = |p: [f64; 3]| (p[0] - end[0]).hypot(p[1] - end[1]) < 1.0;
+        let mut corners = Vec::new();
+        let mut through = None;
+        for &(a, b, thickness, other) in &walls {
+            if other == id || (a[2] - end[2]).abs() > 1.0 {
+                continue;
+            }
+            if near(a) || near(b) {
+                let way = if near(a) { away(a, b) } else { away(b, a) };
+                corners.extend(way.map(|way| Meeting {
+                    way,
+                    thickness,
+                    through: false,
+                }));
+                continue;
+            }
+            let Some(way) = away(a, b) else { continue };
+            let (x, y) = (end[0] - a[0], end[1] - a[1]);
+            let at = x * way[0] + y * way[1];
+            let off = (x * way[1] - y * way[0]).abs();
+            let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+            if off < 1.0 && at > 1.0 && at < long - 1.0 {
+                through = Some(Meeting {
+                    way,
+                    thickness,
+                    through: true,
+                });
+            }
+        }
+        match corners[..] {
+            [only] => Some(only),
+            [] => through,
+            _ => None,
+        }
+    })
 }
 
 pub(crate) fn operation(

@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use shapeit_core::building::{self, Gap};
+use shapeit_core::building::{self, Gap, Meeting};
 use shapeit_core::{Body, Cancel, CoreError, ErrorKind, isolate};
 
 use crate::model::{Document, Operation, Step, StepId};
@@ -28,6 +28,9 @@ pub struct StepState {
 }
 
 struct Cached {
+    /// The walls a wall step met: they shape it, though they are other
+    /// steps.
+    meetings: [Option<Meeting>; 2],
     /// The plane of a sketch that followed its face.
     plane: Option<SketchPlane>,
     step: Step,
@@ -128,7 +131,9 @@ impl Model {
             .cache
             .iter()
             .zip(steps)
-            .take_while(|(cached, step)| cached.step == **step)
+            .take_while(|(cached, step)| {
+                cached.step == **step && cached.meetings == crate::bim::meetings(document, step.id)
+            })
             .count();
         self.cache.truncate(same);
         // The document as it is built: sketches on faces that have moved
@@ -174,6 +179,7 @@ impl Model {
                 }
             };
             self.cache.push(Cached {
+                meetings: crate::bim::meetings(document, step.id),
                 step: step.clone(),
                 plane,
                 bodies,
@@ -338,8 +344,9 @@ fn apply(
             thickness,
         } => {
             let (from, to, height, thickness) = (*from, *to, *height, *thickness);
+            let ends = crate::bim::meetings(document, step.id);
             let body = isolate::run(limit, cancel, move || {
-                building::wall(from, to, height, thickness)
+                building::joined_wall(from, to, height, thickness, ends)
             })?;
             after.insert(step.id, body);
         }

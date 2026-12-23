@@ -96,6 +96,87 @@ pub fn wall(from: V3, to: V3, height: f64, thickness: f64) -> Result<Body> {
     slice(from, d, 0.0, length, thickness, from[2], from[2] + height)
 }
 
+/// The wall another one meets at one of its ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Meeting {
+    /// The unit direction of the other wall in plan, from the joint along
+    /// it.
+    pub way: [f64; 2],
+    pub thickness: f64,
+    /// The other wall goes on past the joint (a T), rather than ending at
+    /// it (a corner).
+    pub through: bool,
+}
+
+/// A wall whose ends are cut to the walls they meet: at a corner both are
+/// mitred on the line between their faces, and at a T this one stops at
+/// the face of the other. `meetings` are for `from` and for `to`.
+pub fn joined_wall(
+    from: V3,
+    to: V3,
+    height: f64,
+    thickness: f64,
+    meetings: [Option<Meeting>; 2],
+) -> Result<Body> {
+    let (length, d) = along(from, to)?;
+    if meetings == [None, None] {
+        return wall(from, to, height, thickness);
+    }
+    if !(height >= 10.0 && thickness >= 1.0) {
+        return Err(bad("a wall needs a height and a thickness"));
+    }
+    let across = [-d[1], d[0]];
+    let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
+    let dot = |a: [f64; 2], b: [f64; 2]| a[0] * b[0] + a[1] * b[1];
+    // How far along the wall its side at `t` across ends at one end.
+    let end = |k: usize, t: f64| {
+        let square = if k == 0 { 0.0 } else { length };
+        let Some(other) = meetings[k] else {
+            return square;
+        };
+        // Along this wall from the joint.
+        let u = if k == 0 { d } else { [-d[0], -d[1]] };
+        let w = other.way;
+        let turn = cross(d, w);
+        if turn.abs() < 0.25 {
+            return square;
+        }
+        let normal = [-w[1], w[0]];
+        // The face of the other wall that this side runs into: at a T the
+        // one towards this wall, at a corner the inner one for the inner
+        // side and the outer one for the outer.
+        let towards = if other.through || dot(across, w) * t > 0.0 {
+            u
+        } else {
+            [-u[0], -u[1]]
+        };
+        let sign = dot(normal, towards).signum() * other.thickness / 2.0;
+        let gap = [
+            normal[0] * sign - across[0] * t,
+            normal[1] * sign - across[1] * t,
+        ];
+        square + cross(gap, w) / turn
+    };
+    let half = thickness / 2.0;
+    let at = |s: f64, t: f64| {
+        [
+            from[0] + d[0] * s + across[0] * t,
+            from[1] + d[1] * s + across[1] * t,
+        ]
+    };
+    let (a, b, c, e) = (end(0, -half), end(1, -half), end(1, half), end(0, half));
+    if b - a < 1.0 || c - e < 1.0 {
+        return wall(from, to, height, thickness);
+    }
+    prism(
+        [0.0, 0.0, from[2]],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        &[at(a, -half), at(b, -half), at(c, half), at(e, half)],
+        Extent::Distance { distance: height },
+    )
+}
+
 /// The sizes of an opening in a wall.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Gap {

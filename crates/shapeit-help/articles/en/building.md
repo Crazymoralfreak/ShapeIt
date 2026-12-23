@@ -20,7 +20,7 @@ Floors are the levels that walls, slabs and stairs stand on.
 ## Limitations
 
 - Do not move or rotate a wall with openings: an opening is cut along the line the wall was built on.
-- Wall corners are not joined; walls simply overlap.
+- Walls join by themselves: two walls sharing an end are mitred, and a wall ending on the middle of another stops at its face. Crossings and three walls ending at one point are left as drawn.
 - IFC carries the geometry as triangle meshes, without layers or material properties.
 - IFC cannot be imported.
 
