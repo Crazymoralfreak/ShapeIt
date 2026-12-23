@@ -236,6 +236,77 @@ pub fn write_step(bodies: &[&Body], name: &str) -> Result<String> {
     .map_err(|_| CoreError::new(ErrorKind::Crashed, "the kernel failed writing STEP"))
 }
 
+/// A spline net that is a straight profile turned a whole turn (a cone, a
+/// disc, a cylinder), as the surface of revolution it was written from. As
+/// a net the kernel loses the tip of a cone and the body reads back with
+/// half its volume.
+fn turned(surface: Surface) -> Surface {
+    let Surface::NurbsSurface(net) = &surface else {
+        return surface;
+    };
+    match straight_revolution(net) {
+        Some(turned) => turned,
+        None => surface,
+    }
+}
+
+fn straight_revolution(net: &NurbsSurface<Vector4>) -> Option<Surface> {
+    let rows = net.control_points();
+    let [first, second] = rows.as_slice() else {
+        return None;
+    };
+    if first.len() != 9 || second.len() != 9 || net.vdegree() != 2 {
+        return None;
+    }
+    let at = |p: Vector4| (p.w > 0.0).then(|| Point3::new(p.x / p.w, p.y / p.w, p.z / p.w));
+    let mut circles = Vec::new();
+    for row in [first, second] {
+        let points: Vec<Point3> = row.iter().map(|p| at(*p)).collect::<Option<_>>()?;
+        // A full circle as four quarters: the corners weigh half a root of
+        // two against the points on the circle.
+        let quarter = (0..4).all(|i| {
+            (row[2 * i + 1].w / row[2 * i].w - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-9
+        });
+        if !quarter {
+            return None;
+        }
+        let centre = points[0] + (points[4] - points[0]) / 2.0;
+        circles.push((points, centre));
+    }
+    let size = circles
+        .iter()
+        .map(|(p, c)| (p[0] - *c).magnitude())
+        .fold(0.0, f64::max);
+    let near = size * 1e-7 + 1e-12;
+    let wide = circles
+        .iter()
+        .find(|(p, c)| (p[0] - *c).magnitude() > near)?;
+    let axis = (wide.0[0] - wide.1).cross(wide.0[2] - wide.1).normalize();
+    let origin = wide.1;
+    for (points, centre) in &circles {
+        let radius = (points[0] - *centre).magnitude();
+        // Centred on the axis, and every even point a quarter further on.
+        let off = *centre - origin;
+        if (off - axis * off.dot(axis)).magnitude() > near {
+            return None;
+        }
+        let mut arm = points[0] - *centre;
+        for i in 1..5 {
+            arm = axis.cross(arm);
+            if (points[(2 * i) % 8] - *centre - arm).magnitude() > near {
+                return None;
+            }
+        }
+        if (arm.magnitude() - radius).abs() > near {
+            return None;
+        }
+    }
+    let profile = Curve::Line(Line(circles[0].0[0], circles[1].0[0]));
+    Some(Surface::RevolutionSurface(Processor::new(
+        RevolutionSurface::by_revolution(profile, origin, axis),
+    )))
+}
+
 /// A solid of the kernel's own geometry from one read from STEP.
 fn to_modeling(
     shell: &CompressedShell<Point3, Curve3D, StepSurface>,
@@ -245,7 +316,7 @@ fn to_modeling(
     step.try_mapped(
         |p| Some(*p),
         |c: &Curve3D| Curve::try_from(c).ok(),
-        |s: &StepSurface| Surface::try_from(s).ok(),
+        |s: &StepSurface| Surface::try_from(s).ok().map(turned),
     )
     .ok_or_else(|| "a curve or surface of a kind ShapeIt does not model".to_owned())
 }

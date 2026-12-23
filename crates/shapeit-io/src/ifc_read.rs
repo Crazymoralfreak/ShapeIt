@@ -9,229 +9,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use shapeit_mesh::Soup;
 
+use crate::part21::{Entity, Value, parse};
 use crate::{Error, MAX_TRIANGLES, Named, Result};
 
 type V3 = [f64; 3];
-
-#[derive(Clone, Debug, PartialEq)]
-enum Value {
-    Ref(usize),
-    Number(f64),
-    Text(String),
-    Word(String),
-    List(Vec<Value>),
-    /// A value with its type written before it: `IFCLABEL('x')`.
-    Typed(Vec<Value>),
-    Nothing,
-}
-
-struct Entity {
-    kind: String,
-    args: Vec<Value>,
-}
-
-/// How deep lists and references may nest.
-const DEPTH: usize = 40;
-
-struct Parser<'a> {
-    text: &'a [u8],
-    at: usize,
-}
-
-impl Parser<'_> {
-    fn space(&mut self) {
-        loop {
-            while self.text.get(self.at).is_some_and(u8::is_ascii_whitespace) {
-                self.at += 1;
-            }
-            if self.text[self.at.min(self.text.len())..].starts_with(b"/*") {
-                let rest = &self.text[self.at + 2..];
-                let end = rest.windows(2).position(|w| w == b"*/");
-                self.at = end.map_or(self.text.len(), |e| self.at + 2 + e + 2);
-                continue;
-            }
-            return;
-        }
-    }
-
-    fn peek(&mut self) -> Option<u8> {
-        self.space();
-        self.text.get(self.at).copied()
-    }
-
-    fn word(&mut self) -> String {
-        let from = self.at;
-        while self
-            .text
-            .get(self.at)
-            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
-        {
-            self.at += 1;
-        }
-        String::from_utf8_lossy(&self.text[from..self.at]).to_ascii_uppercase()
-    }
-
-    fn string(&mut self) -> String {
-        let mut raw = Vec::new();
-        self.at += 1;
-        while let Some(&c) = self.text.get(self.at) {
-            self.at += 1;
-            if c == b'\'' {
-                if self.text.get(self.at) == Some(&b'\'') {
-                    self.at += 1;
-                } else {
-                    break;
-                }
-            }
-            raw.push(c);
-        }
-        decode(&String::from_utf8_lossy(&raw))
-    }
-
-    fn value(&mut self, depth: usize) -> Option<Value> {
-        if depth > DEPTH {
-            return None;
-        }
-        match self.peek()? {
-            b'#' => {
-                self.at += 1;
-                self.word().parse().ok().map(Value::Ref)
-            }
-            b'\'' => Some(Value::Text(self.string())),
-            b'(' => self.list(depth).map(Value::List),
-            b'$' | b'*' => {
-                self.at += 1;
-                Some(Value::Nothing)
-            }
-            b'.' => {
-                self.at += 1;
-                let word = self.word();
-                self.at += 1;
-                Some(Value::Word(word))
-            }
-            b'"' => {
-                self.at += 1;
-                while self.text.get(self.at).is_some_and(|c| *c != b'"') {
-                    self.at += 1;
-                }
-                self.at += 1;
-                Some(Value::Nothing)
-            }
-            c if c.is_ascii_digit() || c == b'-' || c == b'+' => {
-                let from = self.at;
-                while self
-                    .text
-                    .get(self.at)
-                    .is_some_and(|c| c.is_ascii_digit() || b".eE+-".contains(c))
-                {
-                    self.at += 1;
-                }
-                std::str::from_utf8(&self.text[from..self.at])
-                    .ok()?
-                    .parse()
-                    .ok()
-                    .map(Value::Number)
-            }
-            c if c.is_ascii_alphabetic() => {
-                self.word();
-                if self.peek()? == b'(' {
-                    self.list(depth).map(Value::Typed)
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        }
-    }
-
-    fn list(&mut self, depth: usize) -> Option<Vec<Value>> {
-        self.at += 1;
-        let mut out = Vec::new();
-        loop {
-            match self.peek()? {
-                b')' => {
-                    self.at += 1;
-                    return Some(out);
-                }
-                b',' => self.at += 1,
-                _ => out.push(self.value(depth + 1)?),
-            }
-        }
-    }
-}
-
-/// `\X2\0414\X0\` and `\X\C4` back into letters.
-fn decode(s: &str) -> String {
-    let mut out = String::new();
-    let mut rest = s;
-    while let Some(i) = rest.find('\\') {
-        out.push_str(&rest[..i]);
-        rest = &rest[i..];
-        if let Some(after) = rest.strip_prefix("\\X2\\") {
-            let end = after.find("\\X0\\").unwrap_or(after.len());
-            let hex: Vec<char> = after[..end].chars().collect();
-            let units = hex
-                .chunks(4)
-                .filter_map(|c| u16::from_str_radix(&c.iter().collect::<String>(), 16).ok());
-            out.extend(char::decode_utf16(units).map(|c| c.unwrap_or('\u{FFFD}')));
-            rest = after.get(end + 4..).unwrap_or("");
-        } else if let Some(after) = rest.strip_prefix("\\X\\") {
-            let code = after.get(..2).and_then(|h| u8::from_str_radix(h, 16).ok());
-            out.extend(code.map(char::from));
-            rest = after.get(2..).unwrap_or("");
-        } else if let Some(after) = rest.strip_prefix("\\\\") {
-            out.push('\\');
-            rest = after;
-        } else {
-            out.push('\\');
-            rest = &rest[1..];
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-fn parse(bytes: &[u8]) -> Result<BTreeMap<usize, Entity>> {
-    let data = bytes
-        .windows(5)
-        .position(|w| w == b"DATA;")
-        .ok_or_else(|| Error::new("this is not an IFC file: it has no data section"))?;
-    let mut p = Parser {
-        text: bytes,
-        at: data + 5,
-    };
-    let mut out = BTreeMap::new();
-    while p.peek() == Some(b'#') {
-        p.at += 1;
-        let id: usize = p
-            .word()
-            .parse()
-            .map_err(|_| Error::new("the IFC file is damaged"))?;
-        let damaged = || Error::new(format!("the IFC file is damaged at #{id}"));
-        if p.peek() != Some(b'=') {
-            return Err(damaged());
-        }
-        p.at += 1;
-        p.space();
-        // A complex entity lists several types in brackets: skipped.
-        let kind = p.word();
-        if kind.is_empty() {
-            while p.peek().is_some_and(|c| c != b';') {
-                p.value(0).ok_or_else(damaged)?;
-            }
-        } else {
-            if p.peek() != Some(b'(') {
-                return Err(damaged());
-            }
-            let args = p.list(0).ok_or_else(damaged)?;
-            out.insert(id, Entity { kind, args });
-        }
-        if p.peek() == Some(b';') {
-            p.at += 1;
-        }
-    }
-    Ok(out)
-}
 
 /// A turn and a shift: the columns are the new axes.
 #[derive(Clone, Copy)]
@@ -298,6 +79,9 @@ fn newell(ring: &[V3]) -> V3 {
     }
     unit(n)
 }
+
+/// How deep placements may nest.
+const DEPTH: usize = 40;
 
 struct Model {
     entities: BTreeMap<usize, Entity>,
@@ -809,7 +593,7 @@ impl Model {
 
 /// What a file held: a mesh per element, and what was left out.
 pub fn read(bytes: &[u8]) -> Result<(Vec<Named>, Vec<String>)> {
-    let entities = parse(bytes)?;
+    let entities = parse(bytes, "IFC")?;
     let unit = Model::units(&entities);
     // Every product has its placement sixth and its shape seventh.
     let elements: Vec<(String, String, Value, Value)> = entities

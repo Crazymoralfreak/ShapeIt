@@ -17,8 +17,9 @@ use shapeit_ui_kit::Palette;
 use crate::ShapeItApp;
 
 /// Formats the export card offers, in its order.
-pub const EXPORT_FORMATS: [Format; 6] = [
+pub const EXPORT_FORMATS: [Format; 7] = [
     Format::Step,
+    Format::Iges,
     Format::Stl,
     Format::ThreeMf,
     Format::Obj,
@@ -700,7 +701,7 @@ impl ShapeItApp {
                             .small()
                             .color(palette.text_muted),
                         );
-                        if card.format != Format::Step {
+                        if !matches!(card.format, Format::Step | Format::Iges) {
                             ui.add_space(8.0);
                             ui.horizontal(|ui| {
                                 let label = ui.label(tr.tr("export-tolerance"));
@@ -1181,6 +1182,7 @@ impl ShapeItApp {
 fn format_hint_key(format: Format) -> &'static str {
     match format {
         Format::Step => "export-hint-step",
+        Format::Iges => "export-hint-iges",
         Format::Stl => "export-hint-stl",
         Format::ThreeMf => "export-hint-3mf",
         Format::Obj => "export-hint-obj",

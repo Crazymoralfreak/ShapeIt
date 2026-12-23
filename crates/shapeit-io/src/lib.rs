@@ -15,7 +15,9 @@ pub mod e57;
 pub mod gltf;
 pub mod ifc;
 pub mod ifc_read;
+pub mod iges;
 pub mod obj;
+mod part21;
 pub mod pdf;
 pub mod ply;
 pub mod slicer;
@@ -94,6 +96,7 @@ pub enum Format {
     KicadPcb,
     Idf,
     Ifc,
+    Iges,
 }
 
 /// What a format holds.
@@ -111,7 +114,7 @@ pub enum Holds {
 }
 
 impl Format {
-    pub const ALL: [Format; 17] = [
+    pub const ALL: [Format; 18] = [
         Format::Shapeit,
         Format::Step,
         Format::Stl,
@@ -129,6 +132,7 @@ impl Format {
         Format::KicadPcb,
         Format::Idf,
         Format::Ifc,
+        Format::Iges,
     ];
 
     /// The file name extensions, the usual one first.
@@ -151,6 +155,7 @@ impl Format {
             Format::KicadPcb => &["kicad_pcb"],
             Format::Idf => &["emn", "brd", "bdf", "idb"],
             Format::Ifc => &["ifc"],
+            Format::Iges => &["igs", "iges"],
         }
     }
 
@@ -162,6 +167,7 @@ impl Format {
             Format::Obj => "OBJ",
             Format::Ply => "PLY",
             Format::Ifc => "IFC",
+            Format::Iges => "IGES",
             Format::ThreeMf => "3MF",
             Format::Glb => "glTF (GLB)",
             Format::Gltf => "glTF",
@@ -179,7 +185,7 @@ impl Format {
     pub fn holds(self) -> Holds {
         match self {
             Format::Shapeit => Holds::Document,
-            Format::Step => Holds::Solids,
+            Format::Step | Format::Iges => Holds::Solids,
             Format::Stl
             | Format::Obj
             | Format::ThreeMf
@@ -202,8 +208,9 @@ impl Format {
     }
 
     /// The formats bodies can be exported to.
-    pub const EXPORT: [Format; 6] = [
+    pub const EXPORT: [Format; 7] = [
         Format::Step,
+        Format::Iges,
         Format::Stl,
         Format::ThreeMf,
         Format::Obj,

@@ -42,3 +42,5 @@ The card shows how far the points lie from the surface. If a cylinder comes out 
 **File → Compare with a file…** compares the open document with another `.shapeit`, STEP or mesh: bodies are paired by name, then by where they are. Each body is shown as unchanged, moved (by how much), changed (volume and faces), or only in one of the files. A body that differs only in how its faces are split, such as the same bracket as an STL, counts as unchanged.
 
 From the command line: `shapeit diff before.shapeit after.step` (exit code 1 when they differ; `--json` for scripts).
+
+**IGES** (`.igs`) is read and written too, with exact surfaces: solids and trimmed surfaces that close into a solid are taken from other programs.

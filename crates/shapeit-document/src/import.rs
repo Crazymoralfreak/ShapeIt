@@ -261,9 +261,20 @@ pub fn read(
 ) -> Result<Read, CoreError> {
     match format.holds() {
         Holds::Solids => {
+            // IGES is turned into the STEP the kernel reads.
+            let turned;
+            let mut left = Vec::new();
+            let bytes = if format == Format::Iges {
+                let (step, skipped) = shapeit_io::iges::to_step(bytes).map_err(from_io)?;
+                (turned, left) = (step, skipped);
+                turned.as_bytes()
+            } else {
+                bytes
+            };
             let read = shapeit_core::exchange::read_step(bytes)?;
+            left.extend(read.skipped);
             let mut out = Read {
-                skipped: read.skipped,
+                skipped: left,
                 ..Read::default()
             };
             for (i, body) in read.bodies.iter().enumerate() {
@@ -455,10 +466,14 @@ pub fn export(
     if bodies.is_empty() {
         return Err(invalid("there is nothing to export"));
     }
-    if format == Format::Step {
+    if matches!(format, Format::Step | Format::Iges) {
         let list: Vec<&Body> = bodies.iter().map(|b| b.1).collect();
         let name = bodies.first().map(|b| b.0.as_str()).unwrap_or("ShapeIt");
-        return shapeit_core::exchange::write_step(&list, name).map(String::into_bytes);
+        let step = shapeit_core::exchange::write_step(&list, name)?;
+        return match format {
+            Format::Iges => shapeit_io::iges::from_step(&step).map_err(from_io),
+            _ => Ok(step.into_bytes()),
+        };
     }
     let parts: Vec<Named> = bodies
         .iter()

@@ -1099,6 +1099,7 @@ export-done = Saved: { $file }
 export-failed = Export failed: { $reason }
 export-open-failed = The file is saved but could not be opened: { $file }
 export-hint-step = Exact surfaces, for other CAD and for making.
+export-hint-iges = Exact surfaces in the older exchange format, for programs that ask for IGES.
 export-hint-stl = Triangles, for any slicer.
 export-hint-3mf = Triangles in millimetres with body names: the best choice for printing.
 export-hint-obj = Triangles with body names, for graphics and exchange.
