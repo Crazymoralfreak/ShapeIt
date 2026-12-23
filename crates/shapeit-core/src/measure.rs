@@ -487,10 +487,15 @@ impl Body {
                 let mut border: HashMap<_, (usize, f64)> = HashMap::new();
                 for i in members {
                     let face = faces.get(i).ok_or_else(missing)?;
-                    let polygon = polygons
-                        .get(i)
-                        .and_then(Option::as_ref)
-                        .ok_or_else(missing)?;
+                    // The kernel now and then fails to mesh one face of
+                    // a cut body a second time: the sizes then come from
+                    // the mesh already shown.
+                    let Some(polygon) = polygons.get(i).and_then(Option::as_ref) else {
+                        return Ok(Measured {
+                            measure: measure_mesh(mesh, element).ok_or_else(missing)?,
+                            exact: false,
+                        });
+                    };
                     let (shape, area) = face_shape(face, polygon, size);
                     pieces.push((shape, area, polygon_centre(polygon)));
                     for edge in face.boundaries().iter().flat_map(|w| w.edge_iter()) {
