@@ -6147,3 +6147,35 @@ fn a_step_is_reopened_and_changed() {
     assert!((hole.diameter - 30.0).abs() < 1e-9, "{}", hole.diameter);
     assert_eq!(h.state().workspace.document().steps.len(), 2);
 }
+
+#[test]
+fn typing_a_size_keeps_the_body_picked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    h.state_mut()
+        .checked_step(
+            "model.cylinder",
+            &serde_json::json!({"radius": 10, "height": 20}),
+            "x",
+        )
+        .unwrap();
+    settle(&mut h);
+    let id = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.selection = vec![id];
+    settle(&mut h);
+    h.get_by_label("Radius").focus();
+    h.run();
+    // Typed digit by digit: nothing changes until Enter, then one step of
+    // the history.
+    let before = h.state().workspace.editor.revision();
+    for digit in ["3", "0"] {
+        h.event(egui::Event::Text(digit.into()));
+        h.step();
+    }
+    assert_eq!(h.state().workspace.editor.revision(), before);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.selection, vec![id]);
+    assert_eq!(h.state().workspace.editor.revision(), before + 1);
+}

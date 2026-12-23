@@ -802,6 +802,9 @@ impl ShapeItApp {
             let response = ui
                 .add(
                     egui::DragValue::new(&mut shown)
+                        // A typed number counts when it is finished, not
+                        // digit by digit.
+                        .update_while_editing(false)
                         .speed(0.5 / per)
                         .range(min / per..=1.0e6 / per)
                         .suffix(suffix.as_str())

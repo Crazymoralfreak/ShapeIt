@@ -306,7 +306,9 @@ impl Workspace {
         if changed || proposal_changed {
             self.compare();
         }
-        if changed {
+        // An older rebuild, cut short by a newer one, may lack bodies: it
+        // must not drop what is picked.
+        if changed && self.shown == self.asked {
             let bodies = &self.built.meshes;
             self.selection.retain(|id| bodies.contains_key(id));
             // A rebuilt body may number its parts anew: keep only what still

@@ -246,7 +246,12 @@ impl Body {
             .and_then(|a| Ok((a, other.facets(tolerance)?)))
             .and_then(|(a, b)| {
                 flat = flat && crate::exchange::all_flat(&a) && crate::exchange::all_flat(&b);
-                a.boolean(operation, &b)
+                a.boolean(operation, &b).or_else(|e| match operation {
+                    // Bodies that only touch have nothing in common,
+                    // and growing one must not invent it.
+                    Boolean::Intersection => Err(e),
+                    _ => nudged(&a, operation, &b).ok_or(e),
+                })
             });
         match (result, exact_error) {
             (Ok(facets), _) => {
@@ -591,4 +596,31 @@ pub fn check_position(p: [f64; 3]) -> Result<()> {
         )),
         None => Ok(()),
     }
+}
+
+/// Faces lying in one plane and covering each other in part can defeat the
+/// mesh boolean. `b` made larger by a few microns about its middle turns
+/// such a touch into a thin overlap, which it can cut.
+fn nudged(a: &Facets, operation: Boolean, b: &Facets) -> Option<Facets> {
+    let mut min = [f64::MAX; 3];
+    let mut max = [f64::MIN; 3];
+    for p in &b.positions {
+        for i in 0..3 {
+            min[i] = min[i].min(p[i]);
+            max[i] = max[i].max(p[i]);
+        }
+    }
+    [0.002, 0.01, 0.05].into_iter().find_map(|by| {
+        let mut grown = b.clone();
+        for p in &mut grown.positions {
+            for i in 0..3 {
+                let middle = (min[i] + max[i]) / 2.0;
+                let half = (max[i] - min[i]) / 2.0;
+                if half > 0.0 {
+                    p[i] = middle + (p[i] - middle) * (1.0 + by / half);
+                }
+            }
+        }
+        a.boolean(operation, &grown).ok()
+    })
 }

@@ -149,12 +149,17 @@ impl Facets {
         // Manifold's output shares its vertices already; welding again may
         // join two that are near but apart and tear it.
         let facets = Facets::indexed(points, &triangles);
-        if facets.check().is_ok() {
-            return Ok(facets.without_sheets().unwrap_or(facets));
-        }
-        let welded = Facets::from_triangles(&facets.positions, &triangles);
-        welded.check()?;
-        Ok(welded)
+        let result = if facets.check().is_ok() {
+            facets.without_sheets().unwrap_or(facets)
+        } else {
+            let welded = Facets::from_triangles(&facets.positions, &triangles);
+            welded.check()?;
+            welded
+        };
+        // A shape that only touches itself along an edge looks closed, but
+        // nothing can be combined with it afterwards.
+        result.manifold(0)?;
+        Ok(result)
     }
 
     /// The mesh without the films of no thickness that coplanar faces can
