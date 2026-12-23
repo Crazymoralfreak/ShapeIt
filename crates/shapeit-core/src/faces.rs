@@ -74,11 +74,26 @@ impl Unholed {
 }
 
 impl Body {
-    /// `None` when the hole is not a plain one of an exact body: the wall
-    /// does not meet whole inner loops of flat faces, or the body is a mesh.
+    /// `None` when the hole is not a plain one: the wall does not meet
+    /// whole openings across its axis, as when another hole crosses it.
     fn unholed(&self, k: usize, base: [f64; 3], axis: [f64; 3], height: f64) -> Option<Unholed> {
-        let Shape::Exact(solid) = &self.shape else {
-            return None;
+        let solid = match &self.shape {
+            Shape::Exact(solid) => solid,
+            Shape::Faceted(facets) => {
+                let wall: Vec<u32> = self
+                    .mesh(DISPLAY_TOLERANCE)
+                    .face_members(k)
+                    .into_iter()
+                    .map(|i| i as u32)
+                    .collect();
+                let (facets, open) = facets.unholed(&wall, base, axis, height)?;
+                return Some(Unholed {
+                    body: Body {
+                        shape: Shape::Faceted(facets),
+                    },
+                    open,
+                });
+            }
         };
         let [shell] = solid.boundaries().as_slice() else {
             return None;

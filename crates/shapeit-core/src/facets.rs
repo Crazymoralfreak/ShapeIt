@@ -150,11 +150,55 @@ impl Facets {
         // join two that are near but apart and tear it.
         let facets = Facets::indexed(points, &triangles);
         if facets.check().is_ok() {
-            return Ok(facets);
+            return Ok(facets.without_sheets().unwrap_or(facets));
         }
         let welded = Facets::from_triangles(&facets.positions, &triangles);
         welded.check()?;
         Ok(welded)
+    }
+
+    /// The mesh without the films of no thickness that coplanar faces can
+    /// leave: pairs of triangles on the same points facing opposite ways.
+    /// `None` when there are none, or the rest would not be closed.
+    fn without_sheets(&self) -> Option<Facets> {
+        let corners: Vec<([usize; 3], u32)> = self
+            .triangles
+            .iter()
+            .zip(&self.faces)
+            .map(|(t, &f)| (t.map(|i| i as usize), f))
+            .collect();
+        let welded = Facets::from_triangles(&self.positions, &corners);
+        // Each set of three points, and how often it faces each way.
+        let turned = |t: &[u32; 3]| {
+            let mut set = *t;
+            set.sort_unstable();
+            let first = t.iter().position(|&i| i == set[0]).unwrap_or(0);
+            (set, t[(first + 1) % 3] == set[1])
+        };
+        let mut net: HashMap<[u32; 3], i32> = HashMap::new();
+        for t in &welded.triangles {
+            let (set, way) = turned(t);
+            *net.entry(set).or_default() += if way { 1 } else { -1 };
+        }
+        let mut out = Facets {
+            positions: welded.positions.clone(),
+            face_count: welded.face_count,
+            ..Facets::default()
+        };
+        for (t, &face) in welded.triangles.iter().zip(&welded.faces) {
+            let (set, way) = turned(t);
+            let left = net.entry(set).or_default();
+            if *left != 0 && (*left > 0) == way {
+                *left -= if way { 1 } else { -1 };
+                out.triangles.push(*t);
+                out.faces.push(face);
+            }
+        }
+        if out.triangles.len() == self.triangles.len() {
+            return None;
+        }
+        out.check().ok()?;
+        Some(out)
     }
 
     /// Triangles on shared points, without welding; collapsed ones dropped.
@@ -176,6 +220,138 @@ impl Facets {
         }
         out.face_count = renumber.len() as u32;
         out
+    }
+
+    /// Takes a round hole out of the mesh: the triangles of the `wall`
+    /// faces (and of a bottom they alone surround) go, and each opening is
+    /// closed flat. `None` unless every opening lies across `axis`, as it
+    /// does when nothing else crosses the hole. Also says whether the hole
+    /// was open at its lower and at its upper end.
+    pub(crate) fn unholed(
+        &self,
+        wall: &[u32],
+        base: [f64; 3],
+        axis: [f64; 3],
+        height: f64,
+    ) -> Option<(Facets, [bool; 2])> {
+        let sides = |t: &[u32; 3]| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
+        let mut gone: Vec<bool> = self.faces.iter().map(|f| wall.contains(f)).collect();
+        let rim: std::collections::HashSet<(u32, u32)> = self
+            .triangles
+            .iter()
+            .zip(&gone)
+            .filter(|(_, g)| **g)
+            .flat_map(|(t, _)| sides(t))
+            .collect();
+        let within = |a: u32, b: u32| rim.contains(&(a, b)) || rim.contains(&(b, a));
+        // The bottom of a blind hole: a face whose every outer side is the
+        // wall's.
+        for face in 0..self.face_count {
+            if wall.contains(&face) {
+                continue;
+            }
+            let own: Vec<usize> = (0..self.triangles.len())
+                .filter(|&i| self.faces[i] == face)
+                .collect();
+            let edges: std::collections::HashSet<(u32, u32)> = own
+                .iter()
+                .flat_map(|&i| sides(&self.triangles[i]))
+                .collect();
+            let mut outer = edges
+                .iter()
+                .filter(|&&(a, b)| !edges.contains(&(b, a)))
+                .peekable();
+            if outer.peek().is_some() && outer.all(|&(a, b)| within(a, b)) {
+                for i in own {
+                    gone[i] = true;
+                }
+            }
+        }
+        let removed: HashMap<(u32, u32), ()> = self
+            .triangles
+            .iter()
+            .zip(&gone)
+            .filter(|(_, g)| **g)
+            .flat_map(|(t, _)| sides(t))
+            .map(|e| (e, ()))
+            .collect();
+        // The face of the triangle left on the other side of each rim edge.
+        let mut beside = HashMap::new();
+        for (i, t) in self.triangles.iter().enumerate() {
+            if !gone[i] {
+                for (a, b) in sides(t) {
+                    if removed.contains_key(&(b, a)) {
+                        beside.insert((b, a), self.faces[i]);
+                    }
+                }
+            }
+        }
+        let mut next: HashMap<u32, u32> = HashMap::new();
+        for &(a, b) in beside.keys() {
+            if next.insert(a, b).is_some() {
+                return None;
+            }
+        }
+        if next.is_empty() {
+            return None;
+        }
+        let mut out = Facets {
+            positions: self.positions.clone(),
+            face_count: self.face_count,
+            ..Facets::default()
+        };
+        for (i, t) in self.triangles.iter().enumerate() {
+            if !gone[i] {
+                out.triangles.push(*t);
+                out.faces.push(self.faces[i]);
+            }
+        }
+        let along = |p: [f64; 3]| (0..3).map(|k| (p[k] - base[k]) * axis[k]).sum::<f64>();
+        let flat = (height * 1e-3).max(1e-3);
+        let mut open = [false; 2];
+        let mut starts: Vec<u32> = next.keys().copied().collect();
+        starts.sort_unstable();
+        for start in starts {
+            if !next.contains_key(&start) {
+                continue;
+            }
+            let mut ring = vec![start];
+            let mut at = next.remove(&start)?;
+            while at != start {
+                ring.push(at);
+                at = next.remove(&at)?;
+            }
+            if ring.len() < 3 {
+                return None;
+            }
+            let points: Vec<[f64; 3]> = ring.iter().map(|&i| self.positions[i as usize]).collect();
+            let level = along(points[0]);
+            if points.iter().any(|&p| (along(p) - level).abs() > flat) {
+                return None;
+            }
+            let centre =
+                [0, 1, 2].map(|k| points.iter().map(|p| p[k]).sum::<f64>() / points.len() as f64);
+            let middle = out.positions.len() as u32;
+            out.positions.push(centre);
+            let mut facing = 0.0;
+            for i in 0..ring.len() {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                let t = [a, b, middle];
+                // Every piece of the lid faces the same way.
+                let way: f64 = (0..3).map(|k| out.normal(&t)[k] * axis[k]).sum();
+                if way * facing < 0.0 {
+                    return None;
+                }
+                if way != 0.0 {
+                    facing = way;
+                }
+                out.triangles.push(t);
+                out.faces.push(*beside.get(&(a, b))?);
+            }
+            open[usize::from(level > height / 2.0)] = true;
+        }
+        out.check().ok()?;
+        Some((out, open))
     }
 
     /// Splits triangles whose edge has open vertices of the other side on

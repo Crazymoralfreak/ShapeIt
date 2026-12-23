@@ -114,6 +114,19 @@ impl Body {
             .iter()
             .map(|e| EdgeFrame::of(shell, &meshed, e))
             .collect();
+        // A rounding wider than the faces beside the edge is no rounding:
+        // the kernel and the cut both make something of it without a word.
+        if let Some(frames) = &frames
+            && let Some(limit) = largest(frames, profile)
+            && radius > limit * (1.0 + 1e-6)
+        {
+            return Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                format!(
+                    "a radius of {radius} mm does not fit the faces beside the edge: at most {limit:.2} mm here"
+                ),
+            ));
+        }
         let before = self.mass_properties(tolerance).volume;
         let expected: Option<f64> = frames
             .as_ref()
@@ -184,6 +197,31 @@ impl Body {
     }
 }
 
+/// The largest radius (or bevel) that stays on the faces beside the chosen
+/// edges; two edges rounded from both sides of a face share its width.
+fn largest(frames: &[EdgeFrame], profile: EdgeProfile) -> Option<f64> {
+    let mut limit: Option<f64> = None;
+    for frame in frames {
+        let theta = frame.angle();
+        let per_setback = match profile {
+            EdgeProfile::Round => (theta / 2.0).tan(),
+            EdgeProfile::Chamfer => 1.0,
+        };
+        for side in 0..2 {
+            let shared = frames.iter().any(|other| {
+                other.edge != frame.edge
+                    && other.faces.contains(&frame.faces[side])
+                    && (other.middle - frame.middle).dot(frame.inward[side])
+                        >= frame.room[side] * 0.999
+            });
+            let room = frame.room[side] / if shared { 2.0 } else { 1.0 };
+            let here = room * per_setback;
+            limit = Some(limit.map_or(here, |l| l.min(here)));
+        }
+    }
+    limit
+}
+
 /// The length of an edge, by samples.
 fn edge_length(edge: &Edge) -> f64 {
     let curve = edge.curve();
@@ -202,6 +240,11 @@ struct EdgeFrame {
     normals: [Vector3; 2],
     inward: [Vector3; 2],
     length: f64,
+    /// How far each face reaches from the edge.
+    room: [f64; 2],
+    /// Which edge of the shell, and which faces lie on it.
+    edge: monstertruck_topology::EdgeId<Curve>,
+    faces: [usize; 2],
     /// For a circular edge: its centre and axis.
     circle: Option<(Point3, Vector3)>,
 }
@@ -227,7 +270,8 @@ impl EdgeFrame {
         }
         let direction = direction.normalize();
         let mut sides = Vec::new();
-        for (face, centroids) in shell.face_iter().zip(meshed) {
+        let mut reaches = Vec::new();
+        for (index, (face, centroids)) in shell.face_iter().zip(meshed).enumerate() {
             let touches = face
                 .boundaries()
                 .iter()
@@ -250,7 +294,18 @@ impl EdgeFrame {
             if side.abs() < 1e-12 {
                 return None;
             }
-            sides.push((n, across * side.signum()));
+            let inward = across * side.signum();
+            let mut far = 0.0_f64;
+            for other in face.boundaries().iter().flat_map(|w| w.edge_iter()) {
+                let curve = other.curve();
+                let (a, b) = curve.range_tuple();
+                for i in 0..=SAMPLES {
+                    let p = curve.subs(a + (b - a) * i as f64 / SAMPLES as f64);
+                    far = far.max((p - middle).dot(inward));
+                }
+            }
+            sides.push((n, inward));
+            reaches.push((far, index));
         }
         let [(n0, t0v), (n1, t1v)] = sides.as_slice() else {
             return None;
@@ -259,13 +314,29 @@ impl EdgeFrame {
         if t0v.dot(*n1) > -1e-6 || t1v.dot(*n0) > -1e-6 {
             return None;
         }
+        let [(far0, face0), (far1, face1)] = reaches.as_slice() else {
+            return None;
+        };
+        let mut room = [*far0, *far1];
         let length = edge_length(edge);
         let circle = if is_straight(&curve, t0, t1) {
             None
         } else {
             Some(circle_of(&curve, t0, t1)?)
         };
+        // On the cap of a round edge the rounding stops at the centre.
+        if let Some((centre, axis)) = circle {
+            let inwards = [*t0v, *t1v];
+            for (room, inward) in room.iter_mut().zip(inwards) {
+                if inward.dot(axis).abs() < 1e-3 && inward.dot(centre - middle) > 0.0 {
+                    *room = room.min((centre - middle).magnitude());
+                }
+            }
+        }
         Some(EdgeFrame {
+            room,
+            edge: edge.id(),
+            faces: [*face0, *face1],
             middle,
             direction,
             normals: [*n0, *n1],

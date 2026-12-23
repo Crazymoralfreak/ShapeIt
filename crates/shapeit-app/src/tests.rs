@@ -5380,3 +5380,118 @@ fn a_sketch_is_started_on_the_cut() {
     settle(&mut h);
     assert!(h.state().sketch.is_some());
 }
+
+/// Edges of the welded triangles that are not shared by exactly two.
+fn open_edges(mesh: &shapeit_core::Mesh) -> usize {
+    let key = |i: u32| mesh.positions[i as usize].map(|v| (v * 1e3).round() as i64);
+    let mut uses = std::collections::BTreeMap::new();
+    for t in mesh.indices.chunks(3) {
+        for k in 0..3 {
+            let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
+            if a != b {
+                *uses.entry(if a < b { (a, b) } else { (b, a) }).or_insert(0) += 1;
+            }
+        }
+    }
+    uses.values().filter(|n| **n != 2).count()
+}
+
+/// The actions that broke in the first trial: a rounding far too big for
+/// its cube, holes from every side of it, crossing inside, then one of them
+/// moved, widened and filled again.
+#[test]
+fn what_broke_in_the_trial_stays_fixed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let volume = |h: &Harness<'static, ShapeItApp>| {
+        h.state()
+            .workspace
+            .built
+            .mass
+            .values()
+            .next()
+            .unwrap()
+            .volume
+    };
+    let sound = |h: &Harness<'static, ShapeItApp>| {
+        let built = &h.state().workspace.built;
+        assert!(built.errors.is_empty(), "{:?}", built.errors);
+        assert_eq!(built.meshes.len(), 1);
+        let mesh = built.meshes.values().next().unwrap();
+        let step = h
+            .state()
+            .workspace
+            .document()
+            .steps
+            .last()
+            .unwrap()
+            .operation
+            .clone();
+        assert_eq!(open_edges(mesh), 0, "{step:?}");
+    };
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [40, 40, 40]}),
+    );
+    add_step(
+        &mut h,
+        "model.fillet",
+        serde_json::json!({"body": "b1", "edges": [[20, 0, 40]], "radius": 57}),
+    );
+    // Said, and the cube is left whole.
+    let errors = &h.state().workspace.built.errors;
+    assert!(
+        errors.len() == 1 && errors[0].1.detail.contains("at most"),
+        "{errors:?}"
+    );
+    assert!((volume(&h) - 64_000.0).abs() < 1.0);
+    let failed = h.state().workspace.document().steps[1].id;
+    h.state_mut()
+        .timeline_action(crate::timeline::TimelineAction::Delete(failed));
+    settle(&mut h);
+
+    let faces = [
+        [8.0, 6.0, 40.0],
+        [8.0, 26.0, 0.0],
+        [20.0, 0.0, 20.0],
+        [40.0, 24.0, 14.0],
+        [0.0, 20.0, 26.0],
+        [32.0, 40.0, 32.0],
+    ];
+    let mut before = volume(&h);
+    for at in faces {
+        add_step(
+            &mut h,
+            "model.hole",
+            serde_json::json!({"body": "b1", "at": at, "diameter": 10}),
+        );
+        sound(&h);
+        assert!(volume(&h) < before - 100.0, "the hole at {at:?}");
+        before = volume(&h);
+    }
+
+    // The hole in the top: wider, moved and filled in.
+    let wall = serde_json::json!([13, 6, 37]);
+    add_step(
+        &mut h,
+        "model.offset_faces",
+        serde_json::json!({"body": "b1", "faces": [wall], "distance": -0.5}),
+    );
+    sound(&h);
+    assert!(volume(&h) < before);
+    before = volume(&h);
+    add_step(
+        &mut h,
+        "model.move_hole",
+        serde_json::json!({"body": "b1", "face": [13.5, 6, 37], "by": [2, 0, 0]}),
+    );
+    sound(&h);
+    add_step(
+        &mut h,
+        "model.delete_faces",
+        serde_json::json!({"body": "b1", "faces": [[15.5, 6, 37]]}),
+    );
+    sound(&h);
+    assert!(volume(&h) > before + 100.0);
+}

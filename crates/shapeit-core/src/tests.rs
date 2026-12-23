@@ -1413,3 +1413,47 @@ mod face_tools {
         );
     }
 }
+
+mod roundings_that_do_not_fit {
+    use super::*;
+    use crate::fillet::EdgeProfile;
+
+    fn built(p: Primitive) -> Body {
+        p.build([0.0; 3]).unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    fn refused(body: &Body, points: &[[f64; 3]], radius: f64, profile: EdgeProfile) -> bool {
+        matches!(
+            body.fillet(points, radius, profile, 0.1),
+            Err(e) if e.detail.contains("at most")
+        )
+    }
+
+    #[test]
+    fn wider_than_the_face_is_refused() {
+        let cube = built(Primitive::Box {
+            size: [40.0, 40.0, 40.0],
+        });
+        let front = [20.0, 0.0, 40.0];
+        for profile in [EdgeProfile::Round, EdgeProfile::Chamfer] {
+            assert!(refused(&cube, &[front], 57.0, profile));
+            assert!(cube.fillet(&[front], 15.0, profile, 0.1).is_ok());
+        }
+        // Two edges across a face share its width.
+        let back = [20.0, 40.0, 40.0];
+        assert!(refused(&cube, &[front, back], 25.0, EdgeProfile::Round));
+        assert!(
+            cube.fillet(&[front, back], 15.0, EdgeProfile::Round, 0.1)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn the_rim_of_a_disc_stops_at_its_radius() {
+        let disc = built(Primitive::Cylinder {
+            radius: 5.0,
+            height: 30.0,
+        });
+        assert!(refused(&disc, &[[5.0, 0.0, 30.0]], 8.0, EdgeProfile::Round));
+    }
+}
