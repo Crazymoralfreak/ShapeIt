@@ -5290,3 +5290,28 @@ fn a_pattern_is_spaced_and_counted_by_its_arrows() {
     assert!(card.count.parse::<f64>().unwrap() > before);
     assert!(card.error.is_none(), "{:?}", card.error);
 }
+
+#[test]
+fn a_button_held_still_lists_what_lies_under_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [40, 40, 10]}),
+    );
+    h.state_mut().start_closed = true;
+    settle(&mut h);
+    let rect = h.state().viewport.last.as_ref().unwrap().0;
+    let at = rect.center();
+    h.hover_at(at);
+    h.run_steps(2);
+    h.drag_at(at);
+    h.run_steps(60);
+    assert!(h.state().under.is_some());
+    h.drop_at(at);
+    h.run_steps(3);
+    // The release is not a click on top of the list.
+    assert!(h.state().under.is_some());
+    assert!(h.state().workspace.selection.is_empty());
+}

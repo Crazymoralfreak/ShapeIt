@@ -74,6 +74,8 @@ pub struct ViewportPanel {
     /// Moves along the dragged axis that would line the body up with
     /// another, found when the drag began.
     snap_to: Vec<f64>,
+    /// The press being held has already opened the list of what is under it.
+    held: bool,
     /// The arrow of an open card, shown instead of the selection's grips.
     pub card_handles: Vec<crate::handles::Handle>,
     /// The view's area and its response in the last frame, for sketch
@@ -85,6 +87,9 @@ pub struct ViewportPanel {
     /// changes with it; set by the window.
     pub environment: Option<std::sync::Arc<(u64, shapeit_render::env::EnvImage)>>,
 }
+
+/// How long a still press takes to list what lies under it.
+const HOLD_SECONDS: f64 = 0.6;
 
 /// What the panel asks the window to do.
 #[derive(Debug, PartialEq)]
@@ -570,11 +575,43 @@ impl ViewportPanel {
                 self.grip = None;
             }
         }
+        // Holding the button still does what Alt and a click do.
+        let pressed = ui.input(|i| {
+            let moved = i.pointer.latest_pos().zip(i.pointer.press_origin());
+            let still = moved.is_some_and(|(now, then)| now.distance(then) < 6.0);
+            i.pointer
+                .press_start_time()
+                .filter(|_| i.pointer.primary_down() && still)
+                .map(|t| i.time - t)
+        });
+        if ui.input(|i| i.pointer.primary_pressed()) {
+            self.held = false;
+        }
         if !sketching
             && placing.is_none()
             && !self.fitting
             && !gripping
             && hot.is_none()
+            && !self.held
+            && response.is_pointer_button_down_on()
+            && let Some(time) = pressed
+            && let Some(at) = response.interact_pointer_pos()
+        {
+            if time >= HOLD_SECONDS {
+                self.held = true;
+                let hits = picking::under(workspace, view, local(at));
+                actions.push(ViewportAction::ListUnder { at, hits });
+            } else {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(HOLD_SECONDS - time));
+            }
+        }
+        if !sketching
+            && placing.is_none()
+            && !self.fitting
+            && !gripping
+            && hot.is_none()
+            && !self.held
             && response.clicked_by(egui::PointerButton::Primary)
             && let Some(at) = response.interact_pointer_pos()
         {
