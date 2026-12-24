@@ -6493,3 +6493,72 @@ fn many_failed_steps_leave_the_status_line_one_row() {
     settle(&mut h);
     assert!(h.query_all_by_label("Turn the step off").count() > 1);
 }
+
+#[test]
+fn a_side_panel_is_pulled_wider_and_stays_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    settle(&mut h);
+    let edge = h.get_by_label("3D view").rect().left();
+    // The edge of the panel, a margin short of where the view starts.
+    let at = egui::pos2(edge - 8.0, 400.0);
+    h.hover_at(at);
+    h.step();
+    h.drag_at(at);
+    h.step();
+    h.hover_at(at + egui::vec2(90.0, 0.0));
+    h.step();
+    h.drop_at(at + egui::vec2(90.0, 0.0));
+    settle(&mut h);
+    let now = h.get_by_label("3D view").rect().left();
+    assert!(now > edge + 60.0, "{edge} -> {now}");
+    // And the width is in the settings for the next start.
+    let kept = h.state().settings.layout["objects"].width.unwrap();
+    assert!(kept > 330, "{kept}");
+}
+
+#[test]
+fn the_properties_panel_is_pulled_wider_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    // The panel is there while something is picked.
+    let body = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.selection = std::iter::once(body).collect();
+    settle(&mut h);
+    let edge = h.get_by_label("3D view").rect().right();
+    assert!(edge < 1200.0, "no properties panel: {edge}");
+    let at = egui::pos2(edge + 8.0, 400.0);
+    h.hover_at(at);
+    h.step();
+    h.drag_at(at);
+    h.step();
+    h.hover_at(at - egui::vec2(90.0, 0.0));
+    h.step();
+    h.drop_at(at - egui::vec2(90.0, 0.0));
+    settle(&mut h);
+    let now = h.get_by_label("3D view").rect().right();
+    assert!(now < edge - 60.0, "{edge} -> {now}");
+}
+
+#[test]
+fn a_kind_of_objects_folds_away_by_its_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    // Nothing picked, so the name is written in the tree alone.
+    h.state_mut().workspace.selection.clear();
+    settle(&mut h);
+    h.get_by_label("Body 1");
+    // "Objects" is the panel and its tab too: the heading is the lowest.
+    let fold = |h: &mut Harness<'static, ShapeItApp>| {
+        h.query_all_by_label("Objects")
+            .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .unwrap()
+            .click();
+        // The fold is animated: let it finish.
+        h.run_steps(40);
+    };
+    fold(&mut h);
+    assert!(h.query_by_label("Body 1").is_none());
+    fold(&mut h);
+    h.get_by_label("Body 1");
+}

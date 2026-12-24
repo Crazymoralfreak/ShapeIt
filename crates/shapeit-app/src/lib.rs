@@ -311,6 +311,9 @@ struct ShapeItApp {
     grip_closing: bool,
     /// The panel being carried to another side.
     moving_panel: Option<layout::PanelId>,
+    /// Changed when the layout is reset, so that egui forgets the widths
+    /// it holds for the panels.
+    layout_epoch: u32,
     /// Files in and out (phase 7).
     exchange: exchange_ui::ExchangeUi,
     /// A picture being traced into a sketch (Д-12).
@@ -501,6 +504,7 @@ impl ShapeItApp {
             grip_pending: false,
             grip_closing: false,
             moving_panel: None,
+            layout_epoch: 0,
             exchange: exchange_ui::ExchangeUi::default(),
             trace: None,
             enclosure: None,

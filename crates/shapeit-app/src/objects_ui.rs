@@ -299,15 +299,20 @@ impl ShapeItApp {
                     continue;
                 }
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new(self.tr.tr(heading_key(heading)))
-                        .small()
-                        .strong()
-                        .color(palette.text_muted),
-                );
-                for &(id, kind) in of_kind {
-                    self.object_row(ui, palette, id, kind, &mut wanted);
-                }
+                // A click on the title folds the whole kind away: sixty
+                // sketches push the bodies out of sight.
+                let title = RichText::new(self.tr.tr(heading_key(heading)))
+                    .small()
+                    .strong()
+                    .color(palette.text_muted);
+                egui::CollapsingHeader::new(title)
+                    .id_salt(("kind", heading_key(heading)))
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for &(id, kind) in of_kind {
+                            self.object_row(ui, palette, id, kind, &mut wanted);
+                        }
+                    });
             }
         });
         if let Some(id) = loose_rows.response.dnd_release_payload::<StepId>() {

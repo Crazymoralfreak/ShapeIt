@@ -202,6 +202,9 @@ pub struct PanelPlace {
     /// `left`, `right`, `top` or `bottom`.
     pub side: String,
     pub folded: bool,
+    /// The width it was pulled to, points; nothing keeps its usual one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u16>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -125,18 +125,51 @@ impl ShapeItApp {
         if !panel.takes(side) {
             return;
         }
+        let width = self.panel_width(panel);
         self.settings.layout.insert(
             panel.name().to_owned(),
             PanelPlace {
                 side: side.name().to_owned(),
                 folded,
+                width,
             },
         );
         self.save_settings();
     }
 
+    fn panel_width(&self, panel: PanelId) -> Option<u16> {
+        self.settings.layout.get(panel.name()).and_then(|p| p.width)
+    }
+
+    /// Keeps the width a panel was pulled to, once the mouse lets go.
+    fn keep_width(&mut self, ctx: &egui::Context, panel: PanelId, side: Side, width: f32) {
+        if !side.upright() || panel == PanelId::Tools || ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let width = width.round().clamp(0.0, f32::from(u16::MAX)) as u16;
+        let place = self
+            .settings
+            .layout
+            .entry(panel.name().to_owned())
+            .or_insert_with(|| PanelPlace {
+                side: side.name().to_owned(),
+                folded: false,
+                width: None,
+            });
+        if place.width != Some(width) {
+            // The first width seen is the usual one: nothing to write down.
+            let pulled = place.width.is_some();
+            place.width = Some(width);
+            if pulled {
+                self.save_settings();
+            }
+        }
+    }
+
     pub(crate) fn reset_layout(&mut self) {
         self.settings.layout.clear();
+        self.layout_epoch = self.layout_epoch.wrapping_add(1);
         self.settings.toolbar = true;
         self.settings.timeline = true;
         self.save_settings();
@@ -145,7 +178,7 @@ impl ShapeItApp {
     /// One panel on its side of the window.
     pub(crate) fn dock(&mut self, root: &mut egui::Ui, palette: &Palette, panel: PanelId) {
         let (side, folded) = self.panel_place(panel);
-        let id = egui::Id::unique(("dock", panel.name(), side.name()));
+        let id = egui::Id::unique(("dock", panel.name(), side.name(), self.layout_epoch));
         let base = match side {
             Side::Left => egui::Panel::left(id),
             Side::Right => egui::Panel::right(id),
@@ -182,14 +215,28 @@ impl ShapeItApp {
             return;
         }
         let base = base.frame(frame);
+        // A side panel is as wide as it was last pulled, and leaves the
+        // view at least half of the window.
+        let widest = (root.available_width() * 0.5).max(240.0);
+        let wide = |usual: f32| self.panel_width(panel).map_or(usual, f32::from);
         let base = match panel {
             PanelId::Tools if side.upright() => base.resizable(false).exact_size(74.0),
             PanelId::Tools | PanelId::History => base.resizable(false),
-            PanelId::Objects => base.resizable(true).default_size(270.0).min_size(220.0),
-            PanelId::Properties => base.resizable(true).default_size(270.0).min_size(230.0),
-            PanelId::Chat => base.resizable(true).default_size(320.0),
+            _ if !side.upright() => base.resizable(true),
+            PanelId::Objects => base
+                .resizable(true)
+                .default_size(wide(270.0))
+                .size_range(220.0..=widest),
+            PanelId::Properties => base
+                .resizable(true)
+                .default_size(wide(270.0))
+                .size_range(230.0..=widest),
+            PanelId::Chat => base
+                .resizable(true)
+                .default_size(wide(320.0))
+                .size_range(240.0..=widest),
         };
-        base.show(root, |ui| {
+        let shown = base.show(root, |ui| {
             // Rows lie beside their title, columns under it.
             if side.upright() {
                 self.panel_header(ui, panel, side, &title);
@@ -201,6 +248,8 @@ impl ShapeItApp {
                 });
             }
         });
+        let width = shown.response.rect.width();
+        self.keep_width(root.ctx(), panel, side, width);
     }
 
     /// The title a panel is taken by, and the fold button.

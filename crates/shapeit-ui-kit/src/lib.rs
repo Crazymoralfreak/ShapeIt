@@ -486,6 +486,8 @@ fn apply_shape(ctx: &egui::Context) {
         // A label over a card must not take the card's click. Text that is
         // worth copying asks for it itself.
         style.interaction.selectable_labels = false;
+        // The edge of a side panel is easy to take hold of.
+        style.interaction.resize_grab_radius_side = 8.0;
         for (name, size) in [
             (TextStyle::Heading, 18.0),
             (TextStyle::Body, 14.0),
