@@ -442,6 +442,17 @@ impl ViewportPanel {
             .on_hover_cursor(egui::CursorIcon::Default);
         let label = tr.tr("viewport-label");
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, label.clone()));
+        // A panel that opens or closes beside the view must not move the
+        // model from under the pointer.
+        if let Some((before, _)) = &self.last
+            && *before != rect
+        {
+            let by = before.center() - rect.center();
+            self.camera.pan(
+                DVec2::new(f64::from(by.x), f64::from(by.y)),
+                f64::from(rect.height()),
+            );
+        }
         self.step_flight(ui.ctx());
         self.copy_held = ui.input(|i| i.modifiers.command);
         if response.drag_started() {

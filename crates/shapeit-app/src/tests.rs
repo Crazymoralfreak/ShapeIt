@@ -5047,7 +5047,12 @@ fn the_view_flies_to_a_face_and_turns_round_what_is_dragged() {
     let before = h.state().viewport.camera;
     h.key_press(egui::Key::N);
     h.run();
-    assert_eq!(h.state().viewport.camera, before);
+    // Not turned; the target may shift as a notice takes room from the view.
+    let after = h.state().viewport.camera;
+    assert_eq!(
+        (after.yaw, after.pitch, after.distance),
+        (before.yaw, before.pitch, before.distance)
+    );
 
     let body = h.state().workspace.document().steps[0].id;
     let mesh = h.state().workspace.built.meshes[&body].clone();
@@ -6350,4 +6355,42 @@ fn edges_are_gathered_click_by_click_without_shift() {
     assert_eq!(w.parts.len(), 1);
     w.pick_part(None, false);
     assert!(w.parts.is_empty());
+}
+
+#[test]
+fn a_panel_that_opens_beside_the_view_leaves_the_model_where_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().workspace.change("Box", |d| {
+        let c = shapeit_document::commands::command(
+            d,
+            "model.box",
+            &serde_json::json!({"size": [10, 10, 10]}),
+        )
+        .unwrap();
+        shapeit_document::commands::apply(d, c);
+    });
+    settle(&mut h);
+    let corner = |h: &Harness<'static, ShapeItApp>| {
+        let rect = h.get_by_label("3D view").rect();
+        let camera = h.state().viewport.camera;
+        let view = crate::picking::View {
+            camera: &camera,
+            width: f64::from(rect.width()),
+            height: f64::from(rect.height()),
+        };
+        let at = view
+            .project(shapeit_render::glam::DVec3::new(10.0, 10.0, 10.0))
+            .unwrap();
+        (rect, rect.center() + egui::vec2(at.x as f32, at.y as f32))
+    };
+    let (narrow_before, before) = corner(&h);
+    // A selection opens the panel of properties.
+    h.state_mut()
+        .workspace
+        .select(Some(shapeit_document::StepId(1)), false);
+    h.run();
+    let (narrow_after, after) = corner(&h);
+    assert_ne!(narrow_before, narrow_after, "the view did not change size");
+    assert!(before.distance(after) < 4.0, "{before:?} {after:?}");
 }
