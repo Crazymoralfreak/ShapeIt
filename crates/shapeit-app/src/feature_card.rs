@@ -24,6 +24,7 @@ pub enum CardAction {
 /// pitch of the nearest size when none does.
 pub fn thread_for(solid: &shapeit_core::Body, face: [f64; 3], across: f64) -> (f64, f64) {
     let rows = shapeit_library::standards::METRIC;
+    let mesh = solid.mesh(shapeit_core::mesh::DISPLAY_TOLERANCE);
     let best = rows
         .iter()
         .filter_map(|m| {
@@ -33,7 +34,7 @@ pub fn thread_for(solid: &shapeit_core::Body, face: [f64; 3], across: f64) -> (f
                 length: None,
                 flip: false,
             };
-            let place = solid.thread_place(face, &thread, 0.5).ok()?;
+            let place = solid.thread_place_on(&mesh, face, &thread, 0.5).ok()?;
             // A rod is the nominal width, a hole the tap drill.
             let meant = if place.internal { m.d - m.pitch } else { m.d };
             Some(((across - meant).abs(), (m.d, m.pitch)))

@@ -5,6 +5,7 @@
 
 use monstertruck_modeling::*;
 
+use crate::Mesh;
 use crate::body::{Body, Boolean, Shape};
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::measure::{Element, FaceShape, Measure};
@@ -16,7 +17,11 @@ const LEAST: f64 = 1e-6;
 impl Body {
     /// The index of the face of this body nearest `at`, and how far it is.
     pub fn face_near(&self, at: [f64; 3]) -> Option<(usize, f64)> {
-        let mesh = self.mesh(DISPLAY_TOLERANCE);
+        self.face_near_on(&self.mesh(DISPLAY_TOLERANCE), at)
+    }
+
+    /// The same with the mesh at [`DISPLAY_TOLERANCE`] at hand.
+    pub(crate) fn face_near_on(&self, mesh: &Mesh, at: [f64; 3]) -> Option<(usize, f64)> {
         let p = Point3::new(at[0], at[1], at[2]);
         mesh.faces
             .iter()

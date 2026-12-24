@@ -1928,7 +1928,7 @@ impl ShapeItApp {
                 .project(p, f64::from(rect.width()), f64::from(rect.height()))
                 .map(|s| rect.min + egui::vec2(s.x as f32, s.y as f32))
         };
-        for noted in shapeit_document::threads::noted(document, &self.workspace.built.bodies) {
+        for noted in &self.workspace.built.threads {
             let hidden = document.looks.get(&noted.body).is_some_and(|l| l.hidden);
             if hidden || self.workspace.left_out(noted.body) {
                 continue;

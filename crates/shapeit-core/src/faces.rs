@@ -73,6 +73,33 @@ impl Unholed {
     }
 }
 
+/// Whether the outward normal of face `k` points away from its axis.
+fn bulges(mesh: &crate::Mesh, k: usize, base: [f64; 3], axis: [f64; 3]) -> Result<bool> {
+    let &(start, end) = mesh
+        .faces
+        .get(k)
+        .ok_or_else(|| CoreError::new(ErrorKind::InvalidResult, "the face is gone"))?;
+    let mut sum = 0.0;
+    for t in start..end {
+        let Some(c) = mesh.indices.get(3 * t as usize..3 * t as usize + 3) else {
+            continue;
+        };
+        let p = [0, 1, 2].map(|i| mesh.positions[c[i] as usize].map(f64::from));
+        let u = [0, 1, 2].map(|i| p[1][i] - p[0][i]);
+        let v = [0, 1, 2].map(|i| p[2][i] - p[0][i]);
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let mid = [0, 1, 2].map(|i| (p[0][i] + p[1][i] + p[2][i]) / 3.0);
+        let off = [0, 1, 2].map(|i| mid[i] - base[i]);
+        let radial = add(off, axis, -dot(off, axis));
+        sum += dot(n, radial);
+    }
+    Ok(sum > 0.0)
+}
+
 impl Body {
     /// `None` when the hole is not a plain one: the wall does not meet
     /// whole openings across its axis, as when another hole crosses it.
@@ -163,13 +190,24 @@ impl Body {
     }
 
     pub(crate) fn face_kind(&self, at: [f64; 3], reach: f64) -> Result<(usize, Kind)> {
+        self.face_kind_on(&self.mesh(DISPLAY_TOLERANCE), at, reach)
+    }
+
+    /// The same with the mesh at [`DISPLAY_TOLERANCE`] at hand: making it
+    /// is by far the longest part.
+    pub(crate) fn face_kind_on(
+        &self,
+        mesh: &crate::Mesh,
+        at: [f64; 3],
+        reach: f64,
+    ) -> Result<(usize, Kind)> {
         let (k, gap) = self
-            .face_near(at)
+            .face_near_on(mesh, at)
             .ok_or_else(|| bad("the body has no faces"))?;
         if gap > reach {
             return Err(bad("no face of the body is at the point given"));
         }
-        match self.measure(Element::Face(k))?.measure {
+        match self.measure_on(Element::Face(k), mesh)?.measure {
             Measure::Face {
                 shape: FaceShape::Plane { .. },
                 ..
@@ -184,7 +222,7 @@ impl Body {
                     },
                 ..
             } => {
-                let convex = self.bulges(k, base, axis)?;
+                let convex = bulges(mesh, k, base, axis)?;
                 Ok((
                     k,
                     Kind::Round {
@@ -198,34 +236,6 @@ impl Body {
             }
             _ => Err(bad("the face at the point given is neither flat nor round")),
         }
-    }
-
-    /// Whether the outward normal of face `k` points away from its axis.
-    fn bulges(&self, k: usize, base: [f64; 3], axis: [f64; 3]) -> Result<bool> {
-        let mesh = self.mesh(DISPLAY_TOLERANCE);
-        let &(start, end) = mesh
-            .faces
-            .get(k)
-            .ok_or_else(|| CoreError::new(ErrorKind::InvalidResult, "the face is gone"))?;
-        let mut sum = 0.0;
-        for t in start..end {
-            let Some(c) = mesh.indices.get(3 * t as usize..3 * t as usize + 3) else {
-                continue;
-            };
-            let p = [0, 1, 2].map(|i| mesh.positions[c[i] as usize].map(f64::from));
-            let u = [0, 1, 2].map(|i| p[1][i] - p[0][i]);
-            let v = [0, 1, 2].map(|i| p[2][i] - p[0][i]);
-            let n = [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ];
-            let mid = [0, 1, 2].map(|i| (p[0][i] + p[1][i] + p[2][i]) / 3.0);
-            let off = [0, 1, 2].map(|i| mid[i] - base[i]);
-            let radial = add(off, axis, -dot(off, axis));
-            sum += dot(n, radial);
-        }
-        Ok(sum > 0.0)
     }
 
     /// A round body along `axis` from `base`, `height` long, between radii

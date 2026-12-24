@@ -6955,6 +6955,8 @@ fn a_thread_is_put_on_the_picked_round_face() {
         &h.state().workspace.built.bodies,
     );
     assert_eq!(noted.len(), 1);
+    // The view marks what the rebuild found, not what it finds each frame.
+    assert_eq!(h.state().workspace.built.threads, noted);
     assert!(!noted[0].place.internal);
     assert!((h.state().workspace.built.mass[&body].volume - smooth).abs() < 1.0);
 

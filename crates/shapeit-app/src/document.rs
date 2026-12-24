@@ -32,6 +32,9 @@ pub struct Built {
     pub faceted: std::collections::BTreeSet<StepId>,
     /// The rebuild was stopped; the model is behind the document.
     pub cancelled: bool,
+    /// Threads only noted, for the view to mark: found once per rebuild,
+    /// since looking for them in every frame froze a big model.
+    pub threads: Vec<shapeit_document::threads::Noted>,
 }
 
 /// Which document a rebuild is of.
@@ -136,6 +139,13 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
             }
             Err(e) => built.errors.push((id, e)),
         }
+    }
+    let (noted, shown) = (document.clone(), built.bodies.clone());
+    match isolate::run(isolate::DEFAULT_LIMIT, cancel, move || {
+        Ok(shapeit_document::threads::noted(&noted, &shown))
+    }) {
+        Ok(threads) => built.threads = threads,
+        Err(e) => built.cancelled |= e.kind == shapeit_core::ErrorKind::Cancelled,
     }
     built
 }

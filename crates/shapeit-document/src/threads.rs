@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use glam::{DQuat, DVec3};
-use shapeit_core::{Body, Thread, ThreadPlace};
+use shapeit_core::{Body, Thread, ThreadPlace, mesh::DISPLAY_TOLERANCE};
 
 use crate::{Document, Operation, StepId};
 
@@ -23,6 +23,7 @@ pub struct Noted {
 pub fn noted(document: &Document, bodies: &BTreeMap<StepId, Body>) -> Vec<Noted> {
     let steps = &document.steps;
     let mut out = Vec::new();
+    let mut meshes = BTreeMap::new();
     for (i, step) in steps.iter().enumerate() {
         let Operation::Thread {
             body,
@@ -67,9 +68,14 @@ pub fn noted(document: &Document, bodies: &BTreeMap<StepId, Body>) -> Vec<Noted>
             length,
             flip,
         };
-        let place = bodies
-            .get(&body)
-            .and_then(|solid| solid.thread_place(at.to_array(), &thread, 0.5).ok());
+        let place = bodies.get(&body).and_then(|solid| {
+            let mesh = meshes
+                .entry(body)
+                .or_insert_with(|| solid.mesh(DISPLAY_TOLERANCE));
+            solid
+                .thread_place_on(mesh, at.to_array(), &thread, 0.5)
+                .ok()
+        });
         if let Some(place) = place {
             out.push(Noted {
                 step: step.id,
