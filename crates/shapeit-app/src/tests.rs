@@ -7640,17 +7640,27 @@ fn a_copy_put_off_or_already_saved_is_not_offered_again() {
     }
     let mut h = harness(app_in(dir.path()));
     h.state_mut().find_orphans();
-    h.run();
+    settle(&mut h);
     assert_eq!(orphans(&autosaves).len(), 1);
     h.get_by_label("Later").click();
     settle(&mut h);
-    // The next start keeps it quiet; the menu brings it back.
+    // New work from another crash is offered by itself, without it.
+    let saver = Autosave::start(&autosaves).unwrap();
+    saver.write(&empty, None, "fresh").unwrap();
+    saver.abandon();
     h.state_mut().find_orphans();
-    h.run();
+    settle(&mut h);
+    assert!(h.query_by_label("fresh").is_some());
+    assert!(h.query_by_label("part").is_none());
+    h.get_by_label("Later").click();
+    settle(&mut h);
+    // The next start keeps quiet; the menu brings them back.
+    h.state_mut().find_orphans();
+    settle(&mut h);
     assert!(h.query_by_label("Recover unsaved work").is_none());
     let ctx = h.ctx.clone();
     h.state_mut()
         .run_command(&ctx, shapeit_commands::CommandId::Recover);
-    h.run();
+    settle(&mut h);
     assert!(h.query_by_label("Recover unsaved work").is_some());
 }

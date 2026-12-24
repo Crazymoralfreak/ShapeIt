@@ -26,6 +26,8 @@ pub struct Recovery {
     /// The orphan whose deletion waits for a second click.
     confirm_discard: Option<usize>,
     pub hidden: bool,
+    /// Asked for from the menu: the put-off copies are listed too.
+    show_all: bool,
     /// `DELAY`, or less in tests.
     pub delay: Option<Duration>,
 }
@@ -57,6 +59,7 @@ impl ShapeItApp {
             true
         });
         self.recovery.hidden = found.iter().all(|o| o.meta.postponed);
+        self.recovery.show_all = false;
         self.recovery.orphans = found;
     }
 
@@ -69,6 +72,7 @@ impl ShapeItApp {
             self.notices.push(self.tr.tr("recover-nothing"));
         }
         self.recovery.hidden = false;
+        self.recovery.show_all = true;
     }
 
     /// Writes the copy when it is due; called every frame.
@@ -142,7 +146,14 @@ impl ShapeItApp {
 
     /// The card offering recovered work, over the view.
     pub(crate) fn recovery_card(&mut self, ctx: &egui::Context, palette: &Palette) {
-        if self.recovery.orphans.is_empty() || self.recovery.hidden {
+        let all = self.recovery.show_all;
+        if !self
+            .recovery
+            .orphans
+            .iter()
+            .any(|o| all || !o.meta.postponed)
+            || self.recovery.hidden
+        {
             return;
         }
         let mut open = None;
@@ -160,7 +171,14 @@ impl ShapeItApp {
             egui::ScrollArea::vertical()
                 .max_height(room)
                 .show(ui, |ui| {
-                    for (i, orphan) in self.recovery.orphans.iter().enumerate() {
+                    let all = self.recovery.show_all;
+                    for (i, orphan) in self
+                        .recovery
+                        .orphans
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, o)| all || !o.meta.postponed)
+                    {
                         card(palette).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let title = if orphan.meta.title.is_empty() {
