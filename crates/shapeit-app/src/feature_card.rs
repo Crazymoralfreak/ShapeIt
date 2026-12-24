@@ -242,6 +242,8 @@ impl Kind {
 }
 
 pub struct FeatureCard {
+    /// Just opened: its first field takes the keyboard.
+    fresh: bool,
     pub kind: Kind,
     pub sketch: StepId,
     /// The step the card made; `None` until the first value works.
@@ -377,6 +379,7 @@ impl Spot {
 impl FeatureCard {
     pub fn new(kind: Kind, sketch: StepId, regions: Vec<[f64; 2]>, axis: Option<String>) -> Self {
         Self {
+            fresh: true,
             distance: match kind {
                 Kind::Fillet { .. } | Kind::Chamfer { .. } => "1",
                 Kind::Shell { .. } => "2",
@@ -823,6 +826,10 @@ impl FeatureCard {
     ) -> Option<CardAction> {
         let mut action = None;
         let ctx = ui.ctx().clone();
+        // A card just opened takes the keyboard in its first field, with
+        // the value chosen: the next thing typed replaces it.
+        let fresh = std::mem::take(&mut self.fresh);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(FRESH), fresh));
         egui::Frame::new()
             .fill(palette.surface_raised)
             .corner_radius(10.0)
@@ -996,8 +1003,7 @@ impl FeatureCard {
         let label = ui.label(label);
         let before = text.clone();
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(text).desired_width(120.0))
-                .labelled_by(label.id);
+            field(ui, egui::TextEdit::singleline(text).desired_width(120.0)).labelled_by(label.id);
             ui.label(unit);
         });
         *text != before && shapeit_numbers::evaluate_plain(text).is_ok()
@@ -1006,8 +1012,7 @@ impl FeatureCard {
     fn number_field(ui: &mut egui::Ui, label: &str, text: &mut String) -> bool {
         let label = ui.label(label);
         let before = text.clone();
-        ui.add(egui::TextEdit::singleline(text).desired_width(120.0))
-            .labelled_by(label.id);
+        field(ui, egui::TextEdit::singleline(text).desired_width(120.0)).labelled_by(label.id);
         *text != before && shapeit_numbers::evaluate_plain(text).is_ok()
     }
 
@@ -1251,8 +1256,11 @@ impl FeatureCard {
         let label = ui.label(tr.tr("feature-thread-length"));
         let before = self.depth.clone();
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.depth).desired_width(120.0))
-                .labelled_by(label.id);
+            field(
+                ui,
+                egui::TextEdit::singleline(&mut self.depth).desired_width(120.0),
+            )
+            .labelled_by(label.id);
             ui.label(&unit);
         });
         changed |= self.depth != before
@@ -1591,6 +1599,27 @@ fn material_key(material: &str) -> &'static str {
         "copper" => "sheet-material-copper",
         _ => "sheet-material-steel",
     }
+}
+
+/// Where a card just opened says its first field is still to take the
+/// keyboard.
+const FRESH: &str = "feature-card-fresh";
+
+/// A text field of a card. The first one of a card just opened is focused
+/// with all of it selected.
+fn field(ui: &mut egui::Ui, edit: egui::TextEdit<'_>) -> egui::Response {
+    let id = egui::Id::unique(FRESH);
+    let first = ui.data_mut(|d| d.remove_temp::<bool>(id)).unwrap_or(false);
+    let mut shown = edit.show(ui);
+    if first {
+        shown.response.request_focus();
+        shown
+            .state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::select_all(&shown.galley)));
+        shown.state.clone().store(ui.ctx(), shown.response.id);
+    }
+    shown.response.response
 }
 
 #[cfg(test)]

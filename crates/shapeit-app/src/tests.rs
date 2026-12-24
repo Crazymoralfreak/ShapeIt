@@ -7377,3 +7377,39 @@ fn a_fillet_size_from_a_larger_part_is_not_taken_to_a_small_one() {
     assert_ne!(large, "148");
     assert_eq!(offered(&mut h, "0.5"), "0.5");
 }
+
+#[test]
+fn a_card_takes_the_keyboard_with_its_value_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [30, 30, 30]}),
+    );
+    let body = h.state().workspace.document().steps[0].id;
+    let open = |h: &mut Harness<'static, ShapeItApp>| {
+        h.state_mut().workspace.parts = vec![(body, shapeit_document::commands::Part::Edge(0))];
+        h.state_mut()
+            .run_command(&ctx, shapeit_commands::CommandId::Chamfer);
+        settle(h);
+    };
+    let press = |h: &mut Harness<'static, ShapeItApp>, key: egui::Key| {
+        h.key_press(key);
+        settle(h);
+    };
+    open(&mut h);
+    // Typing replaces the value; Enter applies it.
+    h.event(egui::Event::Text("3".to_owned()));
+    settle(&mut h);
+    assert_eq!(h.state().feature.as_ref().unwrap().distance, "3");
+    press(&mut h, egui::Key::Enter);
+    assert!(h.state().feature.is_none());
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+    // Escape still cancels from inside the field.
+    open(&mut h);
+    press(&mut h, egui::Key::Escape);
+    assert!(h.state().feature.is_none());
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+}
