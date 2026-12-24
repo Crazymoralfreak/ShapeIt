@@ -1850,9 +1850,12 @@ impl ShapeItApp {
                     shapeit_document::commands::command(document, name, args)
                 };
                 // The same for each of the other bodies picked.
+                // A move is one step for all of them.
+                let moved = matches!(card.kind, crate::feature_card::Kind::Move { .. });
                 let others = card
                     .also
                     .iter()
+                    .filter(|_| !moved)
                     .map(|(body, _)| {
                         let mut args = args.clone();
                         args["body"] = serde_json::json!(format!("b{}", body.0));
@@ -2316,13 +2319,17 @@ impl ShapeItApp {
             .pick_part(Some((body, Part::Face(next))), false);
     }
 
-    /// The one body selected moved along X, 10 mm to start.
+    /// The bodies selected moved along X, 10 mm to start.
     pub(crate) fn start_move(&mut self) {
         if self.refuse_read_only() || self.feature.is_some() {
             return;
         }
-        let Some(body) = self.one_body() else { return };
-        self.open_body_card(crate::feature_card::Kind::Move { body, axis: 0 }, &[]);
+        let picked = self.workspace.selection.to_vec();
+        let Some((&body, also)) = picked.split_first() else {
+            self.notices.push(self.tr.tr("feature-needs-body"));
+            return;
+        };
+        self.open_body_card(crate::feature_card::Kind::Move { body, axis: 0 }, also);
         if let Some(card) = &mut self.feature {
             let units = self.workspace.document().units;
             card.distance = crate::units::length_text(10.0, units);

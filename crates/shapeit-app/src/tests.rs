@@ -6920,3 +6920,34 @@ fn several_bodies_are_patterned_at_once_and_undone_together() {
     settle(&mut h);
     assert_eq!(h.state().workspace.document().steps.len(), 2);
 }
+
+#[test]
+fn several_bodies_are_moved_by_one_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    for part in ["washer", "washer_spring"] {
+        h.state_mut().feature = None;
+        h.state_mut().insert_part(part);
+        settle(&mut h);
+    }
+    h.state_mut().feature = None;
+    let bodies: Vec<_> = h
+        .state()
+        .workspace
+        .document()
+        .steps
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    h.state_mut().workspace.selection = bodies.to_vec();
+    h.state_mut().run_command(&ctx, CommandId::MoveBody);
+    settle(&mut h);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 3);
+    for body in &bodies {
+        assert!(h.state().workspace.built.mass[body].min[0] > 0.0);
+    }
+}

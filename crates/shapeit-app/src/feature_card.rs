@@ -609,7 +609,13 @@ impl FeatureCard {
                 }
                 return (
                     "model.move",
-                    json!({ "bodies": [format!("b{}", body.0)], "offset": offset }),
+                    json!({
+                        "bodies": std::iter::once(body)
+                            .chain(self.also.iter().map(|(b, _)| b))
+                            .map(|b| format!("b{}", b.0))
+                            .collect::<Vec<_>>(),
+                        "offset": offset
+                    }),
                 );
             }
             Kind::Scale { body, centre } => {
