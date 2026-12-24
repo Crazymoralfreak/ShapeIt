@@ -309,6 +309,8 @@ struct ShapeItApp {
     grip_pending: bool,
     /// A drag ended: apply its card once the rebuild shows no error.
     grip_closing: bool,
+    /// The body whose name is being typed, and what is typed so far.
+    naming: Option<(shapeit_document::StepId, String)>,
     /// The panel being carried to another side.
     moving_panel: Option<layout::PanelId>,
     /// Changed when the layout is reset, so that egui forgets the widths
@@ -504,6 +506,7 @@ impl ShapeItApp {
             grip: None,
             grip_pending: false,
             grip_closing: false,
+            naming: None,
             moving_panel: None,
             layout_epoch: 0,
             exchange: exchange_ui::ExchangeUi::default(),

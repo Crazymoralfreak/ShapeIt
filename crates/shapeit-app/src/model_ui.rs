@@ -772,20 +772,39 @@ impl ShapeItApp {
     }
 
     /// The document's sketches; a click opens one in sketch mode.
+    /// Gives a body the name typed for it in the properties panel.
+    fn take_name(&mut self) {
+        let Some((body, text)) = self.naming.take() else {
+            return;
+        };
+        let text = text.trim();
+        if !text.is_empty() && text != self.object_name(body) {
+            let label = self.tr.tr("body-rename");
+            self.workspace
+                .change(&label, |d| d.look_mut(body).name = text.to_owned());
+        }
+    }
+
     fn properties(&mut self, ui: &mut egui::Ui) {
         let [body] = self.workspace.selection.as_slice() else {
             return;
         };
         let body = *body;
         // Name.
-        let mut name = self.object_name(body);
+        // What is being typed is kept from frame to frame, apart from the
+        // name the body still has.
+        let mut name = match &self.naming {
+            Some((typing, text)) if *typing == body => text.clone(),
+            _ => self.object_name(body),
+        };
         ui.horizontal(|ui| {
             let label = ui.label(self.tr.tr("body-name"));
             let response = ui.text_edit_singleline(&mut name).labelled_by(label.id);
-            if response.lost_focus() && name != self.object_name(body) {
-                let label = self.tr.tr("body-rename");
-                self.workspace
-                    .change(&label, |d| d.look_mut(body).name = name.trim().to_owned());
+            if response.has_focus() {
+                self.naming = Some((body, name));
+            } else if response.lost_focus() {
+                self.naming = Some((body, name));
+                self.take_name();
             }
         });
         if self.workspace.built.faceted.contains(&body) {
@@ -2164,6 +2183,12 @@ impl ShapeItApp {
     }
 
     pub(crate) fn feature_frame(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {
+        // A click elsewhere can take the body away before its field is left.
+        if let Some((typing, _)) = &self.naming
+            && self.workspace.selection.as_slice() != [*typing]
+        {
+            self.take_name();
+        }
         if let Some((rect, _)) = self.viewport.last.clone() {
             if self.sketch.is_none() {
                 self.thread_marks(ui, rect, palette);

@@ -4631,6 +4631,36 @@ fn a_hidden_body_is_not_cut_unasked() {
 }
 
 #[test]
+fn a_body_is_renamed_in_the_properties_panel() {
+    use egui::accesskit::Role;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [30, 30, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.selection = vec![block];
+    settle(&mut h);
+    h.get_by_role_and_label(Role::TextInput, "Name").focus();
+    settle(&mut h);
+    h.get_by_role_and_label(Role::TextInput, "Name")
+        .type_text(" lid");
+    // The typed letters stay while the frames go by.
+    settle(&mut h);
+    h.state_mut().workspace.selection.clear();
+    settle(&mut h);
+    let name = h.state().object_name(block);
+    assert!(name.contains("lid"), "{name}");
+}
+
+#[test]
 fn a_join_from_the_ground_plane_takes_the_body_it_touches() {
     use crate::sketch_mode::SketchAction;
     let dir = tempfile::tempdir().unwrap();
