@@ -124,6 +124,7 @@ impl Part {
                         sketch: of,
                         regions: regions.clone(),
                         extent: Extent::Distance { distance: *depth },
+                        offset: 0.0,
                         combine: Combine::New,
                         target: None,
                     },

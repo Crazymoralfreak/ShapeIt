@@ -444,6 +444,7 @@ sketch-revolve-hint = Повернуть выбранные области во�
 cmd-extrude = Выдавить
 cmd-revolve = Повернуть
 feature-distance = Расстояние, мм
+feature-start-offset = Начать на расстоянии от эскиза
 feature-symmetric = Симметрично в обе стороны
 feature-axis = Ось
 feature-axis-x = Ось X эскиза

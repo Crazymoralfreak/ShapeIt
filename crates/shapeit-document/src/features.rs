@@ -118,6 +118,7 @@ pub(crate) const SPECS: &[Spec] = &[
                 "one",
             ),
             optional("backward", "number", "mm", "0"),
+            optional("offset", "number", "mm", "0"),
             COMBINE,
             TARGET,
         ],
@@ -542,6 +543,7 @@ pub(crate) fn operation(
                 sketch: sketch_step,
                 regions,
                 extent,
+                offset: number(spec, args, "offset", Some(0.0))?,
                 combine,
                 target,
             })
@@ -1462,7 +1464,16 @@ pub(crate) fn apply(
         } => (*sketch, regions.clone(), *target, *combine),
         _ => return Ok(()),
     };
-    let sketch = sketch_before(document, sketch_id, step)?.clone();
+    let mut sketch = sketch_before(document, sketch_id, step)?.clone();
+    // An offset sweep starts from a plane moved along the normal.
+    let offset = match operation {
+        Operation::Extrude { offset, .. } => *offset,
+        _ => 0.0,
+    };
+    if offset != 0.0 {
+        let n = sketch.plane.normal();
+        sketch.plane.origin = std::array::from_fn(|i| sketch.plane.origin[i] + n[i] * offset);
+    }
     // What a sweep follows and the further sections of a loft.
     let path = match operation {
         Operation::Sweep { path, .. } => path_before(document, *path, step)?,
@@ -1526,7 +1537,7 @@ pub(crate) fn apply(
     // hair inside the target instead (or ends a hair outside it for a cut):
     // the same shape, in general position.
     if let (Some(target), Operation::Extrude { extent, .. }) = (
-        changes_target(combine, target).filter(|t| face_body(&sketch) == Some(*t)),
+        changes_target(combine, target).filter(|t| offset == 0.0 && face_body(&sketch) == Some(*t)),
         &mut operation_copy,
     ) && let Some(body) = before.get(&target)
     {

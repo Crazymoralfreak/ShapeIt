@@ -444,6 +444,7 @@ sketch-revolve-hint = Revolve the chosen regions about the chosen line or a sket
 cmd-extrude = Extrude
 cmd-revolve = Revolve
 feature-distance = Distance, mm
+feature-start-offset = Start away from the sketch
 feature-symmetric = Symmetric, both ways
 feature-axis = Axis
 feature-axis-x = Sketch X axis

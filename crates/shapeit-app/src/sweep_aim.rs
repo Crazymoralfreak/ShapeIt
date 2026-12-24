@@ -24,6 +24,8 @@ pub struct Aim {
     /// Where the arrow starts, in the sketch.
     pub middle: [f64; 2],
     bodies: Vec<(StepId, Mesh, Inside)>,
+    /// The sketch's origin before any offset.
+    base: [f64; 3],
 }
 
 /// How far an extrusion goes along the sketch's normal.
@@ -73,6 +75,7 @@ impl Aim {
             .iter()
             .fold([0.0, 0.0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
         Self {
+            base: sketch.plane.origin,
             sketch,
             inside,
             loops,
@@ -85,6 +88,12 @@ impl Aim {
                 })
                 .collect(),
         }
+    }
+
+    /// Moves where the sweep begins `offset` along the normal.
+    pub fn set_offset(&mut self, offset: f64) {
+        let at = DVec3::from(self.base) + self.normal() * offset;
+        self.sketch.plane.origin = at.to_array();
     }
 
     pub fn normal(&self) -> DVec3 {

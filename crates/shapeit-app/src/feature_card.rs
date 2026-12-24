@@ -250,6 +250,8 @@ pub struct FeatureCard {
     pub step: Option<StepId>,
     pub regions: Vec<[f64; 2]>,
     pub distance: String,
+    /// How far from the sketch an extrusion begins.
+    pub offset: String,
     pub symmetric: bool,
     /// An extrusion through every body, against the sketch's normal or
     /// along it when `flip`.
@@ -437,6 +439,7 @@ impl FeatureCard {
             sketch,
             step: None,
             regions,
+            offset: "0".to_owned(),
             symmetric: false,
             through: false,
             flip: false,
@@ -486,6 +489,13 @@ impl FeatureCard {
         }
         self.units = units;
         self
+    }
+
+    /// The offset in millimetres, if it is a number.
+    pub fn offset_mm(&self) -> Option<f64> {
+        shapeit_numbers::evaluate_plain(&self.offset)
+            .ok()
+            .map(|v| v * self.units.millimetres())
     }
 
     /// The document command the card's values make.
@@ -810,6 +820,9 @@ impl FeatureCard {
             args["distance"] = length;
             if self.symmetric {
                 args["direction"] = json!("symmetric");
+            }
+            if self.offset_mm() != Some(0.0) {
+                args["offset"] = crate::units::typed_length(&self.offset, self.units);
             }
             ("model.extrude", args)
         }
@@ -1495,6 +1508,12 @@ impl FeatureCard {
                 .checkbox(&mut self.symmetric, tr.tr("feature-symmetric"))
                 .changed();
         }
+        changed |= Self::length_field(
+            ui,
+            &tr.tr("feature-start-offset"),
+            &mut self.offset,
+            &crate::units::unit_name(tr, self.units),
+        );
         changed |= ui
             .checkbox(&mut self.through, tr.tr("feature-through-all"))
             .on_hover_text(tr.tr("feature-through-all-hint"))

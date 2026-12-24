@@ -84,6 +84,10 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         regions: Vec<[f64; 2]>,
         extent: shapeit_core::Extent,
+        /// How far from the sketch plane, along its normal, the sweep
+        /// begins.
+        #[serde(default, skip_serializing_if = "no_offset")]
+        offset: f64,
         #[serde(default)]
         combine: crate::features::Combine,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -959,4 +963,8 @@ impl Document {
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_zero(n: &u32) -> bool {
     *n == 0
+}
+/// Whether an offset is not worth writing.
+fn no_offset(v: &f64) -> bool {
+    *v == 0.0
 }

@@ -1888,6 +1888,11 @@ impl ShapeItApp {
                 // Auto cuts the body the extrusion goes into, whatever
                 // plane the sketch is on.
                 card.cuts = None;
+                if let Some(offset) = card.offset_mm()
+                    && let Some(aim) = &mut card.aim
+                {
+                    aim.set_offset(offset);
+                }
                 if card.combine == shapeit_document::features::Combine::Auto
                     && let Some(aim) = &card.aim
                     && let Some(reach) = card.reach()
