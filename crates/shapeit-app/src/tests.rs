@@ -6906,7 +6906,7 @@ fn several_bodies_are_patterned_at_once_and_undone_together() {
         .iter()
         .map(|s| s.id)
         .collect();
-    h.state_mut().workspace.selection = bodies.iter().copied().collect();
+    h.state_mut().workspace.selection = bodies.to_vec();
     h.state_mut().run_command(&ctx, CommandId::Pattern);
     settle(&mut h);
     h.state_mut()
