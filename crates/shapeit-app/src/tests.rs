@@ -6562,3 +6562,98 @@ fn a_kind_of_objects_folds_away_by_its_title() {
     fold(&mut h);
     h.get_by_label("Body 1");
 }
+
+/// The corners of the body the only box of `with_a_box` is.
+fn corners_of(h: &Harness<'static, ShapeItApp>, body: shapeit_document::StepId) -> Vec<[f64; 3]> {
+    h.state().workspace.built.meshes[&body]
+        .corners()
+        .iter()
+        .map(|p| p.map(f64::from))
+        .collect()
+}
+
+fn same_point(a: [f64; 3], b: [f64; 3]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3)
+}
+
+#[test]
+fn a_body_is_turned_about_a_corner_picked_in_the_view() {
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let body = h.state().workspace.document().steps[0].id;
+    let corner = corners_of(&h, body)[0];
+    h.state_mut().workspace.selection = std::iter::once(body).collect();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::RotateBody);
+    settle(&mut h);
+    h.get_by_label("Pick in the view").click();
+    settle(&mut h);
+    // The corner is picked where the preview has turned it to: the card
+    // takes it as it was.
+    let turned = h.state().workspace.built.meshes[&body]
+        .corners()
+        .iter()
+        .position(|p| {
+            let p = p.map(f64::from);
+            let step = &h.state().workspace.document().steps[1].operation;
+            let shapeit_document::Operation::Rotate { about, .. } = step else {
+                return false;
+            };
+            // A quarter turn round Z about the middle.
+            let (x, y) = (corner[0] - about[0], corner[1] - about[1]);
+            same_point(p, [about[0] - y, about[1] + x, corner[2]])
+        })
+        .unwrap();
+    h.state_mut()
+        .pick(Some((body, Part::Vertex(turned))), false);
+    settle(&mut h);
+    let shapeit_document::Operation::Rotate { about, .. } =
+        &h.state().workspace.document().steps[1].operation
+    else {
+        panic!("a turn");
+    };
+    assert!(same_point(*about, corner), "{about:?} {corner:?}");
+    // What a body turns about stays where it was.
+    assert!(corners_of(&h, body).iter().any(|p| same_point(*p, corner)));
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+}
+
+#[test]
+fn a_body_is_moved_from_one_picked_point_to_another() {
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let body = h.state().workspace.document().steps[0].id;
+    let before = corners_of(&h, body);
+    let (from, to) = (before[0], before[before.len() - 1]);
+    h.state_mut().workspace.selection = std::iter::once(body).collect();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::MoveBody);
+    settle(&mut h);
+    let step_of = |h: &Harness<'static, ShapeItApp>| {
+        let steps = &h.state().workspace.document().steps;
+        match steps.get(1).map(|s| &s.operation) {
+            Some(shapeit_document::Operation::Move { offset, .. }) => *offset,
+            _ => [0.0; 3],
+        }
+    };
+    h.get_by_label("From point to point").click();
+    settle(&mut h);
+    for point in [from, to] {
+        // Where the preview shows that corner now.
+        let offset = step_of(&h);
+        let shown = [0, 1, 2].map(|i| point[i] + offset[i]);
+        let k = corners_of(&h, body)
+            .iter()
+            .position(|p| same_point(*p, shown))
+            .unwrap();
+        h.state_mut().pick(Some((body, Part::Vertex(k))), false);
+        settle(&mut h);
+    }
+    let expected = [0, 1, 2].map(|i| to[i] - from[i]);
+    assert!(same_point(step_of(&h), expected), "{:?}", step_of(&h));
+    h.get_by_label("Along an axis").click();
+    settle(&mut h);
+    assert!(h.state().feature.as_ref().unwrap().by_points.is_none());
+}

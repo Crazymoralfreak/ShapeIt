@@ -1873,7 +1873,10 @@ impl ShapeItApp {
         self.viewport.body_held = matches!(
             self.feature.as_ref().map(|c| &c.kind),
             Some(crate::feature_card::Kind::Hole { .. } | crate::feature_card::Kind::Shell { .. })
-        );
+        ) || self
+            .feature
+            .as_ref()
+            .is_some_and(|c| c.picking != crate::feature_card::Picking::Nothing);
         let Some(card) = &self.feature else {
             return;
         };

@@ -2,8 +2,9 @@
 //! a click, the list of everything under the pointer, and measuring.
 
 use eframe::egui;
-use shapeit_document::StepId;
 use shapeit_document::commands::Part;
+use shapeit_document::{Operation, StepId};
+use shapeit_render::glam::{DQuat, DVec3};
 use shapeit_ui_kit::Palette;
 
 use crate::ShapeItApp;
@@ -61,6 +62,17 @@ impl ShapeItApp {
     /// A pick while measuring keeps the last thing picked and adds to it; a
     /// third starts over.
     pub(crate) fn pick(&mut self, hit: Option<(StepId, Part)>, add: bool) {
+        // A card waiting for a point takes the click.
+        if self
+            .feature
+            .as_ref()
+            .is_some_and(|c| c.picking != crate::feature_card::Picking::Nothing)
+        {
+            if let Some((body, part)) = hit {
+                self.give_point(body, part);
+            }
+            return;
+        }
         let add = if self.ruler && hit.is_some() {
             if self.workspace.parts.len() >= 2 {
                 self.workspace.parts.clear();
@@ -71,6 +83,50 @@ impl ShapeItApp {
             add
         };
         self.workspace.pick_part(hit, add);
+    }
+
+    /// Hands the point of a picked part to the open card, as it was before
+    /// the card's own preview moved it.
+    pub(crate) fn give_point(&mut self, body: StepId, part: Part) {
+        use crate::feature_card::Kind;
+        let Some(point) = (self.workspace.built.meshes.get(&body))
+            .and_then(|mesh| crate::picking::anchor(mesh, part))
+        else {
+            return;
+        };
+        let Some(card) = &mut self.feature else {
+            return;
+        };
+        let applied = card
+            .step
+            .and_then(|id| self.workspace.document().steps.iter().find(|s| s.id == id));
+        let point = match (&card.kind, applied.map(|s| &s.operation)) {
+            (Kind::Move { body: moved, .. }, Some(Operation::Move { offset, .. }))
+                if *moved == body =>
+            {
+                [0, 1, 2].map(|i| point[i] - offset[i])
+            }
+            (
+                Kind::Rotate { body: turned, .. },
+                Some(Operation::Rotate {
+                    degrees,
+                    axis,
+                    about,
+                    ..
+                }),
+            ) if *turned == body => {
+                let about = DVec3::from(*about);
+                let back = DQuat::from_axis_angle(
+                    DVec3::from(*axis).normalize_or_zero(),
+                    -degrees.to_radians(),
+                );
+                (about + back * (DVec3::from(point) - about)).to_array()
+            }
+            _ => point,
+        };
+        if card.take_point(point) {
+            self.feature_action(crate::feature_card::CardAction::Changed);
+        }
     }
 
     pub(crate) fn toggle_ruler(&mut self) {

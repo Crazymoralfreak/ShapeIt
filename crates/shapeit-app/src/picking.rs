@@ -387,6 +387,35 @@ pub fn face_point(mesh: &Mesh, index: usize) -> Option<[f64; 3]> {
         .map(|(_, p)| [p.x, p.y, p.z])
 }
 
+/// The point a turn or a move takes from a picked part: a corner itself,
+/// else the middle of what holds it, so a circle and the wall of a hole
+/// give their centre.
+pub fn anchor(mesh: &Mesh, part: shapeit_document::commands::Part) -> Option<[f64; 3]> {
+    use shapeit_document::commands::Part;
+    let points: Vec<[f32; 3]> = match part {
+        Part::Vertex(k) => mesh.corners().get(k).copied().into_iter().collect(),
+        Part::Edge(k) => mesh.edge_line(k),
+        Part::Face(k) => mesh
+            .face_members(k)
+            .into_iter()
+            .filter_map(|m| mesh.faces.get(m))
+            .flat_map(|&(start, end)| 3 * start as usize..3 * end as usize)
+            .filter_map(|i| mesh.positions.get(*mesh.indices.get(i)? as usize).copied())
+            .collect(),
+        Part::Body => mesh.positions.clone(),
+    };
+    let first = points.first()?;
+    let mut low = *first;
+    let mut high = *first;
+    for p in &points {
+        for i in 0..3 {
+            low[i] = low[i].min(p[i]);
+            high[i] = high[i].max(p[i]);
+        }
+    }
+    Some([0, 1, 2].map(|i| (f64::from(low[i]) + f64::from(high[i])) / 2.0))
+}
+
 /// The point halfway along edge `index`, by length.
 pub fn edge_middle(mesh: &Mesh, index: usize) -> Option<[f64; 3]> {
     let line = mesh.edge_line(index);

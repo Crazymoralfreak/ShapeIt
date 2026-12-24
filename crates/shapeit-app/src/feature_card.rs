@@ -19,6 +19,16 @@ pub enum CardAction {
     Cancel,
 }
 
+/// What the next click in the view gives a move or a turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Picking {
+    #[default]
+    Nothing,
+    Pivot,
+    From,
+    To,
+}
+
 /// What the card makes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -236,6 +246,14 @@ pub struct FeatureCard {
     /// The plane a construction plane starts from: one of the kind's
     /// `bases`, or `face`.
     pub base: String,
+    /// What a turn goes round instead of the middle of the body, mm, and
+    /// the same as typed.
+    pub pivot: Option<[f64; 3]>,
+    pub pivot_text: [String; 3],
+    /// A move from one picked point to another: the start, then the way.
+    pub from: Option<[f64; 3]>,
+    pub by_points: Option<[f64; 3]>,
+    pub picking: Picking,
     /// What an extrusion goes into, for `Auto` to cut.
     pub aim: Option<crate::sweep_aim::Aim>,
     /// The body `Auto` cuts now.
@@ -341,6 +359,11 @@ impl FeatureCard {
             } else {
                 "6".into()
             },
+            pivot: None,
+            pivot_text: Default::default(),
+            from: None,
+            by_points: None,
+            picking: Picking::Nothing,
             aim: None,
             cuts: None,
             base: match &kind {
@@ -521,6 +544,9 @@ impl FeatureCard {
             Kind::Move { body, .. } => {
                 let mut offset = json!([0.0, 0.0, 0.0]);
                 offset[self.world_axis.min(2)] = length;
+                if let Some(by) = self.by_points {
+                    offset = json!(by);
+                }
                 return (
                     "model.move",
                     json!({ "bodies": [format!("b{}", body.0)], "offset": offset }),
@@ -543,7 +569,7 @@ impl FeatureCard {
                         "bodies": [format!("b{}", body.0)],
                         "degrees": self.degrees.trim(),
                         "axis": unit,
-                        "about": centre,
+                        "about": self.pivot.unwrap_or(*centre),
                     }),
                 );
             }
@@ -755,10 +781,11 @@ impl FeatureCard {
                     Kind::Scale { .. } => {
                         Self::number_field(ui, &tr.tr("feature-factor"), &mut self.factor)
                     }
-                    Kind::Rotate { .. } => {
+                    Kind::Rotate { centre, .. } => {
                         let label = tr.tr("feature-rotate-axis");
                         self.axis_field(ui, &label, tr)
                             | Self::number_field(ui, &tr.tr("feature-degrees"), &mut self.degrees)
+                            | self.pivot_fields(ui, tr, centre)
                     }
                     Kind::Copy { .. } => {
                         let label = tr.tr("feature-copy-direction");
@@ -780,7 +807,9 @@ impl FeatureCard {
                                 &crate::units::unit_name(tr, self.units),
                             )
                     }
+                    Kind::Move { .. } if self.by_points.is_some() => self.moved_by(ui, tr),
                     Kind::Move { .. } => {
+                        self.point_button(ui, tr);
                         let label = tr.tr("feature-copy-direction");
                         self.axis_field(ui, &label, tr)
                             | Self::length_field(
@@ -985,6 +1014,121 @@ impl FeatureCard {
             .response
             .labelled_by(label.id);
         self.world_axis != before
+    }
+
+    /// Takes the point a click in the view gave; true when the values of
+    /// the card have changed with it.
+    pub fn take_point(&mut self, point: [f64; 3]) -> bool {
+        match std::mem::take(&mut self.picking) {
+            Picking::Nothing => false,
+            Picking::Pivot => {
+                self.set_pivot(point);
+                true
+            }
+            Picking::From => {
+                self.from = Some(point);
+                self.picking = Picking::To;
+                false
+            }
+            Picking::To => {
+                let from = self.from.unwrap_or(point);
+                self.by_points = Some([0, 1, 2].map(|i| point[i] - from[i]));
+                true
+            }
+        }
+    }
+
+    fn set_pivot(&mut self, point: [f64; 3]) {
+        self.pivot = Some(point);
+        self.pivot_text = point.map(|v| crate::units::length_text(v, self.units));
+    }
+
+    /// What a turn goes round: the middle of the body, or a point typed or
+    /// picked in the view.
+    fn pivot_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer, centre: [f64; 3]) -> bool {
+        let before = self.pivot;
+        ui.label(tr.tr("feature-pivot"));
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .selectable_label(self.pivot.is_none(), tr.tr("feature-pivot-centre"))
+                .clicked()
+            {
+                self.pivot = None;
+                self.picking = Picking::Nothing;
+            }
+            if ui
+                .selectable_label(self.pivot.is_some(), tr.tr("feature-pivot-point"))
+                .clicked()
+                && self.pivot.is_none()
+            {
+                self.set_pivot(centre);
+            }
+        });
+        let armed = self.picking == Picking::Pivot;
+        let text = if armed {
+            tr.tr("feature-picking")
+        } else {
+            tr.tr("feature-pick-point")
+        };
+        if ui.selectable_label(armed, text).clicked() {
+            self.picking = if armed {
+                Picking::Nothing
+            } else {
+                Picking::Pivot
+            };
+        }
+        if let Some(mut point) = self.pivot {
+            let unit = crate::units::unit_name(tr, self.units);
+            let labels = [
+                tr.tr("feature-point-x"),
+                tr.tr("feature-point-y"),
+                tr.tr("feature-point-z"),
+            ];
+            for (i, label) in labels.into_iter().enumerate() {
+                if Self::length_field(ui, &label, &mut self.pivot_text[i], &unit)
+                    && let Ok(v) = shapeit_numbers::evaluate_plain(&self.pivot_text[i])
+                {
+                    point[i] = v * self.units.millimetres();
+                }
+            }
+            self.pivot = Some(point);
+        }
+        self.pivot != before
+    }
+
+    fn point_button(&mut self, ui: &mut egui::Ui, tr: &Localizer) {
+        let text = match self.picking {
+            Picking::From => tr.tr("feature-picking-from"),
+            Picking::To => tr.tr("feature-picking-to"),
+            _ => tr.tr("feature-point-to-point"),
+        };
+        let armed = matches!(self.picking, Picking::From | Picking::To);
+        if ui.selectable_label(armed, text).clicked() {
+            self.from = None;
+            self.picking = if armed {
+                Picking::Nothing
+            } else {
+                Picking::From
+            };
+        }
+    }
+
+    /// The way of a move from point to point, and back to one along an axis.
+    fn moved_by(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
+        let Some(by) = self.by_points else {
+            return false;
+        };
+        let [x, y, z] = by.map(|v| crate::units::length_text(v, self.units));
+        let unit = crate::units::unit_name(tr, self.units);
+        ui.label(tr.tr_args(
+            "feature-offset-vector",
+            &[("x", &x), ("y", &y), ("z", &z), ("unit", &unit)],
+        ));
+        if ui.button(tr.tr("feature-along-axis")).clicked() {
+            self.by_points = None;
+            return true;
+        }
+        false
     }
 
     fn hole_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {

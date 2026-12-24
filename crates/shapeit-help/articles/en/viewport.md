@@ -137,3 +137,9 @@ The result shows at once; **Done** (Enter) keeps it as one step, **Cancel** (Esc
 ## Software rendering
 
 When the graphics card cannot be used — in a virtual machine, over remote desktop, or with an old driver — ShapeIt draws with the processor instead and says so at the top of the view. Everything works, but large models turn more slowly. You can turn software rendering on yourself in **Settings → Graphics**.
+
+## A point to turn about, and moving from point to point
+
+The **Rotate** card turns a body about its middle. Press **Pick in the view** and click a corner, an edge or a face: the body then turns about that corner, the middle of the edge, or the centre of the circle or face. The point can also be typed.
+
+In the **Move** card, **From point to point** carries the body so that the first point you click lands on the second.
