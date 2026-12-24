@@ -6385,12 +6385,19 @@ fn a_panel_that_opens_beside_the_view_leaves_the_model_where_it_was() {
         (rect, rect.center() + egui::vec2(at.x as f32, at.y as f32))
     };
     let (narrow_before, before) = corner(&h);
-    // A selection opens the panel of properties.
-    h.state_mut()
-        .workspace
-        .select(Some(shapeit_document::StepId(1)), false);
+    // A click on the model selects it, which opens the panel of properties.
+    let on = before + (narrow_before.center() - before) * 0.02;
+    h.event(egui::Event::PointerMoved(on));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: on,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
     h.run();
     let (narrow_after, after) = corner(&h);
     assert_ne!(narrow_before, narrow_after, "the view did not change size");
-    assert!(before.distance(after) < 4.0, "{before:?} {after:?}");
+    assert!(before.distance(after) < 2.0, "{before:?} {after:?}");
 }

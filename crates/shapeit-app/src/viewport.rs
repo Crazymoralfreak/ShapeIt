@@ -51,6 +51,8 @@ pub struct ViewportPanel {
     pub fitting: bool,
     /// Ctrl is held: an object dragged by its arrow leaves a copy behind.
     pub copy_held: bool,
+    /// The point of a body the last press was on.
+    clicked: Option<DVec3>,
     /// The middle of the wheel of the right button.
     wheel_at: egui::Pos2,
     /// Views turn smoothly to where they are sent.
@@ -448,10 +450,38 @@ impl ViewportPanel {
             && *before != rect
         {
             let by = before.center() - rect.center();
+            // In perspective, near things move more than far ones: keep
+            // still what the last click was on.
+            let depth = self.clicked.map_or(1.0, |at| {
+                let eye = self.camera.eye();
+                let ahead = (self.camera.target - eye).normalize_or_zero();
+                match self.camera.projection {
+                    shapeit_render::camera::Projection::Perspective { .. } => {
+                        ((at - eye).dot(ahead) / self.camera.distance).max(0.05)
+                    }
+                    shapeit_render::camera::Projection::Orthographic => 1.0,
+                }
+            });
             self.camera.pan(
-                DVec2::new(f64::from(by.x), f64::from(by.y)),
+                DVec2::new(f64::from(by.x), f64::from(by.y)) * depth,
                 f64::from(rect.height()),
             );
+        }
+        if ui.input(|i| i.pointer.primary_pressed())
+            && let Some(p) = ui.input(|i| i.pointer.press_origin())
+            && rect.contains(p)
+        {
+            let camera = self.camera;
+            let view = View {
+                camera: &camera,
+                width: f64::from(rect.width()),
+                height: f64::from(rect.height()),
+            };
+            let d = p - rect.center();
+            let (o, direction) = view.ray_of(DVec2::new(f64::from(d.x), f64::from(d.y)));
+            self.clicked = workspace
+                .hit(o, direction)
+                .map(|(distance, _, _)| o + direction * distance);
         }
         self.step_flight(ui.ctx());
         self.copy_held = ui.input(|i| i.modifiers.command);
