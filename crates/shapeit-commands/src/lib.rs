@@ -216,6 +216,7 @@ pub enum CommandId {
     Save,
     SaveAs,
     SaveBlank,
+    Recover,
     Versions,
     Import,
     Export,
@@ -337,6 +338,7 @@ impl CommandId {
             CommandId::Save => "file.save",
             CommandId::SaveAs => "file.save-as",
             CommandId::SaveBlank => "file.save-blank",
+            CommandId::Recover => "file.recover",
             CommandId::Versions => "file.versions",
             CommandId::Import => "file.import",
             CommandId::Export => "file.export",
@@ -475,6 +477,12 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::File,
         label_key: "cmd-save-as",
         shortcut: Some(Shortcut::command_shift(Key::S)),
+    },
+    Command {
+        id: CommandId::Recover,
+        menu: Menu::File,
+        label_key: "cmd-recover",
+        shortcut: None,
     },
     Command {
         id: CommandId::SaveBlank,

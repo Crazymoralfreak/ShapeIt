@@ -97,6 +97,7 @@ impl ShapeItApp {
             CommandId::Save => {
                 self.save(false);
             }
+            CommandId::Recover => self.show_recovery(),
             CommandId::SaveAs => {
                 self.save(true);
             }

@@ -23,6 +23,9 @@ pub struct Meta {
     pub title: String,
     /// When it was written, in seconds since 1970.
     pub saved: u64,
+    /// Put off by the user: kept, but not offered again by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub postponed: bool,
 }
 
 /// The autosave copy of this run.
@@ -73,6 +76,7 @@ impl Autosave {
             original: original.map(Path::to_owned),
             title: title.to_owned(),
             saved: now(),
+            postponed: false,
         };
         let text =
             serde_json::to_vec_pretty(&meta).map_err(|e| FileError::Corrupt(e.to_string()))?;
@@ -135,6 +139,7 @@ pub fn orphans(dir: &Path) -> Vec<Orphan> {
                     original: None,
                     title: String::new(),
                     saved: 0,
+                    postponed: false,
                 });
             Some(Orphan { path, meta })
         })
@@ -146,6 +151,27 @@ pub fn orphans(dir: &Path) -> Vec<Orphan> {
 impl Orphan {
     pub fn load(&self) -> Result<Document, FileError> {
         file::load(&self.path)
+    }
+
+    /// The file it came from holds the very same: nothing to recover.
+    pub fn is_saved_already(&self) -> bool {
+        let Some(original) = &self.meta.original else {
+            return false;
+        };
+        matches!(
+            (self.load(), file::load(original)),
+            (Ok(copy), Ok(kept)) if copy == kept
+        )
+    }
+
+    /// Keeps the copy, but no longer offers it by itself.
+    pub fn postpone(&mut self) {
+        self.meta.postponed = true;
+        if let Ok(text) = serde_json::to_vec_pretty(&self.meta)
+            && let Err(e) = fs::write(meta_path(&self.path), text)
+        {
+            eprintln!("autosave: {e}");
+        }
     }
 
     /// Removes the copy for good.

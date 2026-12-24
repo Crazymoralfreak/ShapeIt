@@ -1950,3 +1950,5 @@ step-cut = Вырез
 step-join = Выступ
 step-through = насквозь
 timeline-name = Название шага
+cmd-recover = Восстановить несохранённое…
+recover-nothing = Несохранённых копий нет.

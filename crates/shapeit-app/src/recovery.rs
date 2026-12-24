@@ -35,11 +35,40 @@ impl ShapeItApp {
         self.paths.as_ref().map(|p| p.data.join("autosave"))
     }
 
-    /// Looks for what a crashed run left; called once at start.
+    /// Looks for what a crashed run left; called once at start. A copy
+    /// that says what its file already says is dropped, and only the newest
+    /// copy of a file is offered.
     pub(crate) fn find_orphans(&mut self) {
+        let Some(dir) = self.autosave_dir() else {
+            return;
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut found = orphans(&dir);
+        found.retain_mut(|orphan| {
+            if orphan.is_saved_already() {
+                orphan.discard();
+                return false;
+            }
+            if let Some(file) = &orphan.meta.original
+                && !seen.insert(file.clone())
+            {
+                orphan.postpone();
+            }
+            true
+        });
+        self.recovery.hidden = found.iter().all(|o| o.meta.postponed);
+        self.recovery.orphans = found;
+    }
+
+    /// Shows the card with every copy kept, the put-off ones too.
+    pub(crate) fn show_recovery(&mut self) {
         if let Some(dir) = self.autosave_dir() {
             self.recovery.orphans = orphans(&dir);
         }
+        if self.recovery.orphans.is_empty() {
+            self.notices.push(self.tr.tr("recover-nothing"));
+        }
+        self.recovery.hidden = false;
     }
 
     /// Writes the copy when it is due; called every frame.
@@ -187,6 +216,9 @@ impl ShapeItApp {
         later |= modal.should_close();
         if later {
             self.recovery.hidden = true;
+            for orphan in &mut self.recovery.orphans {
+                orphan.postpone();
+            }
         }
         if let Some(i) = discard {
             if self.recovery.confirm_discard == Some(i) {

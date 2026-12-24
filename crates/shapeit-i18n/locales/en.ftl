@@ -1943,3 +1943,5 @@ step-cut = Cut
 step-join = Join
 step-through = through
 timeline-name = Step name
+cmd-recover = Recover unsaved work…
+recover-nothing = There are no unsaved copies.

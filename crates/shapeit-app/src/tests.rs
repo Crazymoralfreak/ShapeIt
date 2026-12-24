@@ -7623,3 +7623,34 @@ fn a_step_is_called_by_what_it_does_until_it_is_renamed() {
     assert_eq!(called(&h), "Бобышка");
     assert!(h.state().naming_step.is_none());
 }
+
+#[test]
+fn a_copy_put_off_or_already_saved_is_not_offered_again() {
+    use shapeit_document::autosave::{Autosave, orphans};
+    let dir = tempfile::tempdir().unwrap();
+    let autosaves = Paths::portable_in(dir.path()).data.join("autosave");
+    let file = dir.path().join("part.shapeit");
+    let empty = shapeit_document::Document::new();
+    shapeit_document::file::save(&empty, &file).unwrap();
+    // One copy says what the file says, one is work never saved.
+    for original in [Some(file.as_path()), None] {
+        let saver = Autosave::start(&autosaves).unwrap();
+        saver.write(&empty, original, "part").unwrap();
+        saver.abandon();
+    }
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().find_orphans();
+    h.run();
+    assert_eq!(orphans(&autosaves).len(), 1);
+    h.get_by_label("Later").click();
+    settle(&mut h);
+    // The next start keeps it quiet; the menu brings it back.
+    h.state_mut().find_orphans();
+    h.run();
+    assert!(h.query_by_label("Recover unsaved work").is_none());
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(&ctx, shapeit_commands::CommandId::Recover);
+    h.run();
+    assert!(h.query_by_label("Recover unsaved work").is_some());
+}
