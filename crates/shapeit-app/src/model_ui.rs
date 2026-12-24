@@ -2682,16 +2682,20 @@ impl ShapeItApp {
                 return None;
             };
             let Measure::Face {
-                shape: FaceShape::Cylinder { radius, .. },
+                shape: FaceShape::Cylinder { radius, height, .. },
                 ..
             } = self.workspace.measure(body, part)?.measure
             else {
                 return None;
             };
             let mesh = self.workspace.built.meshes.get(&body)?;
-            Some((body, crate::picking::face_point(mesh, k)?, 2.0 * radius))
+            Some((
+                body,
+                crate::picking::face_point(mesh, k)?,
+                (2.0 * radius, height),
+            ))
         });
-        let Some((body, face, across)) = found else {
+        let Some((body, face, (across, deep))) = found else {
             self.notices.push(self.tr.tr("feature-needs-round-face"));
             return;
         };
@@ -2703,7 +2707,8 @@ impl ShapeItApp {
             .map_or((across, 1.0), |solid| {
                 crate::feature_card::thread_for(solid, face, across)
             });
-        // The other faces as wide as this one: the rest of a ring of holes.
+        // The other faces as wide and as deep as this one: the rest of a ring
+        // or a row of holes.
         let mut like = Vec::new();
         if let Some(mesh) = self.workspace.built.meshes.get(&body) {
             let picked = self.workspace.parts.iter().find_map(|&(b, p)| match p {
@@ -2717,9 +2722,9 @@ impl ShapeItApp {
                 let same = matches!(
                     self.workspace.measure(body, Part::Face(k)).map(|m| m.measure),
                     Some(Measure::Face {
-                        shape: FaceShape::Cylinder { radius, .. },
+                        shape: FaceShape::Cylinder { radius, height, .. },
                         ..
-                    }) if (2.0 * radius - across).abs() < 0.01
+                    }) if (2.0 * radius - across).abs() < 0.01 && (height - deep).abs() < 0.01
                 );
                 if same && let Some(at) = crate::picking::face_point(mesh, k) {
                     like.push(at);

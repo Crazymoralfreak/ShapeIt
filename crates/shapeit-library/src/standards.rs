@@ -153,6 +153,26 @@ pub const METRIC_SIZES: &[&str] = &[
     "M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M16", "M20", "M24",
 ];
 
+/// Coarse metric threads, ISO 261: name, diameter and pitch. More sizes
+/// than there is hardware for: a hole is tapped to any of these.
+pub const THREADS: &[(&str, f64, f64)] = &[
+    ("M2", 2.0, 0.4),
+    ("M2.5", 2.5, 0.45),
+    ("M3", 3.0, 0.5),
+    ("M4", 4.0, 0.7),
+    ("M5", 5.0, 0.8),
+    ("M6", 6.0, 1.0),
+    ("M8", 8.0, 1.25),
+    ("M10", 10.0, 1.5),
+    ("M12", 12.0, 1.75),
+    ("M14", 14.0, 2.0),
+    ("M16", 16.0, 2.0),
+    ("M18", 18.0, 2.5),
+    ("M20", 20.0, 2.5),
+    ("M22", 22.0, 2.5),
+    ("M24", 24.0, 3.0),
+];
+
 pub fn metric(size: &str) -> Option<&'static Metric> {
     METRIC.iter().find(|m| m.size == size)
 }

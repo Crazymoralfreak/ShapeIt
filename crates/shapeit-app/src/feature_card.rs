@@ -23,33 +23,43 @@ pub enum CardAction {
 /// `face` takes best, as (diameter, pitch); the face's own width with the
 /// pitch of the nearest size when none does.
 pub fn thread_for(solid: &shapeit_core::Body, face: [f64; 3], across: f64) -> (f64, f64) {
-    let rows = shapeit_library::standards::METRIC;
+    let rows = shapeit_library::standards::THREADS;
     let mesh = solid.mesh(shapeit_core::mesh::DISPLAY_TOLERANCE);
+    let place = |diameter: f64, pitch: f64| {
+        let thread = shapeit_core::Thread {
+            diameter,
+            pitch,
+            length: None,
+            flip: false,
+        };
+        solid.thread_place_on(&mesh, face, &thread, 0.5).ok()
+    };
     let best = rows
         .iter()
-        .filter_map(|m| {
-            let thread = shapeit_core::Thread {
-                diameter: m.d,
-                pitch: m.pitch,
-                length: None,
-                flip: false,
-            };
-            let place = solid.thread_place_on(&mesh, face, &thread, 0.5).ok()?;
+        .filter_map(|&(_, d, pitch)| {
             // A rod is the nominal width, a hole the tap drill.
-            let meant = if place.internal { m.d - m.pitch } else { m.d };
-            Some(((across - meant).abs(), (m.d, m.pitch)))
+            let meant = if place(d, pitch)?.internal {
+                d - pitch
+            } else {
+                d
+            };
+            Some(((across - meant).abs(), (d, pitch)))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0));
-    best.map_or_else(
-        || {
-            let pitch = rows
-                .iter()
-                .min_by(|a, b| (a.d - across).abs().total_cmp(&(b.d - across).abs()))
-                .map_or(1.0, |m| m.pitch);
-            (across, pitch)
-        },
-        |(_, size)| size,
-    )
+    if let Some((_, size)) = best {
+        return size;
+    }
+    // No standard size: an own one, the hole taken for the tap drill.
+    let pitch = rows
+        .iter()
+        .min_by(|a, b| (a.1 - across).abs().total_cmp(&(b.1 - across).abs()))
+        .map_or(1.0, |m| m.2);
+    let round = |v: f64| (v * 100.0).round() / 100.0;
+    if place(round(across + pitch), pitch).is_some_and(|p| p.internal) {
+        (round(across + pitch), pitch)
+    } else {
+        (round(across), pitch)
+    }
 }
 
 /// What the next click in the view gives a move or a turn.
@@ -1252,20 +1262,22 @@ impl FeatureCard {
     fn thread_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
         let unit = crate::units::unit_name(tr, self.units);
         let mut changed = false;
-        let now = shapeit_library::standards::METRIC.iter().find(|m| {
-            self.distance == crate::units::length_text(m.d, self.units)
-                && self.pitch == crate::units::length_text(m.pitch, self.units)
-        });
+        let now = shapeit_library::standards::THREADS
+            .iter()
+            .find(|&&(_, d, pitch)| {
+                self.distance == crate::units::length_text(d, self.units)
+                    && self.pitch == crate::units::length_text(pitch, self.units)
+            });
         let label = ui.label(tr.tr("feature-thread-size"));
         egui::ComboBox::from_id_salt("feature-thread-size")
-            .selected_text(now.map_or_else(|| tr.tr("feature-thread-own"), |m| m.size.to_owned()))
+            .selected_text(now.map_or_else(|| tr.tr("feature-thread-own"), |m| m.0.to_owned()))
             .show_ui(ui, |ui| {
-                for m in shapeit_library::standards::METRIC {
+                for &(size, d, pitch) in shapeit_library::standards::THREADS {
                     if ui
-                        .selectable_label(now.is_some_and(|n| n.size == m.size), m.size)
+                        .selectable_label(now.is_some_and(|n| n.0 == size), size)
                         .clicked()
                     {
-                        self.set_thread((m.d, m.pitch));
+                        self.set_thread((d, pitch));
                         changed = true;
                     }
                 }

@@ -7774,3 +7774,59 @@ fn what_is_picked_stays_the_same_edge_after_the_body_is_rebuilt() {
         [(body, Part::Edge(gone)), (body, Part::Edge(kept))]
     );
 }
+
+#[test]
+fn a_hole_of_12_is_offered_m14_and_only_holes_as_deep_are_like_it() {
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let run = |h: &mut Harness<'static, ShapeItApp>, name: &str, args: serde_json::Value| {
+        let workspace = &mut h.state_mut().workspace;
+        let c = shapeit_document::commands::command(workspace.document(), name, &args).unwrap();
+        workspace.change(name, |d| shapeit_document::commands::apply(d, c));
+        settle(h);
+    };
+    run(
+        &mut h,
+        "model.box",
+        serde_json::json!({ "size": [90, 30, 40] }),
+    );
+    let plate = h.state().workspace.document().steps[0].id;
+    // Two holes right through and a blind one, all ⌀12.
+    for (x, depth) in [(15, None), (45, None), (75, Some(20))] {
+        let mut args = serde_json::json!({ "body": format!("b{}", plate.0), "at": [x, 15, 40], "diameter": 12 });
+        if let Some(depth) = depth {
+            args["depth"] = depth.into();
+        }
+        run(&mut h, "model.hole", args);
+    }
+    assert!(h.state().workspace.built.errors.is_empty());
+    let mesh = h.state().workspace.built.meshes[&plate].clone();
+    let through = mesh
+        .face_roots()
+        .find(|&k| {
+            let measured = h.state().workspace.measure(plate, Part::Face(k));
+            matches!(
+                measured.map(|m| m.measure),
+                Some(shapeit_core::measure::Measure::Face {
+                    shape: shapeit_core::measure::FaceShape::Cylinder { height, .. },
+                    ..
+                }) if height > 30.0
+            )
+        })
+        .unwrap();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((plate, Part::Face(through))), false);
+    h.state_mut().run_command(&ctx, CommandId::Thread);
+    settle(&mut h);
+    let card = h.state().feature.as_ref().unwrap();
+    assert_eq!((card.distance.as_str(), card.pitch.as_str()), ("14", "2"));
+    assert_eq!(card.like.len(), 1, "the blind hole is not like it");
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?}",
+        h.state().workspace.built.errors
+    );
+}
