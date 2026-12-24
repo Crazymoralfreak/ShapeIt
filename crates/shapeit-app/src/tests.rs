@@ -4631,6 +4631,46 @@ fn a_hidden_body_is_not_cut_unasked() {
 }
 
 #[test]
+fn a_join_from_the_ground_plane_takes_the_body_it_touches() {
+    use crate::sketch_mode::SketchAction;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [30, 30, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.state_mut().sketch_action(SketchAction::Run(
+        "sketch.circle",
+        serde_json::json!({"sketch": "s2", "center": [15, 15], "radius": 5}),
+    ));
+    settle(&mut h);
+    h.get_by_label("Extrude").click();
+    settle(&mut h);
+    // Downwards from under the box: the two only touch.
+    let card = h.state_mut().feature.as_mut().unwrap();
+    card.distance = "-8".into();
+    card.combine = shapeit_document::features::Combine::Join;
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    assert_eq!(h.state().feature.as_ref().unwrap().error, None);
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    let volume = h.state().workspace.built.mass[&block].volume;
+    let want = 9000.0 + std::f64::consts::PI * 25.0 * 8.0;
+    assert!((volume - want).abs() < 5.0, "{volume}");
+}
+
+#[test]
 fn a_circle_pulled_through_a_box_by_the_arrow_makes_a_hole() {
     use crate::handles::Grip;
     use crate::sketch_mode::SketchAction;

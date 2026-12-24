@@ -99,6 +99,29 @@ impl Aim {
         DVec3::from(self.sketch.plane.to_world(p)) + self.normal() * depth
     }
 
+    /// Whether the sketch lies on no face, so that nothing says which body
+    /// to join to or cut.
+    pub fn free(&self) -> bool {
+        !matches!(
+            self.sketch.plane.source,
+            shapeit_sketch::PlaneSource::Face { .. }
+        )
+    }
+
+    /// The body for a join the user asked for: the one gone into, or else
+    /// the one the volume touches at an end.
+    pub fn neighbour(&self, reach: Reach) -> Option<StepId> {
+        const JUST: f64 = 0.05;
+        self.target(reach).or_else(|| {
+            let ends = match reach {
+                Reach::One(d) => [-JUST * d.signum(), d + JUST * d.signum()],
+                Reach::Symmetric(d) => [d.abs() + JUST, -d.abs() - JUST],
+                Reach::Through { .. } => return None,
+            };
+            self.most_at(&ends)
+        })
+    }
+
     /// The body the swept volume goes most into, if it goes into any.
     pub fn target(&self, reach: Reach) -> Option<StepId> {
         let mut depths: Vec<f64> = Vec::new();
@@ -113,6 +136,11 @@ impl Aim {
                 depths.extend((0..40).map(|i| (f64::from(i) + 0.5) / 40.0 * far));
             }
         }
+        self.most_at(&depths)
+    }
+
+    /// The body holding most of the samples at `depths`.
+    fn most_at(&self, depths: &[f64]) -> Option<StepId> {
         self.bodies
             .iter()
             .map(|(id, mesh, index)| {

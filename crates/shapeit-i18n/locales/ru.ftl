@@ -457,6 +457,7 @@ feature-combine-new = Новый объект
 feature-combine-join = Объединить
 feature-combine-cut = Вырезать
 feature-combine-intersect = Пересечь
+feature-needs-target = Рядом нет тела, с которым это сделать. Дотяните до тела или выберите «Новый объект».
 feature-done = Готово
 feature-cancel = Отмена
 feature-needs-sketch = Сначала нарисуйте эскиз с замкнутым контуром (S).

@@ -1863,6 +1863,23 @@ impl ShapeItApp {
                     args["combine"] = serde_json::json!("cut");
                     args["target"] = serde_json::json!(format!("b{}", body.0));
                 }
+                // Asked to join or cut from a plane that is on no body: the
+                // body is the one in the way, or the one touched.
+                let mut no_target = false;
+                if matches!(
+                    card.combine,
+                    shapeit_document::features::Combine::Join
+                        | shapeit_document::features::Combine::Cut
+                        | shapeit_document::features::Combine::Intersect
+                ) && let Some(aim) = &card.aim
+                    && aim.free()
+                    && let Some(reach) = card.reach()
+                {
+                    match aim.neighbour(reach) {
+                        Some(body) => args["target"] = serde_json::json!(format!("b{}", body.0)),
+                        None => no_target = true,
+                    }
+                }
                 let label = self.tr.tr(card.kind.label_key());
                 let document = self.workspace.document();
                 let build = |args: &serde_json::Value| {
@@ -1882,7 +1899,13 @@ impl ShapeItApp {
                     })
                     .collect::<Result<Vec<_>, _>>();
                 match build(&args).and_then(|first| Ok((first, others?))) {
-                    Err(e) => card.error = Some(e.message),
+                    Err(e) => {
+                        card.error = Some(if no_target {
+                            self.tr.tr("feature-needs-target")
+                        } else {
+                            e.message
+                        });
+                    }
                     Ok((command, others)) => {
                         card.error = None;
                         // All the steps are one change to undo.
