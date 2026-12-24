@@ -268,6 +268,8 @@ pub struct FeatureCard {
     pub count: String,
     /// The middle of the body being repeated, where its arrows start.
     pub anchor: Option<[f64; 3]>,
+    /// The other bodies of a pattern or a mirror, each with its step.
+    pub also: Vec<(StepId, Option<StepId>)>,
     /// Why the values give no body.
     pub error: Option<String>,
     /// The units lengths are typed in.
@@ -431,6 +433,7 @@ impl FeatureCard {
             combine: Combine::Auto,
             axis: axis.unwrap_or_else(|| "y".into()),
             anchor: None,
+            also: Vec::new(),
             error: None,
             units: shapeit_document::Units::Mm,
         }

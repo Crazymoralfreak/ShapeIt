@@ -6887,3 +6887,36 @@ fn a_list_on_a_part_card_opens_over_the_card_and_takes_a_click() {
     tap(&mut h, row);
     assert!((width(&h) - 5.0).abs() < 0.1, "{}", width(&h));
 }
+
+#[test]
+fn several_bodies_are_patterned_at_once_and_undone_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().insert_part("washer");
+    h.state_mut().feature = None;
+    h.state_mut().insert_part("washer_spring");
+    settle(&mut h);
+    let ctx = h.ctx.clone();
+    h.state_mut().feature = None;
+    let bodies: Vec<_> = h
+        .state()
+        .workspace
+        .document()
+        .steps
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    h.state_mut().workspace.selection = bodies.iter().copied().collect();
+    h.state_mut().run_command(&ctx, CommandId::Pattern);
+    settle(&mut h);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 4);
+    for body in &bodies {
+        assert!(h.state().workspace.built.mass.contains_key(body));
+    }
+    h.state_mut().run_command(&ctx, CommandId::Undo);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+}

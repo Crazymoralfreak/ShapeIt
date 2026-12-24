@@ -1845,19 +1845,47 @@ impl ShapeItApp {
                     args["target"] = serde_json::json!(format!("b{}", body.0));
                 }
                 let label = self.tr.tr(card.kind.label_key());
-                match shapeit_document::commands::command(self.workspace.document(), name, &args) {
+                let document = self.workspace.document();
+                let build = |args: &serde_json::Value| {
+                    shapeit_document::commands::command(document, name, args)
+                };
+                // The same for each of the other bodies picked.
+                let others = card
+                    .also
+                    .iter()
+                    .map(|(body, _)| {
+                        let mut args = args.clone();
+                        args["body"] = serde_json::json!(format!("b{}", body.0));
+                        build(&args)
+                    })
+                    .collect::<Result<Vec<_>, _>>();
+                match build(&args).and_then(|first| Ok((first, others?))) {
                     Err(e) => card.error = Some(e.message),
-                    Ok(command) => {
+                    Ok((command, others)) => {
                         card.error = None;
+                        // All the steps are one change to undo.
                         match card.step {
                             None => {
+                                let also = &mut card.also;
                                 let step = self.workspace.change(&label, |d| {
-                                    shapeit_document::commands::apply(d, command)
+                                    let step = shapeit_document::commands::apply(d, command);
+                                    for (other, (_, step)) in others.into_iter().zip(also) {
+                                        *step = Some(shapeit_document::commands::apply(d, other));
+                                    }
+                                    step
                                 });
                                 card.step = Some(step);
                             }
                             Some(step) => {
-                                self.workspace.amend(|d| d.replace(step, command.operation));
+                                let also = &card.also;
+                                self.workspace.amend(|d| {
+                                    d.replace(step, command.operation);
+                                    for (other, (_, step)) in others.into_iter().zip(also) {
+                                        if let Some(step) = step {
+                                            d.replace(*step, other.operation);
+                                        }
+                                    }
+                                });
                             }
                         }
                     }
@@ -2219,17 +2247,21 @@ impl ShapeItApp {
 
 /// Shells, mirrors and patterns of the selected body.
 impl ShapeItApp {
-    fn open_body_card(&mut self, kind: crate::feature_card::Kind) {
-        self.feature = Some(
-            crate::feature_card::FeatureCard::new(
-                kind,
-                shapeit_document::StepId(0),
-                Vec::new(),
-                None,
-            )
-            .with_units(self.workspace.document().units)
-            .recall(&self.settings.last),
-        );
+    fn open_body_card(
+        &mut self,
+        kind: crate::feature_card::Kind,
+        also: &[shapeit_document::StepId],
+    ) {
+        let mut card = crate::feature_card::FeatureCard::new(
+            kind,
+            shapeit_document::StepId(0),
+            Vec::new(),
+            None,
+        )
+        .with_units(self.workspace.document().units)
+        .recall(&self.settings.last);
+        card.also = also.iter().map(|&b| (b, None)).collect();
+        self.feature = Some(card);
         self.feature_action(crate::feature_card::CardAction::Changed);
     }
 
@@ -2290,7 +2322,7 @@ impl ShapeItApp {
             return;
         }
         let Some(body) = self.one_body() else { return };
-        self.open_body_card(crate::feature_card::Kind::Move { body, axis: 0 });
+        self.open_body_card(crate::feature_card::Kind::Move { body, axis: 0 }, &[]);
         if let Some(card) = &mut self.feature {
             let units = self.workspace.document().units;
             card.distance = crate::units::length_text(10.0, units);
@@ -2318,7 +2350,7 @@ impl ShapeItApp {
             self.notices.push(self.tr.tr("feature-needs-flat-face"));
             return;
         };
-        self.open_body_card(crate::feature_card::Kind::PushPull { body, at });
+        self.open_body_card(crate::feature_card::Kind::PushPull { body, at }, &[]);
         if let Some(card) = &mut self.feature {
             let units = self.workspace.document().units;
             card.distance = crate::units::length_text(5.0, units);
@@ -2362,7 +2394,7 @@ impl ShapeItApp {
             },
             _ => Kind::Draft { body, faces },
         };
-        self.open_body_card(kind);
+        self.open_body_card(kind, &[]);
         if let Some(card) = &mut self.feature
             && matches!(card.kind, Kind::Draft { .. })
         {
@@ -2397,7 +2429,7 @@ impl ShapeItApp {
                     .collect()
             })
             .unwrap_or_default();
-        self.open_body_card(crate::feature_card::Kind::Shell { body, faces });
+        self.open_body_card(crate::feature_card::Kind::Shell { body, faces }, &[]);
     }
 
     /// A hole at the middle of the selected flat face.
@@ -2423,7 +2455,7 @@ impl ShapeItApp {
             self.notices.push(self.tr.tr("feature-needs-flat-face"));
             return;
         };
-        self.open_body_card(crate::feature_card::Kind::Hole { body, at });
+        self.open_body_card(crate::feature_card::Kind::Hole { body, at }, &[]);
         if let Some(card) = &mut self.feature {
             card.place_on_face(normal);
         }
@@ -2462,7 +2494,7 @@ impl ShapeItApp {
             .map_or((across, 1.0), |solid| {
                 crate::feature_card::thread_for(solid, face, across)
             });
-        self.open_body_card(crate::feature_card::Kind::Thread { body, face });
+        self.open_body_card(crate::feature_card::Kind::Thread { body, face }, &[]);
         if let Some(card) = &mut self.feature {
             card.set_thread(size);
         }
@@ -2473,21 +2505,27 @@ impl ShapeItApp {
         if self.refuse_read_only() || self.feature.is_some() {
             return;
         }
-        let Some(body) = self.one_body() else {
+        // Every body picked is copied the same way.
+        let picked = self.workspace.selection.to_vec();
+        let Some((&body, also)) = picked.split_first() else {
+            self.notices.push(self.tr.tr("feature-needs-body"));
             return;
         };
-        // Where the arrows start, taken before the preview changes the body.
-        let anchor = self
-            .workspace
-            .built
-            .mass
-            .get(&body)
-            .map(|m| [0, 1, 2].map(|i| (m.min[i] + m.max[i]) / 2.0));
-        self.open_body_card(if pattern {
+        // Where the arrows start, taken before the preview changes the bodies.
+        let middles: Vec<[f64; 3]> = picked
+            .iter()
+            .filter_map(|b| self.workspace.built.mass.get(b))
+            .map(|m| [0, 1, 2].map(|i| (m.min[i] + m.max[i]) / 2.0))
+            .collect();
+        let anchor = (!middles.is_empty()).then(|| {
+            [0, 1, 2].map(|i| middles.iter().map(|m| m[i]).sum::<f64>() / middles.len() as f64)
+        });
+        let kind = if pattern {
             crate::feature_card::Kind::Pattern { body }
         } else {
             crate::feature_card::Kind::Mirror { body }
-        });
+        };
+        self.open_body_card(kind, also);
         if let Some(card) = &mut self.feature {
             card.anchor = anchor;
         }
