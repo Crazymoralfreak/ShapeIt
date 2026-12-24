@@ -6445,3 +6445,22 @@ fn a_panel_that_opens_beside_the_view_leaves_the_model_where_it_was() {
     assert_ne!(narrow_before, narrow_after, "the view did not change size");
     assert!(before.distance(after) < 2.0, "{before:?} {after:?}");
 }
+
+#[test]
+fn a_kept_copy_says_how_long_ago_and_at_what_time() {
+    use shapeit_i18n::{Language, Localizer};
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let tr = Localizer::new(Language::Russian);
+    let text = crate::recovery::when(&tr, now);
+    let (ago, clock) = text.split_once(" · ").unwrap();
+    assert_eq!(ago, crate::recovery::ago(&tr, now));
+    // 24.12.2026 10:03, wherever the machine keeps its clock.
+    let shape: String = clock
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect();
+    assert_eq!(shape, "00.00.0000 00:00", "{text}");
+}

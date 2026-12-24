@@ -12,6 +12,7 @@ publish = false
 workspace = true
 
 [dependencies]
+chrono.workspace = true
 shapeit-showcase.workspace = true
 shapeit-materials.workspace = true
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "accesskit", "links", "persistence", "wayland", "x11"] }

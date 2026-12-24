@@ -5199,6 +5199,7 @@ dependencies = [
 name = "shapeit-app"
 version = "0.0.1"
 dependencies = [
+ "chrono",
  "eframe",
  "egui_commonmark",
  "egui_kittest",

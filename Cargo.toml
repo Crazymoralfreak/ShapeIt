@@ -53,6 +53,8 @@ rust-version = "1.100"
 repository = "https://github.com/Crazymoralfreak/ShapeIt"
 
 [workspace.dependencies]
+# The clock on the wall, for when a copy or a version was kept.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 skrifa = "0.50"
 epaint_default_fonts = "0.38.1"
 shapeit-app = { path = "crates/shapeit-app" }

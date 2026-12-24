@@ -150,7 +150,7 @@ impl ShapeItApp {
                             ui.label(
                                 RichText::new(self.tr.tr_args(
                                     "recover-when",
-                                    &[("ago", &ago(&self.tr, orphan.meta.saved))],
+                                    &[("ago", &when(&self.tr, orphan.meta.saved))],
                                 ))
                                 .small()
                                 .color(palette.text_muted),
@@ -232,6 +232,23 @@ impl ShapeItApp {
             }
         }
     }
+}
+
+/// How long ago and the date and time by the wall clock: "5 minutes ago"
+/// does not say which of two copies of a long morning this is.
+pub(crate) fn when(tr: &shapeit_i18n::Localizer, saved: u64) -> String {
+    let at = i64::try_from(saved)
+        .ok()
+        .and_then(|s| chrono::DateTime::from_timestamp(s, 0));
+    let Some(at) = at else {
+        return ago(tr, saved);
+    };
+    let pattern = match tr.language() {
+        shapeit_i18n::Language::Russian => "%d.%m.%Y %H:%M",
+        _ => "%Y-%m-%d %H:%M",
+    };
+    let clock = at.with_timezone(&chrono::Local).format(pattern);
+    format!("{} · {clock}", ago(tr, saved))
 }
 
 /// "5 minutes ago", roughly.

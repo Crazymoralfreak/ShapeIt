@@ -103,7 +103,7 @@ impl ShapeItApp {
                                 ui.label(
                                     RichText::new(format!(
                                         "{} · {}",
-                                        crate::recovery::ago(&self.tr, v.created),
+                                        crate::recovery::when(&self.tr, v.created),
                                         self.tr.tr_count("versions-steps", "n", steps as f64)
                                     ))
                                     .small()
