@@ -6658,6 +6658,14 @@ fn a_body_is_moved_from_one_picked_point_to_another() {
     assert!(h.state().feature.as_ref().unwrap().by_points.is_none());
 }
 
+/// Whether every body is handed to the renderer as glass, and the key the
+/// renderer keeps its buffers by has changed with it.
+fn drawn_as_glass(h: &Harness<'static, ShapeItApp>) -> bool {
+    let palette = h.state().palette(&h.ctx);
+    let (meshes, _) = crate::viewport::ViewportPanel::meshes(&h.state().workspace, &palette, false);
+    meshes.iter().all(|m| m.ghost)
+}
+
 #[test]
 fn xrays_and_a_clear_body_are_turned_on_and_off() {
     let dir = tempfile::tempdir().unwrap();
@@ -6666,9 +6674,11 @@ fn xrays_and_a_clear_body_are_turned_on_and_off() {
     h.state_mut().run_command(&ctx, CommandId::ViewXray);
     settle(&mut h);
     assert!(h.state().workspace.xray);
+    assert!(drawn_as_glass(&h));
     h.get_by_label("Turn X-ray off").click();
     settle(&mut h);
     assert!(!h.state().workspace.xray);
+    assert!(!drawn_as_glass(&h));
     // One body made see-through from its menu in the list.
     let body = h.state().workspace.document().steps[0].id;
     h.state_mut().workspace.selection.clear();
@@ -6678,6 +6688,7 @@ fn xrays_and_a_clear_body_are_turned_on_and_off() {
     h.get_by_label("See-through").click();
     settle(&mut h);
     assert!(h.state().workspace.document().looks[&body].see_through);
+    assert!(drawn_as_glass(&h));
     h.get_by_label("Body 1").click_secondary();
     settle(&mut h);
     h.get_by_label("Solid again").click();

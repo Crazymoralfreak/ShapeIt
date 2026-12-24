@@ -597,9 +597,9 @@ impl Viewport {
                 let base = vertices.len() as u32;
                 vertices.extend_from_slice(&mesh.vertices);
                 indices.extend(mesh.indices.iter().map(|i| i + base));
-                if !ghost {
-                    edges.extend_from_slice(&mesh.edges);
-                }
+                // A glass body keeps its edges; one that wants none has
+                // none in its mesh.
+                edges.extend_from_slice(&mesh.edges);
             }
             if !ghost {
                 solid_count = indices.len() as u32;

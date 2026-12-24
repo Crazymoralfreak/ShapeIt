@@ -251,6 +251,7 @@ impl ViewportPanel {
         }
         let hidden = |id: &StepId| document.looks.get(id).is_some_and(|l| l.hidden);
         realistic.hash(&mut key);
+        workspace.xray.hash(&mut key);
         workspace.touched.hash(&mut key);
         if let Some(heat) = &workspace.heat {
             (heat.body, heat.run).hash(&mut key);
@@ -265,6 +266,7 @@ impl ViewportPanel {
                 look.material.hash(&mut key);
                 look.colour.hash(&mut key);
                 look.print.is_part().hash(&mut key);
+                look.see_through.hash(&mut key);
             }
         }
         for m in &document.materials {
