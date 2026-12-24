@@ -1381,11 +1381,13 @@ impl ViewportPanel {
                 command(ui, CommandId::DeleteFaces, true);
             }
             command(ui, CommandId::NewSketch, true);
+            command(ui, CommandId::SelectSimilar, true);
             ui.separator();
         }
         if edges {
             command(ui, CommandId::Fillet, true);
             command(ui, CommandId::Chamfer, true);
+            command(ui, CommandId::SelectSimilar, true);
             ui.separator();
         }
         if picked_body {

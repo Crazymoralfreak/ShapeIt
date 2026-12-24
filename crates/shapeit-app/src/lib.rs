@@ -48,6 +48,7 @@ pub mod serve;
 mod sheet_ui;
 mod show_ui;
 mod sidebar;
+mod similar;
 mod size_edit;
 mod size_labels;
 mod sketch_gizmo;

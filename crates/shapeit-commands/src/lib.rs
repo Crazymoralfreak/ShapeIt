@@ -258,6 +258,7 @@ pub enum CommandId {
     Rename,
     CopyObjects,
     PasteObjects,
+    SelectSimilar,
     NextFace,
     PreviousFace,
     Cancel,
@@ -378,6 +379,7 @@ impl CommandId {
             CommandId::Rename => "edit.rename",
             CommandId::CopyObjects => "edit.copy",
             CommandId::PasteObjects => "edit.paste",
+            CommandId::SelectSimilar => "select.similar",
             CommandId::NextFace => "select.next-face",
             CommandId::PreviousFace => "select.previous-face",
             CommandId::Cancel => "edit.cancel",
@@ -635,6 +637,12 @@ pub const COMMANDS: &[Command] = &[
         menu: Menu::Edit,
         label_key: "cmd-rename",
         shortcut: Some(Shortcut::key(Key::F2)),
+    },
+    Command {
+        id: CommandId::SelectSimilar,
+        menu: Menu::Edit,
+        label_key: "cmd-select-similar",
+        shortcut: None,
     },
     Command {
         id: CommandId::NextFace,

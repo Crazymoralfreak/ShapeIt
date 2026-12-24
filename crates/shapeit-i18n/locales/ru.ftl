@@ -979,6 +979,7 @@ tb-undo = Отменить
 tb-redo = Повторить
 tb-frame = Всё
 tb-isometric = Изометр.
+cmd-select-similar = Выбрать похожие
 cmd-next-face = Следующая грань
 cmd-previous-face = Предыдущая грань
 cmd-offset-faces = Сместить грани

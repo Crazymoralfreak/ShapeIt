@@ -973,6 +973,7 @@ tb-undo = Undo
 tb-redo = Redo
 tb-frame = Fit
 tb-isometric = Iso
+cmd-select-similar = Select similar
 cmd-next-face = Next face
 cmd-previous-face = Previous face
 cmd-offset-faces = Offset faces

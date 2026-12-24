@@ -403,7 +403,11 @@ impl ShapeItApp {
                 CommandId::Delete,
             ],
             _ if parts.iter().all(|(_, p)| matches!(p, Part::Edge(_))) => {
-                vec![CommandId::Fillet, CommandId::Chamfer]
+                vec![
+                    CommandId::Fillet,
+                    CommandId::Chamfer,
+                    CommandId::SelectSimilar,
+                ]
             }
             [(body, Part::Face(k))] => {
                 let flat = self
@@ -420,17 +424,23 @@ impl ShapeItApp {
                         CommandId::Shell,
                         CommandId::Draft,
                         CommandId::DeleteFaces,
+                        CommandId::SelectSimilar,
                     ]
                 } else {
                     vec![
                         CommandId::Thread,
                         CommandId::OffsetFaces,
                         CommandId::DeleteFaces,
+                        CommandId::SelectSimilar,
                     ]
                 }
             }
             _ if parts.iter().all(|(_, p)| matches!(p, Part::Face(_))) => {
-                vec![CommandId::Shell, CommandId::DeleteFaces]
+                vec![
+                    CommandId::Shell,
+                    CommandId::DeleteFaces,
+                    CommandId::SelectSimilar,
+                ]
             }
             _ => Vec::new(),
         }

@@ -7449,3 +7449,58 @@ fn a_sketch_on_a_face_counts_from_the_model_zero() {
         "{origin:?}"
     );
 }
+
+#[test]
+fn similar_edges_are_chosen_near_first_then_everywhere() {
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    add_step(&mut h, "sketch.new", serde_json::json!({}));
+    add_step(
+        &mut h,
+        "sketch.rectangle",
+        serde_json::json!({"sketch": "s1", "corner": [0, 0], "opposite": [100, 40]}),
+    );
+    for x in [20, 50, 80] {
+        add_step(
+            &mut h,
+            "sketch.circle",
+            serde_json::json!({"sketch": "s1", "center": [x, 20], "radius": 8}),
+        );
+    }
+    add_step(
+        &mut h,
+        "model.extrude",
+        serde_json::json!({"sketch": "s1", "distance": 10, "regions": [[2, 2]]}),
+    );
+    let body = h
+        .state()
+        .workspace
+        .built
+        .meshes
+        .keys()
+        .copied()
+        .next()
+        .unwrap();
+    // The rim of one hole on the top face.
+    let rim = {
+        let mesh = &h.state().workspace.built.meshes[&body];
+        mesh.edge_roots()
+            .find(|&k| {
+                mesh.edge_closed(k) && mesh.edge_line(k).iter().all(|p| (p[2] - 10.0).abs() < 0.1)
+            })
+            .unwrap()
+    };
+    h.state_mut().workspace.parts = vec![(body, Part::Edge(rim))];
+    let grow = |h: &mut Harness<'static, ShapeItApp>| {
+        h.state_mut()
+            .run_command(&ctx, shapeit_commands::CommandId::SelectSimilar);
+        settle(h);
+        h.state().workspace.parts.len()
+    };
+    // The three rims of the top face, then those of the bottom too.
+    assert_eq!(grow(&mut h), 3);
+    assert_eq!(grow(&mut h), 6);
+    assert_eq!(grow(&mut h), 6);
+}
