@@ -89,9 +89,13 @@ fn paint(ui: &egui::Ui, area: egui::Rect, sheet: &Sheet) {
 }
 
 fn field(ui: &mut egui::Ui, label: String, value: &mut String) {
+    // Named after its label, not its place: the findings above come and go
+    // with what is typed, and a field that moved would drop the keyboard.
+    let id = label.clone();
     let name = ui.label(label).id;
     ui.add(
         egui::TextEdit::singleline(value)
+            .id_salt(id)
             .desired_width(f32::INFINITY)
             .char_limit(120),
     )
@@ -151,8 +155,12 @@ fn annotations(
     ui.label(RichText::new(tr.tr("drawing-additions")).strong());
     ui.horizontal(|ui| {
         let label = ui.label(tr.tr("drawing-mark-text")).id;
-        ui.add(egui::TextEdit::singleline(&mut extra.text).desired_width(80.0))
-            .labelled_by(label);
+        ui.add(
+            egui::TextEdit::singleline(&mut extra.text)
+                .id_salt("drawing-mark-text")
+                .desired_width(80.0),
+        )
+        .labelled_by(label);
         let label = ui.label(tr.tr("drawing-mark-value")).id;
         ui.add(
             egui::DragValue::new(&mut extra.value)
@@ -377,7 +385,9 @@ impl ShapeItApp {
             .shown
             .as_ref()
             .is_some_and(|(spec, r, ..)| *spec == window.spec && *r == revision);
-        if !fresh {
+        // Projecting a large model takes seconds: while a title or a size is
+        // being typed the sheet waits, or every letter would stall the field.
+        if !fresh && (window.shown.is_none() || !ctx.text_edit_focused()) {
             let (sheet, scale) = shapeit_document::drawing::sheet_named(
                 self.workspace.document(),
                 &self.workspace.built.bodies,
@@ -567,6 +577,7 @@ impl ShapeItApp {
                                                 ui.label(self.tr.tr("drawing-requirements")).id;
                                             let mut text = spec.requirements.join("\n");
                                             let edit = egui::TextEdit::multiline(&mut text)
+                                                .id_salt("drawing-requirements")
                                                 .desired_width(f32::INFINITY)
                                                 .desired_rows(2)
                                                 .char_limit(600);

@@ -3826,6 +3826,21 @@ fn the_drawing_window_shows_fixes_exports_and_keeps_the_sheet() {
     settle(&mut h);
     let spec = &h.state().drawing.as_ref().unwrap().spec;
     assert_eq!(spec.requirements.len(), 1, "{spec:?}");
+    // Letter by letter, as a keyboard gives them: the finding about the
+    // missing designation goes with the first one and the fields move up.
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Designation")
+        .click();
+    settle(&mut h);
+    for letter in ["A", "B", "C"] {
+        h.event(egui::Event::Text(letter.to_owned()));
+        h.step();
+    }
+    settle(&mut h);
+    let spec = &h.state().drawing.as_ref().unwrap().spec;
+    assert_eq!(spec.title.designation, "ABC");
+    // Out of the field, so the sheet catches up.
+    h.key_press(egui::Key::Tab);
+    settle(&mut h);
     h.get_by_label("Section on the front view").click();
     settle(&mut h);
     let path = dir.path().join("sheet.dxf");

@@ -365,7 +365,16 @@ fn family(name: &str) -> &str {
         .trim_end_matches(')')
         .trim_end_matches(|c: char| c.is_ascii_digit());
     let base = trimmed.trim_end_matches([' ', '_', '#', '(']);
-    if base.is_empty() || base.len() == trimmed.len() || trimmed.len() == name.len() {
+    // "Pistons 1 and 6" lists which ones they are: that number is no copy's.
+    let lists_numbers = base.split_whitespace().any(|word| {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        !word.is_empty() && word.chars().all(|c| c.is_ascii_digit())
+    });
+    if base.is_empty()
+        || lists_numbers
+        || base.len() == trimmed.len()
+        || trimmed.len() == name.len()
+    {
         name
     } else {
         base
@@ -518,6 +527,21 @@ pub fn gaps_within(bodies: &[&Body], limit: f64) -> Vec<(usize, usize, f64)> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn only_a_number_that_marks_a_copy_is_cut_off_a_name() {
+        for (name, base) in [
+            ("Screw 2", "Screw"),
+            ("Screw (3)", "Screw"),
+            ("M6 screw 2", "M6 screw"),
+            ("M6", "M6"),
+            ("Pistons 1 and 6", "Pistons 1 and 6"),
+            ("Шатуны 3 и 4", "Шатуны 3 и 4"),
+            ("Gears 1, 2", "Gears 1, 2"),
+        ] {
+            assert_eq!(family(name), base);
+        }
+    }
     use crate::regen::Model;
     use serde_json::json;
 
