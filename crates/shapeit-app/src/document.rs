@@ -163,6 +163,9 @@ pub struct Heat {
     pub run: u64,
 }
 
+/// The meshes of the bodies and the parts picked in them.
+type Picked = (BTreeMap<StepId, Mesh>, Vec<(StepId, Part)>);
+
 /// The document of the window.
 pub struct Workspace {
     pub editor: Editor,
@@ -180,6 +183,11 @@ pub struct Workspace {
     /// Faces, edges and vertices picked in the viewport, in the order
     /// picked. Their bodies are in `selection` too.
     pub parts: Vec<(StepId, Part)>,
+    /// What the meshes were before the rebuild under way.
+    picked_in: Option<BTreeMap<StepId, Mesh>>,
+    /// What was picked before a rebuild let some of it go, and the meshes
+    /// then: going back to that shape, as a cancel does, picks it again.
+    let_go: Option<Picked>,
     /// What a click or a box in the viewport picks.
     pub filter: crate::picking::Filter,
     /// The plane that cuts the view open.
@@ -256,6 +264,8 @@ impl Workspace {
             newer: None,
             selection: Vec::new(),
             parts: Vec::new(),
+            picked_in: None,
+            let_go: None,
             filter: crate::picking::Filter::default(),
             section: None,
             touched: Vec::new(),
@@ -316,6 +326,11 @@ impl Workspace {
             match kind {
                 Kind::Document if serial >= self.shown => {
                     self.shown = serial;
+                    // The meshes the parts were picked in, until the last
+                    // rebuild asked for is here.
+                    if !self.parts.is_empty() && self.picked_in.is_none() {
+                        self.picked_in = Some(self.built.meshes.clone());
+                    }
                     self.built = built;
                     self.content += 1;
                     changed = true;
@@ -337,16 +352,32 @@ impl Workspace {
         if changed && self.shown == self.asked {
             let bodies = &self.built.meshes;
             self.selection.retain(|id| bodies.contains_key(id));
-            // A rebuilt body may number its parts anew: keep only what still
-            // exists. Stable references come with the history (phase 5).
-            self.parts.retain(|(id, part)| {
-                bodies.get(id).is_some_and(|mesh| match part {
-                    Part::Body => true,
-                    Part::Face(k) => *k < mesh.faces.len() && mesh.face_root(*k) == *k,
-                    Part::Edge(k) => mesh.edge_root(*k) == Some(*k),
-                    Part::Vertex(k) => *k < mesh.corners().len(),
-                })
-            });
+            // A rebuilt body may number its parts anew: each is looked for
+            // where it was, and what is gone is let go.
+            let before = self.picked_in.take().unwrap_or_default();
+            if let Some((_, parts)) = self.let_go.take_if(|(shape, _)| shape == bodies) {
+                self.parts = parts;
+                for (id, _) in &self.parts {
+                    if !self.selection.contains(id) {
+                        self.selection.push(*id);
+                    }
+                }
+            } else {
+                let kept: Vec<(StepId, Part)> = self
+                    .parts
+                    .iter()
+                    .filter_map(|&(id, part)| {
+                        let new = bodies.get(&id)?;
+                        let old = before.get(&id).unwrap_or(new);
+                        crate::part_anchor::follow(old, new, part).map(|p| (id, p))
+                    })
+                    .collect();
+                if kept.len() < self.parts.len() && self.let_go.is_none() {
+                    self.let_go = Some((before, std::mem::take(&mut self.parts)));
+                }
+                self.parts = kept;
+                self.parts.dedup();
+            }
         }
         changed
     }
@@ -566,6 +597,9 @@ impl Workspace {
     /// Selects what a click picked, or with `add` adds it to the selection
     /// or takes it out. A face, an edge or a vertex selects its body too.
     pub fn pick_part(&mut self, hit: Option<(StepId, Part)>, add: bool) {
+        // Picked in what is on screen now.
+        self.picked_in = None;
+        self.let_go = None;
         match hit {
             None | Some((_, Part::Body)) => self.select(hit.map(|(body, _)| body), add),
             Some((body, part)) => {
@@ -605,6 +639,8 @@ impl Workspace {
 
     /// Selects what a box picked; with `add`, adds it to the selection.
     pub fn pick_many(&mut self, hits: &[(StepId, Part)], add: bool) {
+        self.picked_in = None;
+        self.let_go = None;
         if !add {
             self.selection.clear();
             self.parts.clear();

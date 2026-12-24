@@ -36,6 +36,7 @@ pub mod measure;
 mod modal;
 mod model_ui;
 mod objects_ui;
+mod part_anchor;
 mod parts_ui;
 mod path_dialog;
 mod picking;

@@ -7664,3 +7664,113 @@ fn a_copy_put_off_or_already_saved_is_not_offered_again() {
     settle(&mut h);
     assert!(h.query_by_label("Recover unsaved work").is_some());
 }
+
+#[test]
+fn a_box_in_a_sketch_chooses_curves_and_a_small_circle_is_taken_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.run_steps(40);
+    let step = h.state().sketch.as_ref().unwrap().step;
+    for (x, radius) in [(0.0, 8.0), (30.0, 8.0), (-30.0, 0.4)] {
+        h.state_mut()
+            .sketch_action(crate::sketch_mode::SketchAction::Run(
+                "sketch.circle",
+                serde_json::json!({"sketch": format!("s{}", step.0), "center": [x, 0], "radius": radius}),
+            ));
+    }
+    h.key_press(egui::Key::S);
+    h.run_steps(3);
+    let drag = |h: &mut Harness<'static, ShapeItApp>, from: [f64; 2], to: [f64; 2]| {
+        let (from, to) = (on_screen(h, from), on_screen(h, to));
+        h.hover_at(from);
+        h.run_steps(2);
+        h.drag_at(from);
+        h.run_steps(2);
+        h.hover_at(from.lerp(to, 0.5));
+        h.run_steps(2);
+        h.hover_at(to);
+        h.run_steps(2);
+        h.drop_at(to);
+        h.run_steps(3);
+    };
+    let chosen =
+        |h: &Harness<'static, ShapeItApp>| h.state().sketch.as_ref().unwrap().selected.len();
+    // Left to right: only what is wholly inside.
+    drag(&mut h, [-10.0, 10.0], [27.0, -10.0]);
+    assert_eq!(chosen(&h), 1);
+    // Right to left: also what it touches.
+    drag(&mut h, [44.0, -16.0], [-10.0, 16.0]);
+    assert_eq!(chosen(&h), 2);
+
+    // A circle too small to be told from its centre is taken as a circle.
+    let circle = h.state().workspace.sketch_of(step).unwrap().curves[2]
+        .id
+        .to_string();
+    let at = on_screen(&h, [-30.0, 0.0]);
+    click_at(&mut h, at);
+    assert_eq!(h.state().sketch.as_ref().unwrap().selected, [circle]);
+}
+
+#[test]
+fn what_is_picked_stays_the_same_edge_after_the_body_is_rebuilt() {
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [30, 20, 10]}),
+    );
+    let body = h.state().workspace.document().steps[0].id;
+    let line = |h: &Harness<'static, ShapeItApp>, k: usize| {
+        h.state().workspace.built.meshes[&body].edge_line(k)
+    };
+    let roots: Vec<usize> = h.state().workspace.built.meshes[&body]
+        .edge_roots()
+        .collect();
+    // One edge to be rounded away, and one far from it that stays.
+    let gone = roots[0];
+    let middle = |l: &[[f32; 3]]| {
+        let (a, b) = (l[0], *l.last().unwrap());
+        [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0)
+    };
+    let from = middle(&line(&h, gone));
+    let kept = *roots
+        .iter()
+        .max_by(|&&a, &&b| {
+            let far = |k| {
+                let m = middle(&line(&h, k));
+                (0..3).map(|i| (m[i] - from[i]).powi(2)).sum::<f32>()
+            };
+            far(a).total_cmp(&far(b))
+        })
+        .unwrap();
+    let was = middle(&line(&h, kept));
+    h.state_mut().workspace.parts = vec![(body, Part::Edge(gone)), (body, Part::Edge(kept))];
+    add_step(
+        &mut h,
+        "model.fillet",
+        serde_json::json!({"body": "b1", "edges": [from], "radius": 2}),
+    );
+    let parts = h.state().workspace.parts.clone();
+    assert_eq!(parts.len(), 1, "{parts:?}");
+    let Part::Edge(k) = parts[0].1 else {
+        panic!("{parts:?}");
+    };
+    let now = middle(&line(&h, k));
+    assert!(
+        (0..3).all(|i| (now[i] - was[i]).abs() < 0.01),
+        "{was:?} {now:?}"
+    );
+    // Taken back, both edges are picked again.
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Undo);
+    settle(&mut h);
+    assert_eq!(
+        h.state().workspace.parts,
+        [(body, Part::Edge(gone)), (body, Part::Edge(kept))]
+    );
+}

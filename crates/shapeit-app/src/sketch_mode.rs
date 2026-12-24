@@ -184,6 +184,8 @@ pub struct SketchMode {
     pub units: shapeit_document::Units,
     /// A shape being dragged out with the button held.
     stretching: bool,
+    /// Where on screen the box that chooses curves was started.
+    boxing: Option<egui::Pos2>,
     /// The curves made last, which show their sizes to be typed over.
     fresh: Vec<String>,
     /// What the pointer lands on; the window keeps it between sketches.
@@ -447,6 +449,75 @@ fn nearest_point(sketch: &Sketch, p: [f64; 2], radius: f64) -> Option<PointId> {
         .map(|(_, id)| id)
 }
 
+/// What a click at `p` takes: a point, else a curve. A circle too small to
+/// be told from its centre is taken as the circle, and one clicked nearer
+/// its rim than its centre is too: the centre is still dragged by hand.
+fn picked_at(sketch: &Sketch, p: [f64; 2], radius: f64) -> Option<String> {
+    let circle = sketch.curves.iter().find(|c| match c.geometry {
+        Geometry::Circle { center, radius: r } => sketch.point(center).is_some_and(|q| {
+            let from_centre = length(sub(q.at, p));
+            let from_rim = (from_centre - r).abs();
+            if r <= radius * 1.5 {
+                from_centre <= radius || from_rim <= radius
+            } else {
+                from_rim <= radius && from_rim < from_centre
+            }
+        }),
+        _ => false,
+    });
+    circle
+        .map(|c| c.id.to_string())
+        .or_else(|| nearest_point(sketch, p, radius).map(|id| id.to_string()))
+        .or_else(|| nearest_curve(sketch, p, radius).map(|c| c.to_string()))
+}
+
+/// The curves a box from `from` to `to` on screen takes: drawn left to
+/// right those wholly inside, right to left also those it touches.
+fn boxed(frame: Frame<'_>, from: egui::Pos2, to: egui::Pos2) -> Vec<CurveId> {
+    let area = egui::Rect::from_two_pos(from, to);
+    let touching = to.x < from.x;
+    frame
+        .sketch
+        .curves
+        .iter()
+        .filter(|curve| {
+            let points: Vec<egui::Pos2> = curve_points(frame.sketch, curve)
+                .into_iter()
+                .filter_map(|p| frame.to_screen(p))
+                .collect();
+            if points.is_empty() {
+                false
+            } else if touching {
+                points.iter().any(|p| area.contains(*p))
+                    || points.windows(2).any(|w| crosses(area, w[0], w[1]))
+            } else {
+                points.iter().all(|p| area.contains(*p))
+            }
+        })
+        .map(|c| c.id)
+        .collect()
+}
+
+/// Whether the stretch from `a` to `b` passes through `area`.
+fn crosses(area: egui::Rect, a: egui::Pos2, b: egui::Pos2) -> bool {
+    let d = b - a;
+    let mut span = (0.0_f32, 1.0_f32);
+    for (from, step, low, high) in [
+        (a.x, d.x, area.min.x, area.max.x),
+        (a.y, d.y, area.min.y, area.max.y),
+    ] {
+        if step == 0.0 {
+            if from < low || from > high {
+                return false;
+            }
+        } else {
+            let (first, last) = ((low - from) / step, (high - from) / step);
+            span = (span.0.max(first.min(last)), span.1.min(first.max(last)));
+        }
+    }
+    span.0 <= span.1
+}
+
 /// A square button with the tool's picture; its name and key are in the
 /// tooltip and are what a screen reader says.
 fn tool_button(
@@ -622,6 +693,7 @@ impl SketchMode {
             regions: Vec::new(),
             units: shapeit_document::Units::Mm,
             stretching: false,
+            boxing: None,
             fresh: Vec::new(),
             snapping: SnapSettings::default(),
             shifting: None,
@@ -662,6 +734,7 @@ impl SketchMode {
         self.spots.clear();
         self.typed.clear();
         self.stretching = false;
+        self.boxing = None;
     }
 
     /// Delete: the selected points and curves.
@@ -1046,9 +1119,7 @@ impl SketchMode {
                     }
                 }
                 Tool::Select => {
-                    let hit = nearest_point(sketch, p, radius)
-                        .map(|id| id.to_string())
-                        .or_else(|| nearest_curve(sketch, p, radius).map(|c| c.to_string()));
+                    let hit = picked_at(sketch, p, radius);
                     if !add {
                         self.selected.clear();
                     }
@@ -1189,6 +1260,10 @@ impl SketchMode {
                     (None, None, Some(c)) => Some((Grip::Move, sketch_gizmo::joined(sketch, c))),
                     (None, None, None) => inside.map(|_| (Grip::Move, targets.clone())),
                 };
+                // Dragged over nothing: a box that chooses.
+                if taken.is_none() && point.is_none() {
+                    self.boxing = Some(pressed);
+                }
                 if let Some((grip, curves)) = taken
                     && let Some((min, max)) = sketch_gizmo::bounds(sketch, &curves)
                 {
@@ -1208,6 +1283,23 @@ impl SketchMode {
                 && let Some((id, to)) = self.dragging.take()
             {
                 actions.push(self.run("sketch.drag", json!({ "point": id.to_string(), "to": to })));
+            }
+        }
+
+        let box_to = ui.input(|i| i.pointer.latest_pos());
+        if response.drag_stopped()
+            && let Some(from) = self.boxing.take()
+            && let Some(to) = box_to
+        {
+            if !ui.input(|i| i.modifiers.shift || i.modifiers.command) {
+                self.selected.clear();
+                self.regions.clear();
+            }
+            for curve in boxed(frame, from, to) {
+                let id = curve.to_string();
+                if !self.selected.contains(&id) {
+                    self.selected.push(id);
+                }
             }
         }
 
@@ -1266,6 +1358,19 @@ impl SketchMode {
             h.draw(&painter, palette, &|p| shown_frame.world_to_screen(p));
         }
         self.draw_dimensions(ui, shown_frame, palette, tr, &mut actions);
+        if let (Some(from), Some(to)) = (self.boxing, box_to) {
+            // Right to left takes what it touches, and is filled.
+            let area = egui::Rect::from_two_pos(from, to);
+            if to.x < from.x {
+                painter.rect_filled(area, 0.0, palette.accent.gamma_multiply(0.15));
+            }
+            painter.rect_stroke(
+                area,
+                0.0,
+                egui::Stroke::new(1.0, palette.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
         // The shape being drawn, up to the pointer.
         let to = pointer.map(|p| snapped.as_ref().map_or(p, |s| s.at));
         if let (Some(last), Some(to)) = (self.spots.last(), to)
