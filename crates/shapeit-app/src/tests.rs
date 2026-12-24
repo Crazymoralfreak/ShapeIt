@@ -4340,6 +4340,21 @@ fn a_hole_is_picked_whole_and_carried_by_its_rim() {
     h.state_mut()
         .workspace
         .pick_part(Some((cube, Part::Edge(rim))), false);
+    {
+        let w = &h.state().workspace;
+        eprintln!(
+            "RIM {rim} members {:?} rim {:?}",
+            mesh.edge_members(rim),
+            w.measure(cube, Part::Edge(rim)).map(|m| m.measure)
+        );
+        for k in mesh.face_roots() {
+            eprintln!(
+                "FACE {k} flat {} {:?}",
+                mesh.face_info(k).flat,
+                w.measure(cube, Part::Face(k)).map(|m| m.measure)
+            );
+        }
+    }
     let handles = crate::handles::of_selection(&h.state().workspace);
     let diameter = handles
         .iter()
@@ -4462,6 +4477,40 @@ fn shapes_are_dragged_out_and_clicked_with_the_mouse() {
         .click();
     settle(&mut h);
     assert!(h.state().sketch.as_ref().unwrap().editing.is_some());
+}
+
+#[test]
+fn a_hidden_body_is_not_cut_unasked() {
+    use crate::sketch_mode::SketchAction;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [30, 30, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.change("hide", |d| {
+        d.looks.entry(block).or_default().hidden = true;
+    });
+    settle(&mut h);
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.state_mut().sketch_action(SketchAction::Run(
+        "sketch.circle",
+        serde_json::json!({"sketch": "s2", "center": [15, 15], "radius": 5}),
+    ));
+    settle(&mut h);
+    h.get_by_label("Extrude").click();
+    settle(&mut h);
+    assert_eq!(h.state().feature.as_ref().unwrap().cuts, None);
+    assert_eq!(h.state().workspace.built.meshes.len(), 2);
 }
 
 #[test]

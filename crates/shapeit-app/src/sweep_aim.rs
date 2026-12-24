@@ -26,7 +26,7 @@ pub struct Aim {
     loops: Vec<Vec<[f64; 2]>>,
     /// Where the arrow starts, in the sketch.
     pub middle: [f64; 2],
-    bodies: Vec<(StepId, Mesh)>,
+    bodies: Vec<(StepId, Mesh, Inside)>,
 }
 
 /// How far an extrusion goes along the sketch's normal.
@@ -80,7 +80,13 @@ impl Aim {
             inside,
             loops,
             middle,
-            bodies,
+            bodies: bodies
+                .into_iter()
+                .map(|(id, mesh)| {
+                    let index = Inside::new(&mesh);
+                    (id, mesh, index)
+                })
+                .collect(),
         }
     }
 
@@ -109,14 +115,14 @@ impl Aim {
         }
         self.bodies
             .iter()
-            .map(|(id, mesh)| {
+            .map(|(id, mesh, index)| {
                 let hits = self
                     .inside
                     .iter()
                     .map(|p| {
                         depths
                             .iter()
-                            .filter(|d| contains(mesh, self.at(*p, **d)))
+                            .filter(|d| index.contains(mesh, self.at(*p, **d)))
                             .count()
                     })
                     .sum::<usize>();
@@ -132,7 +138,7 @@ impl Aim {
         let origin = DVec3::from(self.sketch.plane.origin);
         self.bodies
             .iter()
-            .flat_map(|(_, mesh)| mesh.positions.iter())
+            .flat_map(|(_, mesh, _)| mesh.positions.iter())
             .map(|p| (wide(*p) - origin).dot(self.normal()).abs())
             .fold(0.0, f64::max)
     }
@@ -178,26 +184,145 @@ fn wide(p: [f32; 3]) -> DVec3 {
     DVec3::from(p.map(f64::from))
 }
 
-/// Whether `p` is inside the closed mesh: a ray from it crosses the surface
-/// an odd number of times. The ray leans so as to miss edges.
-pub fn contains(mesh: &Mesh, p: DVec3) -> bool {
-    let ray = DVec3::new(0.611_3, 0.591_2, 0.526_1).normalize();
-    let mut crossings = 0;
-    for t in mesh.indices.as_chunks::<3>().0 {
-        let [a, b, c] = t.map(|i| wide(mesh.positions[i as usize]));
-        let (e1, e2) = (b - a, c - a);
-        let h = ray.cross(e2);
-        let det = e1.dot(h);
-        if det.abs() < 1e-12 {
-            continue;
+/// The way of the ray that counts crossings: it leans so as to miss edges.
+const RAY: [f64; 3] = [0.611_3, 0.591_2, 0.526_1];
+
+/// The triangles of a closed mesh, sorted into the squares of a grid seen
+/// along [`RAY`], so that a point asks only those its ray can meet. A card
+/// asks about hundreds of points in bodies of a hundred thousand triangles.
+pub struct Inside {
+    u: DVec3,
+    v: DVec3,
+    low: [f64; 2],
+    step: [f64; 2],
+    across: usize,
+    cells: Vec<Vec<u32>>,
+}
+
+impl Inside {
+    pub fn new(mesh: &Mesh) -> Self {
+        let ray = DVec3::from(RAY).normalize();
+        let u = ray.any_orthonormal_vector();
+        let v = ray.cross(u);
+        let seen: Vec<[f64; 2]> = mesh
+            .positions
+            .iter()
+            .map(|p| [wide(*p).dot(u), wide(*p).dot(v)])
+            .collect();
+        let low = seen
+            .iter()
+            .fold([f64::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+        let high = seen.iter().fold([f64::NEG_INFINITY; 2], |a, p| {
+            [a[0].max(p[0]), a[1].max(p[1])]
+        });
+        let triangles = mesh.indices.as_chunks::<3>().0;
+        let across = (triangles.len().isqrt()).clamp(1, 256);
+        let step = [0, 1].map(|k| ((high[k] - low[k]) / across as f64).max(1e-9));
+        let mut cells = vec![Vec::new(); across * across];
+        let cell = |x: f64, k: usize| (((x - low[k]) / step[k]) as usize).min(across - 1);
+        for (number, t) in triangles.iter().enumerate() {
+            let corners = t.map(|i| seen[i as usize]);
+            let span = |k: usize| {
+                let values = corners.map(|c| c[k]);
+                let least = values.into_iter().fold(f64::INFINITY, f64::min);
+                let most = values.into_iter().fold(f64::NEG_INFINITY, f64::max);
+                cell(least, k)..=cell(most, k)
+            };
+            for row in span(1) {
+                for column in span(0) {
+                    cells[row * across + column].push(number as u32);
+                }
+            }
         }
-        let s = p - a;
-        let u = s.dot(h) / det;
-        let q = s.cross(e1);
-        let v = ray.dot(q) / det;
-        if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && e2.dot(q) / det > 1e-9 {
-            crossings += 1;
+        Self {
+            u,
+            v,
+            low,
+            step,
+            across,
+            cells,
         }
     }
-    crossings % 2 == 1
+
+    /// Whether `p` is inside `mesh`, the mesh this was made of: a ray from
+    /// it crosses the surface an odd number of times.
+    pub fn contains(&self, mesh: &Mesh, p: DVec3) -> bool {
+        let seen = [p.dot(self.u), p.dot(self.v)];
+        let mut at = [0usize; 2];
+        for k in 0..2 {
+            let cell = ((seen[k] - self.low[k]) / self.step[k]).floor();
+            // On the far edge of the last square is still in it.
+            if cell < 0.0 || cell > self.across as f64 {
+                return false;
+            }
+            at[k] = (cell as usize).min(self.across - 1);
+        }
+        let ray = DVec3::from(RAY).normalize();
+        let triangles = mesh.indices.as_chunks::<3>().0;
+        let mut crossings = 0;
+        for &number in &self.cells[at[1] * self.across + at[0]] {
+            let [a, b, c] = triangles[number as usize].map(|i| wide(mesh.positions[i as usize]));
+            if meets(p, ray, a, b, c) {
+                crossings += 1;
+            }
+        }
+        crossings % 2 == 1
+    }
+}
+
+/// Whether the ray from `p` goes through the triangle.
+fn meets(p: DVec3, ray: DVec3, a: DVec3, b: DVec3, c: DVec3) -> bool {
+    let (e1, e2) = (b - a, c - a);
+    let h = ray.cross(e2);
+    let det = e1.dot(h);
+    if det.abs() < 1e-12 {
+        return false;
+    }
+    let s = p - a;
+    let u = s.dot(h) / det;
+    let q = s.cross(e1);
+    let v = ray.dot(q) / det;
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && e2.dot(q) / det > 1e-9
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_grid_answers_as_trying_every_triangle_does() {
+        let body = shapeit_core::Primitive::Cylinder {
+            radius: 7.0,
+            height: 12.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let mesh = body.mesh(0.01);
+        let index = Inside::new(&mesh);
+        let ray = DVec3::from(RAY).normalize();
+        let mut inside = 0;
+        for i in 0..20 {
+            for j in 0..20 {
+                for k in 0..20 {
+                    let t = |n: i32| f64::from(n) - 9.63;
+                    let p = DVec3::new(t(i), t(j), t(k) + 4.0);
+                    let slow = mesh
+                        .indices
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .filter(|t| {
+                            let [a, b, c] = t.map(|i| wide(mesh.positions[i as usize]));
+                            meets(p, ray, a, b, c)
+                        })
+                        .count()
+                        % 2
+                        == 1;
+                    assert_eq!(index.contains(&mesh, p), slow, "{p}");
+                    inside += usize::from(slow);
+                }
+            }
+        }
+        assert!(inside > 1000, "{inside}");
+    }
 }

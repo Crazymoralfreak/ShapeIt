@@ -1781,6 +1781,11 @@ impl ShapeItApp {
                 .built
                 .meshes
                 .iter()
+                // What is not seen is not cut unasked.
+                .filter(|(id, _)| {
+                    let looks = &self.workspace.document().looks;
+                    !looks.get(id).is_some_and(|l| l.hidden)
+                })
                 .map(|(id, m)| (*id, m.clone()))
                 .collect();
             card.aim = Some(crate::sweep_aim::Aim::new(sketch.clone(), &regions, bodies));
