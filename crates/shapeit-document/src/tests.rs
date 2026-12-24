@@ -550,7 +550,7 @@ mod features {
 
     use super::volume;
     use crate::commands::{apply, command, effect};
-    use crate::{Document, Model, StepId};
+    use crate::{Document, Model, Operation, StepId};
 
     fn run(d: &mut Document, name: &str, args: Value) -> (StepId, Value) {
         let c = command(d, name, &args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
@@ -585,9 +585,15 @@ mod features {
     }
 
     #[test]
-    fn all_regions_extrude_as_one_outline() {
+    fn a_circle_inside_a_plate_is_a_hole_in_it() {
         let mut d = Document::new();
         plate(&mut d);
+        // A second circle inside the first stands as an island in the hole.
+        run(
+            &mut d,
+            "sketch.circle",
+            json!({"sketch": "s1", "center": [20, 10], "radius": 2}),
+        );
         let (step, details) = run(
             &mut d,
             "model.extrude",
@@ -595,16 +601,38 @@ mod features {
         );
         assert_eq!(details["combine"], "new");
         let model = rebuilt(&d);
+        let expected = (800.0 - 25.0 * PI) * 10.0 + 4.0 * PI * 10.0;
         assert!(
-            near(volume(&model, step), 8000.0),
+            near(volume(&model, step), expected),
             "{}",
             volume(&model, step)
         );
+    }
+
+    #[test]
+    fn a_sketch_kept_from_before_sweeps_every_region() {
+        let mut d = Document::new();
+        plate(&mut d);
+        let (step, _) = run(
+            &mut d,
+            "model.extrude",
+            json!({"sketch": "s1", "distance": 10}),
+        );
+        let Operation::Sketch { sketch } = &mut d.steps[0].operation else {
+            panic!("the first step is the sketch");
+        };
+        sketch.even_odd = false;
+        let model = rebuilt(&d);
         assert!(
             model.bodies()[&step].is_exact(),
             "the island is merged, not joined"
         );
         assert_eq!(effect(&d.steps[1].operation, step).0, vec![step]);
+        assert!(
+            near(volume(&model, step), 8000.0),
+            "{}",
+            volume(&model, step)
+        );
     }
 
     #[test]

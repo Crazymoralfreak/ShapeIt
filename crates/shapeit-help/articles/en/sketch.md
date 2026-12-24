@@ -45,7 +45,7 @@ Every change of the sketch is undone with one **Ctrl+Z**. In the history the who
 
 ## Extrude and revolve
 
-A click of **Select** inside a closed outline chooses that region (it is tinted stronger); Shift adds another. **Extrude** (E) pulls the chosen regions, or all of them when none is chosen. **Revolve** (R) turns them about the chosen line or a sketch axis.
+A click of **Select** inside a closed outline chooses that region (it is tinted stronger); Shift adds another. **Extrude** (E) pulls the chosen regions, or all of them when none is chosen; an outline inside an outline is then a hole. **Revolve** (R) turns them about the chosen line or a sketch axis.
 
 The card at the top left changes the body at once: distance (negative for the other way), symmetric, through all (right through every body, no distance; Other way turns it round), axis and angle, and the result — a new body, join, cut or intersect. On a face of a body, Automatic joins when you pull out and cuts when you push in. **Done** (Enter) keeps it as one step of the history, **Cancel** (Esc) takes it away.
 

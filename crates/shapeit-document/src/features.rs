@@ -2,7 +2,8 @@
 //!
 //! A step names its sketch and the regions it sweeps by a point inside
 //! each, so the step follows the sketch when it changes. With no regions
-//! named it sweeps all of them. Regions inside the holes of other chosen
+//! named it sweeps all of them, an outline inside an outline being a hole
+//! (sketches kept from before that rule sweep every region). Regions inside the holes of other chosen
 //! regions are swept as one with them: the kernel cannot join bodies along
 //! shared faces exactly.
 //!

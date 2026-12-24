@@ -563,9 +563,9 @@ fn arc_param(arc: &Segment, p: [f64; 2]) -> Option<f64> {
 pub fn at_even_depth(found: &[Region]) -> Vec<usize> {
     (0..found.len())
         .filter(|&i| {
-            let Some(p) = found[i].outer.polygon().first().copied() else {
-                return false;
-            };
+            // A point inside, not on the outline: regions side by side share
+            // outlines and neither is inside the other.
+            let p = found[i].interior_point();
             let depth = found
                 .iter()
                 .enumerate()
