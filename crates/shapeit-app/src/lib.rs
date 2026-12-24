@@ -1704,11 +1704,12 @@ impl ShapeItApp {
         if !start && self.chat.open {
             self.dock(ui, &palette, layout::PanelId::Chat);
         }
-        let editing = self.editing_step();
-        if !start && (self.has_properties() || editing) {
+        // Both stay while a sketch is drawn and while nothing is chosen: a
+        // panel that came and went moved the picture in the view each time.
+        if !start {
             self.dock(ui, &palette, layout::PanelId::Properties);
         }
-        if !start && self.settings.timeline && self.sketch.is_none() {
+        if !start && self.settings.timeline {
             self.dock(ui, &palette, layout::PanelId::History);
         }
         // Where the cards go while the start screen stands in for the view.

@@ -4936,7 +4936,9 @@ fn the_selection_shows_its_values_and_what_can_be_done_with_it() {
         .workspace
         .change("box", |d| shapeit_document::commands::apply(d, c));
     settle(&mut h);
-    assert!(h.query_by_label("Move the Properties panel").is_none());
+    // The panel is there before anything is chosen, and says what it is for.
+    h.get_by_label("Move the Properties panel");
+    h.get_by_label("Choose a body or a face to see its properties.");
     let body = h.state().workspace.document().steps[0].id;
     h.state_mut().workspace.selection = vec![body];
     h.run();
@@ -6690,7 +6692,7 @@ fn edges_are_gathered_click_by_click_without_shift() {
 }
 
 #[test]
-fn a_panel_that_opens_beside_the_view_leaves_the_model_where_it_was() {
+fn choosing_on_the_model_moves_neither_the_view_nor_the_model() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(app_in(dir.path()));
     h.state_mut().workspace.change("Box", |d| {
@@ -6717,7 +6719,7 @@ fn a_panel_that_opens_beside_the_view_leaves_the_model_where_it_was() {
         (rect, rect.center() + egui::vec2(at.x as f32, at.y as f32))
     };
     let (narrow_before, before) = corner(&h);
-    // A click on the model selects it, which opens the panel of properties.
+    // A click on the model selects it, which fills the panel of properties.
     let on = before + (narrow_before.center() - before) * 0.02;
     h.event(egui::Event::PointerMoved(on));
     for pressed in [true, false] {
@@ -6730,7 +6732,8 @@ fn a_panel_that_opens_beside_the_view_leaves_the_model_where_it_was() {
     }
     h.run();
     let (narrow_after, after) = corner(&h);
-    assert_ne!(narrow_before, narrow_after, "the view did not change size");
+    assert!(!h.state().workspace.selection.is_empty() || !h.state().workspace.parts.is_empty());
+    assert_eq!(narrow_before, narrow_after, "the view changed size");
     assert!(before.distance(after) < 2.0, "{before:?} {after:?}");
 }
 
@@ -7316,4 +7319,32 @@ fn a_thread_mark_is_not_drawn_through_a_body_in_front_of_it() {
         serde_json::json!({"size": [40, 40, 40], "at": [-20, -20, -10]}),
     );
     assert!(!written(&mut h));
+}
+
+#[test]
+fn the_view_keeps_its_place_when_a_sketch_opens_and_something_is_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [30, 30, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let view = |h: &Harness<'static, ShapeItApp>| h.state().viewport.last.clone().unwrap().0;
+    let before = view(&h);
+    let block = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.selection = vec![block];
+    settle(&mut h);
+    assert_eq!(view(&h), before);
+    h.state_mut().workspace.selection.clear();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    assert!(h.state().sketch.is_some());
+    assert_eq!(view(&h), before);
 }

@@ -62,6 +62,9 @@ fn label_key(primitive: &Primitive) -> &'static str {
     }
 }
 
+/// The height of the line under the view: that of a button.
+const STATUS_HEIGHT: f32 = 28.0;
+
 /// Which noted threads are in view, and for which view and shapes that was
 /// found.
 #[derive(Default)]
@@ -977,6 +980,8 @@ impl ShapeItApp {
         // One row whatever happens: text that does not fit is cut short and
         // shown whole under the pointer, so the view keeps its height.
         ui.horizontal(|ui| {
+            // Empty or full, the same height: the view above must not move.
+            ui.set_min_height(STATUS_HEIGHT);
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             if !self.workspace.document().requirements.is_empty() {
                 let results = self.requirement_results();
@@ -2307,7 +2312,9 @@ impl ShapeItApp {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if self.feature.is_some() {
+                if !self.editing_step() && !self.has_properties() {
+                    ui.weak(self.tr.tr("properties-empty"));
+                } else if self.feature.is_some() {
                     self.feature_panel(ui, palette);
                 } else if self.edited.is_some() {
                     self.step_panel(ui);
