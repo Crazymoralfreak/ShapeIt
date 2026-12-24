@@ -70,7 +70,10 @@ impl Body {
             Err(e) if e.kind != ErrorKind::InvalidInput => self
                 .mesh_fillet(points, radius, profile, reach)
                 .map_err(|mesh| {
-                    if mesh.kind == ErrorKind::InvalidInput {
+                    // A body that is a mesh has nothing exact to say.
+                    if mesh.kind == ErrorKind::InvalidInput
+                        || matches!(self.shape, Shape::Faceted(_))
+                    {
                         mesh
                     } else {
                         e

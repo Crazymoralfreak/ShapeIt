@@ -281,6 +281,9 @@ pub struct FeatureCard {
     pub all_like: bool,
     /// Why the values give no body.
     pub error: Option<String>,
+    /// Edges of a chain a rounding or bevel could not take and left as
+    /// they were.
+    pub left_sharp: usize,
     /// The units lengths are typed in.
     pub units: shapeit_document::Units,
     /// A hole's depth (empty: through), its head (0 none, 1 counterbore,
@@ -451,6 +454,7 @@ impl FeatureCard {
             like: Vec::new(),
             all_like: false,
             error: None,
+            left_sharp: 0,
             units: shapeit_document::Units::Mm,
         }
     }
@@ -987,6 +991,16 @@ impl FeatureCard {
                 }
                 if let Some(error) = &self.error {
                     ui.colored_label(ui.visuals().warn_fg_color, error);
+                } else if self.left_sharp > 0
+                    && matches!(self.kind, Kind::Fillet { .. } | Kind::Chamfer { .. })
+                {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        tr.tr_args(
+                            "feature-left-sharp",
+                            &[("count", &self.left_sharp.to_string())],
+                        ),
+                    );
                 }
                 ui.horizontal(|ui| {
                     let done = ui.add_enabled(

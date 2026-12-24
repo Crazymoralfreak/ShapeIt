@@ -981,6 +981,7 @@ cmd-delete-faces = Delete face
 cmd-move-hole = Move hole
 cmd-draft = Draft
 feature-needs-face = Select one or more faces of a body first (the Faces filter).
+feature-left-sharp = Short edges left sharp: { $count }. They are lit.
 feature-delete-faces-hint = Round holes are filled; a flat face goes and the faces round it run on until they meet.
 feature-draft-pull = Pull direction
 feature-draft-top = Hinge at the top

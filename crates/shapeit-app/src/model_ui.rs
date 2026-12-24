@@ -2342,12 +2342,14 @@ impl ShapeItApp {
         let lines = self.sketch_lines(card.sketch);
         // What the rebuild says about the step, unless the values are wrong.
         let built_error = self.card_error();
+        let left_sharp = self.workspace.left_sharp();
         let tr = &self.tr;
         let Some(card) = &mut self.feature else {
             return;
         };
         let refused = card.error.clone();
         card.error = refused.clone().or(built_error);
+        card.left_sharp = left_sharp;
         let action = card.show(ui, palette, tr, &lines);
         if refused.is_none()
             && let Some(card) = &mut self.feature

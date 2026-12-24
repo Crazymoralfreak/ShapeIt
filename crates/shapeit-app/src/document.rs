@@ -594,6 +594,18 @@ impl Workspace {
         }
     }
 
+    /// Edges picked for the last change that it did not touch: they are
+    /// still picked, while what it did touch has been let go.
+    pub fn left_sharp(&self) -> usize {
+        if self.let_go.is_none() || self.busy() {
+            return 0;
+        }
+        self.parts
+            .iter()
+            .filter(|(_, p)| matches!(p, Part::Edge(_)))
+            .count()
+    }
+
     /// Selects what a click picked, or with `add` adds it to the selection
     /// or takes it out. A face, an edge or a vertex selects its body too.
     pub fn pick_part(&mut self, hit: Option<(StepId, Part)>, add: bool) {

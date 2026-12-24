@@ -15,6 +15,9 @@ use crate::mesh::Mesh;
 const ARC: usize = 16;
 /// The fewest steps of a tool round a whole circle.
 const ROUND: usize = 96;
+/// The share of a chosen chain that may be left sharp when its bits cannot
+/// be rounded: earlier roundings leave such crumbs at the corners.
+const CRUMBS: f64 = 0.05;
 
 fn refuse(message: impl Into<String>) -> CoreError {
     CoreError::new(ErrorKind::InvalidInput, message)
@@ -465,22 +468,39 @@ impl Body {
                 }
             }
         }
+        let length = |k: usize| {
+            mesh.edge_line(k)
+                .windows(2)
+                .map(|w| point(w[0]).distance(point(w[1])))
+                .sum::<f64>()
+        };
+        let mut spare = CRUMBS * chosen.iter().map(|&k| length(k)).sum::<f64>();
+        let mut left = |k: usize, error: CoreError| {
+            spare -= length(k);
+            if spare < 0.0 { Err(error) } else { Ok(()) }
+        };
         // All tools are built on the body as it was, then applied.
-        let tools = chosen
-            .iter()
-            .map(|&k| {
-                let edge = Edge::of(&mesh, k, tolerance).ok_or_else(unsupported)?;
-                Ok((edge.convex(), edge.tool(radius, profile)?))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let mut tools = Vec::new();
+        for &k in &chosen {
+            let tool = Edge::of(&mesh, k, tolerance)
+                .ok_or_else(unsupported)
+                .and_then(|edge| Ok((edge.convex(), edge.tool(radius, profile)?)));
+            match tool {
+                Ok((convex, tool)) => tools.push((k, convex, tool)),
+                Err(e) => left(k, e)?,
+            }
+        }
         let mut body = self.clone();
-        for (convex, tool) in tools {
+        for (k, convex, tool) in tools {
             let operation = if convex {
                 Boolean::Difference
             } else {
                 Boolean::Union
             };
-            body = body.boolean(operation, &tool)?;
+            match body.boolean(operation, &tool) {
+                Ok(done) => body = done,
+                Err(e) => left(k, e)?,
+            }
         }
         Ok(body)
     }
@@ -493,14 +513,12 @@ mod tests {
 
     /// A 10 × 20 × 30 box as a faceted body.
     fn brick() -> Body {
+        brick_at([0.0; 3], [10.0, 20.0, 30.0])
+    }
+
+    fn brick_at(min: [f64; 3], max: [f64; 3]) -> Body {
         let points: Vec<[f64; 3]> = (0..8)
-            .map(|i| {
-                [
-                    if i & 1 == 0 { 0.0 } else { 10.0 },
-                    if i & 2 == 0 { 0.0 } else { 20.0 },
-                    if i & 4 == 0 { 0.0 } else { 30.0 },
-                ]
-            })
+            .map(|i| [0, 1, 2].map(|k| if i & (1 << k) == 0 { min[k] } else { max[k] }))
             .collect();
         let quads = [
             [0, 2, 3, 1],
@@ -534,6 +552,21 @@ mod tests {
         let taken = 6000.0 - rounded.mass_properties(0.01).volume;
         let expected = 9.0 * (1.0 - std::f64::consts::FRAC_PI_4) * 30.0;
         assert!((taken - expected).abs() < 1.0, "{taken} of {expected}");
+    }
+
+    #[test]
+    fn a_crumb_of_a_chain_is_left_sharp_and_alone_it_is_refused() {
+        // A speck of a cube on top: no rounding of 3 mm fits its edges.
+        let speck = brick_at([5.0, 5.0, 30.0], [5.2, 5.2, 30.2]);
+        let body = brick().boolean(Boolean::Union, &speck).unwrap();
+        let chain = [[0.0, 0.0, 15.0], [5.1, 5.0, 30.2]];
+        assert!(
+            body.fillet(&chain[1..], 3.0, EdgeProfile::Round, 0.05)
+                .is_err()
+        );
+        let done = body.fillet(&chain, 3.0, EdgeProfile::Round, 0.05).unwrap();
+        let taken = body.mass_properties(0.01).volume - done.mass_properties(0.01).volume;
+        assert!(taken > 50.0, "{taken}");
     }
 
     #[test]
