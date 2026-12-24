@@ -9,7 +9,7 @@ use monstertruck_modeling::*;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, ErrorKind, Result};
-use crate::facets::{Facets, MIN_TOLERANCE, RELATIVE_TOLERANCE};
+use crate::facets::{CLEARANCE, Facets, MIN_TOLERANCE, RELATIVE_TOLERANCE};
 
 /// Tolerances the boolean operations try, finest first, relative to the
 /// size of the two bodies. The kernel's booleans work only in a window of
@@ -246,6 +246,11 @@ impl Body {
             .and_then(|a| Ok((a, other.facets(tolerance)?)))
             .and_then(|(a, b)| {
                 flat = flat && crate::exchange::all_flat(&a) && crate::exchange::all_flat(&b);
+                let b = if operation == Boolean::Difference {
+                    b.clear_of(&a, CLEARANCE)
+                } else {
+                    b
+                };
                 a.boolean(operation, &b).or_else(|e| match operation {
                     // Bodies that only touch have nothing in common,
                     // and growing one must not invent it.

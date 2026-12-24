@@ -68,6 +68,18 @@ impl Body {
     /// Moves the flat face nearest `at` along its outward normal by
     /// `distance` (negative: into the body).
     pub fn push_pull(&self, at: [f64; 3], distance: f64, reach: f64) -> Result<Body> {
+        if let Shape::Faceted(facets) = &self.shape
+            && distance.is_finite()
+            && distance.abs() >= LEAST
+        {
+            let (k, normal) = self.flat_face(at, reach)?;
+            let members = self.mesh(DISPLAY_TOLERANCE).face_members(k);
+            if let Some(shifted) = facets.shifted(&members, normal, distance) {
+                return Ok(Body {
+                    shape: Shape::Faceted(shifted),
+                });
+            }
+        }
         let (slab, operation) = self.slab(at, distance, reach)?;
         self.boolean(operation, &slab)
     }
@@ -170,4 +182,162 @@ fn triangle_distance(p: Point3, a: Point3, b: Point3, c: Point3) -> f64 {
             (u + d * t).distance(p)
         })
         .fold(f64::INFINITY, f64::min)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+    use super::*;
+    use crate::body::Primitive;
+
+    #[test]
+    fn a_face_of_a_mesh_body_moves_without_leaving_slivers() {
+        let block = Primitive::Box {
+            size: [40.0, 30.0, 20.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let pin = Primitive::Cylinder {
+            radius: 5.0,
+            height: 40.0,
+        }
+        .build([12.0, 15.0, -10.0])
+        .unwrap();
+        let exact = block.boolean(Boolean::Difference, &pin).unwrap();
+        let mesh = Body {
+            shape: Shape::Faceted(exact.facets(0.05).unwrap()),
+        };
+        let before = mesh.triangles(0.05).unwrap().1.len();
+        let lower = mesh.push_pull([30.0, 15.0, 20.0], -1.5, 0.1).unwrap();
+        assert_eq!(lower.triangles(0.05).unwrap().1.len(), before);
+        let (_, max) = lower.bounding_box();
+        assert!((max[2] - 18.5).abs() < 1e-9, "{max:?}");
+        let was = mesh.mass_properties(0.05).volume;
+        let now = lower.mass_properties(0.05).volume;
+        let slab = was * 1.5 / 20.0;
+        assert!((was - now - slab).abs() < 1e-3, "{was} {now}");
+        // Past the far side it is not a mere shift.
+        let Shape::Faceted(facets) = &mesh.shape else {
+            unreachable!("made as a mesh above");
+        };
+        let members = mesh
+            .mesh(DISPLAY_TOLERANCE)
+            .face_members(mesh.face_near([30.0, 15.0, 20.0]).unwrap().0);
+        assert!(facets.shifted(&members, [0.0, 0.0, 1.0], -25.0).is_none());
+    }
+
+    #[test]
+    fn a_cut_from_a_face_of_a_mesh_body_leaves_no_slivers() {
+        let cylinder = |radius: f64, height: f64, at: [f64; 3]| {
+            Primitive::Cylinder { radius, height }.build(at).unwrap()
+        };
+        let mesh = |b: Body| Body {
+            shape: Shape::Faceted(b.facets(0.02).unwrap()),
+        };
+        let block = Primitive::Box {
+            size: [120.0, 100.0, 80.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let block = mesh(
+            block
+                .boolean(
+                    Boolean::Difference,
+                    &cylinder(30.0, 100.0, [50.0, 50.0, -10.0]),
+                )
+                .unwrap(),
+        );
+        // A groove round the bore, its top in the top of the block.
+        let ring = cylinder(36.0, 20.0, [50.0, 50.0, 60.0])
+            .boolean(
+                Boolean::Difference,
+                &cylinder(32.0, 20.0, [50.0, 50.0, 60.0]),
+            )
+            .unwrap();
+        let cut = block.boolean(Boolean::Difference, &ring).unwrap();
+        let drawn = cut.mesh(0.05);
+        // Of the edges drawn round the bore and the groove, each piece runs
+        // along its circle; a sliver draws pieces across.
+        let across: Vec<_> = drawn
+            .edges
+            .iter()
+            .flat_map(|e| e.windows(2))
+            .filter(|w| {
+                let [a, b] = [w[0], w[1]].map(|p| [p[0] - 50.0, p[1] - 50.0, p[2]]);
+                if a[0].hypot(a[1]) > 40.0 {
+                    return false;
+                }
+                let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                let out = (d[0] * a[0] + d[1] * a[1]) / a[0].hypot(a[1]);
+                (out.abs() > 0.3 * length || d[2].abs() > 0.3 * length) && length > 1e-4
+            })
+            .collect();
+        // Left: the seams of the round walls, a quarter turn apart.
+        let seam = |p: [f32; 3]| (p[0] - 50.0).abs() < 1e-3 || (p[1] - 50.0).abs() < 1e-3;
+        assert!(
+            across.iter().all(|w| seam(w[0]) && seam(w[1])),
+            "{across:?}"
+        );
+    }
+
+    #[test]
+    fn a_face_with_a_groove_in_it_moves_by_its_points() {
+        let cylinder = |radius: f64, height: f64, at: [f64; 3]| {
+            Primitive::Cylinder { radius, height }.build(at).unwrap()
+        };
+        let block = Primitive::Box {
+            size: [120.0, 100.0, 80.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let block = Body {
+            shape: Shape::Faceted(block.facets(0.02).unwrap()),
+        };
+        let ring = cylinder(36.0, 20.0, [50.0, 50.0, 60.0])
+            .boolean(
+                Boolean::Difference,
+                &cylinder(32.0, 20.0, [50.0, 50.0, 60.0]),
+            )
+            .unwrap();
+        let grooved = block.boolean(Boolean::Difference, &ring).unwrap();
+        let before = grooved.triangles(0.05).unwrap().1.len();
+        let lower = grooved.push_pull([5.0, 5.0, 80.0], -1.5, 0.1).unwrap();
+        // Only points moved: nothing was cut.
+        assert_eq!(lower.triangles(0.05).unwrap().1.len(), before);
+        assert!(lower.face_near([5.0, 5.0, 78.5]).unwrap().1 < 1e-9);
+        // The disc within the groove is of the same face, and goes with it.
+        assert!(lower.face_near([80.0, 50.0, 78.5]).unwrap().1 < 1e-9);
+    }
+
+    #[test]
+    fn a_bore_in_a_mesh_body_is_still_a_cylinder() {
+        use crate::measure::{Element, FaceShape, Measure};
+        let block = Primitive::Box {
+            size: [60.0, 60.0, 30.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let block = Body {
+            shape: Shape::Faceted(block.facets(0.13).unwrap()),
+        };
+        let bit = Primitive::Cylinder {
+            radius: 4.25,
+            height: 30.0,
+        }
+        .build([20.0, 20.0, 0.0])
+        .unwrap();
+        let bored = block.boolean(Boolean::Difference, &bit).unwrap();
+        let mesh = bored.mesh(0.05);
+        let k = bored.face_near([24.25, 20.0, 15.0]).unwrap().0;
+        let measured = bored.measure_on(Element::Face(k), &mesh).unwrap();
+        let Measure::Face {
+            shape: FaceShape::Cylinder { radius, .. },
+            ..
+        } = measured.measure
+        else {
+            panic!("not a cylinder: {:?}", measured.measure);
+        };
+        assert!((radius - 4.25).abs() < 0.01, "{radius}");
+    }
 }

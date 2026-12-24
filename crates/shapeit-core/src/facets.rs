@@ -18,6 +18,9 @@ use crate::mesh::{MassProperties, Mesh};
 /// below what a printer or a mill makes.
 pub(crate) const RELATIVE_TOLERANCE: f64 = 0.0002;
 pub(crate) const MIN_TOLERANCE: f64 = 0.001;
+/// How far the flat end of a cutting tool is lifted off the face it is
+/// level with.
+pub(crate) const CLEARANCE: f64 = 0.02;
 
 /// Above this angle between the normals of two triangles of one face the
 /// shading keeps a crease instead of smoothing it.
@@ -29,6 +32,11 @@ type Split = (u32, u32, Vec<(f64, u32)>);
 /// A loose vertex this close to an open edge, relative to the size of a
 /// mesh, lies on it.
 const T_JUNCTION: f64 = 1e-6;
+
+/// How far from a normal a triangle of a wall along it may lean: a long
+/// thin facet of a round wall tips by several degrees, a chamfer by much
+/// more.
+const WALL_LEAN: f64 = 0.45;
 
 /// Points closer than this share a vertex, relative to the size of a mesh.
 const WELD: f64 = 1e-7;
@@ -493,6 +501,187 @@ impl Facets {
             .collect();
         Manifold::new_with_values(&positions, &indices, &values)
             .map_err(|e| CoreError::new(ErrorKind::InvalidResult, format!("mesh: {e}")))
+    }
+
+    /// The body with the flat faces `members` moved `distance` along their
+    /// `normal`, by moving points alone: nothing is cut or joined, so no
+    /// slivers are left round the holes. The walls under the face, down to
+    /// the nearest step of the body, are drawn out or pressed together.
+    /// `None` when that is not the whole answer: something other than walls
+    /// along the normal reaches up to the face, the move goes past the
+    /// step, or something stands in the way.
+    pub(crate) fn shifted(
+        &self,
+        members: &[usize],
+        normal: [f64; 3],
+        distance: f64,
+    ) -> Option<Facets> {
+        let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let height = |i: u32| dot(self.positions[i as usize], normal);
+        let slack = 1e-6;
+        let member: Vec<bool> = self
+            .faces
+            .iter()
+            .map(|&f| members.contains(&(f as usize)))
+            .collect();
+        let first = member.iter().position(|&m| m)?;
+        let top = height(self.triangles[first][0]);
+        // Which triangles are walls along the normal. A sliver with no area
+        // has no direction of its own and goes with them.
+        let wall: Vec<bool> = self
+            .triangles
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| self.positions[i as usize]);
+                let (u, v) = (sub(b, a), sub(c, a));
+                let across = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                let area = dot(across, across).sqrt();
+                area < 1e-9 || dot(across, normal).abs() <= WALL_LEAN * area
+            })
+            .collect();
+        // The points that go with the face: its own, and those reached
+        // from them over the walls. A face at the same height that no wall
+        // joins to it (the end of a sleeve inside a groove) stays.
+        let mut touching = vec![Vec::new(); self.positions.len()];
+        for (k, t) in self.triangles.iter().enumerate() {
+            if wall[k] {
+                for &i in t {
+                    touching[i as usize].push(k);
+                }
+            }
+        }
+        let mut joined = vec![false; self.positions.len()];
+        let mut reached: Vec<u32> = Vec::new();
+        for (t, _) in self.triangles.iter().zip(&member).filter(|(_, m)| **m) {
+            for &i in t {
+                if !std::mem::replace(&mut joined[i as usize], true) {
+                    reached.push(i);
+                }
+            }
+        }
+        while let Some(i) = reached.pop() {
+            for &k in &touching[i as usize] {
+                for &j in &self.triangles[k] {
+                    if !std::mem::replace(&mut joined[j as usize], true) {
+                        reached.push(j);
+                    }
+                }
+            }
+        }
+        // The highest step below the face among what goes with it. A step
+        // in the way of the face from elsewhere stops the move too.
+        let mut step = f64::NEG_INFINITY;
+        for (k, t) in self.triangles.iter().enumerate() {
+            if member[k] || wall[k] {
+                continue;
+            }
+            for &i in t {
+                let h = height(i);
+                if joined[i as usize] {
+                    if h <= top + slack {
+                        step = step.max(h);
+                    }
+                } else if distance < 0.0 && h < top - slack && h > top + distance - slack {
+                    return None;
+                }
+            }
+        }
+        // Level with another face that stays put, there is no wall to draw out.
+        if !step.is_finite() || step > top - slack || top + distance <= step + slack {
+            return None;
+        }
+        let scale = (top + distance - step) / (top - step);
+        let mut out = self.clone();
+        for (i, p) in out.positions.iter_mut().enumerate() {
+            let h = dot(*p, normal);
+            if h > top + slack {
+                if h <= top + distance + slack {
+                    return None;
+                }
+            } else if joined[i] && h > step + slack {
+                let by = (h - step) * scale - (h - step);
+                *p = [0, 1, 2].map(|k| p[k] + normal[k] * by);
+            }
+        }
+        Some(out)
+    }
+
+    /// This mesh, as a tool to cut `body` with: its flat faces lying in a
+    /// flat face of the body, looking the same way, are lifted `by` out of
+    /// it. Cutting in the very plane of a face leaves slivers along every
+    /// edge of the cut.
+    pub(crate) fn clear_of(&self, body: &Facets, by: f64) -> Facets {
+        let theirs: Vec<([f64; 3], f64)> = body.planes().into_iter().flatten().collect();
+        // The pieces of one plane are lifted together.
+        let mine = self.planes();
+        let mut done = vec![false; mine.len()];
+        let mut out = self.clone();
+        for (face, plane) in mine.iter().enumerate() {
+            let Some((normal, offset)) = *plane else {
+                continue;
+            };
+            let same = |(n, o): &([f64; 3], f64)| {
+                (0..3).map(|i| n[i] * normal[i]).sum::<f64>() > 1.0 - 1e-9
+                    && (o - offset).abs() < 1e-6 * (1.0 + offset.abs())
+            };
+            if done[face] || !theirs.iter().any(same) {
+                continue;
+            }
+            let members: Vec<usize> = (face..mine.len())
+                .filter(|&k| mine[k].as_ref().is_some_and(same))
+                .collect();
+            for &k in &members {
+                done[k] = true;
+            }
+            if let Some(lifted) = out.shifted(&members, normal, by) {
+                out = lifted;
+            }
+        }
+        out
+    }
+
+    /// The plane of each face that is flat: its unit normal and how far
+    /// along it the face lies.
+    fn planes(&self) -> Vec<Option<([f64; 3], f64)>> {
+        let mut out: Vec<Option<([f64; 3], f64)>> = vec![None; self.face_count as usize];
+        let mut curved = vec![false; self.face_count as usize];
+        for (t, &face) in self.triangles.iter().zip(&self.faces) {
+            let [a, b, c] = t.map(|i| self.positions[i as usize]);
+            let u = [0, 1, 2].map(|i| b[i] - a[i]);
+            let v = [0, 1, 2].map(|i| c[i] - a[i]);
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let length = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let (Some(seen), Some(bent)) =
+                (out.get_mut(face as usize), curved.get_mut(face as usize))
+            else {
+                continue;
+            };
+            if length < 1e-9 || *bent {
+                continue;
+            }
+            let n = n.map(|x| x / length);
+            let offset = (0..3).map(|i| n[i] * a[i]).sum::<f64>();
+            match seen {
+                None => *seen = Some((n, offset)),
+                Some((m, o)) => {
+                    let turned = (0..3).map(|i| m[i] * n[i]).sum::<f64>() < 1.0 - 1e-6;
+                    if turned || (*o - offset).abs() > 1e-4 {
+                        *seen = None;
+                        *bent = true;
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// The flat faces `members` as a solid: moved by `from`, then swept

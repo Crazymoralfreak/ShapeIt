@@ -562,6 +562,23 @@ fn polygon_centre(polygon: &PolygonMesh) -> [f64; 3] {
     }
 }
 
+/// The centre and radius of the circle nearest the points.
+fn circle_through(points: &[[f64; 2]]) -> Option<(f64, f64, f64)> {
+    let mut m = [[0.0; 3]; 3];
+    let mut r = [0.0; 3];
+    for [x, y] in points {
+        let row = [2.0 * x, 2.0 * y, 1.0];
+        for i in 0..3 {
+            for j in 0..3 {
+                m[i][j] += row[i] * row[j];
+            }
+            r[i] += row[i] * (x * x + y * y);
+        }
+    }
+    let [a, b, c] = solve3(m, r)?;
+    Some((a, b, (c + a * a + b * b).max(0.0).sqrt()))
+}
+
 /// The cylinder a face of a mesh lies on, if it does: facets across one
 /// axis and corners one distance from it.
 /// A cylinder found through the triangles of a face.
@@ -617,6 +634,7 @@ impl Cylinder {
 pub(crate) fn fit_cylinder(mesh: &Mesh, faces: &[usize]) -> Option<Cylinder> {
     let mut corners: Vec<Point3> = Vec::new();
     let mut normals: Vec<Vector3> = Vec::new();
+    let mut areas: Vec<f64> = Vec::new();
     let runs = faces.iter().filter_map(|&f| <[_]>::get(&mesh.faces, f));
     for t in runs.flat_map(|&(start, end)| start as usize..end as usize) {
         let mut tri = [Point3::new(0.0, 0.0, 0.0); 3];
@@ -629,6 +647,7 @@ pub(crate) fn fit_cylinder(mesh: &Mesh, faces: &[usize]) -> Option<Cylinder> {
         // Slivers carry no direction.
         if l > 1e-6 {
             normals.push(n / l);
+            areas.push(l);
         }
         corners.extend(tri);
     }
@@ -636,7 +655,15 @@ pub(crate) fn fit_cylinder(mesh: &Mesh, faces: &[usize]) -> Option<Cylinder> {
         return None;
     }
     let axis = least_direction(&normals);
-    if normals.iter().any(|n| n.dot(axis).abs() > 2e-2) {
+    // A cut leaves needles whose corners are on the wall but which lean
+    // across it; only a real share of the area speaks against the fit.
+    let leaning: f64 = normals
+        .iter()
+        .zip(&areas)
+        .filter(|(n, _)| n.dot(axis).abs() > 2e-2)
+        .map(|(_, a)| a)
+        .sum();
+    if leaning > areas.iter().sum::<f64>() * 0.15 {
         return None;
     }
     // Fit a circle in the plane across the axis.
@@ -652,21 +679,29 @@ pub(crate) fn fit_cylinder(mesh: &Mesh, faces: &[usize]) -> Option<Cylinder> {
         .iter()
         .map(|p| [(p - origin).dot(u), (p - origin).dot(v)])
         .collect();
-    let mut m = [[0.0; 3]; 3];
-    let mut r = [0.0; 3];
-    for [x, y] in &flat {
-        let row = [2.0 * x, 2.0 * y, 1.0];
-        for i in 0..3 {
-            for j in 0..3 {
-                m[i][j] += row[i] * row[j];
-            }
-            r[i] += row[i] * (x * x + y * y);
+    // A boolean leaves points on the chords of a wall too, a little inside
+    // the circle: the fit is made again without them.
+    let mut kept = flat.clone();
+    let (mut a, mut b, mut radius) = circle_through(&kept)?;
+    for _ in 0..4 {
+        let slack = radius * 2e-3 + 1e-4;
+        let next: Vec<[f64; 2]> = flat
+            .iter()
+            .copied()
+            .filter(|p| (p[0] - a).hypot(p[1] - b) >= radius - slack)
+            .collect();
+        if next.len() < 6 || next.len() == kept.len() {
+            break;
         }
+        kept = next;
+        (a, b, radius) = circle_through(&kept)?;
     }
-    let [a, b, c] = solve3(m, r)?;
-    let radius = (c + a * a + b * b).max(0.0).sqrt();
-    let off = |p: &[f64; 2]| ((p[0] - a).hypot(p[1] - b) - radius).abs();
-    if radius < 1e-3 || flat.iter().any(|p| off(p) > radius * 2e-3 + 1e-4) {
+    let slack = radius * 2e-3 + 1e-4;
+    let strays = |p: &[f64; 2]| {
+        let d = (p[0] - a).hypot(p[1] - b) - radius;
+        d > slack || d < -slack.max(radius * 4e-2)
+    };
+    if radius < 1e-3 || flat.iter().any(strays) {
         return None;
     }
     let along: Vec<f64> = corners.iter().map(|p| (p - origin).dot(axis)).collect();
