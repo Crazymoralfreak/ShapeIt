@@ -6840,3 +6840,50 @@ fn a_drawing_has_a_sheet_for_each_part() {
         assert!(dir.path().join(format!("set-0{n}.svg")).exists(), "{n}");
     }
 }
+
+#[test]
+fn a_list_on_a_part_card_opens_over_the_card_and_takes_a_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().insert_part("washer");
+    settle(&mut h);
+    let body = h.state().workspace.document().steps[0].id;
+    let width = |h: &Harness<'static, ShapeItApp>| {
+        let m = h.state().workspace.built.mass[&body];
+        m.max[0] - m.min[0]
+    };
+    assert!((width(&h) - 16.0).abs() < 0.1, "{}", width(&h));
+    // Real presses, a frame apart, as a mouse makes them.
+    let tap = |h: &mut Harness<'static, ShapeItApp>, at: egui::Pos2| {
+        h.event(egui::Event::PointerMoved(at));
+        h.step();
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        h.step();
+        settle(h);
+    };
+    let combo = h
+        .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Size")
+        .rect()
+        .center();
+    tap(&mut h, combo);
+    // A small size: its row of the list lies over the card.
+    let row = h.get_by_label("M3").rect().center();
+    tap(&mut h, row);
+    assert!((width(&h) - 7.0).abs() < 0.1, "{}", width(&h));
+    // Again, with the card clicked last and so on top.
+    let combo = h
+        .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Size")
+        .rect()
+        .center();
+    tap(&mut h, combo);
+    let row = h.get_by_label("M2").rect().center();
+    tap(&mut h, row);
+    assert!((width(&h) - 5.0).abs() < 0.1, "{}", width(&h));
+}

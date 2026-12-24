@@ -853,7 +853,8 @@ impl ShapeItApp {
         let width = 312.0;
         egui::Area::new(egui::Id::unique("script-card"))
             .fixed_pos(pos2(viewport.right() - width - 12.0, viewport.top() + 8.0))
-            .order(egui::Order::Foreground)
+            // Below the lists its fields open.
+            .order(egui::Order::Middle)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
                     .fill(palette.surface_raised)

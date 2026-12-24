@@ -648,7 +648,8 @@ impl ShapeItApp {
         let tr = &self.tr;
         egui::Area::new(egui::Id::unique("export-card"))
             .fixed_pos(pos2(viewport.right() - width - 12.0, viewport.top() + 8.0))
-            .order(egui::Order::Foreground)
+            // Below the lists its fields open.
+            .order(egui::Order::Middle)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
                     .fill(palette.surface_raised)
@@ -755,7 +756,8 @@ impl ShapeItApp {
         let mut close = false;
         egui::Area::new(egui::Id::unique("import-report"))
             .fixed_pos(pos2(viewport.right() - width - 12.0, viewport.top() + 8.0))
-            .order(egui::Order::Foreground)
+            // Below the lists its fields open.
+            .order(egui::Order::Middle)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
                     .fill(palette.surface_raised)
@@ -1115,7 +1117,8 @@ impl ShapeItApp {
         let mut close = false;
         egui::Area::new(egui::Id::unique("fit-card"))
             .fixed_pos(pos2(viewport.right() - width - 12.0, viewport.top() + 8.0))
-            .order(egui::Order::Foreground)
+            // Below the lists its fields open.
+            .order(egui::Order::Middle)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
                     .fill(palette.surface_raised)

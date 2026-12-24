@@ -299,7 +299,7 @@ pub(crate) fn card<R>(
 ) -> R {
     egui::Area::new(egui::Id::unique(id))
         .fixed_pos(pos2(viewport.right() - width - 12.0, viewport.top() + 8.0))
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Middle)
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style())
                 .fill(palette.surface_raised)
