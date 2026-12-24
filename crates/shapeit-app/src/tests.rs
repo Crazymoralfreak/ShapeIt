@@ -1985,7 +1985,20 @@ fn a_body_is_copied_scaled_split_and_cut_through_from_the_model_menu() {
         h.state_mut()
             .feature_action(crate::feature_card::CardAction::Apply);
         settle(h);
-        assert!(h.state().workspace.built.errors.is_empty());
+        assert!(
+            h.state().workspace.built.errors.is_empty(),
+            "{:?} {:?}",
+            h.state().workspace.built.errors,
+            h.state()
+                .workspace
+                .document()
+                .steps
+                .iter()
+                .rev()
+                .take(2)
+                .map(|s| &s.operation)
+                .collect::<Vec<_>>()
+        );
         h.state().workspace.document().steps.last().unwrap().id
     };
 
@@ -2251,7 +2264,20 @@ fn a_construction_plane_from_the_menu_takes_a_sketch_and_can_be_deleted() {
     right_click(&mut h, at);
     h.get_by_label("Delete").click();
     settle(&mut h);
-    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?} {:?}",
+        h.state().workspace.built.errors,
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| &s.operation)
+            .collect::<Vec<_>>()
+    );
     let left = shapeit_document::datums::live(h.state().workspace.document());
     assert_eq!(left.len(), 1);
     assert!(matches!(left[0].1, Operation::Axis { .. }));
@@ -2378,7 +2404,20 @@ fn a_scale_grip_and_a_hole_radius_grip_drive_their_cards() {
         h.step();
         settle(h);
         assert!(h.state().feature.is_none(), "the card closes on release");
-        assert!(h.state().workspace.built.errors.is_empty());
+        assert!(
+            h.state().workspace.built.errors.is_empty(),
+            "{:?} {:?}",
+            h.state().workspace.built.errors,
+            h.state()
+                .workspace
+                .document()
+                .steps
+                .iter()
+                .rev()
+                .take(2)
+                .map(|s| &s.operation)
+                .collect::<Vec<_>>()
+        );
     };
     let holed = volume(&h);
 
@@ -2489,7 +2528,20 @@ fn an_edge_grip_rounds_one_way_and_chamfers_the_other_and_push_pull_and_move_are
         h.state_mut()
             .feature_action(crate::feature_card::CardAction::Apply);
         settle(h);
-        assert!(h.state().workspace.built.errors.is_empty());
+        assert!(
+            h.state().workspace.built.errors.is_empty(),
+            "{:?} {:?}",
+            h.state().workspace.built.errors,
+            h.state()
+                .workspace
+                .document()
+                .steps
+                .iter()
+                .rev()
+                .take(2)
+                .map(|s| &s.operation)
+                .collect::<Vec<_>>()
+        );
     };
 
     // An edge has one grip: out of the body it cuts a 2 mm chamfer along
@@ -3102,7 +3154,20 @@ fn a_part_comes_from_the_library_and_its_card_changes_it_in_place() {
     settle(&mut h);
     let steps = h.state().workspace.document().steps.clone();
     assert_eq!(steps.len(), 1);
-    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?} {:?}",
+        h.state().workspace.built.errors,
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| &s.operation)
+            .collect::<Vec<_>>()
+    );
     assert!(h.state().workspace.built.meshes.contains_key(&steps[0].id));
     assert_eq!(h.get_all_by_label("Hex nut M8").count(), 2);
     // A bigger size replaces the same step.
@@ -3630,7 +3695,20 @@ fn a_lattice_is_built_from_its_card() {
     h.run();
     h.get_by_label("Build").click();
     settle(&mut h);
-    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?} {:?}",
+        h.state().workspace.built.errors,
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| &s.operation)
+            .collect::<Vec<_>>()
+    );
     assert!(h.state().workspace.built.mass[&body].volume < solid * 0.8);
 }
 
@@ -3669,7 +3747,20 @@ fn a_relief_is_raised_on_the_picked_face() {
     h.run();
     h.get_by_label("Build").click();
     settle(&mut h);
-    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?} {:?}",
+        h.state().workspace.built.errors,
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| &s.operation)
+            .collect::<Vec<_>>()
+    );
     let raised = h.state().workspace.built.mass[&body].max[2];
     assert!((raised - top - 0.8).abs() < 0.01, "{top} -> {raised}");
 }
@@ -3702,7 +3793,20 @@ fn orientation_and_estimate_cards_answer() {
     h.run();
     h.get_all_by_label("Lay down").next().unwrap().click();
     settle(&mut h);
-    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?} {:?}",
+        h.state().workspace.built.errors,
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| &s.operation)
+            .collect::<Vec<_>>()
+    );
     let low = h.state().workspace.built.mass[&body].min[2];
     assert!(
         low.abs() < 1e-3,
@@ -4382,7 +4486,20 @@ fn a_hole_is_picked_whole_and_carried_by_its_rim() {
     settle(&mut h);
     h.step();
     settle(&mut h);
-    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?} {:?}",
+        h.state().workspace.built.errors,
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| &s.operation)
+            .collect::<Vec<_>>()
+    );
     assert!((volume(&h) - before).abs() < 8.0, "{} {before}", volume(&h));
     let mesh = &h.state().workspace.built.meshes[&cube];
     let rim = mesh
@@ -4564,7 +4681,20 @@ fn a_circle_pulled_through_a_box_by_the_arrow_makes_a_hole() {
     );
     assert_eq!(h.state().workspace.built.meshes.len(), 1);
     assert!((volume(&h) - hole(10.0)).abs() < 5.0, "{}", volume(&h));
-    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?} {:?}",
+        h.state().workspace.built.errors,
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| &s.operation)
+            .collect::<Vec<_>>()
+    );
 
     // Away from the box there is nothing to cut: a new body.
     h.state_mut().feature.as_mut().unwrap().distance = "-8".into();
@@ -5512,7 +5642,20 @@ fn a_failed_step_is_turned_off_from_the_line_that_says_so() {
     assert!(!h.state().workspace.built.errors.is_empty());
     h.get_by_label("Turn the step off").click();
     settle(&mut h);
-    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?} {:?}",
+        h.state().workspace.built.errors,
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| &s.operation)
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -5791,7 +5934,20 @@ fn the_remaining_commands_do_what_they_say() {
     h.state_mut().workspace.select(Some(ids[1]), true);
     run(&mut h, CommandId::Intersect);
     assert_eq!(h.state().workspace.built.meshes.len(), 1);
-    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?} {:?}",
+        h.state().workspace.built.errors,
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| &s.operation)
+            .collect::<Vec<_>>()
+    );
     run(&mut h, CommandId::Undo);
     for id in [CommandId::RotateBody, CommandId::Mirror] {
         h.state_mut().workspace.select(Some(ids[0]), false);
@@ -6805,7 +6961,20 @@ fn a_thread_is_put_on_the_picked_round_face() {
     h.get_by_label("Cut real turns").click();
     settle(&mut h);
     assert_eq!(thread_of(&h), (8.0, 1.25, true));
-    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?} {:?}",
+        h.state().workspace.built.errors,
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| &s.operation)
+            .collect::<Vec<_>>()
+    );
     assert!(h.state().workspace.built.mass[&body].volume < smooth - 12.0);
 }
 
@@ -6950,4 +7119,59 @@ fn several_bodies_are_moved_by_one_step() {
     for body in &bodies {
         assert!(h.state().workspace.built.mass[body].min[0] > 0.0);
     }
+}
+
+#[test]
+fn a_thread_can_be_put_on_every_hole_like_the_picked_one() {
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let run = |h: &mut Harness<'static, ShapeItApp>, name: &str, args: serde_json::Value| {
+        let workspace = &mut h.state_mut().workspace;
+        let c = shapeit_document::commands::command(workspace.document(), name, &args).unwrap();
+        workspace.change(name, |d| shapeit_document::commands::apply(d, c));
+        settle(h);
+    };
+    run(
+        &mut h,
+        "model.box",
+        serde_json::json!({ "size": [40, 20, 10] }),
+    );
+    let plate = h.state().workspace.document().steps[0].id;
+    for x in [10, 30] {
+        let args = serde_json::json!({ "body": format!("b{}", plate.0), "at": [x, 10, 10], "diameter": 5 });
+        run(&mut h, "model.hole", args);
+    }
+    let mesh = h.state().workspace.built.meshes[&plate].clone();
+    let wall = mesh
+        .face_roots()
+        .find(|&k| !mesh.face_info(k).flat)
+        .unwrap();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((plate, Part::Face(wall))), false);
+    h.state_mut().run_command(&ctx, CommandId::Thread);
+    settle(&mut h);
+    assert_eq!(h.state().feature.as_ref().unwrap().like.len(), 1);
+    h.state_mut().feature.as_mut().unwrap().all_like = true;
+    let before = h.state().workspace.document().steps.len();
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), before + 1);
+    assert!(
+        h.state().workspace.built.errors.is_empty(),
+        "{:?} {:?}",
+        h.state().workspace.built.errors,
+        h.state()
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .rev()
+            .take(2)
+            .map(|s| &s.operation)
+            .collect::<Vec<_>>()
+    );
 }

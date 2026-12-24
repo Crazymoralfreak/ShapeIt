@@ -270,6 +270,10 @@ pub struct FeatureCard {
     pub anchor: Option<[f64; 3]>,
     /// The other bodies of a pattern or a mirror, each with its step.
     pub also: Vec<(StepId, Option<StepId>)>,
+    /// The other round faces of the thread's body as wide as the one
+    /// picked, and whether they get the thread too.
+    pub like: Vec<[f64; 3]>,
+    pub all_like: bool,
     /// Why the values give no body.
     pub error: Option<String>,
     /// The units lengths are typed in.
@@ -434,6 +438,8 @@ impl FeatureCard {
             axis: axis.unwrap_or_else(|| "y".into()),
             anchor: None,
             also: Vec::new(),
+            like: Vec::new(),
+            all_like: false,
             error: None,
             units: shapeit_document::Units::Mm,
         }
@@ -1248,6 +1254,11 @@ impl FeatureCard {
         changed |= ui
             .checkbox(&mut self.flip, tr.tr("feature-thread-flip"))
             .changed();
+        if !self.like.is_empty() {
+            let count = self.like.len() + 1;
+            let label = format!("{} ({count})", tr.tr("feature-thread-all-like"));
+            ui.checkbox(&mut self.all_like, label);
+        }
         changed |= ui
             .checkbox(&mut self.real, tr.tr("feature-thread-real"))
             .changed();

@@ -1817,6 +1817,25 @@ impl ShapeItApp {
         };
         match action {
             CardAction::Apply => {
+                // The same thread on the faces like it, in the same change.
+                if card.step.is_some() && card.all_like {
+                    let (name, args) = card.command();
+                    let document = self.workspace.document();
+                    let more: Vec<_> = card
+                        .like
+                        .iter()
+                        .filter_map(|face| {
+                            let mut args = args.clone();
+                            args["face"] = serde_json::json!(face);
+                            shapeit_document::commands::command(document, name, &args).ok()
+                        })
+                        .collect();
+                    self.workspace.amend(|d| {
+                        for command in more {
+                            shapeit_document::commands::apply(d, command);
+                        }
+                    });
+                }
                 if card.step.is_some() && !card.distance.is_empty() {
                     let name = card.kind.label_key().to_owned();
                     self.settings.last.insert(name, card.distance.clone());
@@ -2501,9 +2520,33 @@ impl ShapeItApp {
             .map_or((across, 1.0), |solid| {
                 crate::feature_card::thread_for(solid, face, across)
             });
+        // The other faces as wide as this one: the rest of a ring of holes.
+        let mut like = Vec::new();
+        if let Some(mesh) = self.workspace.built.meshes.get(&body) {
+            let picked = self.workspace.parts.iter().find_map(|&(b, p)| match p {
+                Part::Face(k) if b == body => Some(k),
+                _ => None,
+            });
+            for k in mesh.face_roots() {
+                if Some(k) == picked {
+                    continue;
+                }
+                let same = matches!(
+                    self.workspace.measure(body, Part::Face(k)).map(|m| m.measure),
+                    Some(Measure::Face {
+                        shape: FaceShape::Cylinder { radius, .. },
+                        ..
+                    }) if (2.0 * radius - across).abs() < 0.01
+                );
+                if same && let Some(at) = crate::picking::face_point(mesh, k) {
+                    like.push(at);
+                }
+            }
+        }
         self.open_body_card(crate::feature_card::Kind::Thread { body, face }, &[]);
         if let Some(card) = &mut self.feature {
             card.set_thread(size);
+            card.like = like;
         }
         self.feature_action(crate::feature_card::CardAction::Changed);
     }

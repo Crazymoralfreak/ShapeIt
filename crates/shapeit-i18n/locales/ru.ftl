@@ -1045,6 +1045,7 @@ feature-thread-own = Свой
 feature-thread-diameter = Номинальный диаметр
 feature-thread-pitch = Шаг
 feature-thread-length = Длина (пусто — вся)
+feature-thread-all-like = Все такие же поверхности
 feature-thread-flip = С другого конца
 feature-thread-real = Настоящие витки
 feature-needs-round-face = Сначала выберите круглую грань отверстия или стержня.
