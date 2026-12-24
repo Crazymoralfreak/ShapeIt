@@ -926,6 +926,28 @@ impl SketchMode {
             if back {
                 self.typed.pop();
             }
+            // While a number is typed the keys stay with the drawing: Tab
+            // would otherwise walk to a button and Enter press it.
+            let typing = egui::Id::unique("sketch-typing");
+            if self.typed.is_empty() {
+                ui.memory_mut(|m| m.surrender_focus(typing));
+            } else {
+                ui.interact(
+                    egui::Rect::NOTHING,
+                    typing,
+                    egui::Sense::focusable_noninteractive(),
+                );
+                ui.memory_mut(|m| {
+                    m.request_focus(typing);
+                    let keys = egui::EventFilter {
+                        tab: true,
+                        horizontal_arrows: false,
+                        vertical_arrows: false,
+                        escape: true,
+                    };
+                    m.set_focus_lock_filter(typing, keys);
+                });
+            }
             // Tab goes to the second number.
             if !self.typed.is_empty()
                 && !self.typed.contains(';')

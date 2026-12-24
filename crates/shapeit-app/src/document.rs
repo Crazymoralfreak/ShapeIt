@@ -542,6 +542,15 @@ impl Workspace {
                     (Some(m), Part::Edge(k)) => Part::Edge(m.edge_root(k).unwrap_or(k)),
                     _ => part,
                 };
+                // Edges are gathered one click after another, as fillets
+                // and chamfers take several; a click on nothing lets go.
+                let gathering = matches!(part, Part::Edge(_))
+                    && !self.parts.is_empty()
+                    && self
+                        .parts
+                        .iter()
+                        .all(|(b, p)| *b == body && matches!(p, Part::Edge(_)));
+                let add = add || gathering;
                 if !add {
                     self.selection.clear();
                     self.parts.clear();

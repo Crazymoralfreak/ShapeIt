@@ -4550,6 +4550,9 @@ fn edges_of_a_body_are_projected_and_tab_parts_two_typed_numbers() {
         h.step();
     }
     assert_eq!(h.state().sketch.as_ref().unwrap().typed, "30;10");
+    // Tab did not walk to a button for Enter to press.
+    let focus = h.ctx.memory(|m| m.focused());
+    assert_eq!(focus, Some(egui::Id::unique("sketch-typing")));
 }
 
 #[test]
@@ -6311,4 +6314,40 @@ fn a_sheet_calls_the_parts_as_the_window_does() {
     let id = shapeit_document::StepId(1);
     let names = app.sheet_names();
     assert_eq!((names.part)(id), app.object_name(id));
+}
+
+#[test]
+fn edges_are_gathered_click_by_click_without_shift() {
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().workspace.change("Box", |d| {
+        let c = shapeit_document::commands::command(
+            d,
+            "model.box",
+            &serde_json::json!({"size": [10, 10, 10]}),
+        )
+        .unwrap();
+        shapeit_document::commands::apply(d, c);
+    });
+    settle(&mut h);
+    let body = shapeit_document::StepId(1);
+    let w = &mut h.state_mut().workspace;
+    let edges: Vec<usize> = {
+        let mesh = w.built.meshes.get(&body).unwrap();
+        let mut roots: Vec<usize> = (0..mesh.edges.len())
+            .filter_map(|k| mesh.edge_root(k))
+            .collect();
+        roots.sort_unstable();
+        roots.dedup();
+        roots
+    };
+    w.pick_part(Some((body, Part::Edge(edges[0]))), false);
+    w.pick_part(Some((body, Part::Edge(edges[1]))), false);
+    assert_eq!(w.parts.len(), 2);
+    // Again on the same edge takes it out; nothing lets go of all.
+    w.pick_part(Some((body, Part::Edge(edges[0]))), false);
+    assert_eq!(w.parts.len(), 1);
+    w.pick_part(None, false);
+    assert!(w.parts.is_empty());
 }
