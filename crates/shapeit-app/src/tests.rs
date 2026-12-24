@@ -7348,3 +7348,32 @@ fn the_view_keeps_its_place_when_a_sketch_opens_and_something_is_chosen() {
     assert!(h.state().sketch.is_some());
     assert_eq!(view(&h), before);
 }
+
+#[test]
+fn a_fillet_size_from_a_larger_part_is_not_taken_to_a_small_one() {
+    use shapeit_commands::CommandId;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [10, 10, 10]}),
+    );
+    let body = h.state().workspace.document().steps[0].id;
+    let offered = |h: &mut Harness<'static, ShapeItApp>, last: &str| {
+        let ctx = ctx.clone();
+        let app = h.state_mut();
+        app.feature = None;
+        app.settings
+            .last
+            .insert("cmd-chamfer".into(), last.to_owned());
+        app.workspace.parts = vec![(body, shapeit_document::commands::Part::Edge(0))];
+        app.run_command(&ctx, CommandId::Chamfer);
+        settle(h);
+        h.state().feature.as_ref().unwrap().distance.clone()
+    };
+    let large = offered(&mut h, "148");
+    assert_ne!(large, "148");
+    assert_eq!(offered(&mut h, "0.5"), "0.5");
+}

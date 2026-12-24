@@ -2401,21 +2401,38 @@ impl ShapeItApp {
                 _ => None,
             })
             .collect();
+        // The shortest chosen edge: a size remembered from a larger part
+        // must not eat this one.
+        let shortest = self
+            .workspace
+            .parts
+            .iter()
+            .filter(|(b, _)| *b == body)
+            .filter_map(|(_, p)| match p {
+                shapeit_document::commands::Part::Edge(k) => crate::picking::edge_length(mesh, *k),
+                _ => None,
+            })
+            .fold(f64::INFINITY, f64::min);
         let kind = if chamfer {
             crate::feature_card::Kind::Chamfer { body, edges }
         } else {
             crate::feature_card::Kind::Fillet { body, edges }
         };
-        self.feature = Some(
-            crate::feature_card::FeatureCard::new(
-                kind,
-                shapeit_document::StepId(0),
-                Vec::new(),
-                None,
-            )
-            .with_units(self.workspace.document().units)
-            .recall(&self.settings.last),
-        );
+        let units = self.workspace.document().units;
+        let fresh = crate::feature_card::FeatureCard::new(
+            kind,
+            shapeit_document::StepId(0),
+            Vec::new(),
+            None,
+        )
+        .with_units(units);
+        let usual = fresh.distance.clone();
+        let mut card = fresh.recall(&self.settings.last);
+        let remembered = shapeit_numbers::evaluate_plain(&card.distance);
+        if remembered.is_ok_and(|n| n * units.millimetres() > shortest / 8.0) {
+            card.distance = usual;
+        }
+        self.feature = Some(card);
         self.feature_action(crate::feature_card::CardAction::Changed);
     }
 }

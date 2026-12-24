@@ -117,7 +117,14 @@ impl Camera {
         let Some(n) = normal.try_normalize() else {
             return;
         };
-        self.yaw = n.y.atan2(n.x).rem_euclid(std::f64::consts::TAU);
+        // Straight down or up there is no way round to take from the
+        // normal: the one of the top view keeps x to the right.
+        self.yaw = if n.x.hypot(n.y) < 1e-6 {
+            StandardView::Top.angles().0
+        } else {
+            n.y.atan2(n.x)
+        }
+        .rem_euclid(std::f64::consts::TAU);
         self.pitch = n.z.clamp(-1.0, 1.0).asin().clamp(-PITCH_LIMIT, PITCH_LIMIT);
     }
 
@@ -419,5 +426,15 @@ mod tests {
                 || (to.yaw - end.yaw).rem_euclid(std::f64::consts::TAU) < 1e-9
         );
         assert_eq!(camera.toward(&to, 0.0).target, camera.target);
+    }
+
+    #[test]
+    fn looking_down_or_up_keeps_x_to_the_right() {
+        for normal in [DVec3::Z, DVec3::NEG_Z] {
+            let mut camera = Camera::default();
+            camera.look_along(normal);
+            let (right, _) = camera.right_up();
+            assert!(right.distance(DVec3::X) < 1e-4, "{normal}: {right}");
+        }
     }
 }
