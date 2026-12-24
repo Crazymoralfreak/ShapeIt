@@ -41,6 +41,7 @@ enum Do {
     Hidden(Vec<StepId>, bool),
     Frozen(Vec<StepId>, bool),
     Pinned(Vec<StepId>, bool),
+    SeeThrough(Vec<StepId>, bool),
     Group(Vec<StepId>, String),
     Sketch(StepId),
     Delete(Vec<StepId>),
@@ -409,6 +410,7 @@ impl ShapeItApp {
         let hidden = look.is_some_and(|l| l.hidden);
         let frozen = look.is_some_and(|l| l.frozen);
         let pinned = look.is_some_and(|l| l.pinned);
+        let clear = look.is_some_and(|l| l.see_through);
         let grouped = look.is_some_and(|l| !l.folder.is_empty());
         let selected = match kind {
             Kind::Body => self.workspace.selection.contains(&id),
@@ -499,6 +501,12 @@ impl ShapeItApp {
                     item(ui, tr.tr(freeze_key(frozen)), freeze);
                     let pin = Do::Pinned(those.clone(), !pinned);
                     item(ui, tr.tr(pin_key(pinned)), pin);
+                    let text = if clear {
+                        tr.tr("object-solid")
+                    } else {
+                        tr.tr("object-clear")
+                    };
+                    item(ui, text, Do::SeeThrough(those.clone(), !clear));
                 }
                 item(ui, tr.tr("object-group"), Do::Group(those.clone(), group));
                 if grouped {
@@ -560,6 +568,11 @@ impl ShapeItApp {
                 self.workspace
                     .parts
                     .retain(|(b, _)| !(on && ids.contains(b)));
+            }
+            Do::SeeThrough(ids, on) => {
+                for id in ids {
+                    self.workspace.editor.look_mut(id).see_through = on;
+                }
             }
             Do::Pinned(ids, on) => {
                 for id in ids {

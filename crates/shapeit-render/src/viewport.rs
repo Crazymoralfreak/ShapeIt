@@ -448,8 +448,8 @@ impl Viewport {
                 bias: wgpu::DepthBiasState::default(),
             },
         );
-        // The grid is drawn after solid bodies: it is hidden behind them
-        // and seen through where they are not.
+        // Drawn after solid bodies, on a sketch's plane, the grid is hidden
+        // behind them and seen through where they are not.
         let grid = pipeline(
             "fs_grid",
             Some(wgpu::BlendState::ALPHA_BLENDING),
@@ -752,9 +752,11 @@ impl Viewport {
             pass.set_pipeline(&self.background);
             pass.draw(0..3, 0..1);
             let grid = !scene.style.realistic && !scene.style.transparent;
-            // Cut open, a body shows the back of its floor, which lies on
-            // the grid: the grid goes under the bodies then.
-            if grid && scene.section.is_some() {
+            // The floor grid goes under the bodies, so that what stands below
+            // the floor is not ruled over. The grid of a sketch's plane lies
+            // on a face and is drawn after them.
+            let under = scene.plane.is_none() || scene.section.is_some();
+            if grid && under {
                 pass.set_pipeline(&self.grid);
                 pass.draw(0..3, 0..1);
             }
@@ -771,7 +773,7 @@ impl Viewport {
                     pass.draw(0..meshes.edge_count, 0..1);
                 }
             }
-            if grid && scene.section.is_none() {
+            if grid && !under {
                 pass.set_pipeline(&self.grid);
                 pass.draw(0..3, 0..1);
             }

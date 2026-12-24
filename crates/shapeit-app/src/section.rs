@@ -196,6 +196,17 @@ impl ShapeItApp {
         view_rect: egui::Rect,
         palette: &Palette,
     ) {
+        // The way out of X-rays stands over the view while they are on.
+        if self.workspace.xray {
+            let text = self.tr.tr("xray-off");
+            egui::Area::new(egui::Id::unique("xray-back"))
+                .fixed_pos(view_rect.center_top() + egui::vec2(-60.0, 40.0))
+                .show(ctx, |ui| {
+                    if ui.button(text).clicked() {
+                        self.workspace.xray = false;
+                    }
+                });
+        }
         if self.workspace.isolation.is_some() {
             let text = self.tr.tr("isolate-show-all");
             egui::Area::new(egui::Id::unique("isolation-back"))

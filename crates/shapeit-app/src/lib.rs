@@ -942,6 +942,7 @@ impl ShapeItApp {
             CommandId::PasteObjects => self.paste_objects(),
             CommandId::ViewIsolate => self.isolate(false),
             CommandId::ViewSeeThrough => self.isolate(true),
+            CommandId::ViewXray => self.workspace.xray = !self.workspace.xray,
             CommandId::ViewNormalTo => self.look_at_face(),
             CommandId::ReportProblem => self.open_report(),
             CommandId::ExportSettings => self.export_settings(),

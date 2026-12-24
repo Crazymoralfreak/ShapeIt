@@ -284,6 +284,14 @@ impl ViewportPanel {
                 v.faces
             };
             let opacity = if realistic { look.opacity } else { 1.0 };
+            let clear = document.looks.get(id).is_some_and(|l| l.see_through);
+            let opacity = if clear { opacity.min(0.3) } else { opacity };
+            // Under X-rays every body is glass with all its edges.
+            let opacity = if workspace.xray {
+                opacity.min(0.16)
+            } else {
+                opacity
+            };
             (colour, look.shader(), opacity)
         };
         let mut out = Vec::new();

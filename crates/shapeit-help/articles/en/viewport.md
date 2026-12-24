@@ -143,3 +143,7 @@ When the graphics card cannot be used — in a virtual machine, over remote desk
 The **Rotate** card turns a body about its middle. Press **Pick in the view** and click a corner, an edge or a face: the body then turns about that corner, the middle of the edge, or the centre of the circle or face. The point can also be typed.
 
 In the **Move** card, **From point to point** carries the body so that the first point you click lands on the second.
+
+## Looking inside
+
+**X-ray** (T, or the **View** group of the toolbar) makes every body half clear and draws all its edges. One body can be made clear from its menu in the list of objects: **See-through**. There are also **Isolate** (I), **See through the rest** (O) and the section cut (X).

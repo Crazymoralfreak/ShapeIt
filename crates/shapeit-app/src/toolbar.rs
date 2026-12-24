@@ -109,6 +109,7 @@ pub const RAIL: &[&[Entry]] = &[
             commands: &[
                 CommandId::Material,
                 CommandId::ViewRealistic,
+                CommandId::ViewXray,
                 CommandId::Environment,
                 CommandId::Drawing,
             ],
@@ -154,6 +155,7 @@ pub fn short_key(id: CommandId) -> &'static str {
         CommandId::ViewFrame => "tb-frame",
         CommandId::Material => "tb-material",
         CommandId::ViewRealistic => "tb-realistic",
+        CommandId::ViewXray => "tb-xray",
         CommandId::Environment => "tb-scene",
         CommandId::PrintOrientation => "tb-orient",
         CommandId::PrintEstimate => "tb-estimate",
@@ -733,6 +735,14 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
                 Stroke::new(2.0, ground),
             ));
             circle(0.37, 0.36, 0.06, ground, Stroke::NONE);
+        }
+        CommandId::ViewXray => {
+            // A box with what it holds showing through.
+            poly(
+                &[(0.15, 0.15), (0.85, 0.15), (0.85, 0.85), (0.15, 0.85)],
+                clear,
+            );
+            circle(0.5, 0.5, 0.18, fill, s);
         }
         CommandId::ViewRealistic => {
             // A shiny ball on a floor with its shadow.

@@ -380,6 +380,9 @@ pub struct BodyLook {
     /// Fixed where it is: not moved, turned or scaled.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// Drawn half clear, so that what is inside or behind shows through.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub see_through: bool,
     /// Group in the list of objects; empty: none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,

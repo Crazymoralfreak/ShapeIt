@@ -178,6 +178,8 @@ pub struct Workspace {
     pub heat: Option<Heat>,
     /// The bodies singled out, if any.
     pub isolation: Option<crate::section::Isolation>,
+    /// The whole model seen through, to find what is inside.
+    pub xray: bool,
     pub built: Built,
     rebuilder: Rebuilder,
     /// Lets the worker wake the window once it exists.
@@ -241,6 +243,7 @@ impl Workspace {
             section: None,
             touched: Vec::new(),
             isolation: None,
+            xray: false,
             heat: None,
             built: Built::default(),
             rebuilder: Rebuilder::start(ctx.clone()),
