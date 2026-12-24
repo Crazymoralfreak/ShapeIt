@@ -84,6 +84,16 @@ fn material_text(document: &Document, body: crate::model::StepId) -> String {
     }
 }
 
+/// The material as `names` calls it, or as the document does.
+fn named_material(document: &Document, body: crate::model::StepId, names: &Names<'_>) -> String {
+    let named = (names.material)(body);
+    if named.is_empty() {
+        material_text(document, body)
+    } else {
+        named
+    }
+}
+
 /// The annotations of the model (PMI, plan Д-28): where each stands and
 /// what it says, for views in three dimensions.
 pub fn pmi(document: &Document) -> Vec<([f64; 3], String)> {
@@ -131,6 +141,32 @@ pub fn pmi(document: &Document) -> Vec<([f64; 3], String)> {
 /// The sheet of the built `bodies` of `document` and the scale of its
 /// views; the mass comes from the bodies' materials.
 pub fn sheet(document: &Document, bodies: &Bodies, spec: &Spec) -> (Sheet, f64) {
+    sheet_named(document, bodies, spec, &Names::default())
+}
+
+/// How the parts list calls a part and its material. The window passes the
+/// names it shows itself.
+pub struct Names<'a> {
+    pub part: Box<dyn Fn(crate::model::StepId) -> String + 'a>,
+    pub material: Box<dyn Fn(crate::model::StepId) -> String + 'a>,
+}
+
+impl Default for Names<'_> {
+    fn default() -> Self {
+        Names {
+            part: Box::new(|id| format!("Деталь {}", id.0)),
+            material: Box::new(|_| String::new()),
+        }
+    }
+}
+
+/// [`sheet`] with the parts called by `names`.
+pub fn sheet_named(
+    document: &Document,
+    bodies: &Bodies,
+    spec: &Spec,
+    names: &Names<'_>,
+) -> (Sheet, f64) {
     let mass: f64 = bodies
         .iter()
         .map(|(id, body)| {
@@ -155,12 +191,12 @@ pub fn sheet(document: &Document, bodies: &Bodies, spec: &Spec) -> (Sheet, f64) 
                     at: std::array::from_fn(|i| (min[i] + max[i]) / 2.0),
                     position: line.position,
                     name: if line.name == crate::commands::body_id(id) {
-                        format!("Деталь {}", id.0)
+                        (names.part)(id)
                     } else {
                         line.name
                     },
                     count: line.count,
-                    material: material_text(document, id),
+                    material: named_material(document, id, names),
                 })
             })
             .collect()
@@ -199,6 +235,16 @@ pub fn pulled_apart(bodies: &Bodies, factor: f64) -> Bodies {
 /// order they were made, with everything added so far and the new part
 /// numbered.
 pub fn instruction(document: &Document, bodies: &Bodies, spec: &Spec) -> Vec<Sheet> {
+    instruction_named(document, bodies, spec, &Names::default())
+}
+
+/// [`instruction`] with the parts called by `names`.
+pub fn instruction_named(
+    document: &Document,
+    bodies: &Bodies,
+    spec: &Spec,
+    names: &Names<'_>,
+) -> Vec<Sheet> {
     let mut page = spec.clone();
     page.views = vec![shapeit_drawing::View::Isometric];
     page.dimensions = false;
@@ -218,13 +264,13 @@ pub fn instruction(document: &Document, bodies: &Bodies, spec: &Spec) -> Vec<She
                 .get(id)
                 .map(|l| l.name.clone())
                 .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| format!("Деталь {}", id.0));
+                .unwrap_or_else(|| (names.part)(*id));
             let row = PartRow {
                 at: std::array::from_fn(|i| (min[i] + max[i]) / 2.0),
                 position: step + 1,
                 name,
                 count: 1,
-                material: material_text(document, *id),
+                material: named_material(document, *id, names),
             };
             compose_with(&solids(&shown), &page, None, &[row]).0
         })

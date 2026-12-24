@@ -230,7 +230,12 @@ impl ShapeItApp {
         let bytes = match extension {
             "pdf" => {
                 let spec = document.drawing.clone().unwrap_or_default();
-                let pages = shapeit_document::drawing::instruction(document, bodies, &spec);
+                let pages = shapeit_document::drawing::instruction_named(
+                    document,
+                    bodies,
+                    &spec,
+                    &self.sheet_names(),
+                );
                 Ok(shapeit_drawing::pdf_pages(&pages))
             }
             "xlsx" => shapeit_table::write_xlsx(&self.bom_grid(&self.named_bill()))

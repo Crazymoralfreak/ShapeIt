@@ -6299,3 +6299,12 @@ fn clearances_are_measured_without_holding_up_the_window() {
     }
     panic!("the answer never came");
 }
+
+#[test]
+fn a_sheet_calls_the_parts_as_the_window_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = app_in(dir.path());
+    let id = shapeit_document::StepId(1);
+    let names = app.sheet_names();
+    assert_eq!((names.part)(id), app.object_name(id));
+}

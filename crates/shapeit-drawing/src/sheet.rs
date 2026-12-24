@@ -480,6 +480,23 @@ pub fn compose(solids: &[Solid], spec: &Spec, mass_g: Option<f64>) -> (Sheet, f6
 /// Rows of the parts list are this tall, mm.
 const ROW: f64 = 7.0;
 
+/// `text` in a cell `room` mm wide: written smaller when it is too long, and
+/// cut off when even that is not enough.
+fn fitted(text: &str, room: f64) -> (String, f64) {
+    const SMALLEST: f64 = 2.0;
+    let wide = font::width(text, TEXT);
+    if wide <= room {
+        return (text.to_owned(), TEXT);
+    }
+    let height = TEXT * room / wide;
+    if height >= SMALLEST {
+        return (text.to_owned(), height);
+    }
+    let mut short = text.to_owned();
+    while short.pop().is_some() && font::width(&format!("{short}..."), SMALLEST) > room {}
+    (format!("{}...", short.trim_end()), SMALLEST)
+}
+
 /// The balloons on one view and the list above the title block.
 fn parts_list(sheet: &mut Sheet, rows: &[PartRow], placed: &[Placed], scale: f64, taken: f64) {
     let view = placed
@@ -489,11 +506,24 @@ fn parts_list(sheet: &mut Sheet, rows: &[PartRow], placed: &[Placed], scale: f64
     if let Some(view) = view {
         let (right, up, _) = view.view.axes();
         let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let mut taken_places: Vec<P2> = Vec::new();
         for row in rows {
             let on = view.paper([dot(row.at, right), dot(row.at, up)], scale);
-            let centre = [on[0] + 9.0, on[1] + 9.0];
-            let k = std::f64::consts::FRAC_1_SQRT_2 * 4.0;
-            sheet.line(Layer::Thin, on, [centre[0] - k, centre[1] - k]);
+            let mut centre = [on[0] + 9.0, on[1] + 9.0];
+            // Parts one behind another would stack their balloons.
+            while taken_places
+                .iter()
+                .any(|p| (p[0] - centre[0]).hypot(p[1] - centre[1]) < 9.0)
+            {
+                centre[0] += 9.0;
+            }
+            taken_places.push(centre);
+            let lead = (on[0] - centre[0]).hypot(on[1] - centre[1]).max(1e-6);
+            let rim = [
+                centre[0] + (on[0] - centre[0]) / lead * 4.0,
+                centre[1] + (on[1] - centre[1]) / lead * 4.0,
+            ];
+            sheet.line(Layer::Thin, on, rim);
             sheet.items.push(crate::Item {
                 layer: Layer::Thin,
                 prim: Prim::Circle {
@@ -531,11 +561,12 @@ fn parts_list(sheet: &mut Sheet, rows: &[PartRow], placed: &[Placed], scale: f64
     for (i, cells) in lines.iter().enumerate() {
         let y = bottom + i as f64 * ROW;
         for (k, cell) in cells.iter().enumerate() {
+            let (cell, height) = fitted(cell, columns[k + 1] - columns[k] - 2.0);
             sheet.text_centred(
                 [x + (columns[k] + columns[k + 1]) / 2.0, y + 1.75],
-                TEXT,
+                height,
                 0.0,
-                cell,
+                &cell,
             );
         }
         sheet.line(Layer::Thin, [x, y + ROW], [x + TITLE_WIDTH, y + ROW]);
@@ -596,11 +627,20 @@ pub fn compose_full(
         size_of(View::Left),
         size_of(View::Isometric),
     );
-    let area_w = width - 25.0;
+    // The parts list keeps a strip of its own on the right, so that no view
+    // runs under it. A4 has no room for one.
+    let beside = if rows.is_empty() || width < 300.0 {
+        0.0
+    } else {
+        TITLE_WIDTH
+    };
+    let area_w = width - 25.0 - beside;
     let area_h = height - 10.0;
     // On A4 the block spans the width; on others views stay above it.
     let free_h = area_h - if width < 300.0 { TITLE_HEIGHT } else { 0.0 };
-    let columns_w = front.0.max(top.0) + left.0 + iso.0 * 0.8;
+    // With a list beside, the isometric may not reach into the next column.
+    let iso_share = if beside > 0.0 { 1.0 } else { 0.8 };
+    let columns_w = front.0.max(top.0) + left.0 + iso.0 * iso_share;
     let columns_h = (front.1 + top.1).max(left.1.max(iso.1));
     let fit = ((area_w - ROOM * 4.0) / columns_w.max(1e-6))
         .min((free_h - ROOM * 3.0) / columns_h.max(1e-6));
@@ -654,7 +694,7 @@ pub fn compose_full(
                 View::Left if third => [x_left, y_front],
                 View::Left => [x_side, y_front],
                 View::Isometric => [
-                    (x_side + left.0 * scale + ROOM).min(width - 7.0 - size.0 * scale),
+                    (x_side + left.0 * scale + ROOM).min(width - 7.0 - beside - size.0 * scale),
                     top_edge - size.1 * scale,
                 ],
             };
@@ -918,4 +958,24 @@ pub fn compose_full(
         parts_list(&mut sheet, rows, &placed, scale, written_lines + 4.0);
     }
     (sheet, scale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_name_stays_in_its_column() {
+        let room = 83.0;
+        for name in [
+            "Деталь 1",
+            "Винт с внутренним шестигранником M10 и очень длинным хвостом названия",
+            &"Ж".repeat(400),
+        ] {
+            let (text, height) = fitted(name, room);
+            assert!(font::width(&text, height) <= room + 1e-9, "{text}");
+            assert!(height >= 2.0 - 1e-9);
+        }
+        assert_eq!(fitted("Деталь 1", room).0, "Деталь 1");
+    }
 }

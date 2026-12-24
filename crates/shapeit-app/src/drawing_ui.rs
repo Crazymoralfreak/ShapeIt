@@ -301,15 +301,32 @@ impl ShapeItApp {
         }
     }
 
+    /// The parts of a sheet are called as the window calls them.
+    pub(crate) fn sheet_names(&self) -> shapeit_document::drawing::Names<'_> {
+        let document = self.workspace.document();
+        shapeit_document::drawing::Names {
+            part: Box::new(move |id| crate::objects_ui::name(&self.tr, document, id)),
+            material: Box::new(move |id| {
+                let material = document.material_of(id);
+                if material.id == shapeit_materials::DEFAULT {
+                    String::new()
+                } else {
+                    crate::show_ui::material_name(&self.tr, material)
+                }
+            }),
+        }
+    }
+
     /// Writes the sheet by the extension of `path`.
     pub(crate) fn export_drawing(&mut self, path: &Path) {
         let Some(spec) = self.drawing.as_ref().map(|d| d.spec.clone()) else {
             return;
         };
-        let (sheet, _) = shapeit_document::drawing::sheet(
+        let (sheet, _) = shapeit_document::drawing::sheet_named(
             self.workspace.document(),
             &self.workspace.built.bodies,
             &spec,
+            &self.sheet_names(),
         );
         let kind = path
             .extension()
@@ -361,10 +378,11 @@ impl ShapeItApp {
             .as_ref()
             .is_some_and(|(spec, r, ..)| *spec == window.spec && *r == revision);
         if !fresh {
-            let (sheet, scale) = shapeit_document::drawing::sheet(
+            let (sheet, scale) = shapeit_document::drawing::sheet_named(
                 self.workspace.document(),
                 &self.workspace.built.bodies,
                 &window.spec,
+                &self.sheet_names(),
             );
             window.shown = Some((window.spec.clone(), revision, sheet, scale));
         }
