@@ -219,6 +219,7 @@ status-cancel = Stop
 status-cancelled = Rebuild stopped; the model is behind the history.
 status-rebuild = Rebuild
 status-step-failed = Step { $step } failed
+status-errors-all = All errors ({ $count })
 status-volume = Volume { $volume } · area { $area }
 status-mass = Mass { $mass }
 unit-kg = kg

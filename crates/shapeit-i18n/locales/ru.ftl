@@ -219,6 +219,7 @@ status-cancel = Прервать
 status-cancelled = Пересчёт прерван, модель отстаёт от истории.
 status-rebuild = Пересчитать
 status-step-failed = Шаг { $step } не выполнен
+status-errors-all = Все ошибки ({ $count })
 status-volume = Объём { $volume } · площадь { $area }
 status-mass = Масса { $mass }
 unit-kg = кг

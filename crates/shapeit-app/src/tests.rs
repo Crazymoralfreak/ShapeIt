@@ -6464,3 +6464,32 @@ fn a_kept_copy_says_how_long_ago_and_at_what_time() {
         .collect();
     assert_eq!(shape, "00.00.0000 00:00", "{text}");
 }
+
+#[test]
+fn many_failed_steps_leave_the_status_line_one_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let lost = |h: &mut Harness<'static, ShapeItApp>, count: usize| {
+        h.state_mut().workspace.change("lost", |d| {
+            for _ in 0..count {
+                let mut step = d.steps[0].clone();
+                step.id = shapeit_document::StepId(100 + d.steps.len() as u64);
+                step.operation = shapeit_document::Operation::Move {
+                    bodies: vec![shapeit_document::StepId(999)],
+                    offset: [1.0, 0.0, 0.0],
+                };
+                d.steps.push(step);
+            }
+        });
+        settle(h);
+    };
+    lost(&mut h, 1);
+    let view = h.get_by_label("3D view").rect().height();
+    assert!(h.query_by_label("All errors (1)").is_none());
+    lost(&mut h, 11);
+    assert_eq!(h.state().workspace.built.errors.len(), 12);
+    assert_eq!(h.get_by_label("3D view").rect().height(), view);
+    h.get_by_label("All errors (12)").click();
+    settle(&mut h);
+    assert!(h.query_all_by_label("Turn the step off").count() > 1);
+}

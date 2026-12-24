@@ -12,6 +12,7 @@ use shapeit_document::proposal::Author;
 use shapeit_document::{FileError, Operation, StepId};
 
 use crate::ShapeItApp;
+use crate::timeline::TimelineAction;
 
 /// What waits for the answer about unsaved changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -877,10 +878,76 @@ impl ShapeItApp {
         }
     }
 
+    /// The steps that failed, in the status line: the first with its way
+    /// out, the rest in a list a click opens. A mass edit can fail dozens.
+    fn failed_steps(&mut self, ui: &mut egui::Ui) {
+        let errors: Vec<_> = self.workspace.built.errors.clone().into_iter().collect();
+        let Some((first, error)) = errors.first() else {
+            return;
+        };
+        let mut repair = None;
+        let said = |tr: &shapeit_i18n::Localizer, error: &shapeit_core::CoreError| {
+            (
+                tr.tr(error.kind.message_key()),
+                tr.tr(error.kind.hint_key()),
+            )
+        };
+        let warning = ui.visuals().warn_fg_color;
+        let step_failed = |tr: &shapeit_i18n::Localizer, step: &StepId| {
+            tr.tr_args("status-step-failed", &[("step", &step.0.to_string())])
+        };
+        let (what, hint) = said(&self.tr, error);
+        ui.separator();
+        ui.colored_label(warning, step_failed(&self.tr, first))
+            .on_hover_text(format!("{what}\n{hint}\n\n{}", error.detail));
+        // The way out, next to what went wrong.
+        if ui.button(self.tr.tr("status-fix-off")).clicked() {
+            repair = Some(TimelineAction::Suppress(*first, true));
+        }
+        if ui.button(self.tr.tr("status-fix-delete")).clicked() {
+            repair = Some(TimelineAction::Delete(*first));
+        }
+        if errors.len() > 1 {
+            let count = errors.len().to_string();
+            let title = self.tr.tr_args("status-errors-all", &[("count", &count)]);
+            ui.menu_button(title, |ui| {
+                ui.set_width(420.0);
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for (step, error) in &errors {
+                            let (what, hint) = said(&self.tr, error);
+                            ui.colored_label(warning, step_failed(&self.tr, step));
+                            ui.add(egui::Label::new(format!("{what} {hint}")).wrap())
+                                .on_hover_text(&error.detail);
+                            ui.horizontal(|ui| {
+                                if ui.button(self.tr.tr("status-fix-off")).clicked() {
+                                    repair = Some(TimelineAction::Suppress(*step, true));
+                                    ui.close();
+                                }
+                                if ui.button(self.tr.tr("status-fix-delete")).clicked() {
+                                    repair = Some(TimelineAction::Delete(*step));
+                                    ui.close();
+                                }
+                            });
+                            ui.separator();
+                        }
+                    });
+            });
+        }
+        ui.label(format!("{what} {hint}"));
+        if let Some(action) = repair {
+            self.timeline_action(action);
+        }
+    }
+
     /// The line under the viewport: rebuilding, failed steps, and the
     /// volume of the selection.
     pub(crate) fn status_line(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
+        // One row whatever happens: text that does not fit is cut short and
+        // shown whole under the pointer, so the view keeps its height.
+        ui.horizontal(|ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             if !self.workspace.document().requirements.is_empty() {
                 let results = self.requirement_results();
                 let failed = results.iter().filter(|(_, s)| !s.passed()).count();
@@ -921,28 +988,6 @@ impl ShapeItApp {
                 if ui.button(self.tr.tr("status-rebuild")).clicked() {
                     self.workspace.rebuild();
                 }
-            }
-            let mut repair = None;
-            for (step, error) in self.workspace.built.errors.clone() {
-                let what = self.tr.tr(error.kind.message_key());
-                let hint = self.tr.tr(error.kind.hint_key());
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    self.tr
-                        .tr_args("status-step-failed", &[("step", &step.0.to_string())]),
-                )
-                .on_hover_text(format!("{what}\n{hint}\n\n{}", error.detail));
-                ui.label(format!("{what} {hint}"));
-                // The way out, next to what went wrong.
-                if ui.button(self.tr.tr("status-fix-off")).clicked() {
-                    repair = Some(crate::timeline::TimelineAction::Suppress(step, true));
-                }
-                if ui.button(self.tr.tr("status-fix-delete")).clicked() {
-                    repair = Some(crate::timeline::TimelineAction::Delete(step));
-                }
-            }
-            if let Some(action) = repair {
-                self.timeline_action(action);
             }
             let mass: Vec<_> = self
                 .workspace
@@ -1016,6 +1061,7 @@ impl ShapeItApp {
                     );
                 }
             }
+            self.failed_steps(ui);
         });
     }
 }
