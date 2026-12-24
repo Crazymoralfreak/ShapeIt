@@ -113,7 +113,7 @@ pub(crate) fn meetings(document: &Document, id: StepId) -> [Option<Meeting>; 2] 
     let away = |a: [f64; 3], b: [f64; 3]| {
         let (x, y) = (b[0] - a[0], b[1] - a[1]);
         let long = x.hypot(y);
-        (long > 1.0).then(|| [x / long, y / long])
+        (long > 1.0).then_some([x / long, y / long])
     };
     [from, to].map(|end| {
         let near = |p: [f64; 3]| (p[0] - end[0]).hypot(p[1] - end[1]) < 1.0;

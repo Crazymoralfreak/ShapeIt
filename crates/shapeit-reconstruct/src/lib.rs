@@ -826,33 +826,6 @@ pub fn build(reading: &Reading, options: &Options) -> Result<Part, Refusal> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sizes_are_read_from_their_texts() {
-        assert_eq!(said("40"), Some(Said::Length(40.0)));
-        assert_eq!(said("12,5 ±0,1"), Some(Said::Length(12.5)));
-        assert_eq!(
-            said("4×⌀6"),
-            Some(Said::Diameter {
-                value: 6.0,
-                count: 4
-            })
-        );
-        assert_eq!(
-            said("2 отв. M8"),
-            Some(Said::Thread {
-                nominal: 8.0,
-                count: 2
-            })
-        );
-        assert_eq!(said("Ra 3,2"), None);
-        assert_eq!(said("5 фасок"), Some(Said::Length(5.0)));
-    }
-}
-
 /// Why a file gave no part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failed {
@@ -887,4 +860,31 @@ impl Refusal {
 pub fn read_file(bytes: &[u8]) -> Result<Reading, Failed> {
     let source = shapeit_io::read_sheet(bytes).map_err(|e| Failed::File(e.0))?;
     read(&source).map_err(Failed::Refused)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_are_read_from_their_texts() {
+        assert_eq!(said("40"), Some(Said::Length(40.0)));
+        assert_eq!(said("12,5 ±0,1"), Some(Said::Length(12.5)));
+        assert_eq!(
+            said("4×⌀6"),
+            Some(Said::Diameter {
+                value: 6.0,
+                count: 4
+            })
+        );
+        assert_eq!(
+            said("2 отв. M8"),
+            Some(Said::Thread {
+                nominal: 8.0,
+                count: 2
+            })
+        );
+        assert_eq!(said("Ra 3,2"), None);
+        assert_eq!(said("5 фасок"), Some(Said::Length(5.0)));
+    }
 }

@@ -525,7 +525,7 @@ impl Model {
             .iter()
             .filter_map(|f| self.get(f))
             .map(|f| {
-                let outer = f.args.first().map(&ring).unwrap_or_default();
+                let outer = f.args.first().map(ring).unwrap_or_default();
                 let holes = Self::list(f, 1).iter().map(&ring).collect();
                 (outer, holes)
             })

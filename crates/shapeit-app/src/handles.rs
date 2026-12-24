@@ -669,7 +669,7 @@ pub fn along(handle: &Handle, origin: DVec3, direction: DVec3) -> Option<f64> {
     let w = handle.origin - origin;
     let (b, d, e) = (u.dot(direction), u.dot(w), direction.dot(w));
     let denominator = 1.0 - b * b;
-    (denominator > 1e-9).then(|| (b * e - d) / denominator)
+    (denominator > 1e-9).then_some((b * e - d) / denominator)
 }
 
 /// A drag of `moved` millimetres, snapped: to `step` by default, to a
