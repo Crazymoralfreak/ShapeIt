@@ -1173,7 +1173,6 @@ tb-flat = Flat
 tb-material = Material
 tb-realistic = Realistic
 tb-scene = Light
-sheet-body = Part { $n }
 sheet-radius = Inner bend radius
 sheet-as-thickness = as thickness
 sheet-as-sheet = as the sheet

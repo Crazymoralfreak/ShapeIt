@@ -1180,7 +1180,6 @@ tb-flat = Развёртка
 tb-material = Материал
 tb-realistic = Реализм
 tb-scene = Свет
-sheet-body = Деталь { $n }
 sheet-radius = Внутренний радиус гиба
 sheet-as-thickness = как толщина
 sheet-as-sheet = как у листа

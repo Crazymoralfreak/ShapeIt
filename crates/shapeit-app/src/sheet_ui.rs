@@ -180,13 +180,7 @@ impl ShapeItApp {
     }
 
     fn body_name(&self, body: StepId) -> String {
-        self.workspace
-            .document()
-            .looks
-            .get(&body)
-            .map(|l| l.name.clone())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| self.tr.tr_args("sheet-body", &[("n", &body.0.to_string())]))
+        self.object_name(body)
     }
 
     fn open_nesting(&mut self) {

@@ -401,13 +401,9 @@ impl ShapeItApp {
         let tr = &self.tr;
         let a = &mut self.assembly;
         let mut ask = None;
+        // The names the list of objects shows.
         let name = |id: StepId, document: &shapeit_document::Document| {
-            document
-                .looks
-                .get(&id)
-                .map(|l| l.name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| body_id(id))
+            crate::objects_ui::name(tr, document, id)
         };
         let document = self.workspace.document();
         card(ctx, "assembly", viewport, 320.0, palette, |ui| {
