@@ -7413,3 +7413,39 @@ fn a_card_takes_the_keyboard_with_its_value_chosen() {
     assert!(h.state().feature.is_none());
     assert_eq!(h.state().workspace.document().steps.len(), 2);
 }
+
+#[test]
+fn a_sketch_on_a_face_counts_from_the_model_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    add_step(&mut h, "sketch.new", serde_json::json!({}));
+    add_step(
+        &mut h,
+        "sketch.rectangle",
+        serde_json::json!({"sketch": "s1", "corner": [100, 50], "opposite": [140, 80]}),
+    );
+    add_step(
+        &mut h,
+        "model.extrude",
+        serde_json::json!({"sketch": "s1", "distance": 20}),
+    );
+    let body = h.state().workspace.document().steps[1].id;
+    let top = {
+        let mesh = &h.state().workspace.built.meshes[&body];
+        mesh.face_roots()
+            .find(|&k| mesh.face_info(k).normal[2] > 0.9)
+            .unwrap()
+    };
+    h.state_mut().workspace.parts = vec![(body, shapeit_document::commands::Part::Face(top))];
+    h.state_mut()
+        .run_command(&ctx, shapeit_commands::CommandId::NewSketch);
+    settle(&mut h);
+    let sketch = h.state().sketch.as_ref().unwrap().step;
+    let plane = h.state().workspace.sketch_of(sketch).unwrap().plane;
+    let origin = plane.origin;
+    assert!(
+        origin[0].abs() < 1e-6 && origin[1].abs() < 1e-6 && (origin[2] - 20.0).abs() < 1e-6,
+        "{origin:?}"
+    );
+}

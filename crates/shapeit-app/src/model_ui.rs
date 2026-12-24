@@ -1479,7 +1479,7 @@ impl ShapeItApp {
             _ if datum.is_some() => serde_json::json!({ "plane": datum }),
             Some((body, k, info)) => serde_json::json!({
                 "face": format!("b{}.f{k}", body.0),
-                "origin": info.centre,
+                "origin": zero_on(info.centre, info.normal),
                 "normal": info.normal,
             }),
             // Looking from the front or the side, it is that plane that
@@ -2992,4 +2992,16 @@ impl ShapeItApp {
             }
         }
     }
+}
+
+/// Where the model's zero falls on the plane through `centre` across
+/// `normal`: a sketch on a face counts from there, so that the numbers
+/// typed in it are the model's own.
+fn zero_on(centre: [f64; 3], normal: [f64; 3]) -> [f64; 3] {
+    let square: f64 = normal.iter().map(|n| n * n).sum();
+    if square < 1e-12 {
+        return centre;
+    }
+    let height: f64 = (0..3).map(|i| centre[i] * normal[i]).sum::<f64>() / square;
+    normal.map(|n| n * height + 0.0)
 }
