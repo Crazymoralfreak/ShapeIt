@@ -370,6 +370,7 @@ pub static GENERATORS: &[Generator] = &[
     fasteners::BOLT_HEX,
     fasteners::NUT_HEX,
     fasteners::WASHER,
+    fasteners::SPRING_WASHER,
     fasteners::KEY,
     gears::BEARING,
     gears::SHAFT,

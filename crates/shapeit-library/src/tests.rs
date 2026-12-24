@@ -242,3 +242,22 @@ fn a_real_thread_takes_away_what_the_turns_leave_out() {
         ) > 0.0
     );
 }
+
+#[test]
+fn a_spring_washer_is_a_split_ring_with_its_ends_apart() {
+    let body = generator("washer_spring")
+        .unwrap()
+        .build(&params(&[("size", json!("M10"))]), [0.0; 3])
+        .unwrap();
+    let mass = body.mass_properties(0.01);
+    let ring = (9.05_f64.powi(2) - 5.1_f64.powi(2)) / 2.0;
+    let turned = 2.0 * PI * (17.0 / 18.0);
+    let expected = ring * turned * 2.2;
+    assert!(
+        (mass.volume - expected).abs() < expected * 0.01,
+        "{} {expected}",
+        mass.volume
+    );
+    // One thickness of section and one of rise.
+    assert!((mass.max[2] - mass.min[2] - 4.4).abs() < 1e-6);
+}

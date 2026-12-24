@@ -60,6 +60,7 @@ fn about_key(id: &str) -> &'static str {
         "bolt_hex" => "part-about-bolt-hex",
         "nut_hex" => "part-about-nut-hex",
         "washer" => "part-about-washer",
+        "washer_spring" => "part-about-washer-spring",
         "key" => "part-about-key",
         "bearing" => "part-about-bearing",
         "shaft" => "part-about-shaft",
@@ -1298,6 +1299,17 @@ pub fn part_icon(p: &egui::Painter, rect: Rect, id: &str, palette: &Palette) {
         "washer" => {
             circle(0.5, 0.5, 0.42, fill, s);
             circle(0.5, 0.5, 0.2, ground, s);
+        }
+        "washer_spring" => {
+            circle(0.5, 0.5, 0.42, fill, s);
+            circle(0.5, 0.5, 0.24, ground, s);
+            // The split, cut across the ring.
+            path(
+                &[(0.52, 0.04), (0.46, 0.3)],
+                Stroke::new(s.width * 2.5, ground),
+            );
+            path(&[(0.45, 0.06), (0.39, 0.3)], s);
+            path(&[(0.6, 0.08), (0.54, 0.3)], s);
         }
         "key" => {
             p.rect(

@@ -184,6 +184,63 @@ fn build_washer(v: &Values) -> Result<Body> {
     )
 }
 
+/// Spring lock washers by thread size: hole, outside and thickness in mm
+/// (DIN 127 B, ГОСТ 6402 of the normal series).
+const SPRING_WASHERS: &[(&str, [f64; 3])] = &[
+    ("M2", [2.1, 4.4, 0.5]),
+    ("M2.5", [2.6, 5.1, 0.6]),
+    ("M3", [3.1, 6.2, 0.8]),
+    ("M4", [4.1, 7.6, 0.9]),
+    ("M5", [5.1, 9.2, 1.2]),
+    ("M6", [6.1, 11.8, 1.6]),
+    ("M8", [8.1, 14.8, 2.0]),
+    ("M10", [10.2, 18.1, 2.2]),
+    ("M12", [12.2, 21.1, 2.5]),
+    ("M16", [16.2, 27.4, 3.5]),
+    ("M20", [20.2, 33.6, 4.0]),
+    ("M24", [24.5, 40.0, 5.0]),
+];
+
+/// The opening of a spring washer, in turns of a circle.
+const SPRING_GAP: f64 = 1.0 / 18.0;
+
+/// A split ring whose ends stand one thickness apart.
+fn build_spring_washer(v: &Values) -> Result<Body> {
+    let name = size(v)?.size;
+    let [inner, outer_d, s] = SPRING_WASHERS
+        .iter()
+        .find(|(size, _)| *size == name)
+        .map(|(_, sizes)| *sizes)
+        .ok_or_else(|| impossible(format!("there is no spring washer {name}")))?;
+    let (r1, r2) = (inner / 2.0, outer_d / 2.0);
+    const STEPS: usize = 72;
+    let mut points = Vec::with_capacity((STEPS + 1) * 4);
+    for i in 0..=STEPS {
+        let along = i as f64 / STEPS as f64;
+        let a = (SPRING_GAP / 2.0 + along * (1.0 - SPRING_GAP)) * 2.0 * PI;
+        let (sin, cos) = a.sin_cos();
+        let z = s * along;
+        for (r, z) in [(r1, z), (r2, z), (r2, z + s), (r1, z + s)] {
+            points.push([r * cos, r * sin, z]);
+        }
+    }
+    let mut triangles = Vec::with_capacity(STEPS * 8 + 4);
+    // Bottom, outside, top, inside: the sides of the section in turn.
+    for i in 0..STEPS {
+        let (here, next) = (i * 4, (i + 1) * 4);
+        for ((a, b), face) in [(0, 1), (1, 2), (2, 3), (3, 0)].into_iter().zip(0u32..) {
+            triangles.push(([here + a, next + a, next + b], face));
+            triangles.push(([here + a, next + b, here + b], face));
+        }
+    }
+    let end = STEPS * 4;
+    triangles.push(([0, 1, 2], 4));
+    triangles.push(([0, 2, 3], 4));
+    triangles.push(([end, end + 2, end + 1], 5));
+    triangles.push(([end, end + 3, end + 2], 5));
+    Body::from_triangles(&points, &triangles)
+}
+
 /// A slot with round ends along x, centred on the origin: counter-clockwise
 /// as an outer loop, clockwise as a hole.
 pub(crate) fn stadium(center: [f64; 2], length: f64, width: f64, as_hole: bool) -> Vec<Segment> {
@@ -363,6 +420,17 @@ pub(crate) const WASHER: Generator = Generator {
     summary: "Plain washer lying on the xy plane around the z axis.",
     params: &[choice("size", "part-size", "M8", METRIC_SIZES)],
     build: build_washer,
+    calculate: None,
+};
+
+pub(crate) const SPRING_WASHER: Generator = Generator {
+    id: "washer_spring",
+    label_key: "part-washer-spring",
+    category: Category::Fasteners,
+    standard: "DIN 127 B / ГОСТ 6402",
+    summary: "Spring lock washer (split ring) lying on the xy plane around the z axis.",
+    params: &[choice("size", "part-size", "M8", METRIC_SIZES)],
+    build: build_spring_washer,
     calculate: None,
 };
 
