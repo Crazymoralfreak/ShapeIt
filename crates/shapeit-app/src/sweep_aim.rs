@@ -287,6 +287,8 @@ fn meets(p: DVec3, ray: DVec3, a: DVec3, b: DVec3, c: DVec3) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]
