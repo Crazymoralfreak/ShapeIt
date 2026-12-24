@@ -2870,6 +2870,10 @@ fn unsaved_work_is_autosaved_and_offered_after_a_crash() {
     let mut h = harness(app);
     h.run();
     assert!(h.query_by_label("Recover unsaved work").is_some());
+    // As tall as what it offers, not as the window.
+    let title = h.get_by_label("Recover unsaved work").rect();
+    let later = h.get_by_label("Later").rect();
+    assert!(later.bottom() - title.top() < 300.0, "{title:?} {later:?}");
     h.get_by_label("Open").click();
     settle(&mut h);
     assert_eq!(h.state().workspace.document().steps.len(), 1);

@@ -119,62 +119,72 @@ impl ShapeItApp {
         let mut open = None;
         let mut discard = None;
         let mut later = false;
-        crate::modal::question(ctx, self.tr.tr("recover-title"))
-            .resizable(false)
-            .default_width(380.0)
-            .show(ctx, |ui| {
-                ui.label(self.tr.tr("recover-about"));
-                ui.add_space(6.0);
-                for (i, orphan) in self.recovery.orphans.iter().enumerate() {
-                    card(palette).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let title = if orphan.meta.title.is_empty() {
-                            self.tr.tr("untitled")
-                        } else {
-                            orphan.meta.title.clone()
-                        };
-                        ui.label(RichText::new(title).strong());
-                        if let Some(path) = &orphan.meta.original {
-                            ui.label(
-                                RichText::new(path.display().to_string())
-                                    .small()
-                                    .color(palette.text_muted),
-                            );
-                        }
-                        ui.label(
-                            RichText::new(self.tr.tr_args(
-                                "recover-when",
-                                &[("ago", &ago(&self.tr, orphan.meta.saved))],
-                            ))
-                            .small()
-                            .color(palette.text_muted),
-                        );
-                        ui.horizontal(|ui| {
-                            let restore = egui::Button::new(
-                                RichText::new(self.tr.tr("recover-open")).color(palette.on_accent),
-                            )
-                            .fill(palette.accent)
-                            .corner_radius(6.0);
-                            if ui.add(restore).clicked() {
-                                open = Some(i);
-                            }
-                            let asking = self.recovery.confirm_discard == Some(i);
-                            let text = if asking {
-                                self.tr.tr("recover-discard-sure")
+        // A real dialog: nothing behind it takes a click, and it is only as
+        // tall as what it offers.
+        let room = (ctx.content_rect().height() - 220.0).max(120.0);
+        let modal = egui::Modal::new(egui::Id::unique("recovery")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading(self.tr.tr("recover-title"));
+            ui.add_space(4.0);
+            ui.label(self.tr.tr("recover-about"));
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .max_height(room)
+                .show(ui, |ui| {
+                    for (i, orphan) in self.recovery.orphans.iter().enumerate() {
+                        card(palette).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let title = if orphan.meta.title.is_empty() {
+                                self.tr.tr("untitled")
                             } else {
-                                self.tr.tr("recover-discard")
+                                orphan.meta.title.clone()
                             };
-                            if ui.button(text).clicked() {
-                                discard = Some(i);
+                            ui.label(RichText::new(title).strong());
+                            if let Some(path) = &orphan.meta.original {
+                                ui.label(
+                                    RichText::new(path.display().to_string())
+                                        .small()
+                                        .color(palette.text_muted),
+                                );
                             }
+                            ui.label(
+                                RichText::new(self.tr.tr_args(
+                                    "recover-when",
+                                    &[("ago", &ago(&self.tr, orphan.meta.saved))],
+                                ))
+                                .small()
+                                .color(palette.text_muted),
+                            );
+                            ui.horizontal(|ui| {
+                                let restore = egui::Button::new(
+                                    RichText::new(self.tr.tr("recover-open"))
+                                        .color(palette.on_accent),
+                                )
+                                .fill(palette.accent)
+                                .corner_radius(6.0);
+                                if ui.add(restore).clicked() {
+                                    open = Some(i);
+                                }
+                                let asking = self.recovery.confirm_discard == Some(i);
+                                let text = if asking {
+                                    self.tr.tr("recover-discard-sure")
+                                } else {
+                                    self.tr.tr("recover-discard")
+                                };
+                                if ui.button(text).clicked() {
+                                    discard = Some(i);
+                                }
+                            });
                         });
-                    });
-                    ui.add_space(4.0);
-                }
-                if ui.button(self.tr.tr("recover-later")).clicked() {
-                    later = true;
-                }
-            });
+                        ui.add_space(4.0);
+                    }
+                });
+            if ui.button(self.tr.tr("recover-later")).clicked() {
+                later = true;
+            }
+        });
+        // Esc and a click outside put it off, they never delete.
+        later |= modal.should_close();
         if later {
             self.recovery.hidden = true;
         }
