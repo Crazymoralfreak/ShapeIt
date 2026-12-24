@@ -306,6 +306,8 @@ pub struct FeatureCard {
     pub aim: Option<crate::sweep_aim::Aim>,
     /// The body `Auto` cuts now.
     pub cuts: Option<StepId>,
+    /// The name of the body a join or cut from a free sketch was given.
+    pub with: Option<String>,
 }
 
 impl FeatureCard {
@@ -416,6 +418,7 @@ impl FeatureCard {
             real: false,
             aim: None,
             cuts: None,
+            with: None,
             base: match &kind {
                 Kind::Plane { face: Some(_), .. } => "face".into(),
                 _ => "xy".into(),
@@ -954,6 +957,9 @@ impl FeatureCard {
                     });
                     if self.combine == Combine::Auto && self.cuts.is_some() {
                         ui.weak(tr.tr("feature-auto-cuts"));
+                    }
+                    if let Some(name) = &self.with {
+                        ui.weak(tr.tr_args("feature-with-body", &[("name", name)]));
                     }
                     if self.combine != before {
                         action = Some(CardAction::Changed);

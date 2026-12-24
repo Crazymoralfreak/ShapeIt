@@ -1866,6 +1866,8 @@ impl ShapeItApp {
                 // Asked to join or cut from a plane that is on no body: the
                 // body is the one in the way, or the one touched.
                 let mut no_target = false;
+                card.with = None;
+                let mut with = None;
                 if matches!(
                     card.combine,
                     shapeit_document::features::Combine::Join
@@ -1875,12 +1877,25 @@ impl ShapeItApp {
                     && aim.free()
                     && let Some(reach) = card.reach()
                 {
-                    match aim.neighbour(reach) {
-                        Some(body) => args["target"] = serde_json::json!(format!("b{}", body.0)),
+                    let join = card.combine == shapeit_document::features::Combine::Join;
+                    match aim.neighbour(reach, join) {
+                        Some(body) => {
+                            args["target"] = serde_json::json!(format!("b{}", body.0));
+                            with = Some(body);
+                        }
                         None => no_target = true,
                     }
                 }
                 let label = self.tr.tr(card.kind.label_key());
+                if let Some(body) = with {
+                    let name = self.object_name(body);
+                    if let Some(card) = &mut self.feature {
+                        card.with = Some(name);
+                    }
+                }
+                let Some(card) = &mut self.feature else {
+                    return;
+                };
                 let document = self.workspace.document();
                 let build = |args: &serde_json::Value| {
                     shapeit_document::commands::command(document, name, args)

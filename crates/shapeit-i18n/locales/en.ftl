@@ -457,6 +457,7 @@ feature-combine-new = New body
 feature-combine-join = Join
 feature-combine-cut = Cut
 feature-combine-intersect = Intersect
+feature-with-body = Body: { $name }
 feature-needs-target = No body is there to do this with. Pull as far as a body, or choose "New object".
 feature-done = Done
 feature-cancel = Cancel

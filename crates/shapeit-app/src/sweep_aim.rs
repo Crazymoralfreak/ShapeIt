@@ -108,18 +108,21 @@ impl Aim {
         )
     }
 
-    /// The body for a join the user asked for: the one gone into, or else
-    /// the one the volume touches at an end.
-    pub fn neighbour(&self, reach: Reach) -> Option<StepId> {
+    /// The body for a result the user asked for. A join grows the body the
+    /// sketch touches, even when another stands further along the way; a cut
+    /// takes the one gone into.
+    pub fn neighbour(&self, reach: Reach, join: bool) -> Option<StepId> {
         const JUST: f64 = 0.05;
-        self.target(reach).or_else(|| {
-            let ends = match reach {
-                Reach::One(d) => [-JUST * d.signum(), d + JUST * d.signum()],
-                Reach::Symmetric(d) => [d.abs() + JUST, -d.abs() - JUST],
-                Reach::Through { .. } => return None,
-            };
-            self.most_at(&ends)
-        })
+        let (start, end): (Vec<f64>, Vec<f64>) = match reach {
+            Reach::One(d) => (vec![-JUST * d.signum()], vec![d + JUST * d.signum()]),
+            Reach::Symmetric(d) => (Vec::new(), vec![d.abs() + JUST, -d.abs() - JUST]),
+            Reach::Through { .. } => (Vec::new(), Vec::new()),
+        };
+        let touched = || self.most_at(&start).filter(|_| join);
+        touched()
+            .or_else(|| self.target(reach))
+            .or_else(|| self.most_at(&start))
+            .or_else(|| self.most_at(&end))
     }
 
     /// The body the swept volume goes most into, if it goes into any.

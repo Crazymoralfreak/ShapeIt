@@ -4647,11 +4647,22 @@ fn a_join_from_the_ground_plane_takes_the_body_it_touches() {
         .change("box", |d| shapeit_document::commands::apply(d, c));
     settle(&mut h);
     let block = h.state().workspace.document().steps[0].id;
+    // A rod further along the way takes more of the volume than the box.
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.cylinder",
+        &serde_json::json!({"radius": 3, "height": 4, "at": [15, 15, -7]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("rod", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
     h.state_mut().run_command(&ctx, CommandId::NewSketch);
     settle(&mut h);
     h.state_mut().sketch_action(SketchAction::Run(
         "sketch.circle",
-        serde_json::json!({"sketch": "s2", "center": [15, 15], "radius": 5}),
+        serde_json::json!({"sketch": "s3", "center": [15, 15], "radius": 5}),
     ));
     settle(&mut h);
     h.get_by_label("Extrude").click();
@@ -4664,7 +4675,9 @@ fn a_join_from_the_ground_plane_takes_the_body_it_touches() {
         .feature_action(crate::feature_card::CardAction::Changed);
     settle(&mut h);
     assert_eq!(h.state().feature.as_ref().unwrap().error, None);
-    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    // The box took it, and the card says so.
+    h.get_by_label("Body: Body 1");
+    assert_eq!(h.state().workspace.built.meshes.len(), 2);
     let volume = h.state().workspace.built.mass[&block].volume;
     let want = 9000.0 + std::f64::consts::PI * 25.0 * 8.0;
     assert!((volume - want).abs() < 5.0, "{volume}");
