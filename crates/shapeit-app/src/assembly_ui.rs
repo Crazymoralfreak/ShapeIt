@@ -1,13 +1,15 @@
 //! The assembly card (plan phase 13): mating two picked faces, the bill of
 //! materials, the instruction and exploded view, gaps and pipe runs.
 
+use std::sync::mpsc;
+
 use std::path::Path;
 
 use eframe::egui;
 use egui::RichText;
 use serde_json::json;
 use shapeit_core::mate::MateKind;
-use shapeit_document::assembly::{BomLine, bill, gap};
+use shapeit_document::assembly::{BomLine, bill, gaps_within};
 use shapeit_document::commands::{Part, body_id, command};
 use shapeit_document::model::StepId;
 use shapeit_ui_kit::Palette;
@@ -22,6 +24,10 @@ const NEAR: f64 = 1.0;
 /// Pairs of parts and the gap between them, at a state of the model.
 type Gaps = (u64, Vec<(StepId, StepId, f64)>);
 
+/// A clearance check under way: the state of the model it was asked at and
+/// where its answer arrives.
+type GapsJob = (u64, mpsc::Receiver<Vec<(StepId, StepId, f64)>>);
+
 pub(crate) struct AssemblyUi {
     pub(crate) open: bool,
     pub(crate) kind: MateKind,
@@ -34,6 +40,8 @@ pub(crate) struct AssemblyUi {
     /// The bill of the model at a revision.
     bom: Option<(u64, Vec<BomLine>)>,
     gaps: Option<Gaps>,
+    /// Many touching parts take seconds, so the window does not wait.
+    job: Option<GapsJob>,
 }
 
 impl Default for AssemblyUi {
@@ -49,6 +57,7 @@ impl Default for AssemblyUi {
             bend: 15.0,
             bom: None,
             gaps: None,
+            job: None,
         }
     }
 }
@@ -255,6 +264,16 @@ impl ShapeItApp {
         if !self.assembly.open {
             return;
         }
+        if let Some((asked, receive)) = &self.assembly.job {
+            match receive.try_recv() {
+                Ok(found) => {
+                    self.assembly.gaps = Some((*asked, found));
+                    self.assembly.job = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.assembly.job = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         let palette = self.palette(ctx);
         // The model is rebuilt after the document changes, so the key is
         // what was built, not the document's revision.
@@ -296,22 +315,28 @@ impl ShapeItApp {
                 self.open_drawing();
             }
             Some(Ask::Gaps) => {
-                let bodies = &self.workspace.built.bodies;
-                let list: Vec<_> = bodies.iter().collect();
-                let mut found = Vec::new();
-                for (i, (a, one)) in list.iter().enumerate() {
-                    for (b, two) in &list[i + 1..] {
-                        let ((lo1, hi1), (lo2, hi2)) = (one.bounding_box(), two.bounding_box());
-                        if (0..3).any(|k| lo1[k] - hi2[k] > NEAR || lo2[k] - hi1[k] > NEAR) {
-                            continue;
-                        }
-                        let apart = gap(one, two);
-                        if apart < NEAR {
-                            found.push((**a, **b, apart));
-                        }
-                    }
-                }
-                self.assembly.gaps = Some((revision, found));
+                let list: Vec<_> = self
+                    .workspace
+                    .built
+                    .bodies
+                    .iter()
+                    .map(|(id, body)| (*id, body.clone()))
+                    .collect();
+                let (send, receive) = mpsc::channel();
+                let waker = ctx.clone();
+                std::thread::spawn(move || {
+                    let shapes: Vec<_> = list.iter().map(|(_, body)| body).collect();
+                    let found = gaps_within(&shapes, NEAR)
+                        .into_iter()
+                        .filter(|&(_, _, apart)| apart < NEAR)
+                        .map(|(i, j, apart)| (list[i].0, list[j].0, apart))
+                        .collect();
+                    // The window may be gone by now.
+                    let _ = send.send(found);
+                    waker.request_repaint();
+                });
+                self.assembly.gaps = None;
+                self.assembly.job = Some((revision, receive));
             }
             Some(Ask::Insert) => self.ask_part_file(),
             Some(Ask::Screw(socket)) => self.screw_in(socket),
@@ -485,22 +510,34 @@ impl ShapeItApp {
                             ask = Some(Ask::Gaps);
                         }
                     });
+                    if a.job.is_some() {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            caption(ui, palette, tr.tr("assembly-gaps-working"));
+                        });
+                    }
                     if let Some((r, found)) = &a.gaps
                         && *r == revision
                     {
                         if found.is_empty() {
                             caption(ui, palette, tr.tr("assembly-gaps-none"));
                         }
-                        for (one, two, apart) in found {
-                            ui.label(tr.tr_args(
-                                "assembly-gap-line",
-                                &[
-                                    ("a", &name(*one, document)),
-                                    ("b", &name(*two, document)),
-                                    ("gap", &format!("{apart:.2}")),
-                                ],
-                            ));
-                        }
+                        // An engine has dozens of pairs that touch.
+                        egui::ScrollArea::vertical()
+                            .id_salt("assembly-gaps")
+                            .max_height(180.0)
+                            .show(ui, |ui| {
+                                for (one, two, apart) in found {
+                                    ui.label(tr.tr_args(
+                                        "assembly-gap-line",
+                                        &[
+                                            ("a", &name(*one, document)),
+                                            ("b", &name(*two, document)),
+                                            ("gap", &format!("{apart:.2}")),
+                                        ],
+                                    ));
+                                }
+                            });
                     }
                     ui.separator();
                     ui.collapsing(tr.tr("assembly-route"), |ui| {

@@ -6269,3 +6269,33 @@ fn a_part_is_taken_by_a_click_on_its_name() {
     settle(&mut h);
     assert_eq!(h.state().workspace.document().steps.len(), 1);
 }
+
+#[test]
+fn clearances_are_measured_without_holding_up_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    for at in [0.0, 30.0] {
+        h.state_mut().workspace.change("Box", |d| {
+            d.push(shapeit_document::Operation::Primitive {
+                primitive: shapeit_core::Primitive::Box {
+                    size: [10.0, 10.0, 10.0],
+                },
+                at: [at, 0.0, 0.0],
+            })
+        });
+    }
+    settle(&mut h);
+    h.state_mut().assembly.open = true;
+    h.run_steps(8);
+    let ask = h.state().tr.tr("assembly-gaps");
+    h.get_by_label(&ask).click();
+    let none = h.state().tr.tr("assembly-gaps-none");
+    for _ in 0..200 {
+        h.run_steps(2);
+        if h.query_by_label(&none).is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("the answer never came");
+}

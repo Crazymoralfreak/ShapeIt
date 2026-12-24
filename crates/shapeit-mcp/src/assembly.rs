@@ -2,7 +2,7 @@
 //! from them. Mates and routes are document commands.
 
 use serde_json::{Value, json};
-use shapeit_document::assembly::{bill, gap};
+use shapeit_document::assembly::{bill, gaps_within};
 use shapeit_document::commands::body_id;
 
 use crate::show::no_document;
@@ -27,19 +27,14 @@ impl Server {
         let document = session.document();
         let lines = bill(document, &bodies);
         let list: Vec<_> = bodies.iter().collect();
-        let mut close = Vec::new();
-        for (i, (a, one)) in list.iter().enumerate() {
-            for (b, two) in &list[i + 1..] {
-                let ((lo1, hi1), (lo2, hi2)) = (one.bounding_box(), two.bounding_box());
-                if (0..3).any(|k| lo1[k] - hi2[k] > 1.0 || lo2[k] - hi1[k] > 1.0) {
-                    continue;
-                }
-                let apart = gap(one, two);
-                if apart < 1.0 {
-                    close.push(json!({ "a": body_id(**a), "b": body_id(**b), "gap_mm": apart }));
-                }
-            }
-        }
+        let shapes: Vec<_> = list.iter().map(|(_, body)| *body).collect();
+        let close: Vec<_> = gaps_within(&shapes, 1.0)
+            .into_iter()
+            .filter(|&(_, _, apart)| apart < 1.0)
+            .map(|(i, j, apart)| {
+                json!({ "a": body_id(*list[i].0), "b": body_id(*list[j].0), "gap_mm": apart })
+            })
+            .collect();
         if let Some(path) = arguments.get("path").and_then(Value::as_str) {
             let path = std::path::Path::new(path);
             if path.exists() {

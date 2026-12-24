@@ -440,22 +440,78 @@ pub fn explode(bodies: &Bodies, factor: f64) -> BTreeMap<StepId, [f64; 3]> {
 /// The smallest gap between two parts, mm, from their meshes; 0 where they
 /// touch or overlap.
 pub fn gap(a: &Body, b: &Body) -> f64 {
-    let (one, two) = (a.mesh(0.05), b.mesh(0.05));
-    let soup = |m: &shapeit_core::Mesh| shapeit_mesh::Soup {
-        points: m.positions.iter().map(|p| p.map(f64::from)).collect(),
-        triangles: m.indices.as_chunks::<3>().0.to_vec(),
-    };
-    let (one, two) = (soup(&one), soup(&two));
-    let mut best = f64::INFINITY;
-    for (from, to) in [(&one, &two), (&two, &one)] {
-        let near = shapeit_mesh::deviation::Distances::new(to);
-        for p in &from.points {
-            if let Some((d, _)) = near.closest(*p) {
-                best = best.min(d);
+    gaps_within(&[a, b], f64::INFINITY)
+        .first()
+        .map_or(f64::INFINITY, |&(_, _, apart)| apart)
+}
+
+/// The pairs of `bodies` no farther apart than `limit`, as indices into the
+/// slice with the gap. Each body is meshed once, and a search gives up as
+/// soon as it cannot beat what is already known.
+#[must_use]
+pub fn gaps_within(bodies: &[&Body], limit: f64) -> Vec<(usize, usize, f64)> {
+    let soups: Vec<_> = bodies
+        .iter()
+        .map(|body| {
+            let m = body.mesh(0.05);
+            shapeit_mesh::Soup {
+                points: m.positions.iter().map(|p| p.map(f64::from)).collect(),
+                triangles: m.indices.as_chunks::<3>().0.to_vec(),
+            }
+        })
+        .collect();
+    let boxes: Vec<_> = soups
+        .iter()
+        .map(|s| shapeit_mesh::bounds(&s.points))
+        .collect();
+    let near: Vec<_> = soups
+        .iter()
+        .map(shapeit_mesh::deviation::Distances::new)
+        .collect();
+    // A mesh repeats a corner for every triangle round it; once is enough.
+    let corners: Vec<Vec<[f64; 3]>> = soups
+        .iter()
+        .map(|s| {
+            let mut points = s.points.clone();
+            points.sort_by(|a, b| {
+                a[0].total_cmp(&b[0])
+                    .then(a[1].total_cmp(&b[1]))
+                    .then(a[2].total_cmp(&b[2]))
+            });
+            points.dedup();
+            points
+        })
+        .collect();
+    let mut found = Vec::new();
+    for i in 0..soups.len() {
+        for j in i + 1..soups.len() {
+            let (Some(one), Some(two)) = (boxes[i], boxes[j]) else {
+                continue;
+            };
+            if (0..3).any(|k| one.0[k] - two.1[k] > limit || two.0[k] - one.1[k] > limit) {
+                continue;
+            }
+            let mut best = f64::INFINITY;
+            for (from, to, (lo, hi)) in [(i, j, two), (j, i, one)] {
+                for p in &corners[from] {
+                    let reach = best.min(limit);
+                    if reach <= 1e-6 {
+                        break;
+                    }
+                    if (0..3).any(|k| lo[k] - p[k] > reach || p[k] - hi[k] > reach) {
+                        continue;
+                    }
+                    if let Some((d, _)) = near[to].closest_within(*p, reach) {
+                        best = best.min(d);
+                    }
+                }
+            }
+            if best.is_finite() {
+                found.push((i, j, if best < 1e-6 { 0.0 } else { best }));
             }
         }
     }
-    if best < 1e-6 { 0.0 } else { best }
+    found
 }
 
 #[cfg(test)]
@@ -538,6 +594,23 @@ mod tests {
         let offsets = explode(&bodies, 1.0);
         assert!(offsets[&b][0] > 0.0 && offsets[&c][0] < 0.0);
         assert!((gap(&bodies[&a], &bodies[&b]) - 30.0).abs() < 0.2);
+    }
+
+    #[test]
+    fn only_the_pairs_within_the_limit_are_reported() {
+        let (mut d, a, b) = two_boxes();
+        let c = run(
+            &mut d,
+            "model.box",
+            json!({"size": [10, 10, 10], "at": [40.5, 0, 0]}),
+        );
+        let bodies = built(&d);
+        let list = [&bodies[&a], &bodies[&b], &bodies[&c]];
+        let near = gaps_within(&list, 1.0);
+        assert_eq!(near.len(), 1, "{near:?}");
+        assert_eq!((near[0].0, near[0].1), (0, 2));
+        assert!((near[0].2 - 0.5).abs() < 0.01, "{near:?}");
+        assert_eq!(gaps_within(&list, f64::INFINITY).len(), 3);
     }
 
     #[test]

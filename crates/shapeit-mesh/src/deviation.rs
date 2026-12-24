@@ -102,6 +102,12 @@ impl<'a> Distances<'a> {
     /// The distance from `p` to the mesh and the closest point; `None` for
     /// an empty mesh.
     pub fn closest(&self, p: V3) -> Option<(f64, V3)> {
+        self.closest_within(p, f64::INFINITY)
+    }
+
+    /// [`Distances::closest`] that looks no further than `limit`: `None`
+    /// when the mesh is farther than that, found without walking the grid.
+    pub fn closest_within(&self, p: V3, limit: f64) -> Option<(f64, V3)> {
         if self.soup.triangles.is_empty() {
             return None;
         }
@@ -121,11 +127,23 @@ impl<'a> Distances<'a> {
         // Grow shells of cells until the best found is closer than any
         // cell not looked at yet.
         for r in near..=far {
+            // Every cell of this shell and beyond is farther than this.
+            if self.cell * (r - 1) as f64 > limit {
+                break;
+            }
             let span = |i: usize| (kmin[i] - centre[i]).max(-r)..=(kmax[i] - centre[i]).min(r);
             for x in span(0) {
                 for y in span(1) {
-                    for z in span(2) {
-                        if x.abs().max(y.abs()).max(z.abs()) != r {
+                    // Inside the shell only its two ends are new.
+                    let zs = span(2);
+                    let step = if x.abs().max(y.abs()) == r {
+                        1
+                    } else {
+                        (2 * r).max(1) as usize
+                    };
+                    let from = if step == 1 { *zs.start() } else { -r };
+                    for z in (from..=*zs.end()).step_by(step) {
+                        if z < *zs.start() {
                             continue;
                         }
                         let Some(list) =
@@ -151,7 +169,7 @@ impl<'a> Distances<'a> {
                 break;
             }
         }
-        best
+        best.filter(|(d, _)| *d <= limit)
     }
 
     /// The signed distance: negative inside a closed mesh facing out.
@@ -251,6 +269,26 @@ mod tests {
         assert!((d.signed([5.0, 5.0, 13.0]).unwrap_or(0.0) - 3.0).abs() < 1e-9);
         let far = d.closest([100.0, 100.0, 100.0]).map(|x| x.0).unwrap_or(0.0);
         assert!((far - (3.0f64).sqrt() * 90.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_limited_search_finds_only_what_is_within_it() {
+        let c = sphere(10.0, 48);
+        let d = Distances::new(&c);
+        for p in [[0.0, 0.0, 12.0], [30.0, -4.0, 7.0], [1.0, 2.0, 3.0]] {
+            let exact = d.closest(p).map(|x| x.0).unwrap_or(f64::NAN);
+            let brute = c
+                .triangles
+                .iter()
+                .map(|&t| {
+                    let [a, b, e] = c.corners(t);
+                    norm(sub(p, closest_on_triangle(p, a, b, e)))
+                })
+                .fold(f64::INFINITY, f64::min);
+            assert!((exact - brute).abs() < 1e-9, "{exact} {brute}");
+            assert!(d.closest_within(p, exact + 0.1).is_some());
+            assert!(d.closest_within(p, exact - 0.1).is_none());
+        }
     }
 
     #[test]
