@@ -1541,6 +1541,10 @@ from-refused-open = Контур не замкнут. Замкните его в
 
 cmd-assembly = Сборка…
 drawing-parts-list = Позиции и список деталей
+drawing-per-part = Лист на каждую деталь
+drawing-page = Лист { $n } из { $count }
+drawing-page-back = Назад
+drawing-page-next = Вперёд
 drawing-explode = Разнести детали
 assembly-title = Сборка
 assembly-mate = Сопряжение

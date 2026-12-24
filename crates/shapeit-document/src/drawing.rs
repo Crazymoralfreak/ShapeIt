@@ -216,6 +216,60 @@ pub fn sheet_named(
     )
 }
 
+/// Whether a point of the model lies on or in the box of `body`.
+fn on_part(body: &shapeit_core::Body, at: [f64; 3]) -> bool {
+    let (min, max) = body.bounding_box();
+    (0..3).all(|i| (min[i] - 0.1..=max[i] + 0.1).contains(&at[i]))
+}
+
+/// The set of sheets `spec` asks for, each with the scale of its views: the
+/// sheet of the whole model alone, or with the parts list and followed by a
+/// sheet for every part of it.
+pub fn pages(
+    document: &Document,
+    bodies: &Bodies,
+    spec: &Spec,
+    names: &Names<'_>,
+) -> Vec<(Sheet, f64)> {
+    if !spec.per_part {
+        return vec![sheet_named(document, bodies, spec, names)];
+    }
+    let parts = crate::assembly::bill(document, bodies);
+    let count = u32::try_from(parts.len() + 1).unwrap_or(u32::MAX);
+    let mut first = spec.clone();
+    first.parts_list = true;
+    first.page = Some((1, count));
+    let mut out = vec![sheet_named(document, bodies, &first, names)];
+    for (number, line) in (2..).zip(parts) {
+        let Some((&id, body)) = line.bodies.first().and_then(|id| bodies.get_key_value(id)) else {
+            continue;
+        };
+        let mut own = spec.clone();
+        own.page = Some((number, count));
+        own.parts_list = false;
+        own.explode = 0.0;
+        own.scale = None;
+        // Sizes and marks go on the sheet of the part they are on.
+        own.dims
+            .retain(|d| on_part(body, d.a) && on_part(body, d.b));
+        own.marks.retain(|m| on_part(body, m.at));
+        own.notes.retain(|n| on_part(body, n.at));
+        own.details.retain(|d| on_part(body, d.at));
+        own.title.name = if line.name == crate::commands::body_id(id) {
+            (names.part)(id)
+        } else {
+            line.name.clone()
+        };
+        if !own.title.designation.is_empty() {
+            own.title.designation = format!("{}.{:03}", spec.title.designation, line.position);
+        }
+        own.title.material = named_material(document, id, names);
+        let alone: Bodies = std::iter::once((id, body.clone())).collect();
+        out.push(sheet_named(document, &alone, &own, names));
+    }
+    out
+}
+
 /// The bodies as the exploded view shows them.
 pub fn pulled_apart(bodies: &Bodies, factor: f64) -> Bodies {
     if factor <= 0.0 {

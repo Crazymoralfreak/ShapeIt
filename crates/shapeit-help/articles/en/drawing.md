@@ -33,3 +33,7 @@ Assembly drawings, sections, breaks and scans are not read. Save a DWG as DXF in
 On the command line: `shapeit from-drawing drawing.dxf part.shapeit`.
 
 Holes seen face on get centre lines and a leader with their diameter (⌀), equal ones counted together; roundings and arcs get a leader with their radius (R).
+
+## A sheet for every part
+
+With **A sheet for each part** the drawing becomes a set: the first sheet shows the whole model with positions and the parts list, then each part has a sheet of its own with its views, dimensions, designation (that of the assembly and the position), material and mass. The buttons above the picture turn the pages. PDF is one file with every sheet; DXF and SVG are one file a sheet.

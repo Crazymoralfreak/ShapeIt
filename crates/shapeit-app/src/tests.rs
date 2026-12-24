@@ -6759,3 +6759,35 @@ fn a_thread_is_put_on_the_picked_round_face() {
     assert!(h.state().workspace.built.errors.is_empty());
     assert!(h.state().workspace.built.mass[&body].volume < smooth - 12.0);
 }
+
+#[test]
+fn a_drawing_has_a_sheet_for_each_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::AddCylinder);
+    h.state_mut().place(None);
+    settle(&mut h);
+    h.state_mut().run_command(&ctx, CommandId::Drawing);
+    h.run_steps(4);
+    h.get_by_label("A sheet for each part").click();
+    h.run_steps(4);
+    // The sheet of the model, then one for each of the two parts.
+    h.get_by_label("Sheet 1 of 3");
+    h.get_by_label("Next").click();
+    h.run_steps(4);
+    h.get_by_label("Sheet 2 of 3");
+
+    let pdf = dir.path().join("set.pdf");
+    h.state_mut().export_drawing(&pdf);
+    let bytes = std::fs::read(&pdf).unwrap();
+    assert!(
+        String::from_utf8_lossy(&bytes).contains("/Count 3"),
+        "three pages"
+    );
+    let svg = dir.path().join("set.svg");
+    h.state_mut().export_drawing(&svg);
+    for n in 1..=3 {
+        assert!(dir.path().join(format!("set-0{n}.svg")).exists(), "{n}");
+    }
+}

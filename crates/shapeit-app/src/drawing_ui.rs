@@ -10,16 +10,22 @@ use shapeit_document::commands::Part;
 use shapeit_drawing::sheet::{Format, scale_name};
 use shapeit_drawing::{
     Detail, Dim, Finding, Form, Layer, Mark, MarkKind, Note, Prim, Sheet, Spec, Standard, View,
-    check, dxf, pdf, svg,
+    check, dxf, pdf, pdf_pages, svg,
 };
 
 use crate::ShapeItApp;
 use crate::show_ui::{caption, title};
 
+/// Each sheet with the scale of its views.
+type Sheets = Vec<(Sheet, f64)>;
+
 pub(crate) struct DrawingUi {
     pub spec: Spec,
-    /// The sheet as drawn, with its scale, and what it was drawn from.
-    shown: Option<(Spec, u64, Sheet, f64)>,
+    /// The sheets as drawn, each with its scale, and what they were drawn
+    /// from.
+    shown: Option<(Spec, u64, Sheets)>,
+    /// The sheet looked at.
+    pub page: usize,
     note: String,
     extra: Extra,
 }
@@ -86,6 +92,27 @@ fn paint(ui: &egui::Ui, area: egui::Rect, sheet: &Sheet) {
             }
         }
     }
+}
+
+/// Back and forth over a set of sheets.
+fn turn_pages(ui: &mut egui::Ui, tr: &shapeit_i18n::Localizer, page: &mut usize, count: usize) {
+    ui.horizontal(|ui| {
+        let back = egui::Button::new(tr.tr("drawing-page-back"));
+        if ui.add_enabled(*page > 0, back).clicked() {
+            *page -= 1;
+        }
+        ui.label(tr.tr_args(
+            "drawing-page",
+            &[
+                ("n", &(*page + 1).to_string()),
+                ("count", &count.to_string()),
+            ],
+        ));
+        let next = egui::Button::new(tr.tr("drawing-page-next"));
+        if ui.add_enabled(*page + 1 < count, next).clicked() {
+            *page += 1;
+        }
+    });
 }
 
 fn field(ui: &mut egui::Ui, label: String, value: &mut String) {
@@ -293,6 +320,7 @@ impl ShapeItApp {
         self.drawing = Some(DrawingUi {
             spec,
             shown: None,
+            page: 0,
             note: String::new(),
             extra: Extra::default(),
         });
@@ -330,22 +358,39 @@ impl ShapeItApp {
         let Some(spec) = self.drawing.as_ref().map(|d| d.spec.clone()) else {
             return;
         };
-        let (sheet, _) = shapeit_document::drawing::sheet_named(
+        let sheets: Vec<Sheet> = shapeit_document::drawing::pages(
             self.workspace.document(),
             &self.workspace.built.bodies,
             &spec,
             &self.sheet_names(),
-        );
+        )
+        .into_iter()
+        .map(|(sheet, _)| sheet)
+        .collect();
         let kind = path
             .extension()
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase);
-        let bytes = match kind.as_deref() {
-            Some("dxf") => dxf(&sheet).into_bytes(),
-            Some("svg") => svg(&sheet).into_bytes(),
-            _ => pdf(&sheet),
+        // A PDF holds every sheet; DXF and SVG hold one each, so a set of
+        // them is numbered files.
+        let written = match kind.as_deref() {
+            Some(kind @ ("dxf" | "svg")) => {
+                let draw = if kind == "dxf" { dxf } else { svg };
+                match sheets.as_slice() {
+                    [only] => std::fs::write(path, draw(only)),
+                    many => many.iter().enumerate().try_for_each(|(i, sheet)| {
+                        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("sheet");
+                        let name = format!("{stem}-{:02}.{kind}", i + 1);
+                        std::fs::write(path.with_file_name(name), draw(sheet))
+                    }),
+                }
+            }
+            _ => match sheets.as_slice() {
+                [only] => std::fs::write(path, pdf(only)),
+                many => std::fs::write(path, pdf_pages(many)),
+            },
         };
-        match std::fs::write(path, bytes) {
+        match written {
             Ok(()) => {
                 self.keep_drawing(&spec);
                 let file = path.display().to_string();
@@ -384,19 +429,24 @@ impl ShapeItApp {
         let fresh = window
             .shown
             .as_ref()
-            .is_some_and(|(spec, r, ..)| *spec == window.spec && *r == revision);
+            .is_some_and(|(spec, r, _)| *spec == window.spec && *r == revision);
         // Projecting a large model takes seconds: while a title or a size is
         // being typed the sheet waits, or every letter would stall the field.
         if !fresh && (window.shown.is_none() || !ctx.text_edit_focused()) {
-            let (sheet, scale) = shapeit_document::drawing::sheet_named(
+            let sheets = shapeit_document::drawing::pages(
                 self.workspace.document(),
                 &self.workspace.built.bodies,
                 &window.spec,
                 &self.sheet_names(),
             );
-            window.shown = Some((window.spec.clone(), revision, sheet, scale));
+            window.shown = Some((window.spec.clone(), revision, sheets));
         }
-        let Some((_, _, sheet, scale)) = &window.shown else {
+        let Some((_, _, sheets)) = &window.shown else {
+            return;
+        };
+        window.page = window.page.min(sheets.len().saturating_sub(1));
+        let page = &mut window.page;
+        let Some((sheet, scale)) = sheets.get(*page) else {
             return;
         };
         let findings: Vec<Finding> = check(&window.spec, *scale);
@@ -503,6 +553,10 @@ impl ShapeItApp {
                                             ui.checkbox(
                                                 &mut spec.parts_list,
                                                 self.tr.tr("drawing-parts-list"),
+                                            );
+                                            ui.checkbox(
+                                                &mut spec.per_part,
+                                                self.tr.tr("drawing-per-part"),
                                             );
                                             if let Some(z) = spec.plan_at {
                                                 let mut plan = true;
@@ -632,9 +686,14 @@ impl ShapeItApp {
                                         });
                                 },
                             );
-                            let (area, _) =
-                                ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
-                            paint(ui, area, sheet);
+                            ui.vertical(|ui| {
+                                if sheets.len() > 1 {
+                                    turn_pages(ui, &self.tr, page, sheets.len());
+                                }
+                                let (area, _) = ui
+                                    .allocate_exact_size(ui.available_size(), egui::Sense::hover());
+                                paint(ui, area, sheet);
+                            });
                         });
                     });
             });

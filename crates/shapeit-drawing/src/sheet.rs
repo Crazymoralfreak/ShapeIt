@@ -156,6 +156,11 @@ pub struct Spec {
     pub details: Vec<Detail>,
     /// The flat pattern and the bend table of a sheet-metal part.
     pub flat_pattern: bool,
+    /// After the sheet of the whole model, a sheet for each of its parts.
+    pub per_part: bool,
+    /// Which sheet of how many this is; none: the only one.
+    #[serde(skip)]
+    pub page: Option<(u32, u32)>,
 }
 
 /// One line of the parts list.
@@ -189,6 +194,8 @@ impl Default for Spec {
             marks: Vec::new(),
             details: Vec::new(),
             flat_pattern: false,
+            per_part: false,
+            page: None,
         }
     }
 }
@@ -392,8 +399,9 @@ fn frame(sheet: &mut Sheet, spec: &Spec, scale: f64, mass_g: Option<f64>) {
         put(sheet, [151.0, 26.0], 3.5, 15.0, &text);
     }
     put(sheet, [169.0, 26.0], 3.5, 15.0, &scale_name(scale));
-    put(sheet, [137.0, 16.2], 2.5, 28.0, "Лист 1");
-    put(sheet, [159.0, 16.2], 2.5, 24.0, "Листов 1");
+    let (page, pages) = spec.page.unwrap_or((1, 1));
+    put(sheet, [137.0, 16.2], 2.5, 28.0, &format!("Лист {page}"));
+    put(sheet, [159.0, 16.2], 2.5, 24.0, &format!("Листов {pages}"));
     let mut at = y + TITLE_HEIGHT + 5.0;
     for (i, text) in spec.requirements.iter().enumerate().rev() {
         let text = format!("{}. {text}", i + 1);

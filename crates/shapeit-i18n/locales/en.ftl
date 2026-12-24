@@ -1534,6 +1534,10 @@ from-refused-open = The outline does not close. Close it in the drawing and try 
 
 cmd-assembly = Assembly…
 drawing-parts-list = Positions and parts list
+drawing-per-part = A sheet for each part
+drawing-page = Sheet { $n } of { $count }
+drawing-page-back = Previous
+drawing-page-next = Next
 drawing-explode = Pull parts apart
 assembly-title = Assembly
 assembly-mate = Mate
