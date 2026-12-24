@@ -7277,3 +7277,43 @@ fn a_thread_can_be_put_on_every_hole_like_the_picked_one() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_thread_mark_is_not_drawn_through_a_body_in_front_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let add = |h: &mut Harness<'static, ShapeItApp>, name: &str, args: serde_json::Value| {
+        let c = shapeit_document::commands::command(h.state().workspace.document(), name, &args)
+            .unwrap();
+        h.state_mut()
+            .workspace
+            .change("add", |d| shapeit_document::commands::apply(d, c));
+        settle(h);
+    };
+    let written = |h: &mut Harness<'static, ShapeItApp>| {
+        // Once to see that the view rests, once to draw what was found.
+        h.step();
+        h.step();
+        h.output()
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "M8×1.25"))
+    };
+    add(
+        &mut h,
+        "model.cylinder",
+        serde_json::json!({"radius": 4, "height": 20}),
+    );
+    add(
+        &mut h,
+        "model.thread",
+        serde_json::json!({"body": "b1", "face": [4, 0, 10], "diameter": 8, "pitch": 1.25}),
+    );
+    assert!(written(&mut h));
+    add(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [40, 40, 40], "at": [-20, -20, -10]}),
+    );
+    assert!(!written(&mut h));
+}

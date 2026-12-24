@@ -62,6 +62,16 @@ fn label_key(primitive: &Primitive) -> &'static str {
     }
 }
 
+/// Which noted threads are in view, and for which view and shapes that was
+/// found.
+#[derive(Default)]
+pub(crate) struct ThreadSeen {
+    view: Option<shapeit_render::glam::DMat4>,
+    last: Option<shapeit_render::glam::DMat4>,
+    shapes: Vec<(usize, usize)>,
+    seen: Vec<bool>,
+}
+
 impl ShapeItApp {
     /// Runs a command of the document. Returns `false` for other commands.
     pub(crate) fn run_document_command(&mut self, ctx: &egui::Context, id: CommandId) -> bool {
@@ -1975,6 +1985,75 @@ impl ShapeItApp {
 
     /// Marks the threads that are only noted: two helices round the face,
     /// and the size beside the end.
+    /// Which noted threads nothing stands in front of. Looking through every
+    /// triangle is slow on a big model, so it is done when the view has come
+    /// to rest; while it turns, the last answer serves.
+    fn see_threads(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        use shapeit_render::glam::DVec3;
+        let (width, height) = (f64::from(rect.width()), f64::from(rect.height()));
+        let view = self
+            .viewport
+            .camera
+            .view_projection(width / height.max(1.0));
+        let shown = self.workspace.document();
+        let shapes: Vec<(usize, usize)> = self
+            .workspace
+            .built
+            .meshes
+            .iter()
+            .filter(|(id, _)| {
+                !shown.looks.get(id).is_some_and(|l| l.hidden) && !self.workspace.left_out(**id)
+            })
+            .map(|(_, mesh)| (mesh.positions.as_ptr() as usize, mesh.positions.len()))
+            .collect();
+        let moving = self.thread_seen.last != Some(view);
+        self.thread_seen.last = Some(view);
+        let threads = &self.workspace.built.threads;
+        let known =
+            self.thread_seen.shapes == shapes && self.thread_seen.seen.len() == threads.len();
+        if known && self.thread_seen.view == Some(view) {
+            return;
+        }
+        if known && moving {
+            ctx.request_repaint();
+            return;
+        }
+        let slack = self
+            .workspace
+            .bounds()
+            .map_or(0.01, |(lo, hi)| (hi - lo).length() * 0.002);
+        let clear = |p: DVec3| {
+            let Some(at) = self.viewport.camera.project(p, width, height) else {
+                return false;
+            };
+            let (origin, way) = self.viewport.camera.ray(at, width, height);
+            self.workspace
+                .hit(origin, way)
+                .is_none_or(|(distance, _, _)| (p - origin).dot(way) <= distance + slack)
+        };
+        let seen = threads
+            .iter()
+            .map(|noted| {
+                let place = noted.place;
+                let axis = DVec3::from(place.axis).normalize_or_zero();
+                let base = DVec3::from(place.base);
+                let middle = base + axis * (place.length / 2.0);
+                // The side of a shaft that faces the eye.
+                let (_, way) = self.viewport.camera.ray(Default::default(), width, height);
+                let side = (axis * way.dot(axis) - way).normalize_or_zero();
+                clear(base)
+                    || clear(base + axis * place.length)
+                    || (!place.internal && clear(middle + side * (noted.diameter / 2.0)))
+            })
+            .collect();
+        self.thread_seen = ThreadSeen {
+            view: Some(view),
+            last: Some(view),
+            shapes,
+            seen,
+        };
+    }
+
     fn thread_marks(&self, ui: &egui::Ui, rect: egui::Rect, palette: &shapeit_ui_kit::Palette) {
         use shapeit_render::glam::DVec3;
         let document = self.workspace.document();
@@ -1985,7 +2064,10 @@ impl ShapeItApp {
                 .project(p, f64::from(rect.width()), f64::from(rect.height()))
                 .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
         };
-        for noted in &self.workspace.built.threads {
+        for (k, noted) in self.workspace.built.threads.iter().enumerate() {
+            if self.thread_seen.seen.get(k) != Some(&true) {
+                continue;
+            }
             let hidden = document.looks.get(&noted.body).is_some_and(|l| l.hidden);
             if hidden || self.workspace.left_out(noted.body) {
                 continue;
@@ -2191,6 +2273,7 @@ impl ShapeItApp {
         }
         if let Some((rect, _)) = self.viewport.last.clone() {
             if self.sketch.is_none() {
+                self.see_threads(ui.ctx(), rect);
                 self.thread_marks(ui, rect, palette);
             }
             self.extrude_arrow(ui, rect, palette);
