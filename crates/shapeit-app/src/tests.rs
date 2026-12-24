@@ -6957,6 +6957,23 @@ fn a_thread_is_put_on_the_picked_round_face() {
     assert_eq!(noted.len(), 1);
     // The view marks what the rebuild found, not what it finds each frame.
     assert_eq!(h.state().workspace.built.threads, noted);
+    // The size is written beside the end of the thread it names.
+    let place = noted[0].place;
+    let end = [0, 1, 2].map(|i| place.base[i] + place.axis[i] * place.length);
+    let (rect, _) = h.state().viewport.last.clone().unwrap();
+    let seen = h.state().viewport.camera.project(
+        shapeit_render::glam::DVec3::from(end),
+        f64::from(rect.width()),
+        f64::from(rect.height()),
+    );
+    let at = seen.map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32));
+    let at = at.unwrap();
+    h.step();
+    let written = h.output().shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == "M8×1.25" => Some(t.pos),
+        _ => None,
+    });
+    assert!(written.unwrap().distance(at) < 30.0, "{written:?} {at:?}");
     assert!(!noted[0].place.internal);
     assert!((h.state().workspace.built.mass[&body].volume - smooth).abs() < 1.0);
 
