@@ -10,9 +10,6 @@ use shapeit_render::glam::DVec3;
 use shapeit_sketch::Sketch;
 use shapeit_sketch::regions;
 
-/// Depths tried, as parts of the distance: never on either end, where a
-/// sample would sit on a face.
-const DEPTHS: [f64; 5] = [0.07, 0.31, 0.53, 0.79, 0.93];
 /// Samples across a region each way.
 const GRID: usize = 9;
 
@@ -127,19 +124,80 @@ impl Aim {
 
     /// The body the swept volume goes most into, if it goes into any.
     pub fn target(&self, reach: Reach) -> Option<StepId> {
-        let mut depths: Vec<f64> = Vec::new();
-        match reach {
-            Reach::One(d) => depths.extend(DEPTHS.map(|t| t * d)),
-            Reach::Symmetric(d) => {
-                depths.extend(DEPTHS.map(|t| t * d));
-                depths.extend(DEPTHS.map(|t| -t * d));
-            }
+        let (from, to) = match reach {
+            Reach::One(d) => (d.min(0.0), d.max(0.0)),
+            Reach::Symmetric(d) => (-d.abs(), d.abs()),
             Reach::Through { forward } => {
-                let far = self.farthest() * if forward { 1.0 } else { -1.0 };
-                depths.extend((0..40).map(|i| (f64::from(i) + 0.5) / 40.0 * far));
+                let far = self.farthest() + 1.0;
+                if forward { (0.0, far) } else { (-far, 0.0) }
+            }
+        };
+        self.bodies
+            .iter()
+            .map(|(id, mesh, _)| (self.length_inside(mesh, from, to), *id))
+            .filter(|(length, _)| *length > 1e-6)
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+
+    /// How much of the lines through the samples, along the normal from
+    /// `from` to `to`, lies inside `mesh`. Every wall counts, however thin:
+    /// samples at set depths would step over a web.
+    fn length_inside(&self, mesh: &Mesh, from: f64, to: f64) -> f64 {
+        let plane = &self.sketch.plane;
+        let origin = DVec3::from(plane.origin);
+        let (x, y) = (DVec3::from(plane.x_axis), DVec3::from(plane.y_axis));
+        let normal = self.normal();
+        // Moved a hair, so that no line runs along an edge of the mesh.
+        let points: Vec<[f64; 2]> = self
+            .inside
+            .iter()
+            .map(|p| [p[0] + 1.3e-4, p[1] + 0.7e-4])
+            .collect();
+        let low = points
+            .iter()
+            .fold([f64::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+        let high = points.iter().fold([f64::NEG_INFINITY; 2], |a, p| {
+            [a[0].max(p[0]), a[1].max(p[1])]
+        });
+        let mut crossings = vec![Vec::new(); points.len()];
+        for triangle in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = triangle.map(|i| {
+                let r = wide(mesh.positions[i as usize]) - origin;
+                [r.dot(x), r.dot(y), r.dot(normal)]
+            });
+            if (0..2)
+                .any(|k| a[k].min(b[k]).min(c[k]) > high[k] || a[k].max(b[k]).max(c[k]) < low[k])
+            {
+                continue;
+            }
+            let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]);
+            let det = u[0] * v[1] - v[0] * u[1];
+            if det.abs() < 1e-12 {
+                continue;
+            }
+            for (p, met) in points.iter().zip(&mut crossings) {
+                let w = [p[0] - a[0], p[1] - a[1]];
+                let s = (w[0] * v[1] - v[0] * w[1]) / det;
+                let t = (u[0] * w[1] - w[0] * u[1]) / det;
+                if s >= 0.0 && t >= 0.0 && s + t <= 1.0 {
+                    met.push(a[2] + s * (b[2] - a[2]) + t * (c[2] - a[2]));
+                }
             }
         }
-        self.most_at(&depths)
+        crossings
+            .into_iter()
+            // An odd count means a line grazed the surface: it says nothing.
+            .filter(|met| met.len() % 2 == 0)
+            .map(|mut met| {
+                met.sort_by(f64::total_cmp);
+                met.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|[enter, leave]| (leave.min(to) - enter.max(from)).max(0.0))
+                    .sum::<f64>()
+            })
+            .sum()
     }
 
     /// The body holding most of the samples at `depths`.
@@ -357,5 +415,30 @@ mod tests {
             }
         }
         assert!(inside > 1000, "{inside}");
+    }
+
+    #[test]
+    fn a_thin_wall_far_along_the_way_is_found() {
+        // Two webs 2 thick, 500 and 600 along a sweep of 1300 both ways.
+        let wall = |x: f64| {
+            shapeit_core::Primitive::Box {
+                size: [2.0, 40.0, 40.0],
+            }
+            .build([x, -20.0, -20.0])
+            .unwrap()
+            .mesh(0.1)
+        };
+        let mut sketch = Sketch::new(shapeit_sketch::SketchPlane::yz());
+        sketch.add_circle([0.0, 0.0], 5.0).unwrap();
+        let ids = [StepId(1), StepId(2)];
+        let aim = Aim::new(
+            sketch,
+            &[],
+            vec![(ids[0], wall(500.0)), (ids[1], wall(600.0))],
+        );
+        assert!(aim.target(Reach::Symmetric(650.0)).is_some());
+        assert_eq!(aim.target(Reach::One(550.0)), Some(ids[0]));
+        assert_eq!(aim.target(Reach::One(400.0)), None);
+        assert_eq!(aim.target(Reach::One(-650.0)), None);
     }
 }
