@@ -1946,3 +1946,7 @@ sketch-mirror-y = Относительно оси Y
 sketch-mirror-line = Относительно выбранной линии
 progress-step = Считаю шаг { $n } из { $total }: { $name }
 progress-seconds = { $n } с
+step-cut = Вырез
+step-join = Выступ
+step-through = насквозь
+timeline-name = Название шага

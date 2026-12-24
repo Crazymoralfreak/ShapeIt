@@ -289,6 +289,8 @@ struct ShapeItApp {
     /// Sketch mode, while a sketch is being drawn.
     sketch: Option<sketch_mode::SketchMode>,
     /// An extrusion or revolution being set.
+    /// The step being renamed, its new name, and whether the field is new.
+    pub(crate) naming_step: Option<(shapeit_document::StepId, String, bool)>,
     feature: Option<feature_card::FeatureCard>,
     /// The history step whose numbers are being changed.
     edited: Option<step_edit::Edited>,
@@ -492,6 +494,7 @@ impl ShapeItApp {
             chat_key_saved: None,
             local_model: None,
             sketch: None,
+            naming_step: None,
             feature: None,
             edited: None,
             side_tab: sidebar::SideTab::default(),

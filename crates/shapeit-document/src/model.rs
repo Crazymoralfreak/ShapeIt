@@ -491,6 +491,9 @@ pub struct Document {
     pub steps: Vec<Step>,
     #[serde(default)]
     pub looks: BTreeMap<StepId, BodyLook>,
+    /// Names the user gave steps of the history.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub step_names: BTreeMap<StepId, String>,
     /// Named selection sets.
     #[serde(default)]
     pub selections: BTreeMap<String, Vec<Reference>>,
@@ -615,6 +618,7 @@ impl Default for Document {
         Self {
             steps: Vec::new(),
             looks: BTreeMap::new(),
+            step_names: BTreeMap::new(),
             selections: BTreeMap::new(),
             units: Units::Mm,
             pins: Vec::new(),
@@ -712,6 +716,7 @@ impl Document {
             return false;
         };
         self.steps.remove(at);
+        self.step_names.remove(&id);
         if self.rollback == Some(id) {
             let before = at
                 .checked_sub(1)

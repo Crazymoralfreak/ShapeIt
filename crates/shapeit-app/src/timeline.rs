@@ -136,6 +136,54 @@ impl ShapeItApp {
     }
 }
 
+/// What a step is called on the timeline: the name given to it, else what
+/// it does with its main size.
+pub fn title(
+    tr: &shapeit_i18n::Localizer,
+    document: &shapeit_document::Document,
+    step: &shapeit_document::Step,
+) -> String {
+    use shapeit_core::Extent;
+    use shapeit_document::features::Combine;
+    if let Some(name) = document.step_names.get(&step.id) {
+        return name.clone();
+    }
+    let comma = tr.language() == shapeit_i18n::Language::Russian;
+    let size = |mm: f64| shapeit_numbers::format(mm.abs() / document.units.millimetres(), 3, comma);
+    let plain = shapeit_commands::find(command_of(&step.operation))
+        .map(|c| tr.tr(c.label_key))
+        .unwrap_or_default();
+    match &step.operation {
+        Operation::Part { part, params, .. } => crate::parts_ui::part_title(tr, part, params),
+        Operation::Extrude {
+            extent, combine, ..
+        } => {
+            let what = match combine {
+                Combine::Cut => tr.tr("step-cut"),
+                Combine::Join => tr.tr("step-join"),
+                _ => plain,
+            };
+            match extent {
+                Extent::Distance { distance } | Extent::Symmetric { distance } => {
+                    format!("{what} {}", size(*distance))
+                }
+                Extent::TwoSides { forward, backward } => {
+                    format!("{what} {}", size(forward.abs() + backward.abs()))
+                }
+                Extent::ThroughAll { .. } => format!("{what} {}", tr.tr("step-through")),
+            }
+        }
+        Operation::Fillet {
+            radius, chamfer, ..
+        } => {
+            let letter = if *chamfer { "" } else { "R" };
+            format!("{plain} {letter}{}", size(*radius))
+        }
+        Operation::Shell { thickness, .. } => format!("{plain} {}", size(*thickness)),
+        _ => plain,
+    }
+}
+
 /// What the user asked of the timeline this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TimelineAction {
@@ -148,6 +196,8 @@ pub enum TimelineAction {
     Move(StepId, StepId),
     NewVariant(StepId),
     CopyToVariant(StepId, u32),
+    /// Ask for a new name.
+    Rename(StepId),
 }
 
 /// How long a step took, as people say it.
@@ -230,14 +280,7 @@ impl ShapeItApp {
                         ui.spacing_mut().item_spacing.x = 3.0;
                         for (i, step) in steps.iter().enumerate() {
                             let id = command_of(&step.operation);
-                            let name = match &step.operation {
-                                Operation::Part { part, params, .. } => {
-                                    crate::parts_ui::part_title(&self.tr, part, params)
-                                }
-                                _ => shapeit_commands::find(id)
-                                    .map(|c| self.tr.tr(c.label_key))
-                                    .unwrap_or_default(),
-                            };
+                            let name = title(&self.tr, self.workspace.document(), step);
                             let after = i >= built_until;
                             let error = errors.get(&step.id);
                             let mut tip = format!("{} · #{}", name, i + 1);
@@ -300,6 +343,9 @@ impl ShapeItApp {
                                 } else {
                                     self.tr.tr("timeline-suppress")
                                 };
+                                if ui.button(self.tr.tr("cmd-rename")).clicked() {
+                                    action = Some(TimelineAction::Rename(step.id));
+                                }
                                 if ui.button(text).clicked() {
                                     action =
                                         Some(TimelineAction::Suppress(step.id, !step.suppressed));
@@ -358,6 +404,57 @@ impl ShapeItApp {
         if let Some(action) = action {
             self.timeline_action(action);
         }
+        self.step_name_field(ui.ctx(), palette);
+    }
+
+    /// The small card a step's new name is typed in.
+    fn step_name_field(&mut self, ctx: &egui::Context, palette: &Palette) {
+        let Some((id, mut name, fresh)) = self.naming_step.take() else {
+            return;
+        };
+        let label = self.tr.tr("timeline-name");
+        let mut keep = true;
+        egui::Area::new(egui::Id::unique("step-name"))
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -96.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(palette.surface_raised)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let caption = ui.label(&label);
+                            let mut shown = egui::TextEdit::singleline(&mut name)
+                                .desired_width(220.0)
+                                .show(ui);
+                            if fresh {
+                                shown.response.request_focus();
+                                shown.state.cursor.set_char_range(Some(
+                                    egui::text::CCursorRange::select_all(&shown.galley),
+                                ));
+                                shown.state.clone().store(ui.ctx(), shown.response.id);
+                            }
+                            let field = shown.response.response.labelled_by(caption.id);
+                            if field.lost_focus() && !fresh {
+                                keep = false;
+                                // Enter keeps the name; Escape and a click
+                                // elsewhere leave the old one.
+                                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                    let new = name.trim().to_owned();
+                                    self.workspace.change("rename step", |d| {
+                                        if new.is_empty() {
+                                            d.step_names.remove(&id);
+                                        } else {
+                                            d.step_names.insert(id, new);
+                                        }
+                                    });
+                                }
+                            }
+                        });
+                    });
+            });
+        if keep {
+            self.naming_step = Some((id, name, false));
+        }
     }
 
     pub(crate) fn timeline_action(&mut self, action: TimelineAction) {
@@ -366,6 +463,13 @@ impl ShapeItApp {
             return;
         }
         match action {
+            TimelineAction::Rename(id) => {
+                let document = self.workspace.document();
+                if let Some(step) = document.step(id) {
+                    let name = title(&self.tr, document, step);
+                    self.naming_step = Some((id, name, true));
+                }
+            }
             TimelineAction::Select(id) => {
                 if self.workspace.built.meshes.contains_key(&id) {
                     self.workspace.select(Some(id), false);
@@ -428,7 +532,19 @@ fn chip(
     faded: bool,
     failed: bool,
 ) -> egui::Response {
-    let size = egui::vec2(44.0, 30.0);
+    let ink = if faded {
+        palette.text_muted.gamma_multiply(0.6)
+    } else {
+        palette.text
+    };
+    // The icon and the step's name, cut short when long.
+    let mut words = egui::text::LayoutJob::single_section(
+        name.to_owned(),
+        egui::TextFormat::simple(egui::FontId::proportional(11.0), ink),
+    );
+    words.wrap = egui::text::TextWrapping::truncate_at_width(130.0);
+    let words = ui.painter().layout_job(words);
+    let size = egui::vec2(34.0 + words.size().x, 30.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, true, lit, format!("{number}. {name}"))
@@ -449,11 +565,6 @@ fn chip(
         egui::Stroke::new(1.0, edge),
         egui::StrokeKind::Inside,
     );
-    let ink = if faded {
-        palette.text_muted.gamma_multiply(0.6)
-    } else {
-        palette.text
-    };
     let icon = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 5.0), egui::vec2(20.0, 20.0));
     let accent = if faded {
         palette.accent.gamma_multiply(0.3)
@@ -461,12 +572,10 @@ fn chip(
         palette.accent.gamma_multiply(0.6)
     };
     toolbar::paint(p, id, icon, ink, accent, fill);
-    p.text(
-        egui::pos2(rect.right() - 5.0, rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        number.to_string(),
-        egui::FontId::monospace(10.0),
-        palette.text_muted,
+    p.galley(
+        egui::pos2(rect.left() + 28.0, rect.center().y - words.size().y / 2.0),
+        words,
+        ink,
     );
     if faded {
         // A slash across a suppressed or rolled-back step.

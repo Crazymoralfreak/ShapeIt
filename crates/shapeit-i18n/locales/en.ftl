@@ -1939,3 +1939,7 @@ sketch-mirror-y = About the Y axis
 sketch-mirror-line = About the chosen line
 progress-step = Working on step { $n } of { $total }: { $name }
 progress-seconds = { $n } s
+step-cut = Cut
+step-join = Join
+step-through = through
+timeline-name = Step name

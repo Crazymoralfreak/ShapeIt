@@ -7583,6 +7583,43 @@ fn a_rebuild_says_which_step_it_is_on() {
     let mut h = harness(app_in(dir.path()));
     // Nothing is behind when the model is built.
     assert!(h.state().workspace.computing().is_none());
-    add_step(&mut h, "model.box", serde_json::json!({"size": [10, 10, 10]}));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [10, 10, 10]}),
+    );
     assert!(h.state().workspace.computing().is_none());
+}
+
+#[test]
+fn a_step_is_called_by_what_it_does_until_it_is_renamed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(&mut h, "sketch.new", serde_json::json!({}));
+    add_step(
+        &mut h,
+        "sketch.rectangle",
+        serde_json::json!({"sketch": "s1", "corner": [0, 0], "opposite": [10, 10]}),
+    );
+    add_step(
+        &mut h,
+        "model.extrude",
+        serde_json::json!({"sketch": "s1", "distance": 25}),
+    );
+    let step = h.state().workspace.document().steps[1].clone();
+    let called = |h: &Harness<'static, ShapeItApp>| {
+        let app = h.state();
+        crate::timeline::title(&app.tr, app.workspace.document(), &step)
+    };
+    assert!(called(&h).ends_with(" 25"), "{}", called(&h));
+    h.state_mut()
+        .timeline_action(crate::timeline::TimelineAction::Rename(step.id));
+    settle(&mut h);
+    // The old name is chosen: typing replaces it.
+    h.event(egui::Event::Text("Бобышка".to_owned()));
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(called(&h), "Бобышка");
+    assert!(h.state().naming_step.is_none());
 }
