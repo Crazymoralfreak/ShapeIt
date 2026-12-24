@@ -183,6 +183,7 @@ impl ShapeItApp {
             CommandId::Fillet | CommandId::Chamfer => self.start_fillet(id == CommandId::Chamfer),
             CommandId::Shell => self.start_shell(),
             CommandId::Hole => self.start_hole(),
+            CommandId::Thread => self.start_thread(),
             CommandId::Parts => self.parts.open = !self.parts.open,
             CommandId::Frame => self.start_frame(),
             CommandId::SaveBlank => self.open_save_blank(),
@@ -1860,6 +1861,61 @@ impl ShapeItApp {
         }
     }
 
+    /// Marks the threads that are only noted: two helices round the face,
+    /// and the size beside the end.
+    fn thread_marks(&self, ui: &egui::Ui, rect: egui::Rect, palette: &shapeit_ui_kit::Palette) {
+        use shapeit_render::glam::DVec3;
+        let document = self.workspace.document();
+        let painter = ui.painter_at(rect);
+        let screen = |p: DVec3| {
+            self.viewport
+                .camera
+                .project(p, f64::from(rect.width()), f64::from(rect.height()))
+                .map(|s| rect.min + egui::vec2(s.x as f32, s.y as f32))
+        };
+        for noted in shapeit_document::threads::noted(document, &self.workspace.built.bodies) {
+            let hidden = document.looks.get(&noted.body).is_some_and(|l| l.hidden);
+            if hidden || self.workspace.left_out(noted.body) {
+                continue;
+            }
+            let place = noted.place;
+            let axis = DVec3::from(place.axis).normalize_or_zero();
+            let side = axis.any_orthonormal_vector();
+            let other = axis.cross(side);
+            // Just off the face, towards where the turns would go.
+            let radius = if place.internal {
+                noted.diameter / 2.0
+            } else {
+                noted.diameter / 2.0 - 0.6134 * noted.pitch
+            };
+            let turns = (place.length / noted.pitch).min(200.0);
+            let steps = (turns * 24.0).ceil().max(2.0) as usize;
+            let stroke = egui::Stroke::new(1.0, palette.accent);
+            let points: Vec<egui::Pos2> = (0..=steps)
+                .filter_map(|k| {
+                    let t = k as f64 / steps as f64;
+                    let angle = t * turns * std::f64::consts::TAU;
+                    screen(
+                        DVec3::from(place.base)
+                            + axis * (t * place.length)
+                            + (side * angle.cos() + other * angle.sin()) * radius,
+                    )
+                })
+                .collect();
+            painter.add(egui::Shape::line(points, stroke));
+            let end = DVec3::from(place.base) + axis * place.length;
+            if let Some(at) = screen(end) {
+                painter.text(
+                    at,
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("M{}×{}", noted.diameter, noted.pitch),
+                    egui::FontId::proportional(12.0),
+                    palette.accent,
+                );
+            }
+        }
+    }
+
     /// The arrow that pulls an open extrusion, and the outline of what it
     /// sweeps.
     fn extrude_arrow(
@@ -2016,6 +2072,9 @@ impl ShapeItApp {
 
     pub(crate) fn feature_frame(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {
         if let Some((rect, _)) = self.viewport.last.clone() {
+            if self.sketch.is_none() {
+                self.thread_marks(ui, rect, palette);
+            }
             self.extrude_arrow(ui, rect, palette);
             self.copy_arrows();
         }
@@ -2363,6 +2422,46 @@ impl ShapeItApp {
         if let Some(card) = &mut self.feature {
             card.place_on_face(normal);
         }
+    }
+
+    /// A thread on the picked round face, sized from the face.
+    pub(crate) fn start_thread(&mut self) {
+        use shapeit_core::measure::{FaceShape, Measure};
+        use shapeit_document::commands::Part;
+        if self.refuse_read_only() || self.feature.is_some() {
+            return;
+        }
+        let found = self.workspace.parts.iter().find_map(|&(body, part)| {
+            let Part::Face(k) = part else {
+                return None;
+            };
+            let Measure::Face {
+                shape: FaceShape::Cylinder { radius, .. },
+                ..
+            } = self.workspace.measure(body, part)?.measure
+            else {
+                return None;
+            };
+            let mesh = self.workspace.built.meshes.get(&body)?;
+            Some((body, crate::picking::face_point(mesh, k)?, 2.0 * radius))
+        });
+        let Some((body, face, across)) = found else {
+            self.notices.push(self.tr.tr("feature-needs-round-face"));
+            return;
+        };
+        let size = self
+            .workspace
+            .built
+            .bodies
+            .get(&body)
+            .map_or((across, 1.0), |solid| {
+                crate::feature_card::thread_for(solid, face, across)
+            });
+        self.open_body_card(crate::feature_card::Kind::Thread { body, face });
+        if let Some(card) = &mut self.feature {
+            card.set_thread(size);
+        }
+        self.feature_action(crate::feature_card::CardAction::Changed);
     }
 
     pub(crate) fn start_copies(&mut self, pattern: bool) {

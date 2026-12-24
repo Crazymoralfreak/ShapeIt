@@ -13,6 +13,7 @@ description = "The ShapeIt document: history of operations, undo and redo, .shap
 workspace = true
 
 [dependencies]
+glam = "0.34.3"
 rhai = { version = "1.27.0", features = ["sync", "no_module"] }
 base64 = "0.23.1"
 serde = { version = "1.0.230", features = ["derive"] }

@@ -48,6 +48,7 @@ pub const RAIL: &[&[Entry]] = &[
         One(CommandId::Fillet),
         One(CommandId::Chamfer),
         One(CommandId::Hole),
+        One(CommandId::Thread),
         Many {
             icon: CommandId::Shell,
             name_key: "tools-faces",
@@ -134,6 +135,7 @@ pub fn short_key(id: CommandId) -> &'static str {
         CommandId::Chamfer => "tb-chamfer",
         CommandId::Shell => "tb-shell",
         CommandId::Hole => "tb-hole",
+        CommandId::Thread => "tb-thread",
         CommandId::Draft => "tb-draft",
         CommandId::Union => "tb-union",
         CommandId::Subtract => "tb-subtract",
@@ -442,6 +444,13 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
                 s,
                 egui::StrokeKind::Middle,
             );
+        }
+        CommandId::Thread => {
+            // A rod with the slant lines of its turns.
+            poly(&[(0.3, 0.08), (0.7, 0.08), (0.7, 0.92), (0.3, 0.92)], clear);
+            for y in [0.3, 0.5, 0.7] {
+                line(p, vec![at(r, 0.18, y), at(r, 0.82, y - 0.14)], s);
+            }
         }
         CommandId::Hole => {
             p.rect(

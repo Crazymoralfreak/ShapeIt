@@ -520,6 +520,7 @@ fn apply(
         | Operation::PushPull { .. }
         | Operation::OffsetFaces { .. }
         | Operation::DeleteFaces { .. }
+        | Operation::Thread { .. }
         | Operation::MoveHole { .. }
         | Operation::Draft { .. }
         | Operation::Hole { .. }

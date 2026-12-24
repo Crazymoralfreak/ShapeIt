@@ -6695,3 +6695,67 @@ fn xrays_and_a_clear_body_are_turned_on_and_off() {
     settle(&mut h);
     assert!(!h.state().workspace.document().looks[&body].see_through);
 }
+
+#[test]
+fn a_thread_is_put_on_the_picked_round_face() {
+    use shapeit_document::commands::Part;
+    use shapeit_document::{Operation, StepId};
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::Thread);
+    assert!(h.state().feature.is_none(), "no face: no card");
+    // A rod ⌀8 × 5: short, the turns are slow to cut unoptimised.
+    let workspace = &mut h.state_mut().workspace;
+    let rod = shapeit_document::commands::command(
+        workspace.document(),
+        "model.cylinder",
+        &serde_json::json!({ "radius": 4, "height": 5 }),
+    )
+    .unwrap();
+    workspace.change("rod", |d| shapeit_document::commands::apply(d, rod));
+    settle(&mut h);
+    let body: StepId = *h.state().workspace.built.meshes.keys().next().unwrap();
+    let smooth = h.state().workspace.built.mass[&body].volume;
+    let mesh = &h.state().workspace.built.meshes[&body];
+    let side = (0..mesh.faces.len())
+        .find(|&k| !mesh.face_info(k).flat)
+        .unwrap();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((body, Part::Face(side))), false);
+    h.state_mut().run_command(&ctx, CommandId::Thread);
+    settle(&mut h);
+    let thread_of = |h: &Harness<'static, ShapeItApp>| match h
+        .state()
+        .workspace
+        .document()
+        .steps
+        .last()
+        .unwrap()
+        .operation
+    {
+        Operation::Thread {
+            diameter,
+            pitch,
+            real,
+            ..
+        } => (diameter, pitch, real),
+        ref other => panic!("{other:?}"),
+    };
+    // The size is read from the face: ⌀8 is M8 × 1.25.
+    assert_eq!(thread_of(&h), (8.0, 1.25, false));
+    let noted = shapeit_document::threads::noted(
+        h.state().workspace.document(),
+        &h.state().workspace.built.bodies,
+    );
+    assert_eq!(noted.len(), 1);
+    assert!(!noted[0].place.internal);
+    assert!((h.state().workspace.built.mass[&body].volume - smooth).abs() < 1.0);
+
+    h.get_by_label("Cut real turns").click();
+    settle(&mut h);
+    assert_eq!(thread_of(&h), (8.0, 1.25, true));
+    assert!(h.state().workspace.built.errors.is_empty());
+    assert!(h.state().workspace.built.mass[&body].volume < smooth - 12.0);
+}

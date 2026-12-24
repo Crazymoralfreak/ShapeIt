@@ -460,6 +460,7 @@ impl Session {
             | Operation::PushPull { body, .. }
             | Operation::OffsetFaces { body, .. }
             | Operation::DeleteFaces { body, .. }
+            | Operation::Thread { body, .. }
             | Operation::MoveHole { body, .. }
             | Operation::Draft { body, .. }
             | Operation::Hole { body, .. }

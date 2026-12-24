@@ -1377,6 +1377,7 @@ impl ViewportPanel {
             command(ui, CommandId::OffsetFaces, true);
             command(ui, CommandId::Draft, true);
             if round {
+                command(ui, CommandId::Thread, true);
                 command(ui, CommandId::DeleteFaces, true);
             }
             command(ui, CommandId::NewSketch, true);

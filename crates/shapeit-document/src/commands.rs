@@ -642,6 +642,7 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         | Operation::PushPull { body, .. }
         | Operation::OffsetFaces { body, .. }
         | Operation::DeleteFaces { body, .. }
+        | Operation::Thread { body, .. }
         | Operation::MoveHole { body, .. }
         | Operation::Draft { body, .. }
         | Operation::Hole { body, .. }
@@ -715,6 +716,9 @@ pub fn label(operation: &Operation) -> String {
         Operation::DeleteFaces { .. } => "delete faces".to_owned(),
         Operation::MoveHole { .. } => "move hole".to_owned(),
         Operation::Draft { .. } => "draft".to_owned(),
+        Operation::Thread {
+            diameter, pitch, ..
+        } => format!("thread M{diameter}×{pitch}"),
         Operation::Hole { hole, .. } => format!("hole ⌀{}", hole.diameter),
         Operation::Mirror { .. } => "mirror".to_owned(),
         Operation::Mate { .. } => "mate".to_owned(),

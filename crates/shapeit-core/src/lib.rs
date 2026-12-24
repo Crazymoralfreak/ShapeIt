@@ -25,6 +25,7 @@ pub mod profile;
 pub mod push_pull;
 pub mod shell;
 pub mod split;
+pub mod thread;
 
 pub use body::{Body, Boolean, Primitive};
 pub use error::{CoreError, ErrorKind, Result};
@@ -34,6 +35,7 @@ pub use isolate::Cancel;
 pub use mesh::{FaceInfo, MassProperties, Mesh};
 pub use mold::{Mold, MoldOptions};
 pub use profile::{Extent, Profile};
+pub use thread::{Thread, ThreadPlace};
 pub mod building;
 pub mod route;
 

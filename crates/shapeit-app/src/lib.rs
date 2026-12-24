@@ -352,6 +352,7 @@ fn submenu_key(id: CommandId) -> Option<&'static str> {
         | C::Chamfer
         | C::Shell
         | C::Hole
+        | C::Thread
         | C::Draft
         | C::PushPull
         | C::OffsetFaces

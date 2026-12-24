@@ -5302,6 +5302,7 @@ version = "0.0.1"
 dependencies = [
  "base64",
  "epaint_default_fonts",
+ "glam 0.34.3",
  "rhai",
  "serde",
  "serde_json",

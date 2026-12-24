@@ -19,6 +19,38 @@ pub enum CardAction {
     Cancel,
 }
 
+/// The thread of the standard row that the round face `across` wide at
+/// `face` takes best, as (diameter, pitch); the face's own width with the
+/// pitch of the nearest size when none does.
+pub fn thread_for(solid: &shapeit_core::Body, face: [f64; 3], across: f64) -> (f64, f64) {
+    let rows = shapeit_library::standards::METRIC;
+    let best = rows
+        .iter()
+        .filter_map(|m| {
+            let thread = shapeit_core::Thread {
+                diameter: m.d,
+                pitch: m.pitch,
+                length: None,
+                flip: false,
+            };
+            let place = solid.thread_place(face, &thread, 0.5).ok()?;
+            // A rod is the nominal width, a hole the tap drill.
+            let meant = if place.internal { m.d - m.pitch } else { m.d };
+            Some(((across - meant).abs(), (m.d, m.pitch)))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    best.map_or_else(
+        || {
+            let pitch = rows
+                .iter()
+                .min_by(|a, b| (a.d - across).abs().total_cmp(&(b.d - across).abs()))
+                .map_or(1.0, |m| m.pitch);
+            (across, pitch)
+        },
+        |(_, size)| size,
+    )
+}
+
 /// What the next click in the view gives a move or a turn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Picking {
@@ -100,6 +132,11 @@ pub enum Kind {
     Split {
         body: StepId,
         centre: [f64; 3],
+    },
+    /// A thread on a round face, named by a point on it.
+    Thread {
+        body: StepId,
+        face: [f64; 3],
     },
     /// Faces of a body, each by a point on it, moved along their normals.
     OffsetFaces {
@@ -188,6 +225,7 @@ impl Kind {
             Kind::Rotate { .. } => "cmd-rotate-body",
             Kind::Split { .. } => "cmd-split",
             Kind::Plane { .. } => "cmd-plane",
+            Kind::Thread { .. } => "cmd-thread",
             Kind::OffsetFaces { .. } => "cmd-offset-faces",
             Kind::DeleteFaces { .. } => "cmd-delete-faces",
             Kind::MoveHole { .. } => "cmd-move-hole",
@@ -254,6 +292,9 @@ pub struct FeatureCard {
     pub from: Option<[f64; 3]>,
     pub by_points: Option<[f64; 3]>,
     pub picking: Picking,
+    /// A thread: its pitch, and whether its turns are cut.
+    pub pitch: String,
+    pub real: bool,
     /// What an extrusion goes into, for `Auto` to cut.
     pub aim: Option<crate::sweep_aim::Aim>,
     /// The body `Auto` cuts now.
@@ -364,6 +405,8 @@ impl FeatureCard {
             from: None,
             by_points: None,
             picking: Picking::Nothing,
+            pitch: String::new(),
+            real: false,
             aim: None,
             cuts: None,
             base: match &kind {
@@ -455,6 +498,20 @@ impl FeatureCard {
                     args["open"] = json!(faces);
                 }
                 return ("model.shell", args);
+            }
+            Kind::Thread { body, face } => {
+                let mut args = json!({
+                    "body": format!("b{}", body.0),
+                    "face": face,
+                    "diameter": length,
+                    "pitch": crate::units::typed_length(&self.pitch, self.units),
+                    "flip": self.flip,
+                    "real": self.real,
+                });
+                if !self.depth.trim().is_empty() {
+                    args["length"] = crate::units::typed_length(&self.depth, self.units);
+                }
+                return ("model.thread", args);
             }
             Kind::OffsetFaces { body, faces } => {
                 return (
@@ -856,6 +913,7 @@ impl FeatureCard {
                     }
                     Kind::Axis { .. } => self.axis_kind_fields(ui, tr),
                     Kind::Hole { .. } => self.hole_fields(ui, tr),
+                    Kind::Thread { .. } => self.thread_fields(ui, tr),
                     Kind::SheetBase
                     | Kind::Flange { .. }
                     | Kind::Fold { .. }
@@ -1129,6 +1187,62 @@ impl FeatureCard {
             return true;
         }
         false
+    }
+
+    /// The size of a new thread: nominal diameter and pitch, mm.
+    pub fn set_thread(&mut self, (diameter, pitch): (f64, f64)) {
+        self.distance = crate::units::length_text(diameter, self.units);
+        self.pitch = crate::units::length_text(pitch, self.units);
+    }
+
+    fn thread_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
+        let unit = crate::units::unit_name(tr, self.units);
+        let mut changed = false;
+        let now = shapeit_library::standards::METRIC.iter().find(|m| {
+            self.distance == crate::units::length_text(m.d, self.units)
+                && self.pitch == crate::units::length_text(m.pitch, self.units)
+        });
+        let label = ui.label(tr.tr("feature-thread-size"));
+        egui::ComboBox::from_id_salt("feature-thread-size")
+            .selected_text(now.map_or_else(|| tr.tr("feature-thread-own"), |m| m.size.to_owned()))
+            .show_ui(ui, |ui| {
+                for m in shapeit_library::standards::METRIC {
+                    if ui
+                        .selectable_label(now.is_some_and(|n| n.size == m.size), m.size)
+                        .clicked()
+                    {
+                        self.set_thread((m.d, m.pitch));
+                        changed = true;
+                    }
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        changed |= Self::length_field(
+            ui,
+            &tr.tr("feature-thread-diameter"),
+            &mut self.distance,
+            &unit,
+        );
+        changed |= Self::length_field(ui, &tr.tr("feature-thread-pitch"), &mut self.pitch, &unit);
+        // Empty: the whole face.
+        let label = ui.label(tr.tr("feature-thread-length"));
+        let before = self.depth.clone();
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.depth).desired_width(120.0))
+                .labelled_by(label.id);
+            ui.label(&unit);
+        });
+        changed |= self.depth != before
+            && (self.depth.trim().is_empty()
+                || shapeit_numbers::evaluate_plain(&self.depth).is_ok());
+        changed |= ui
+            .checkbox(&mut self.flip, tr.tr("feature-thread-flip"))
+            .changed();
+        changed |= ui
+            .checkbox(&mut self.real, tr.tr("feature-thread-real"))
+            .changed();
+        changed
     }
 
     fn hole_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {

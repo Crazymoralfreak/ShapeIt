@@ -241,6 +241,23 @@ pub enum Operation {
         at: [f64; 3],
         hole: shapeit_core::Hole,
     },
+    /// A metric thread on the wall of a hole or on a rod of `body`, named
+    /// by a point on it.
+    Thread {
+        body: StepId,
+        face: [f64; 3],
+        diameter: f64,
+        pitch: f64,
+        /// How far it runs; none: the whole face.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        length: Option<f64>,
+        /// Starts at the other end of the face.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flip: bool,
+        /// The turns are cut into the body; else the thread is only noted.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        real: bool,
+    },
     /// A body reflected in a plane: joined to the body, or a new body.
     Mirror {
         body: StepId,

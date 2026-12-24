@@ -147,3 +147,9 @@ In the **Move** card, **From point to point** carries the body so that the first
 ## Looking inside
 
 **X-ray** (T, or the **View** group of the toolbar) makes every body half clear and draws all its edges. One body can be made clear from its menu in the list of objects: **See-through**. There are also **Isolate** (I), **See through the rest** (O) and the section cut (X).
+
+## Threads
+
+Pick the round face of a hole or a rod and press **Thread** (in the toolbar beside Hole, on the right button over the face, or in the **Model** menu). The size is read from the face: a ⌀8 rod is M8, and so is a ⌀6.8 hole. Another size can be picked from the list, or a diameter and pitch of your own typed, with a length (empty: the whole face) and the end the thread starts at.
+
+A thread is **only noted** at first: the body is unchanged, and the view shows its helix and size. With **Cut real turns** the ISO 68-1 profile is cut into the body: such a part can be 3D printed, but takes longer to rebuild.

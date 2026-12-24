@@ -17,7 +17,7 @@ fn bad(message: impl Into<String>) -> CoreError {
 }
 
 /// Where a face is, as far as these tools need.
-enum Kind {
+pub(crate) enum Kind {
     Flat,
     /// A round face; `convex` when it bulges out (a boss), not in (a hole).
     Round {
@@ -162,7 +162,7 @@ impl Body {
         })
     }
 
-    fn face_kind(&self, at: [f64; 3], reach: f64) -> Result<(usize, Kind)> {
+    pub(crate) fn face_kind(&self, at: [f64; 3], reach: f64) -> Result<(usize, Kind)> {
         let (k, gap) = self
             .face_near(at)
             .ok_or_else(|| bad("the body has no faces"))?;

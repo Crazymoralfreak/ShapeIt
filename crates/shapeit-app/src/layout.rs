@@ -422,7 +422,11 @@ impl ShapeItApp {
                         CommandId::DeleteFaces,
                     ]
                 } else {
-                    vec![CommandId::OffsetFaces, CommandId::DeleteFaces]
+                    vec![
+                        CommandId::Thread,
+                        CommandId::OffsetFaces,
+                        CommandId::DeleteFaces,
+                    ]
                 }
             }
             _ if parts.iter().all(|(_, p)| matches!(p, Part::Face(_))) => {

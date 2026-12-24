@@ -22,18 +22,6 @@ const REAL_THREAD: crate::Param = choice("thread", "part-real-thread", "no", &["
 const AROUND: usize = 36;
 const PER_PITCH: usize = 12;
 
-/// Where the flank of the ISO 68-1 profile is at `u` (0..1 of a pitch):
-/// 0 on the flat of the crest, 1 on the flat of the root.
-fn profile(u: f64) -> f64 {
-    let u = u.rem_euclid(1.0);
-    let flank = |from: f64| ((u - from) / (5.0 / 16.0)).clamp(0.0, 1.0);
-    if u < 9.0 / 16.0 {
-        flank(1.0 / 8.0)
-    } else {
-        1.0 - flank(11.0 / 16.0)
-    }
-}
-
 /// A rod along z from `from` to `to` with a right-hand metric thread up to
 /// `threaded_to`, plain above it, chamfered into the thread at its lower
 /// end.
@@ -50,7 +38,8 @@ fn threaded(m: &Metric, from: f64, to: f64, threaded_to: f64) -> Result<Body> {
         for k in 0..AROUND {
             let turn = k as f64 / AROUND as f64;
             let r = if z <= threaded_to + 1e-9 {
-                (major - depth * profile(z / m.pitch - turn)).min(major - depth + (z - from))
+                (major - depth * shapeit_core::thread::profile(z / m.pitch - turn))
+                    .min(major - depth + (z - from))
             } else {
                 major
             };

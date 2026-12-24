@@ -204,6 +204,19 @@ pub(crate) const SPECS: &[Spec] = &[
         ],
     },
     Spec {
+        name: "model.thread",
+        summary: "A metric thread on the round wall at `face`: `diameter` nominal, `pitch`; `real` cuts the turns, else it is only noted.",
+        args: &[
+            arg("body", "body", ""),
+            arg("face", "vector", "mm"),
+            arg("diameter", "number", "mm"),
+            arg("pitch", "number", "mm"),
+            arg("length", "number", "mm"),
+            arg("flip", "boolean", ""),
+            arg("real", "boolean", ""),
+        ],
+    },
+    Spec {
         name: "model.delete_faces",
         summary: "Takes faces away, each by a point on it: a round hole is filled, a flat face (a chamfer) goes and its neighbours run on until they meet.",
         args: &[arg("body", "body", ""), arg("faces", "points3", "mm")],
@@ -486,6 +499,7 @@ pub(crate) fn operation(
             | "model.push_pull"
             | "model.offset_faces"
             | "model.delete_faces"
+            | "model.thread"
             | "model.move_hole"
             | "model.draft"
             | "model.hole"
@@ -788,6 +802,26 @@ fn body_operation(
                 distance,
             })
         }
+        "model.thread" => {
+            let flag = |key: &str| match args.get(key).filter(|v| !v.is_null()) {
+                None => Ok(false),
+                Some(v) => v
+                    .as_bool()
+                    .ok_or_else(|| bad(format!("`{key}` must be true or false"))),
+            };
+            Ok(Operation::Thread {
+                body,
+                face: crate::commands::vector(spec, args, "face", [f64::NAN; 3])?,
+                diameter: number(spec, args, "diameter", None)?,
+                pitch: number(spec, args, "pitch", None)?,
+                length: match args.get("length").filter(|v| !v.is_null()) {
+                    None => None,
+                    Some(_) => Some(number(spec, args, "length", None)?),
+                },
+                flip: flag("flip")?,
+                real: flag("real")?,
+            })
+        }
         "model.delete_faces" => Ok(Operation::DeleteFaces {
             body,
             faces: needed_points(spec, args)?,
@@ -952,6 +986,7 @@ pub(crate) fn apply_body(
         | Operation::PushPull { body, .. }
         | Operation::OffsetFaces { body, .. }
         | Operation::DeleteFaces { body, .. }
+        | Operation::Thread { body, .. }
         | Operation::MoveHole { body, .. }
         | Operation::Draft { body, .. }
         | Operation::Hole { body, .. }
@@ -980,6 +1015,29 @@ pub(crate) fn apply_body(
                 faces, distance, ..
             } => solid.offset_faces(faces, *distance, reach),
             Operation::DeleteFaces { faces, .. } => solid.delete_faces(faces, reach),
+            Operation::Thread {
+                face,
+                diameter,
+                pitch,
+                length,
+                flip,
+                real,
+                ..
+            } => {
+                let thread = shapeit_core::Thread {
+                    diameter: *diameter,
+                    pitch: *pitch,
+                    length: *length,
+                    flip: *flip,
+                };
+                if *real {
+                    solid.threaded(*face, &thread, reach)
+                } else {
+                    // Only a note: the face must still be able to take it.
+                    solid.thread_place(*face, &thread, reach)?;
+                    Ok(solid.clone())
+                }
+            }
             Operation::MoveHole { face, by, .. } => solid.move_hole(*face, *by, reach),
             Operation::Draft {
                 faces,

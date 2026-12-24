@@ -1,0 +1,290 @@
+//! Metric threads (ISO 68-1) on the wall of a hole or on a rod: either
+//! only a note of where one runs, or turns cut into the body.
+
+use std::f64::consts::PI;
+
+use monstertruck_modeling::{InnerSpace, Vector3};
+
+use crate::error::{CoreError, ErrorKind};
+use crate::faces::Kind;
+use crate::{Body, Boolean, Result};
+
+/// Steps round a turn, and along one pitch.
+const AROUND: usize = 36;
+const PER_PITCH: usize = 12;
+/// How deep the profile is, in pitches.
+const DEPTH: f64 = 0.6134;
+
+/// Where the flank of the ISO 68-1 profile is at `u` (0..1 of a pitch):
+/// 0 on the flat of the crest, 1 on the flat of the root.
+pub fn profile(u: f64) -> f64 {
+    let u = u.rem_euclid(1.0);
+    let flank = |from: f64| ((u - from) / (5.0 / 16.0)).clamp(0.0, 1.0);
+    if u < 9.0 / 16.0 {
+        flank(1.0 / 8.0)
+    } else {
+        1.0 - flank(11.0 / 16.0)
+    }
+}
+
+/// Where a thread runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThreadPlace {
+    /// The end of the axis the thread starts at.
+    pub base: [f64; 3],
+    /// From `base` along the thread, unit length.
+    pub axis: [f64; 3],
+    pub length: f64,
+    /// The radius of the face it is on.
+    pub radius: f64,
+    /// In a hole, not on a rod.
+    pub internal: bool,
+}
+
+/// What a thread is asked to be.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thread {
+    /// The nominal diameter, mm.
+    pub diameter: f64,
+    pub pitch: f64,
+    /// How far it runs; none: the whole face.
+    pub length: Option<f64>,
+    /// Starts at the other end of the face.
+    pub flip: bool,
+}
+
+fn bad(message: impl Into<String>) -> CoreError {
+    CoreError::new(ErrorKind::InvalidInput, message)
+}
+
+impl Body {
+    /// Where `thread` would run on the round face at `at`; an error when
+    /// the face cannot take it.
+    pub fn thread_place(&self, at: [f64; 3], thread: &Thread, reach: f64) -> Result<ThreadPlace> {
+        let Thread {
+            diameter,
+            pitch,
+            length,
+            flip,
+        } = *thread;
+        if !(pitch.is_finite() && diameter.is_finite() && pitch >= 0.1 && pitch < diameter / 2.0) {
+            return Err(bad("the pitch must be from 0.1 mm to half the diameter"));
+        }
+        if length.is_some_and(|l| !(l.is_finite() && l >= pitch)) {
+            return Err(bad("a thread is at least one pitch long"));
+        }
+        let Kind::Round {
+            base,
+            axis,
+            radius,
+            height,
+            convex,
+        } = self.face_kind(at, reach)?.1
+        else {
+            return Err(bad("a thread goes on a round face"));
+        };
+        let across = 2.0 * radius;
+        if convex {
+            if across > diameter + 0.2 * pitch || across < diameter - 1.2 * pitch {
+                return Err(bad(format!(
+                    "the rod is ⌀{across:.2}: this thread needs about ⌀{diameter}"
+                )));
+            }
+        } else if across > diameter - 0.1 * pitch || across < diameter - 1.6 * pitch {
+            return Err(bad(format!(
+                "the hole is ⌀{across:.2}: this thread needs about ⌀{:.2}",
+                diameter - pitch
+            )));
+        }
+        let length = length.map_or(height, |l| l.min(height));
+        let (base, axis) = if flip {
+            (
+                [0, 1, 2].map(|i| base[i] + axis[i] * height),
+                axis.map(|v| -v),
+            )
+        } else {
+            (base, axis)
+        };
+        Ok(ThreadPlace {
+            base,
+            axis,
+            length,
+            radius,
+            internal: !convex,
+        })
+    }
+
+    /// The body with the turns of `thread` cut into the round face at `at`.
+    pub fn threaded(&self, at: [f64; 3], thread: &Thread, reach: f64) -> Result<Body> {
+        let place = self.thread_place(at, thread, reach)?;
+        let cutter = cutter(&place, thread)?;
+        let axis = Vector3::new(place.axis[0], place.axis[1], place.axis[2]).normalize();
+        let cutter = cutter.z_onto(axis)?.translated(place.base);
+        self.boolean(Boolean::Difference, &cutter)
+    }
+}
+
+/// What is taken away, along +Z from the origin: for a hole a threaded
+/// rod, for a rod a sleeve threaded inside.
+fn cutter(place: &ThreadPlace, thread: &Thread) -> Result<Body> {
+    let Thread {
+        diameter, pitch, ..
+    } = *thread;
+    // A hair past both ends, so the faces do not lie on each other.
+    let (from, to) = (-0.01, place.length + 0.01);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let rows = ((to - from) / pitch * PER_PITCH as f64).ceil().max(2.0) as usize;
+    if rows * AROUND > 200_000 {
+        return Err(bad("this thread is too long to show turn by turn"));
+    }
+    let outer = (!place.internal).then(|| place.radius.max(diameter / 2.0) + 0.2 * pitch);
+    // The crest of a rod's thread stands a hair off its surface.
+    let lift = if place.internal { 0.0 } else { 0.002 };
+    let mut points = Vec::new();
+    let ring = |points: &mut Vec<[f64; 3]>, z: f64, radius: &dyn Fn(f64) -> f64| {
+        for k in 0..AROUND {
+            let turn = k as f64 / AROUND as f64;
+            let (a, r) = (turn * 2.0 * PI, radius(turn));
+            points.push([r * a.cos(), r * a.sin(), z]);
+        }
+    };
+    let height = |row: usize| from + (to - from) * row as f64 / rows as f64;
+    for row in 0..=rows {
+        let z = height(row);
+        ring(&mut points, z, &|turn| {
+            diameter / 2.0 + lift - DEPTH * pitch * profile(z / pitch - turn)
+        });
+    }
+    let at = |row: usize, k: usize| row * AROUND + k % AROUND;
+    let mut triangles: Vec<([usize; 3], u32)> = Vec::new();
+    let mut band = |a: usize, b: usize, c: usize, d: usize, face: u32| {
+        triangles.push(([a, b, c], face));
+        triangles.push(([a, c, d], face));
+    };
+    match outer {
+        None => {
+            for row in 0..rows {
+                for k in 0..AROUND {
+                    band(
+                        at(row, k),
+                        at(row, k + 1),
+                        at(row + 1, k + 1),
+                        at(row + 1, k),
+                        0,
+                    );
+                }
+            }
+            let (bottom, top) = (points.len(), points.len() + 1);
+            points.push([0.0, 0.0, from]);
+            points.push([0.0, 0.0, to]);
+            for k in 0..AROUND {
+                triangles.push(([bottom, at(0, k + 1), at(0, k)], 1));
+                triangles.push(([top, at(rows, k), at(rows, k + 1)], 2));
+            }
+        }
+        Some(outer) => {
+            let low = points.len();
+            ring(&mut points, from, &|_| outer);
+            let high = points.len();
+            ring(&mut points, to, &|_| outer);
+            for k in 0..AROUND {
+                let next = (k + 1) % AROUND;
+                // Inside the sleeve faces the axis.
+                for row in 0..rows {
+                    band(
+                        at(row, k + 1),
+                        at(row, k),
+                        at(row + 1, k),
+                        at(row + 1, k + 1),
+                        0,
+                    );
+                }
+                band(low + k, low + next, high + next, high + k, 1);
+                band(at(0, k), at(0, k + 1), low + next, low + k, 2);
+                band(at(rows, k + 1), at(rows, k), high + k, high + next, 3);
+            }
+        }
+    }
+    Body::from_triangles(&points, &triangles)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+    use super::*;
+    use crate::{Hole, Primitive};
+
+    fn volume(b: &Body) -> f64 {
+        b.mass_properties(0.02).volume
+    }
+
+    fn m8() -> Thread {
+        Thread {
+            diameter: 8.0,
+            pitch: 1.25,
+            length: None,
+            flip: false,
+        }
+    }
+
+    /// The volume between the nominal cylinder and a thread's turns, per mm
+    /// of length: about half the profile's depth all round.
+    fn groove(d: f64, pitch: f64) -> f64 {
+        std::f64::consts::PI * d * DEPTH * pitch / 2.0
+    }
+
+    #[test]
+    fn a_rod_is_given_its_turns() {
+        let rod = Primitive::Cylinder {
+            radius: 4.0,
+            height: 12.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let threaded = rod.threaded([4.0, 0.0, 6.0], &m8(), 0.5).unwrap();
+        let gone = volume(&rod) - volume(&threaded);
+        let expected = groove(8.0, 1.25) * 12.0;
+        assert!((gone / expected - 1.0).abs() < 0.15, "{gone} {expected}");
+        let (min, max) = threaded.bounding_box();
+        assert!((max[2] - min[2] - 12.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_tapped_hole_is_given_its_turns() {
+        let block = Primitive::Box {
+            size: [20.0, 20.0, 10.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let (min, max) = block.bounding_box();
+        let (x, y, top) = ((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, max[2]);
+        let drilled = block
+            .hole(
+                [x, y, top],
+                &Hole {
+                    diameter: 6.8,
+                    depth: None,
+                    flat: false,
+                    head: None,
+                },
+                0.5,
+            )
+            .unwrap();
+        let wall = [x + 3.4, y, top - 5.0];
+        let threaded = drilled.threaded(wall, &m8(), 0.5).unwrap();
+        let gone = volume(&drilled) - volume(&threaded);
+        assert!(gone > 20.0 && gone < groove(8.0, 1.25) * 10.0, "{gone}");
+    }
+
+    #[test]
+    fn a_face_of_the_wrong_size_takes_no_thread() {
+        let rod = Primitive::Cylinder {
+            radius: 10.0,
+            height: 12.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let err = rod.thread_place([10.0, 0.0, 6.0], &m8(), 0.5).unwrap_err();
+        assert!(err.detail.contains("⌀20.00"), "{}", err.detail);
+    }
+}

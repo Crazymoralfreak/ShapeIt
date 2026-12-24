@@ -65,6 +65,7 @@ pub fn command_of(operation: &Operation) -> CommandId {
         Operation::MoveHole { .. } => CommandId::MoveHole,
         Operation::Draft { .. } => CommandId::Draft,
         Operation::Hole { .. } => CommandId::Hole,
+        Operation::Thread { .. } => CommandId::Thread,
         Operation::Mirror { .. } => CommandId::Mirror,
         Operation::Pattern { .. } => CommandId::Pattern,
         Operation::Part { .. } => CommandId::Parts,

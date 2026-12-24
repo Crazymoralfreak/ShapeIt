@@ -280,6 +280,7 @@ pub enum CommandId {
     Chamfer,
     Shell,
     Hole,
+    Thread,
     Mirror,
     Pattern,
     Parts,
@@ -398,6 +399,7 @@ impl CommandId {
             CommandId::Chamfer => "model.chamfer",
             CommandId::Shell => "model.shell",
             CommandId::Hole => "model.hole",
+            CommandId::Thread => "model.thread",
             CommandId::Mirror => "model.mirror",
             CommandId::Pattern => "model.pattern",
             CommandId::Parts => "model.parts",
@@ -758,6 +760,12 @@ pub const COMMANDS: &[Command] = &[
         id: CommandId::Hole,
         menu: Menu::Model,
         label_key: "cmd-hole",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::Thread,
+        menu: Menu::Model,
+        label_key: "cmd-thread",
         shortcut: None,
     },
     Command {
