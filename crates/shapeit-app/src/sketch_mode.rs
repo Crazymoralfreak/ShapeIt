@@ -190,6 +190,36 @@ pub struct SketchMode {
     pub snapping: SnapSettings,
     /// A handle of the chosen curves being dragged.
     shifting: Option<Drag>,
+    /// What the array of chosen curves is asked for.
+    pattern: PatternForm,
+}
+
+/// The fields of the array menu, as typed.
+#[derive(Clone, Debug)]
+pub struct PatternForm {
+    pub circular: bool,
+    pub count: String,
+    pub step: String,
+    pub rows: String,
+    pub row_step: String,
+    pub centre_x: String,
+    pub centre_y: String,
+    pub degrees: String,
+}
+
+impl Default for PatternForm {
+    fn default() -> Self {
+        Self {
+            circular: false,
+            count: "4".to_owned(),
+            step: "20".to_owned(),
+            rows: "1".to_owned(),
+            row_step: "20".to_owned(),
+            centre_x: "0".to_owned(),
+            centre_y: "0".to_owned(),
+            degrees: "360".to_owned(),
+        }
+    }
 }
 
 /// Millimetres per unit shown for `measure`: angles are in degrees
@@ -583,6 +613,7 @@ impl SketchMode {
             spots: Vec::new(),
             typed: String::new(),
             selected: Vec::new(),
+            pattern: PatternForm::default(),
             dragging: None,
             editing: None,
             lettering: None,
@@ -1851,6 +1882,7 @@ impl SketchMode {
                                     self.set_tool(tool);
                                 }
                             }
+                            self.copy_menus(ui, tr, actions);
                             ui.separator();
                             self.plane_buttons(ui, tr, actions);
                             self.snap_menu(ui, palette, tr);
@@ -1896,6 +1928,122 @@ impl SketchMode {
                         });
                     });
             });
+    }
+
+    /// The arguments of an array of `curves`, if the fields are numbers.
+    fn pattern_args(&self, curves: &[String]) -> Option<Value> {
+        let form = &self.pattern;
+        let number = |text: &str| shapeit_numbers::evaluate_plain(text).ok();
+        let length = |text: &str| Some(number(text)? * self.units.millimetres());
+        let count = number(&form.count)?;
+        let mut args = json!({ "curves": curves, "count": count });
+        if form.circular {
+            args["center"] = json!([length(&form.centre_x)?, length(&form.centre_y)?]);
+            args["degrees"] = json!(number(&form.degrees)?);
+            return Some(args);
+        }
+        let rows = number(&form.rows)?;
+        let (step, row_step) = (length(&form.step)?, length(&form.row_step)?);
+        if count < 2.0 {
+            // Only rows: one column going up.
+            args["count"] = json!(rows);
+            args["step"] = json!([0.0, row_step]);
+        } else {
+            args["step"] = json!([step, 0.0]);
+            if rows >= 2.0 {
+                args["count2"] = json!(rows);
+                args["step2"] = json!([0.0, row_step]);
+            }
+        }
+        Some(args)
+    }
+
+    /// Array and mirror, for the chosen curves.
+    fn copy_menus(&mut self, ui: &mut egui::Ui, tr: &Localizer, actions: &mut Vec<SketchAction>) {
+        let curves: Vec<String> = self
+            .selected
+            .iter()
+            .filter(|id| id.starts_with('c'))
+            .cloned()
+            .collect();
+        if curves.is_empty() {
+            return;
+        }
+        ui.separator();
+        let config = || {
+            egui::containers::menu::MenuConfig::new()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        };
+        let unit = crate::units::unit_name(tr, self.units);
+        egui::containers::menu::MenuButton::new(tr.tr("sketch-array"))
+            .config(config())
+            .ui(ui, |ui| {
+                let form = &mut self.pattern;
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut form.circular, false, tr.tr("sketch-array-rows"));
+                    ui.selectable_value(&mut form.circular, true, tr.tr("sketch-array-round"));
+                });
+                let field = |ui: &mut egui::Ui, name: String, unit: &str, text: &mut String| {
+                    ui.horizontal(|ui| {
+                        let label = ui.label(name);
+                        ui.add(egui::TextEdit::singleline(text).desired_width(70.0))
+                            .labelled_by(label.id);
+                        ui.label(unit);
+                    });
+                };
+                field(ui, tr.tr("sketch-array-count"), "", &mut form.count);
+                if form.circular {
+                    field(
+                        ui,
+                        tr.tr("sketch-array-centre-x"),
+                        &unit,
+                        &mut form.centre_x,
+                    );
+                    field(
+                        ui,
+                        tr.tr("sketch-array-centre-y"),
+                        &unit,
+                        &mut form.centre_y,
+                    );
+                    field(ui, tr.tr("feature-degrees"), "°", &mut form.degrees);
+                } else {
+                    field(ui, tr.tr("sketch-array-step-x"), &unit, &mut form.step);
+                    field(ui, tr.tr("sketch-array-rows-count"), "", &mut form.rows);
+                    field(ui, tr.tr("sketch-array-step-y"), &unit, &mut form.row_step);
+                }
+                if ui.button(tr.tr("sketch-array-make")).clicked()
+                    && let Some(args) = self.pattern_args(&curves)
+                {
+                    actions.push(self.run("sketch.pattern", args));
+                    ui.close();
+                }
+            });
+        // The line among the chosen ones that the others are turned over.
+        let line = curves
+            .iter()
+            .rev()
+            .find(|id| sketch_line(self.solved.as_ref().map(|s| &s.0), id))
+            .cloned();
+        egui::containers::menu::MenuButton::new(tr.tr("cmd-mirror")).ui(ui, |ui| {
+            for (name, axis) in [
+                (tr.tr("sketch-mirror-x"), "x"),
+                (tr.tr("sketch-mirror-y"), "y"),
+            ] {
+                if ui.button(name).clicked() {
+                    actions
+                        .push(self.run("sketch.mirror", json!({ "curves": curves, "axis": axis })));
+                    ui.close();
+                }
+            }
+            if let Some(line) = &line
+                && curves.len() > 1
+                && ui.button(tr.tr("sketch-mirror-line")).clicked()
+            {
+                let others: Vec<&String> = curves.iter().filter(|c| *c != line).collect();
+                actions.push(self.run("sketch.mirror", json!({ "curves": others, "axis": line })));
+                ui.close();
+            }
+        });
     }
 
     /// What a drag of a handle has come to; Alt lets it go anywhere.

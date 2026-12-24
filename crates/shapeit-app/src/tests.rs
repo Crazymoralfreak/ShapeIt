@@ -7504,3 +7504,75 @@ fn similar_edges_are_chosen_near_first_then_everywhere() {
     assert_eq!(grow(&mut h), 6);
     assert_eq!(grow(&mut h), 6);
 }
+
+#[test]
+fn chosen_curves_are_arrayed_in_a_grid_and_mirrored() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(&mut h, "sketch.new", serde_json::json!({}));
+    add_step(
+        &mut h,
+        "sketch.circle",
+        serde_json::json!({"sketch": "s1", "center": [10, 10], "radius": 3}),
+    );
+    let sketch = h.state().workspace.document().steps[0].id;
+    let circles = |h: &Harness<'static, ShapeItApp>| {
+        h.state()
+            .workspace
+            .sketch_of(sketch)
+            .unwrap()
+            .curves
+            .iter()
+            .filter(|c| !c.construction)
+            .count()
+    };
+    let first = h.state().workspace.sketch_of(sketch).unwrap().curves[0]
+        .id
+        .to_string();
+    add_step(
+        &mut h,
+        "sketch.pattern",
+        serde_json::json!({"sketch": "s1", "curves": [first], "count": 7,
+            "step": [10, 0], "count2": 2, "step2": [0, 20]}),
+    );
+    assert_eq!(circles(&h), 14);
+    add_step(
+        &mut h,
+        "sketch.mirror",
+        serde_json::json!({"sketch": "s1", "curves": [first], "axis": "x"}),
+    );
+    assert_eq!(circles(&h), 15);
+}
+
+#[test]
+fn the_array_menu_copies_the_chosen_circle() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(&mut h, "sketch.new", serde_json::json!({}));
+    add_step(
+        &mut h,
+        "sketch.circle",
+        serde_json::json!({"sketch": "s1", "center": [10, 10], "radius": 3}),
+    );
+    let sketch = h.state().workspace.document().steps[0].id;
+    let first = h.state().workspace.sketch_of(sketch).unwrap().curves[0]
+        .id
+        .to_string();
+    h.state_mut().edit_sketch(sketch);
+    settle(&mut h);
+    h.state_mut().sketch.as_mut().unwrap().selected = vec![first];
+    settle(&mut h);
+    let (array, make) = {
+        let tr = &h.state().tr;
+        (tr.tr("sketch-array"), tr.tr("sketch-array-make"))
+    };
+    h.get_by_label(&array).click();
+    settle(&mut h);
+    h.get_by_label(&make).click();
+    settle(&mut h);
+    // Four in a row, as the menu comes.
+    assert_eq!(
+        h.state().workspace.sketch_of(sketch).unwrap().curves.len(),
+        4
+    );
+}

@@ -701,11 +701,22 @@ fn plane_command(
             .map_err(refused)?;
         }
         "sketch.mirror" => {
-            s.mirror(
-                &curves(spec, args, "curves")?,
-                id(spec, args, "axis", "c1")?,
-            )
-            .map_err(refused)?;
+            let list = curves(spec, args, "curves")?;
+            let along = match args.get("axis").and_then(Value::as_str) {
+                Some("x") => Some([1.0, 0.0]),
+                Some("y") => Some([0.0, 1.0]),
+                _ => None,
+            };
+            let axis = match along {
+                // The sketch's own axis, kept as a construction line.
+                Some([x, y]) => {
+                    let line = s.add_line([-10.0 * x, -10.0 * y], [10.0 * x, 10.0 * y]);
+                    s.set_construction(line, true);
+                    line
+                }
+                None => id(spec, args, "axis", "c1")?,
+            };
+            s.mirror(&list, axis).map_err(refused)?;
         }
         "sketch.pattern" => {
             let list = curves(spec, args, "curves")?;
@@ -716,8 +727,23 @@ fn plane_command(
             match (args.get("step"), args.get("center")) {
                 (Some(step), _) if !step.is_null() => {
                     let step = coordinates(step).ok_or_else(|| bad("`step` must be [dx, dy]"))?;
-                    s.linear_pattern(&list, step, count as usize)
+                    let made = s
+                        .linear_pattern(&list, step, count as usize)
                         .map_err(refused)?;
+                    // A second way makes the row into a grid.
+                    if args.get("step2").is_some_and(|v| !v.is_null()) {
+                        let rows = number(spec, args, "count2")?;
+                        if rows.fract() != 0.0 || rows < 2.0 || rows * count > 500.0 {
+                            return Err(bad("`count2` must be a whole number from 2, 500 in all"));
+                        }
+                        let step2 = args
+                            .get("step2")
+                            .and_then(coordinates)
+                            .ok_or_else(|| bad("`step2` must be [dx, dy]"))?;
+                        let row: Vec<_> = list.iter().copied().chain(made).collect();
+                        s.linear_pattern(&row, step2, rows as usize)
+                            .map_err(refused)?;
+                    }
                 }
                 (_, Some(center)) if !center.is_null() => {
                     let center =
@@ -1055,8 +1081,8 @@ pub(crate) const SPECS: &[Spec] = &[
     },
     Spec {
         name: "sketch.mirror",
-        summary: "Mirrors curves about the line `axis`, held symmetric.",
-        args: &[SKETCH, a("curves", "ids", ""), a("axis", "id", "")],
+        summary: "Mirrors curves about the line `axis` (or about the `x` or `y` axis of the sketch), held symmetric.",
+        args: &[SKETCH, a("curves", "ids", ""), a("axis", "id|x|y", "")],
     },
     Spec {
         name: "sketch.pattern",
@@ -1068,6 +1094,8 @@ pub(crate) const SPECS: &[Spec] = &[
             o("step", "vector", "mm", "none"),
             o("center", "point", "mm", "none"),
             o("degrees", "number", "deg", "360"),
+            o("count2", "number", "", "none"),
+            o("step2", "vector", "mm", "none"),
         ],
     },
     Spec {
