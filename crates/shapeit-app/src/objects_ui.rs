@@ -453,7 +453,8 @@ impl ShapeItApp {
             if response.double_clicked() {
                 wanted.push(Do::Rename(Renamed::Object(id), name.clone()));
             } else if response.clicked() {
-                let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+                let held = crate::keys::clicked_with(ui);
+                let add = held.shift || held.command;
                 wanted.push(Do::Pick(id, kind, add));
             }
             // The menu acts on the whole selection when the row is in it.

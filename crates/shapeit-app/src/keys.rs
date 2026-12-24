@@ -133,3 +133,19 @@ impl ShapeItApp {
         }
     }
 }
+
+/// The keys held when the mouse button of this frame was let go or
+/// pressed. The state at the end of the frame has already lost a key that
+/// was released right after the click.
+pub(crate) fn clicked_with(ui: &egui::Ui) -> egui::Modifiers {
+    ui.input(|i| {
+        i.events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                egui::Event::PointerButton { modifiers, .. } => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or(i.modifiers)
+    })
+}

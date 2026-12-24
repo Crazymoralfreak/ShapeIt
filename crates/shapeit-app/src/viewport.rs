@@ -515,7 +515,8 @@ impl ViewportPanel {
             DVec2::new(f64::from(d.x), f64::from(d.y))
         };
         self.last = Some((rect, response.clone()));
-        let held = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+        let held = crate::keys::clicked_with(ui);
+        let held = held.shift || held.command;
         if ui.input(|i| i.pointer.primary_pressed()) {
             self.add_on_press = held;
         }

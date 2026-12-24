@@ -4687,6 +4687,35 @@ fn click_at(h: &mut Harness<'static, ShapeItApp>, at: egui::Pos2) {
 }
 
 #[test]
+fn ctrl_let_go_right_after_the_click_still_adds_to_the_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    for at in [[0, 0, 0], [40, 0, 0]] {
+        add_step(
+            &mut h,
+            "model.box",
+            serde_json::json!({"size": [10, 10, 10], "at": at}),
+        );
+    }
+    let first = h.get_by_label("Body 1").rect().center();
+    click_at(&mut h, first);
+    let second = h.get_by_label("Body 2").rect().center();
+    h.event(egui::Event::PointerMoved(second));
+    settle(&mut h);
+    // Both events in one frame, and no key held any more at its end.
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: second,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::COMMAND,
+        });
+    }
+    settle(&mut h);
+    assert_eq!(h.state().workspace.selection.len(), 2);
+}
+
+#[test]
 fn objects_are_renamed_grouped_frozen_pinned_and_deleted_from_the_tree() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(app_in(dir.path()));
