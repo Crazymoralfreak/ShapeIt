@@ -82,6 +82,60 @@ pub fn command_of(operation: &Operation) -> CommandId {
     }
 }
 
+/// A rebuild shorter than this shows no card: it would only flash.
+const SLOW: Duration = Duration::from_millis(800);
+
+impl ShapeItApp {
+    /// Over the view while a long rebuild runs: the step, the time it has
+    /// taken and the way to stop it.
+    pub(crate) fn progress_card(&mut self, ui: &egui::Ui, view: egui::Rect, palette: &Palette) {
+        let Some((index, time)) = self.workspace.computing() else {
+            return;
+        };
+        ui.ctx().request_repaint_after(Duration::from_millis(200));
+        if time < SLOW {
+            return;
+        }
+        let steps = &self.workspace.document().steps;
+        let name = steps
+            .get(index)
+            .and_then(|s| shapeit_commands::find(command_of(&s.operation)))
+            .map(|c| self.tr.tr(c.label_key))
+            .unwrap_or_default();
+        let text = self.tr.tr_args(
+            "progress-step",
+            &[
+                ("n", &(index + 1).to_string()),
+                ("total", &steps.len().to_string()),
+                ("name", &name),
+            ],
+        );
+        let seconds = self
+            .tr
+            .tr_args("progress-seconds", &[("n", &time.as_secs().to_string())]);
+        let mut cancel = false;
+        egui::Area::new(egui::Id::unique("progress-card"))
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(view.center_top() + egui::vec2(0.0, 56.0))
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(palette.surface_raised)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(text);
+                            ui.label(RichText::new(seconds).color(palette.text_muted));
+                            cancel = ui.button(self.tr.tr("status-cancel")).clicked();
+                        });
+                    });
+            });
+        if cancel {
+            self.workspace.cancel();
+        }
+    }
+}
+
 /// What the user asked of the timeline this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TimelineAction {

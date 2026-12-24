@@ -1937,3 +1937,5 @@ sketch-array-make = Make copies
 sketch-mirror-x = About the X axis
 sketch-mirror-y = About the Y axis
 sketch-mirror-line = About the chosen line
+progress-step = Working on step { $n } of { $total }: { $name }
+progress-seconds = { $n } s

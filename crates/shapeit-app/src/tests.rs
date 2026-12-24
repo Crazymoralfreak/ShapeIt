@@ -7576,3 +7576,13 @@ fn the_array_menu_copies_the_chosen_circle() {
         4
     );
 }
+
+#[test]
+fn a_rebuild_says_which_step_it_is_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    // Nothing is behind when the model is built.
+    assert!(h.state().workspace.computing().is_none());
+    add_step(&mut h, "model.box", serde_json::json!({"size": [10, 10, 10]}));
+    assert!(h.state().workspace.computing().is_none());
+}

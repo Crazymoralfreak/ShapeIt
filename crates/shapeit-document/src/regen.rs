@@ -111,11 +111,18 @@ fn follow(plane: &SketchPlane, bodies: &Bodies, document: &Document) -> Option<S
 #[derive(Default)]
 pub struct Model {
     cache: Vec<Cached>,
+    /// Where a rebuild says which step it is on.
+    at: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Model {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Has a rebuild write the index of the step it is on into `at`.
+    pub fn watch(&mut self, at: std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        self.at = at;
     }
 
     /// Rebuilds `document` from its first changed step. Each operation has
@@ -144,10 +151,11 @@ impl Model {
                 set_plane(&mut followed, cached.step.id, plane);
             }
         }
-        for step in &steps[same..] {
+        for (index, step) in steps.iter().enumerate().skip(same) {
             if cancel.is_cancelled() {
                 return;
             }
+            self.at.store(index, std::sync::atomic::Ordering::Relaxed);
             let before = self
                 .cache
                 .last()

@@ -1740,6 +1740,7 @@ impl ShapeItApp {
                     self.sketch_frame(ui, &palette);
                     self.feature_frame(ui, &palette);
                     self.context_bar(ui, viewport_rect, &palette);
+                    self.progress_card(ui, viewport_rect, &palette);
                 });
         }
         for action in actions {

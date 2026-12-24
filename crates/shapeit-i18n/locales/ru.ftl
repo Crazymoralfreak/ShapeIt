@@ -1944,3 +1944,5 @@ sketch-array-make = Размножить
 sketch-mirror-x = Относительно оси X
 sketch-mirror-y = Относительно оси Y
 sketch-mirror-line = Относительно выбранной линии
+progress-step = Считаю шаг { $n } из { $total }: { $name }
+progress-seconds = { $n } с

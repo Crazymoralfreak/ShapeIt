@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 
 use eframe::egui;
@@ -60,13 +61,14 @@ struct Rebuilder {
 }
 
 impl Rebuilder {
-    fn start(ctx: Arc<OnceLock<egui::Context>>) -> Self {
+    fn start(ctx: Arc<OnceLock<egui::Context>>, at: Arc<AtomicUsize>) -> Self {
         let (requests, inbox) = mpsc::channel::<Request>();
         let (outbox, results) = mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("shapeit-rebuild".into())
             .spawn(move || {
                 let mut model = Model::new();
+                model.watch(at);
                 while let Ok(first) = inbox.recv() {
                     // Only the newest of each kind matters; the document
                     // goes first.
@@ -192,6 +194,10 @@ pub struct Workspace {
     pub xray: bool,
     pub built: Built,
     rebuilder: Rebuilder,
+    /// The step the worker is on.
+    at: Arc<AtomicUsize>,
+    /// Since when the model on screen has been behind the document.
+    behind: Option<std::time::Instant>,
     /// Lets the worker wake the window once it exists.
     ctx: Arc<OnceLock<egui::Context>>,
     cancel: Cancel,
@@ -240,6 +246,7 @@ pub struct ProposalNumbers {
 impl Workspace {
     pub fn new() -> Self {
         let ctx = Arc::new(OnceLock::new());
+        let at = Arc::new(AtomicUsize::new(0));
         let mut workspace = Self {
             editor: Editor::new(Document::new()),
             name: None,
@@ -256,7 +263,9 @@ impl Workspace {
             xray: false,
             heat: None,
             built: Built::default(),
-            rebuilder: Rebuilder::start(ctx.clone()),
+            rebuilder: Rebuilder::start(ctx.clone(), at.clone()),
+            at,
+            behind: None,
             ctx,
             cancel: Cancel::new(),
             asked: 0,
@@ -282,6 +291,10 @@ impl Workspace {
     pub fn rebuild(&mut self) {
         self.cancel.cancel();
         self.cancel = Cancel::new();
+        if !self.busy() {
+            self.behind = Some(std::time::Instant::now());
+            self.at.store(0, Ordering::Relaxed);
+        }
         self.asked += 1;
         let request = Request {
             kind: Kind::Document,
@@ -341,6 +354,13 @@ impl Workspace {
     /// A rebuild is under way.
     pub fn busy(&self) -> bool {
         self.shown < self.asked
+    }
+
+    /// While rebuilding: the step being worked on, from 0, and for how long
+    /// the model has been behind.
+    pub fn computing(&self) -> Option<(usize, std::time::Duration)> {
+        let since = self.behind.filter(|_| self.busy())?;
+        Some((self.at.load(Ordering::Relaxed), since.elapsed()))
     }
 
     /// The proposal, begun on the current document if there is none.
