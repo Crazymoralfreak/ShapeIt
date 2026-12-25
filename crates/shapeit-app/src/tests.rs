@@ -8205,3 +8205,27 @@ fn a_body_is_fixed_after_asking_and_a_slow_one_is_offered() {
     h.run_steps(3);
     assert!(h.query_by_label_contains("takes long to build").is_none());
 }
+
+#[test]
+fn many_selected_parts_share_one_size_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({ "size": [10, 10, 10] }),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.select(Some(block), false);
+    h.state_mut().workspace.parts = (0..12)
+        .map(|e| (block, shapeit_document::commands::Part::Edge(e)))
+        .collect();
+    h.run_steps(3);
+    // The panel says it, and the one label in the view.
+    assert_eq!(h.query_all_by_label_contains("12 ×").count(), 2);
+}

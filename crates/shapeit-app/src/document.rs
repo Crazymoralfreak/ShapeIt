@@ -189,7 +189,32 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
         Ok(threads) => built.threads = threads,
         Err(e) => built.cancelled |= e.kind == shapeit_core::ErrorKind::Cancelled,
     }
+    built.cancelled |= cancel.is_cancelled();
     built
+}
+
+/// What the window takes up of a finished rebuild. One cut short has not
+/// drawn all its bodies: when a newer one is on the way it is passed over,
+/// and when it was stopped by hand the bodies it lost stay as they were
+/// shown.
+fn take_up(old: &Built, mut new: Built, superseded: bool) -> Option<Built> {
+    if !new.cancelled {
+        return Some(new);
+    }
+    if superseded {
+        return None;
+    }
+    for (id, body) in &old.bodies {
+        if new.bodies.contains_key(id) {
+            continue;
+        }
+        if let (Some(mesh), Some(mass)) = (old.meshes.get(id), old.mass.get(id)) {
+            new.bodies.insert(*id, body.clone());
+            new.meshes.insert(*id, mesh.clone());
+            new.mass.insert(*id, *mass);
+        }
+    }
+    Some(new)
 }
 
 /// A body coloured by the stress in it.
@@ -374,6 +399,9 @@ impl Workspace {
             match kind {
                 Kind::Document if serial >= self.shown => {
                     self.shown = serial;
+                    let Some(built) = take_up(&self.built, built, serial < self.asked) else {
+                        continue;
+                    };
                     // The meshes the parts were picked in, until the last
                     // rebuild asked for is here.
                     if !self.parts.is_empty() && self.picked_in.is_none() {
@@ -1039,5 +1067,42 @@ mod tests {
         assert!(hit(DVec3::new(0.2, 0.2, -5.0), DVec3::Z, triangle).is_some());
         assert!(hit(DVec3::new(2.0, 2.0, 5.0), DVec3::NEG_Z, triangle).is_none());
         assert!(hit(DVec3::new(0.2, 0.2, 5.0), DVec3::Z, triangle).is_none());
+    }
+}
+
+#[cfg(test)]
+mod take_up_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn with_a_box() -> Built {
+        let mut document = Document::new();
+        let c = shapeit_document::commands::command(
+            &document,
+            "model.box",
+            &serde_json::json!({ "size": [10, 10, 10] }),
+        )
+        .unwrap();
+        shapeit_document::commands::apply(&mut document, c);
+        build(&mut Model::new(), &document, &Cancel::new())
+    }
+
+    #[test]
+    fn a_rebuild_cut_short_does_not_empty_the_view() {
+        let old = with_a_box();
+        assert_eq!(old.meshes.len(), 1);
+        let short = || Built {
+            cancelled: true,
+            ..Built::default()
+        };
+        // A newer one is coming: the view stays as it is.
+        assert!(take_up(&old, short(), true).is_none());
+        // Stopped by hand: the body it did not draw stays.
+        let kept = take_up(&old, short(), false).unwrap();
+        assert_eq!(kept.meshes.len(), 1);
+        assert!(kept.cancelled);
+        // A whole one without bodies means there are none.
+        let empty = take_up(&old, Built::default(), false).unwrap();
+        assert!(empty.meshes.is_empty());
     }
 }

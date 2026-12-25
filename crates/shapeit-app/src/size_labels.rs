@@ -23,6 +23,8 @@ const OFFSET: egui::Vec2 = egui::vec2(14.0, -14.0);
 const PADDING: egui::Vec2 = egui::vec2(6.0, 3.0);
 /// The most labels drawn; more would only cover the model.
 const MOST: usize = 16;
+/// With more parts selected than this, one label speaks for them all.
+const APART: usize = 8;
 /// Ticks at the ends of a straight edge's dimension line.
 const TICK: f32 = 6.0;
 
@@ -144,8 +146,12 @@ pub fn draw(
     let document = workspace.document();
     let mut labels = Vec::new();
     let selected = measured(workspace, &workspace.parts);
+    let together = (selected.len() > APART).then(|| counted(sizes, &selected));
     for ((body, _), m) in &selected {
         marks(&painter, m, palette, &screen);
+        if together.is_some() {
+            continue;
+        }
         if let Some(anchor) = screen_of(anchor_of(&m.measure), &screen) {
             labels.push(Label {
                 anchor,
@@ -154,6 +160,19 @@ pub fn draw(
                 editable: size_edit::editable(document, *body, m),
             });
         }
+    }
+    if let Some(lines) = together
+        && let Some(anchor) = selected
+            .iter()
+            .rev()
+            .find_map(|(_, m)| screen_of(anchor_of(&m.measure), &screen))
+    {
+        labels.push(Label {
+            anchor,
+            lines,
+            kind: Kind::Selected,
+            editable: None,
+        });
     }
     if let [(_, a), (_, b)] = selected.as_slice()
         && let Some(label) = gap(&painter, palette, sizes, a, b, Kind::Selected, &screen)
@@ -231,6 +250,23 @@ pub fn draw(
         });
     }
     place(ui, scene, labels)
+}
+
+/// How many are selected, and their size when they all have the same one.
+fn counted(sizes: &Sizes<'_>, selected: &[((StepId, Part), Measured)]) -> Vec<String> {
+    let first = selected
+        .first()
+        .map(|(_, m)| sizes.of(m))
+        .unwrap_or_default();
+    if selected.iter().all(|(_, m)| sizes.of(m) == first) {
+        let count = selected.len();
+        first
+            .iter()
+            .map(|line| format!("{count} × {line}"))
+            .collect()
+    } else {
+        vec![format!("{} ×", selected.len())]
+    }
 }
 
 /// The gap between two measured parts, along a dashed line.
