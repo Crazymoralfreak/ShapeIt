@@ -84,6 +84,9 @@ pub fn name(tr: &Localizer, document: &Document, id: StepId) -> String {
             tr.tr("datum-axis"),
             shapeit_document::datums::datum_id(id)
         ),
+        Some(Operation::Sweep { diameter, .. }) if *diameter > 0.0 => {
+            format!("{} {}", tr.tr("cmd-tube"), id.0)
+        }
         _ => tr.tr_args("object-name", &[("number", &id.0.to_string())]),
     }
 }

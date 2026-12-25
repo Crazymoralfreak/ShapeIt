@@ -8373,5 +8373,7 @@ fn a_tube_is_made_along_a_smooth_curve_drawn() {
     let mass = h.state().workspace.built.mass.values().next().unwrap();
     // 20 mm across with 2 mm walls, something over 180 mm long.
     let ring = std::f64::consts::PI * (100.0 - 64.0);
+    let body = *h.state().workspace.built.meshes.keys().next().unwrap();
+    assert!(h.state().object_name(body).starts_with("Tube "));
     assert!(mass.volume > ring * 180.0 && mass.volume < ring * 260.0);
 }

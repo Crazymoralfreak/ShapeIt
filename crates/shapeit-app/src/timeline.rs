@@ -159,6 +159,9 @@ pub fn title(
         .unwrap_or_default();
     match &step.operation {
         Operation::Part { part, params, .. } => crate::parts_ui::part_title(tr, part, params),
+        Operation::Sweep { diameter, .. } if *diameter > 0.0 => {
+            format!("{} Ø{}", tr.tr("cmd-tube"), size(*diameter))
+        }
         Operation::Extrude {
             extent, combine, ..
         } => {
