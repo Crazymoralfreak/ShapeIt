@@ -8501,3 +8501,35 @@ fn a_thread_that_does_not_fit_says_what_the_hole_should_be() {
     );
     let _ = h.get_by_label(&text);
 }
+
+/// A linked copy follows the pattern of its original, so picking both gives
+/// one pattern, not two on top of each other.
+#[test]
+fn a_pattern_of_a_body_and_its_linked_copy_is_made_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.cylinder",
+        &serde_json::json!({ "radius": 5, "height": 10 }),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("cylinder", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let first = *h.state().workspace.built.mass.keys().next().unwrap();
+    h.state_mut().workspace.select(Some(first), false);
+    h.state_mut().run_command(&ctx, CommandId::Copy);
+    settle(&mut h);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    let copy = *h.state().workspace.built.links.keys().next().unwrap();
+    h.state_mut().workspace.select(Some(first), false);
+    h.state_mut().workspace.select(Some(copy), true);
+    h.state_mut().start_copies(true);
+    let card = h.state().feature.as_ref().unwrap();
+    assert!(card.also.is_empty());
+}

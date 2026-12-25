@@ -2977,7 +2977,15 @@ impl ShapeItApp {
             return;
         }
         // Every body picked is copied the same way.
-        let picked = self.workspace.selection.to_vec();
+        let mut picked = self.workspace.selection.to_vec();
+        // A linked copy picked with what it repeats is left out of a
+        // pattern: it takes the pattern from the original already, and a
+        // second one would double it.
+        if pattern {
+            let all = picked.clone();
+            let links = &self.workspace.built.links;
+            picked.retain(|b| links.get(b).is_none_or(|source| !all.contains(source)));
+        }
         let Some((&body, also)) = picked.split_first() else {
             self.notices.push(self.tr.tr("feature-needs-body"));
             return;
