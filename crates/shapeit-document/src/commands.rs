@@ -136,10 +136,11 @@ const BODY_SPECS: &[Spec] = &[
     },
     Spec {
         name: "model.copy",
-        summary: "A copy of a body moved by `offset`, as a new body.",
+        summary: "A copy of a body moved by `offset`, as a new body. A linked copy follows later changes of the body's shape.",
         args: &[
             arg("body", "body", ""),
             optional("offset", "vector", "mm", "[0,0,0]"),
+            optional("linked", "bool", "", "false"),
         ],
     },
     Spec {
@@ -583,6 +584,7 @@ pub fn operation(document: &Document, name: &str, args: &Value) -> Result<Operat
         "model.copy" => Ok(Operation::Copy {
             body: body(document, args.get("body").unwrap_or(&Value::Null), "body")?,
             offset: vector(spec, args, "offset", [0.0; 3])?,
+            linked: args.get("linked").and_then(Value::as_bool).unwrap_or(false),
         }),
         "model.split" => Ok(Operation::Split {
             body: body(document, args.get("body").unwrap_or(&Value::Null), "body")?,

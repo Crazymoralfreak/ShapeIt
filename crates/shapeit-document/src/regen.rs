@@ -17,6 +17,7 @@ use shapeit_sketch::{PlaneSource, SketchPlane};
 /// Bodies of the model, by the step that made them.
 pub type Bodies = BTreeMap<StepId, Body>;
 
+mod links;
 mod store;
 
 /// How many of the last steps stay quick to change, unless told otherwise.
@@ -40,6 +41,8 @@ struct Cached {
     plane: Option<SketchPlane>,
     step: Step,
     bodies: Bodies,
+    /// The linked copies after this step.
+    links: links::Links,
     /// Whether `bodies` is here: they are let go far back in the history,
     /// which would else grow with a copy of the model for every step.
     held: bool,
@@ -187,6 +190,11 @@ impl Model {
                 set_plane(&mut followed, step.id, plane);
             }
             let started = Instant::now();
+            let mut links = self
+                .cache
+                .last()
+                .map(|c| c.links.clone())
+                .unwrap_or_default();
             let (bodies, error) = if step.suppressed {
                 (before, None)
             } else if let Some(why) = &step.binding_error {
@@ -196,7 +204,10 @@ impl Model {
                 )
             } else {
                 match apply(&followed, step, &before, limit, cancel) {
-                    Ok(after) => (after, None),
+                    Ok(mut after) => {
+                        links::follow(&mut links, step, &before, &mut after);
+                        (after, None)
+                    }
                     Err(e) if e.kind == ErrorKind::Cancelled => return,
                     Err(e) => (before, Some(e)),
                 }
@@ -206,6 +217,7 @@ impl Model {
                 step: step.clone(),
                 plane,
                 bodies,
+                links,
                 held: true,
                 error,
                 time: started.elapsed(),
@@ -243,6 +255,14 @@ impl Model {
     /// Rebuilds with the default limit and no cancel.
     pub fn rebuild_all(&mut self, document: &Document) {
         self.rebuild(document, isolate::DEFAULT_LIMIT, &Cancel::new());
+    }
+
+    /// The linked copies and the body each repeats.
+    pub fn links(&self) -> BTreeMap<StepId, StepId> {
+        self.cache
+            .last()
+            .map(|c| c.links.iter().map(|(copy, l)| (*copy, l.source)).collect())
+            .unwrap_or_default()
     }
 
     /// Where the sketches that followed their faces lie now.
@@ -531,7 +551,7 @@ fn apply(
                 after.insert(*id, body.scaled(*about, *factor)?);
             }
         }
-        Operation::Copy { body, offset } => {
+        Operation::Copy { body, offset, .. } => {
             let copy = before
                 .get(body)
                 .ok_or_else(|| missing(*body))?

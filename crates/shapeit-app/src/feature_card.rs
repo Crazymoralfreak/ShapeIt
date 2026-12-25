@@ -281,6 +281,10 @@ pub struct FeatureCard {
     /// A pattern round an axis rather than in a row.
     pub circular: bool,
     pub count: String,
+    /// A copy follows later changes of the shape of its original.
+    pub linked: bool,
+    /// How many copies, one distance apart.
+    pub copies: String,
     /// The middle of the body being repeated, where its arrows start.
     pub anchor: Option<[f64; 3]>,
     /// The other bodies of a pattern or a mirror, each with its step.
@@ -416,6 +420,8 @@ impl FeatureCard {
             separate: false,
             circular: false,
             count: "3".into(),
+            linked: true,
+            copies: "1".into(),
             depth: String::new(),
             head: 0,
             spot: None,
@@ -731,7 +737,7 @@ impl FeatureCard {
                 offset[self.world_axis.min(2)] = length;
                 return (
                     "model.copy",
-                    json!({ "body": format!("b{}", body.0), "offset": offset }),
+                    json!({ "body": format!("b{}", body.0), "offset": offset, "linked": self.linked }),
                 );
             }
             Kind::Split { body, centre } => {
@@ -905,13 +911,18 @@ impl FeatureCard {
                     }
                     Kind::Copy { .. } => {
                         let label = tr.tr("feature-copy-direction");
-                        self.axis_field(ui, &label, tr)
+                        let changed = self.axis_field(ui, &label, tr)
                             | Self::length_field(
                                 ui,
                                 &tr.tr("feature-distance"),
                                 &mut self.distance,
                                 &crate::units::unit_name(tr, self.units),
-                            )
+                            );
+                        // The others are made when the card is applied.
+                        Self::number_field(ui, &tr.tr("feature-copies"), &mut self.copies);
+                        changed
+                            | ui.checkbox(&mut self.linked, tr.tr("feature-linked"))
+                                .changed()
                     }
                     Kind::Split { .. } => {
                         let label = tr.tr("feature-split-plane");
@@ -1424,6 +1435,26 @@ impl FeatureCard {
             changed = true;
         }
         changed
+    }
+
+    /// The offsets of the copies after the first, each one distance on.
+    pub(crate) fn more_copies(&self) -> Vec<Value> {
+        let Kind::Copy { .. } = self.kind else {
+            return Vec::new();
+        };
+        let count = self.copies.trim().parse::<u32>().unwrap_or(1).min(200);
+        let (_, args) = self.command();
+        (2..=count)
+            .filter_map(|k| {
+                let mut args = args.clone();
+                let offset = args["offset"].get_mut(self.world_axis.min(2))?;
+                *offset = json!(match offset.as_f64() {
+                    Some(mm) => json!(mm * f64::from(k)),
+                    None => json!(format!("({})*{k}", offset.as_str()?)),
+                });
+                Some(args)
+            })
+            .collect()
     }
 
     fn pattern_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {

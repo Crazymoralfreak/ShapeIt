@@ -654,6 +654,18 @@ impl ShapeItApp {
                 ui.label(sizes.sides(&across));
                 ui.label(format!("V {}", sizes.volume(mass.volume)));
             }
+            let links = &self.workspace.built.links;
+            if let Some(&source) = links.get(&body) {
+                let name = self.object_name(source);
+                ui.weak(self.tr.tr_args("properties-linked-to", &[("name", &name)]));
+            }
+            let copies = links.values().filter(|&&source| source == body).count();
+            if copies > 0 {
+                ui.weak(
+                    self.tr
+                        .tr_count("properties-linked-copies", "count", copies as f64),
+                );
+            }
         }
         let parts = self.workspace.parts.clone();
         if parts.len() > 1 {
@@ -1947,6 +1959,21 @@ impl ShapeItApp {
                             shapeit_document::commands::apply(d, command);
                         }
                     });
+                }
+                // The further copies, in the same change.
+                if card.step.is_some() {
+                    let copies = card.more_copies();
+                    if !copies.is_empty() {
+                        self.workspace.amend(|d| {
+                            for args in copies {
+                                if let Ok(command) =
+                                    shapeit_document::commands::command(d, "model.copy", &args)
+                                {
+                                    shapeit_document::commands::apply(d, command);
+                                }
+                            }
+                        });
+                    }
                 }
                 if card.step.is_some() && !card.distance.is_empty() {
                     let name = card.kind.label_key().to_owned();

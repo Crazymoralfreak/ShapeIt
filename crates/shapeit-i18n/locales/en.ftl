@@ -1086,6 +1086,13 @@ feature-pattern-row = In a row
 feature-pattern-round = Round an axis
 feature-pattern-direction = Direction
 feature-pattern-axis = About the axis
+feature-linked = Linked copy: follows changes of the original
+feature-copies = Copies
+properties-linked-to = A linked copy of "{ $name }": its shape follows the original; changing the copy itself makes it a part of its own.
+properties-linked-copies = { $count ->
+    [one] { $count } linked copy follows changes of this part.
+   *[other] { $count } linked copies follow changes of this part.
+}
 feature-count = Count, the body included
 feature-spacing = Spacing
 sketch-dimension-value = Value

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use shapeit_core::mate::{Constraint, MateKind, solve};
+use shapeit_core::mate::{Constraint, MateKind, Pose, solve};
 use shapeit_core::measure::{Element, FaceShape, Measure};
 use shapeit_core::{Body, CoreError, ErrorKind};
 
@@ -306,13 +306,8 @@ pub(crate) fn operation(
     Ok(Operation::Mate { bodies, mates })
 }
 
-/// Moves the bodies of a mate step.
-pub(crate) fn apply_mate(
-    ids: &[StepId],
-    mates: &[MateRef],
-    before: &Bodies,
-    after: &mut Bodies,
-) -> Result<(), CoreError> {
+/// How a mate step moves its bodies.
+pub(crate) fn pose(ids: &[StepId], mates: &[MateRef], before: &Bodies) -> Result<Pose, CoreError> {
     let body = |id: StepId| {
         before.get(&id).ok_or_else(|| {
             CoreError::new(
@@ -337,9 +332,25 @@ pub(crate) fn apply_mate(
             })
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
-    let pose = solve(&constraints)?;
+    solve(&constraints)
+}
+
+/// Moves the bodies of a mate step.
+pub(crate) fn apply_mate(
+    ids: &[StepId],
+    mates: &[MateRef],
+    before: &Bodies,
+    after: &mut Bodies,
+) -> Result<(), CoreError> {
+    let pose = pose(ids, mates, before)?;
     for id in ids {
-        after.insert(*id, body(*id)?.posed(&pose)?);
+        let body = before.get(id).ok_or_else(|| {
+            CoreError::new(
+                ErrorKind::MissingBody,
+                format!("body {} does not exist at this step", body_id(*id)),
+            )
+        })?;
+        after.insert(*id, body.posed(&pose)?);
     }
     Ok(())
 }

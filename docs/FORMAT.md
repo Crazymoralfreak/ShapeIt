@@ -27,6 +27,14 @@ document always gives the same bytes.
 
 Limits: each entry at most 256 MiB uncompressed.
 
+## Linked copies
+
+A `copy` step with `"linked": true` (absent: false) keeps the shape of its
+`body`: a later step that changes that shape changes the copy too, while
+moves, turns, scaling and mates of either leave the other where it is. A step
+that changes the shape of the copy itself ends the link. Nothing else is
+stored: the link follows from the steps.
+
 ## `cache.bin` (optional)
 
 What was built, so that the file opens without building it again. It is only a

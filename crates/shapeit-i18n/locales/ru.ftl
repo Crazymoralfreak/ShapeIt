@@ -1092,6 +1092,14 @@ feature-pattern-row = В ряд
 feature-pattern-round = По кругу
 feature-pattern-direction = Направление
 feature-pattern-axis = Вокруг оси
+feature-linked = Связанная копия: повторяет изменения оригинала
+feature-copies = Копий
+properties-linked-to = Связанная копия «{ $name }»: её форма повторяет оригинал; если изменить саму копию, она станет отдельной деталью.
+properties-linked-copies = { $count ->
+    [one] { $count } связанная копия повторяет изменения этой детали.
+    [few] { $count } связанные копии повторяют изменения этой детали.
+   *[other] { $count } связанных копий повторяют изменения этой детали.
+}
 feature-count = Количество, вместе с объектом
 feature-spacing = Шаг
 sketch-dimension-value = Значение

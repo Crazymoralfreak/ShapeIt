@@ -15,6 +15,7 @@ use shapeit_core::error::{CoreError, ErrorKind};
 
 use shapeit_sketch::SketchPlane;
 
+use super::links::Links;
 use super::{Bodies, Cached, Model};
 use crate::model::{Document, Step, StepId};
 
@@ -38,6 +39,9 @@ struct Point {
     key: u64,
     /// Each body and which of the stored ones it is.
     bodies: Vec<(StepId, usize)>,
+    /// Linked copies: not stored, made again from their originals.
+    #[serde(default, skip_serializing_if = "Links::is_empty")]
+    links: Links,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -96,6 +100,9 @@ impl Model {
             let cached = self.cache.get(at - 1).filter(|c| c.held)?;
             let mut bodies = Vec::new();
             for (id, body) in &cached.bodies {
+                if cached.links.contains_key(id) {
+                    continue;
+                }
                 let bytes = body.to_bytes().ok()?;
                 let index = blobs.iter().position(|b| *b == bytes).unwrap_or_else(|| {
                     blobs.push(bytes);
@@ -107,6 +114,7 @@ impl Model {
                 steps: at,
                 key: key(&steps[..at])?,
                 bodies,
+                links: cached.links.clone(),
             });
         }
         let header = Header {
@@ -158,7 +166,7 @@ impl Model {
         }
         let steps = built_steps(document);
         let mut built: Vec<Option<Body>> = blobs.iter().map(|_| None).collect();
-        let mut points: BTreeMap<usize, Bodies> = BTreeMap::new();
+        let mut points: BTreeMap<usize, (Bodies, Links)> = BTreeMap::new();
         for point in &header.points {
             if point.steps > steps.len() || key(&steps[..point.steps]) != Some(point.key) {
                 continue;
@@ -171,7 +179,11 @@ impl Model {
                 }
                 bodies.insert(id, slot.clone()?);
             }
-            points.insert(point.steps, bodies);
+            for (copy, link) in &point.links {
+                let body = link.copy_of(bodies.get(&link.source)?).ok()?;
+                bodies.insert(*copy, body);
+            }
+            points.insert(point.steps, (bodies, point.links.clone()));
         }
         let done = *points.keys().next_back()?;
         if header.steps.len() < done {
@@ -183,13 +195,16 @@ impl Model {
             .take(done)
             .enumerate()
             .map(|(index, (step, was))| {
-                let bodies = points.remove(&(index + 1));
+                // Between the stored points the links are only needed to
+                // go on from one of them.
+                let (bodies, links) = points.remove(&(index + 1)).unzip();
                 Cached {
                     meetings: crate::bim::meetings(document, step.id),
                     plane: was.plane,
                     step: step.clone(),
                     held: bodies.is_some(),
                     bodies: bodies.unwrap_or_default(),
+                    links: links.unwrap_or_default(),
                     error: was.error.and_then(|(kind, detail)| {
                         let kind = KINDS.into_iter().find(|k| format!("{k:?}") == kind)?;
                         Some(CoreError::new(kind, detail))

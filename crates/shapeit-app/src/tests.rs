@@ -8058,3 +8058,53 @@ fn a_threaded_rod_is_placed_by_its_position_and_keeps_the_thread() {
         }
     ));
 }
+
+#[test]
+fn linked_copies_are_made_in_a_row_and_say_what_they_repeat() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.cylinder",
+        &serde_json::json!({ "radius": 5, "height": 10 }),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("cylinder", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let first = *h.state().workspace.built.mass.keys().next().unwrap();
+    h.state_mut().workspace.select(Some(first), false);
+    h.state_mut().run_command(&ctx, CommandId::Copy);
+    settle(&mut h);
+    let card = h.state_mut().feature.as_mut().unwrap();
+    assert!(card.linked);
+    card.distance = "30".into();
+    card.copies = "5".into();
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    let built = &h.state().workspace.built;
+    assert_eq!(built.mass.len(), 6);
+    assert_eq!(built.links.len(), 5);
+    let mut across: Vec<f64> = built
+        .mass
+        .values()
+        .map(|m| m.min[0] - built.mass[&first].min[0])
+        .collect();
+    across.sort_by(f64::total_cmp);
+    for (k, x) in across.iter().enumerate() {
+        assert!((x - 30.0 * k as f64).abs() < 0.5, "{across:?}");
+    }
+    let last = *built.links.keys().next_back().unwrap();
+    h.state_mut().workspace.select(Some(first), false);
+    h.run_steps(3);
+    h.get_by_label_contains("5 linked copies");
+    h.state_mut().workspace.select(Some(last), false);
+    h.run_steps(3);
+    h.get_by_label_contains("A linked copy of");
+}

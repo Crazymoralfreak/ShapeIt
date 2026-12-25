@@ -25,6 +25,8 @@ pub struct Built {
     /// Sketches whose face has moved since they were drawn, by where
     /// their plane lies now.
     pub planes: BTreeMap<StepId, shapeit_sketch::SketchPlane>,
+    /// Linked copies and the body each repeats.
+    pub links: BTreeMap<StepId, StepId>,
     pub mass: BTreeMap<StepId, MassProperties>,
     pub errors: Vec<(StepId, CoreError)>,
     /// Each built step, with its error and how long it took.
@@ -154,6 +156,7 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
         states: model.states(),
         cancelled: cancel.is_cancelled(),
         planes: model.planes(),
+        links: model.links(),
         ..Built::default()
     };
     let bodies = model.bodies();

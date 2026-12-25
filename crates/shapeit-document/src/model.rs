@@ -52,7 +52,13 @@ pub enum Operation {
         factor: f64,
     },
     /// A copy of `body` moved by `offset`: a new body.
-    Copy { body: StepId, offset: [f64; 3] },
+    Copy {
+        body: StepId,
+        offset: [f64; 3],
+        /// The copy keeps the shape of `body` when that changes later.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        linked: bool,
+    },
     /// Cuts `body` by the plane through `origin` with `normal`: the body
     /// keeps the side the normal points to, the other side is a new body.
     Split {
