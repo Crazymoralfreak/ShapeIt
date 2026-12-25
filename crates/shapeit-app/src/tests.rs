@@ -8445,3 +8445,33 @@ fn copies_are_laid_along_a_curve_drawn() {
     let mass = h.state().workspace.built.mass.values().next().unwrap();
     assert!((mass.volume - 800.0).abs() < 1.0, "{}", mass.volume);
 }
+
+/// A slow frame brings several typed values at once: each Enter takes its
+/// own, none runs into the next.
+#[test]
+fn values_typed_within_one_frame_stay_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    let step = h.state().sketch.as_ref().unwrap().step;
+    h.key_press(egui::Key::C);
+    h.run_steps(2);
+    for text in ["70;20", "18", "70;-20", "18"] {
+        let events = &mut h.input_mut().events;
+        events.push(egui::Event::Text(text.to_owned()));
+        events.push(egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run_steps(3);
+    settle(&mut h);
+    let sketch = h.state().workspace.sketch_of(step).unwrap();
+    assert_eq!(sketch.curves.len(), 2);
+}

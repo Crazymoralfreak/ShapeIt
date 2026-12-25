@@ -1128,26 +1128,37 @@ impl SketchMode {
 
         // Keys typed for the shape.
         if self.editing.is_none() && self.takes_numbers() {
-            let (text, enter, back, escape) = ui.input(|i| {
-                let mut text = String::new();
-                for e in &i.events {
-                    if let egui::Event::Text(t) = e {
-                        text.push_str(t);
-                    }
+            // One key after another, in the order pressed: a slow frame
+            // brings several values with their Enters at once.
+            let events = ui.input(|i| i.events.clone());
+            let (mut escape, mut curve_ended) = (false, false);
+            for event in events {
+                match event {
+                    egui::Event::Text(text) => self.typed.extend(
+                        text.chars()
+                            .filter(|c| c.is_ascii_digit() || ",.;-+*/()".contains(*c)),
+                    ),
+                    egui::Event::Key {
+                        key, pressed: true, ..
+                    } => match key {
+                        egui::Key::Backspace => {
+                            self.typed.pop();
+                        }
+                        // Tab goes to the second number.
+                        egui::Key::Tab if !self.typed.is_empty() && !self.typed.contains(';') => {
+                            self.typed.push(';');
+                        }
+                        // The Enter that takes typed numbers does not also
+                        // end a curve; with nothing typed it ends one.
+                        egui::Key::Enter if self.typed.is_empty() => curve_ended = true,
+                        egui::Key::Enter => {
+                            actions.extend(self.apply_typed(sketch, pointer));
+                        }
+                        egui::Key::Escape => escape = true,
+                        _ => {}
+                    },
+                    _ => {}
                 }
-                (
-                    text,
-                    i.key_pressed(egui::Key::Enter),
-                    i.key_pressed(egui::Key::Backspace),
-                    i.key_pressed(egui::Key::Escape),
-                )
-            });
-            self.typed.extend(
-                text.chars()
-                    .filter(|c| c.is_ascii_digit() || ",.;-+*/()".contains(*c)),
-            );
-            if back {
-                self.typed.pop();
             }
             // While a number is typed the keys stay with the drawing: Tab
             // would otherwise walk to a button and Enter press it.
@@ -1171,26 +1182,13 @@ impl SketchMode {
                     m.set_focus_lock_filter(typing, keys);
                 });
             }
-            // Tab goes to the second number.
-            if !self.typed.is_empty()
-                && !self.typed.contains(';')
-                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
-            {
-                self.typed.push(';');
+            if !self.typed.is_empty() {
+                ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
             }
             if escape && !self.cancel() {
                 actions.push(SketchAction::Exit);
             }
-            // The Enter that takes typed numbers does not also end a curve.
-            let bare = self.typed.is_empty();
-            if enter
-                && !self.typed.is_empty()
-                && let Some(action) = self.apply_typed(sketch, pointer)
-            {
-                actions.push(action);
-            }
-            // Enter with nothing typed ends a smooth curve.
-            if enter && bare && self.tool == Tool::Spline {
+            if curve_ended && self.tool == Tool::Spline {
                 actions.extend(self.finish_spline(sketch, false));
             }
         }
