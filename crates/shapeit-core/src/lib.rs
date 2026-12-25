@@ -4,6 +4,7 @@
 //! [`isolate::run`] (plan, Д-33).
 
 pub mod body;
+mod boss;
 mod coaxial;
 pub mod compare;
 pub mod error;

@@ -319,6 +319,18 @@ fn in_any_order(
     limit: Duration,
     cancel: &Cancel,
 ) -> Result<Body, CoreError> {
+    // A shaft with lobes on it is made directly: the kernel's unions lose
+    // its exact surfaces after a few of them.
+    if operation == shapeit_core::Boolean::Union {
+        let shaft = body.clone();
+        let collars: Vec<Body> = tools.iter().map(|(_, tool)| tool.clone()).collect();
+        let made = isolate::run(limit, cancel, move || {
+            Ok(shaft.with_collars(&collars).and_then(Result::ok))
+        })?;
+        if let Some(made) = made {
+            return Ok(made);
+        }
+    }
     let chain = |tools: &[(StepId, Body)]| {
         let mut out = body.clone();
         for (_, tool) in tools {
@@ -346,6 +358,7 @@ fn in_any_order(
     }
     Err(first)
 }
+
 fn apply(
     document: &Document,
     step: &Step,

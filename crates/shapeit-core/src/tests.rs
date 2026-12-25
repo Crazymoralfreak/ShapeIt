@@ -1554,3 +1554,41 @@ fn bodies_joined_where_they_touch_leave_no_seam() {
         .collect();
     assert_eq!(edges.len(), 12);
 }
+
+#[test]
+fn collars_on_a_shaft_stay_exact() {
+    let shaft = crate::Primitive::Cylinder {
+        radius: 6.0,
+        height: 100.0,
+    }
+    .build([0.0, 0.0, 0.0])
+    .unwrap();
+    let lobe = |z: f64, turn: f64| {
+        crate::Primitive::Box {
+            size: [20.0, 24.0, 5.0],
+        }
+        .build([0.0, 0.0, 0.0])
+        .unwrap()
+        .translated([-9.0, -12.0, z])
+        .rotated([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], turn)
+        .unwrap()
+    };
+    let lobes: Vec<Body> = (0..6)
+        .map(|i| lobe(10.0 + 14.0 * f64::from(i), 37.0 * f64::from(i)))
+        .collect();
+    let body = shaft.with_collars(&lobes).unwrap().unwrap();
+    assert!(body.is_exact());
+    let want = std::f64::consts::PI * 36.0 * 100.0
+        + 6.0 * 5.0 * (20.0 * 24.0 - std::f64::consts::PI * 36.0);
+    let volume = body.mass_properties(0.01).volume;
+    assert!(
+        (volume - want).abs() < want * 0.01,
+        "{volume} against {want}"
+    );
+    // A prism that does not go round the shaft is left to the kernel.
+    let aside = crate::Primitive::Box { size: [4.0; 3] }
+        .build([0.0, 0.0, 0.0])
+        .unwrap()
+        .translated([20.0, 0.0, 10.0]);
+    assert!(shaft.with_collars(&[aside]).is_none());
+}
