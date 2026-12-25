@@ -614,13 +614,28 @@ impl Cylinder {
         };
         start < end
             && mesh.indices[start as usize * 3..end as usize * 3]
-                .iter()
-                .all(|&i| {
-                    let p = pt(mesh.positions[i as usize].map(f64::from));
-                    // A boolean leaves corners on the chords of a wall, a
-                    // little inside the circle.
-                    let off = self.off_axis(p) - self.radius;
-                    off < self.slack() && off > -self.slack().max(self.radius * 2e-2)
+                .chunks_exact(3)
+                .all(|t| {
+                    let p =
+                        [t[0], t[1], t[2]].map(|i| pt(mesh.positions[i as usize].map(f64::from)));
+                    let off = p.map(|p| self.off_axis(p) - self.radius);
+                    if off.iter().all(|o| o.abs() < self.slack()) {
+                        return true;
+                    }
+                    // A boolean leaves corners on the chords of a wall too,
+                    // a little inside the circle. Such a piece still faces
+                    // straight away from the axis; a rounding or a cone
+                    // that only touches the cylinder does not.
+                    let chord = off
+                        .iter()
+                        .all(|&o| o < self.slack() && o > -self.radius * 2e-2);
+                    let n = (p[1] - p[0]).cross(p[2] - p[0]);
+                    let d = (p[0] - self.base) + (p[1] - p[0] + (p[2] - p[0])) / 3.0;
+                    let radial = d - self.axis * d.dot(self.axis);
+                    chord
+                        && n.magnitude() > 0.0
+                        && radial.magnitude() > 0.0
+                        && n.normalize().dot(radial.normalize()).abs() > 0.99
                 })
     }
 
