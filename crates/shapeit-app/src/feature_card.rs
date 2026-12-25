@@ -1800,6 +1800,7 @@ impl FeatureCard {
             "y" => tr.tr("feature-axis-y"),
             line => tr.tr_args("feature-axis-line", &[("line", line)]),
         };
+        ui.weak(tr.tr("feature-axis-click"));
         egui::ComboBox::from_id_salt("feature-axis")
             .selected_text(name(&self.axis))
             .show_ui(ui, |ui| {

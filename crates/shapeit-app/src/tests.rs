@@ -8533,3 +8533,22 @@ fn a_pattern_of_a_body_and_its_linked_copy_is_made_once() {
     let card = h.state().feature.as_ref().unwrap();
     assert!(card.also.is_empty());
 }
+
+/// A list of coordinates pasted into a sketch draws each shape of it.
+#[test]
+fn values_pasted_into_a_sketch_are_taken_one_to_a_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    let step = h.state().sketch.as_ref().unwrap().step;
+    h.key_press(egui::Key::C);
+    h.run_steps(2);
+    h.event(egui::Event::Paste("0;0\r\n5\r\n30;0\r\n5\r\n".to_owned()));
+    h.run_steps(3);
+    settle(&mut h);
+    let sketch = h.state().workspace.sketch_of(step).unwrap();
+    assert_eq!(sketch.curves.len(), 2);
+}

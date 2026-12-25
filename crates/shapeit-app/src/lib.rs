@@ -883,7 +883,7 @@ impl ShapeItApp {
             ViewportAction::Handle(event) => self.handle_event(event),
             ViewportAction::Place(at, normal) => self.place(Some((at, normal))),
             ViewportAction::PathPoint(at) => self.path_point(at),
-            ViewportAction::PickPath(step) => self.pick_path(step),
+            ViewportAction::PickCurve(pick) => self.pick_curve(pick),
             ViewportAction::FitScan { scan, at } => self.fit_scan(scan, at),
             // Pinned sizes are kept in the document, not in its history.
             ViewportAction::PinSizes => {

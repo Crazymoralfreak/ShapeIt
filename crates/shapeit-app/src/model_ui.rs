@@ -2271,10 +2271,30 @@ impl ShapeItApp {
     /// The curves the open card can follow, drawn to be clicked.
     fn path_curves(&mut self) {
         use crate::feature_card::Kind;
+        use crate::viewport::CurvePick;
         self.viewport.path_picks.clear();
         let Some(card) = &self.feature else {
             return;
         };
+        if card.kind == Kind::Revolve {
+            let step = self.workspace.document().step(card.sketch);
+            if let Some(Operation::Sketch { sketch }) = step.map(|s| &s.operation) {
+                self.viewport.path_picks = sketch
+                    .curves
+                    .iter()
+                    .filter_map(|c| {
+                        let shapeit_sketch::Geometry::Line { a, b } = &c.geometry else {
+                            return None;
+                        };
+                        let line = [*a, *b].map(|p| sketch.plane.to_world(sketch.at(p)));
+                        let id = c.id.to_string();
+                        let chosen = id == card.axis;
+                        Some((CurvePick::Axis(id), line.to_vec(), chosen))
+                    })
+                    .collect();
+            }
+            return;
+        }
         let (choices, chosen) = match (&card.kind, card.along) {
             (Kind::Sweep { choices, path }, _) => (choices, *path),
             (Kind::Pattern { .. }, Some(along)) => (&card.paths, along),
@@ -2285,20 +2305,22 @@ impl ShapeItApp {
             .iter()
             .filter_map(|&id| {
                 let line = shapeit_document::features::path_of(&document.step(id)?.operation)?;
-                Some((id, line, id == chosen))
+                Some((CurvePick::Path(id), line, id == chosen))
             })
             .collect();
     }
 
-    /// The open card follows the curve of sketch `step`.
-    pub(crate) fn pick_path(&mut self, step: shapeit_document::StepId) {
+    /// The open card takes the curve clicked in the view.
+    pub(crate) fn pick_curve(&mut self, pick: crate::viewport::CurvePick) {
         use crate::feature_card::Kind;
+        use crate::viewport::CurvePick;
         let Some(card) = &mut self.feature else {
             return;
         };
-        match &mut card.kind {
-            Kind::Sweep { path, .. } => *path = step,
-            Kind::Pattern { .. } => card.along = Some(step),
+        match (&mut card.kind, pick) {
+            (Kind::Sweep { path, .. }, CurvePick::Path(step)) => *path = step,
+            (Kind::Pattern { .. }, CurvePick::Path(step)) => card.along = Some(step),
+            (Kind::Revolve, CurvePick::Axis(line)) => card.axis = line,
             _ => return,
         }
         self.feature_action(crate::feature_card::CardAction::Changed);

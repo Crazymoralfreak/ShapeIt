@@ -970,6 +970,13 @@ impl SketchMode {
         ))
     }
 
+    fn take_typed(&mut self, text: &str) {
+        self.typed.extend(
+            text.chars()
+                .filter(|c| c.is_ascii_digit() || ",.;-+*/()".contains(*c)),
+        );
+    }
+
     /// Numbers typed and Enter: the next spot, as far along the pointer's
     /// direction as typed (a length, a radius, `width;height`), or at the
     /// coordinates typed (`x;y`).
@@ -1134,10 +1141,17 @@ impl SketchMode {
             let (mut escape, mut curve_ended) = (false, false);
             for event in events {
                 match event {
-                    egui::Event::Text(text) => self.typed.extend(
-                        text.chars()
-                            .filter(|c| c.is_ascii_digit() || ",.;-+*/()".contains(*c)),
-                    ),
+                    egui::Event::Text(text) => self.take_typed(&text),
+                    // A list of values is pasted one to a line, each taken
+                    // as if Enter followed it.
+                    egui::Event::Paste(text) => {
+                        for (n, line) in text.split('\n').enumerate() {
+                            if n > 0 && !self.typed.is_empty() {
+                                actions.extend(self.apply_typed(sketch, pointer));
+                            }
+                            self.take_typed(line);
+                        }
+                    }
                     egui::Event::Key {
                         key, pressed: true, ..
                     } => match key {

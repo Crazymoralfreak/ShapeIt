@@ -88,7 +88,7 @@ pub struct ViewportPanel {
     pub card_handles: Vec<crate::handles::Handle>,
     /// Curves an open card can follow, the chosen one among them; a click
     /// on one chooses it.
-    pub path_picks: Vec<(StepId, Vec<[f64; 3]>, bool)>,
+    pub path_picks: Vec<(CurvePick, Vec<[f64; 3]>, bool)>,
     /// An open card keeps the body's own handles away.
     pub body_held: bool,
     /// The view's area and its response in the last frame, for sketch
@@ -154,7 +154,7 @@ pub enum ViewportAction {
     /// The next corner of the line in space.
     PathPoint([f64; 3]),
     /// The curve of this sketch was clicked for an open card.
-    PickPath(StepId),
+    PickCurve(CurvePick),
 }
 
 /// What a drag of a handle does, in order: one start, drags, one end or
@@ -553,15 +553,15 @@ impl ViewportPanel {
                         .windows(2)
                         .map(|w| from_segment(at, w[0], w[1]))
                         .fold(f32::INFINITY, f32::min);
-                    (near < 8.0).then_some((near, *step))
+                    (near < 8.0).then_some((near, step.clone()))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, step)| step)
         });
-        if let Some(step) = over_path {
+        if let Some(step) = &over_path {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             if response.clicked_by(egui::PointerButton::Primary) {
-                actions.push(ViewportAction::PickPath(step));
+                actions.push(ViewportAction::PickCurve(step.clone()));
             }
         }
         // A primitive being placed: its outline follows the pointer on
@@ -895,7 +895,7 @@ impl ViewportPanel {
             for (step, line, chosen) in &self.path_picks {
                 let stroke = if *chosen {
                     egui::Stroke::new(3.0, palette.accent)
-                } else if over_path == Some(*step) {
+                } else if over_path.as_ref() == Some(step) {
                     egui::Stroke::new(3.0, palette.text)
                 } else {
                     egui::Stroke::new(1.5, palette.text_muted)
@@ -2080,6 +2080,14 @@ fn filter_button(
         _ => {}
     }
     response
+}
+
+/// A curve an open card can take by a click: a sketch as a path, or a
+/// line of its own sketch as the axis to turn about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CurvePick {
+    Path(StepId),
+    Axis(String),
 }
 
 /// How far a point of the screen is from a segment of it.
