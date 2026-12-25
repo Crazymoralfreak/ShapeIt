@@ -16,6 +16,12 @@ pub(crate) const SEAM: u32 = u32::MAX;
 /// Curved pieces meeting at less than this angle (cos) may be one surface.
 const SMOOTH_COS: f64 = 0.906;
 
+/// Flat strips turning less than this from one to the next (cos of 15°),
+const STRIP_COS: f64 = 0.965;
+/// and at least this many in a row, are a curved surface drawn flat: the
+/// wall of a sweep of a smooth curve.
+const STRIPS: usize = 4;
+
 type Key = [i64; 3];
 /// The faces either side of a triangle edge, each with that triangle's normal.
 type Sides = HashMap<(Key, Key), Vec<(usize, [f64; 3])>>;
@@ -142,7 +148,36 @@ impl Mesh {
                 faces.join(a, b);
             }
         }
+        // The strips of a smooth curve are one face. Two or three flats
+        // at a slight angle are meant to be what they are.
+        let turning = |a: usize, b: usize| match (&surfaces[a], &surfaces[b]) {
+            (Surface::Plane(n, _), Surface::Plane(m, _)) => {
+                let cos = dot(*n, *m);
+                cos > STRIP_COS && cos < 1.0 - 1e-6
+            }
+            _ => false,
+        };
+        let mut strips = Sets::new(self.faces.len());
+        for &(a, b, _) in &neighbours {
+            if turning(a, b) {
+                strips.join(a, b);
+            }
+        }
+        let strips = strips.roots();
+        let mut long = vec![0_usize; self.faces.len()];
+        for &root in &strips {
+            long[root as usize] += 1;
+        }
+        let mut curved = BTreeSet::new();
+        for &(a, b, _) in &neighbours {
+            if turning(a, b) && long[strips[a] as usize] >= STRIPS {
+                faces.join(a, b);
+                curved.insert(a);
+                curved.insert(b);
+            }
+        }
         self.face_group = faces.roots();
+        self.shade(&curved, key);
 
         // Each edge's faces, then pieces between the same two faces that
         // touch are one edge.
@@ -187,6 +222,51 @@ impl Mesh {
         }
         self.edge_group = group;
         self.members = Members::default();
+    }
+
+    /// Smooth shading across the strips of a curved face, its creases
+    /// kept.
+    fn shade(&mut self, curved: &BTreeSet<usize>, key: impl Fn([f32; 3]) -> Key) {
+        let mut sums: HashMap<(Key, u32), [f64; 3]> = HashMap::new();
+        let mut corners = Vec::new();
+        for &face in curved {
+            let (start, end) = self.faces[face];
+            let group = self.face_group[face];
+            for t in start as usize..end as usize {
+                let at = [0, 1, 2].map(|k| self.indices[t * 3 + k] as usize);
+                let w = at.map(|i| self.positions[i].map(f64::from));
+                let (u, v) = (sub(w[1], w[0]), sub(w[2], w[0]));
+                let n = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                let length = dot(n, n).sqrt();
+                if length <= 0.0 {
+                    continue;
+                }
+                for i in at {
+                    let sum = sums.entry((key(self.positions[i]), group)).or_default();
+                    *sum = [sum[0] + n[0], sum[1] + n[1], sum[2] + n[2]];
+                    corners.push((i, group, n.map(|x| x / length)));
+                }
+            }
+        }
+        for (i, group, flat) in corners {
+            let Some(sum) = sums.get(&(key(self.positions[i]), group)) else {
+                continue;
+            };
+            let length = dot(*sum, *sum).sqrt();
+            if length <= 0.0 {
+                continue;
+            }
+            let smooth = sum.map(|x| x / length);
+            if dot(smooth, flat) > SMOOTH_COS
+                && let Some(normal) = self.normals.get_mut(i)
+            {
+                *normal = smooth.map(|x| x as f32);
+            }
+        }
     }
 
     /// The face that piece `k` belongs to.
@@ -351,6 +431,40 @@ mod tests {
             mesh.edge_roots().count(),
             mesh.corners().len(),
         )
+    }
+
+    /// Flat strips side by side, each turned `degrees` from the last.
+    fn strips(count: u32, degrees: f64) -> crate::mesh::Mesh {
+        let mut mesh = crate::mesh::Mesh::default();
+        let mut at = [0.0_f64, 0.0];
+        for i in 0..count {
+            let angle = (f64::from(i) * degrees).to_radians();
+            let next = [at[0] + angle.cos(), at[1] + angle.sin()];
+            let base = mesh.positions.len() as u32;
+            for (p, y) in [(at, 0.0), (next, 0.0), (next, 1.0), (at, 1.0)] {
+                mesh.positions.push([p[0] as f32, y, p[1] as f32]);
+                mesh.normals.push([0.0; 3]);
+            }
+            mesh.indices.extend([0, 1, 2, 0, 2, 3].map(|k| base + k));
+            mesh.faces.push((i * 2, i * 2 + 2));
+            at = next;
+        }
+        mesh
+    }
+
+    #[test]
+    fn the_strips_of_a_curve_are_one_face_and_two_slight_flats_are_two() {
+        let mut curve = strips(8, 6.0);
+        curve.group();
+        assert_eq!(curve.face_roots().count(), 1);
+        // Shaded as one: the shared corner of two strips points between.
+        assert_eq!(curve.normals[1], curve.normals[4]);
+        let mut roof = strips(2, 6.0);
+        roof.group();
+        assert_eq!(roof.face_roots().count(), 2);
+        let mut hexagon = strips(5, 60.0);
+        hexagon.group();
+        assert_eq!(hexagon.face_roots().count(), 5);
     }
 
     #[test]

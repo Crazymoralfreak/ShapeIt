@@ -853,6 +853,16 @@ fn whole_face(pieces: &[(FaceShape, f64, [f64; 3])], perimeter: f64) -> Option<M
             *base = [0, 1, 2].map(|i| base[i] + axis[i] * lo);
             *height = hi - lo;
         }
+        // The strips of a curved wall are not one plane.
+        if let FaceShape::Plane { normal, .. } = &shape {
+            let turned = pieces.iter().any(|piece| {
+                matches!(&piece.0, FaceShape::Plane { normal: other, .. }
+                    if normal.iter().zip(other).map(|(a, b)| a * b).sum::<f64>() < 1.0 - 1e-6)
+            });
+            if turned {
+                shape = FaceShape::Other;
+            }
+        }
         if let FaceShape::Plane { sides, point, .. } = &mut shape {
             *sides = None;
             at = [0, 1, 2].map(|i| {
@@ -917,9 +927,13 @@ pub fn measure_mesh(mesh: &Mesh, element: Element) -> Option<Measure> {
             }
             let (mut area, mut at, mut normal) = (0.0, [0.0; 3], [0.0; 3]);
             let mut flat = true;
+            let mut lies = None;
             for &m in &members {
                 let info = mesh.face_info(m);
-                flat &= info.flat;
+                // Flat only if every piece looks the same way.
+                let way = *lies.get_or_insert(info.normal);
+                let turn: f64 = way.iter().zip(info.normal).map(|(a, b)| a * b).sum();
+                flat &= info.flat && turn > 1.0 - 1e-6;
                 area += info.area;
                 for (at, c) in at.iter_mut().zip(info.centre) {
                     *at += c * info.area;
