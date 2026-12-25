@@ -308,6 +308,44 @@ fn missing(body: StepId) -> CoreError {
     )
 }
 
+/// `body` combined with each of `tools`. What comes out does not depend on
+/// their order, but the kernel may fail in one order and not in another. When
+/// it does in the order picked, they are taken in the order they were made,
+/// and then in that order backwards.
+fn in_any_order(
+    body: Body,
+    mut tools: Vec<(StepId, Body)>,
+    operation: shapeit_core::Boolean,
+    limit: Duration,
+    cancel: &Cancel,
+) -> Result<Body, CoreError> {
+    let chain = |tools: &[(StepId, Body)]| {
+        let mut out = body.clone();
+        for (_, tool) in tools {
+            let (current, next) = (out, tool.clone());
+            out = isolate::run(limit, cancel, move || current.boolean(operation, &next))?;
+        }
+        Ok(out)
+    };
+    let kernel = |e: &CoreError| {
+        matches!(
+            e.kind,
+            ErrorKind::Unsupported | ErrorKind::InvalidResult | ErrorKind::Crashed
+        )
+    };
+    let first = match chain(&tools) {
+        Err(e) if kernel(&e) && tools.len() > 1 => e,
+        done => return done,
+    };
+    tools.sort_by_key(|(made, _)| *made);
+    for _ in 0..2 {
+        match chain(&tools) {
+            Err(e) if kernel(&e) => tools.reverse(),
+            done => return done,
+        }
+    }
+    Err(first)
+}
 fn apply(
     document: &Document,
     step: &Step,
@@ -502,10 +540,11 @@ fn apply(
             tools,
             keep_tools,
         } => {
-            let mut body = before
+            let start = before
                 .get(target)
                 .cloned()
                 .ok_or_else(|| missing(*target))?;
+            let mut others = Vec::with_capacity(tools.len());
             for tool in tools {
                 if tool == target {
                     return Err(CoreError::new(
@@ -513,10 +552,12 @@ fn apply(
                         "a body cannot be its own tool",
                     ));
                 }
-                let other = before.get(tool).cloned().ok_or_else(|| missing(*tool))?;
-                let operation = *operation;
-                body = isolate::run(limit, cancel, move || body.boolean(operation, &other))?;
-                if !keep_tools {
+                let body = before.get(tool).cloned().ok_or_else(|| missing(*tool))?;
+                others.push((*tool, body));
+            }
+            let body = in_any_order(start, others, *operation, limit, cancel)?;
+            if !keep_tools {
+                for tool in tools {
                     after.remove(tool);
                 }
             }

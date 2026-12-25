@@ -2195,3 +2195,27 @@ fn print_requirements_count_parts_only() {
     let status = check(&document, &bodies);
     assert!(matches!(status[2].1, Status::Pass { .. }), "{status:?}");
 }
+
+/// A shaft and its twelve cam lobes, cut from a real model. The kernel
+/// cannot unite them in every order; the step must not depend on the order
+/// they were picked in.
+#[test]
+fn a_union_does_not_depend_on_the_order_picked() {
+    let path = std::path::Path::new("tests/fixtures/camshaft.shapeit");
+    let mut doc = crate::file::load(path).unwrap();
+    let shaft = crate::StepId(186);
+    // The last lobe first, as a range selected with the mouse gave them.
+    let tools = [204, 188, 189, 191, 192, 194, 195, 197, 198, 200, 201, 203]
+        .map(crate::StepId)
+        .to_vec();
+    doc.push(crate::Operation::Boolean {
+        operation: shapeit_core::Boolean::Union,
+        target: shaft,
+        tools,
+        keep_tools: false,
+    });
+    let mut model = crate::regen::Model::new();
+    model.rebuild_all(&doc);
+    assert!(model.errors().is_empty(), "{:?}", model.errors());
+    assert_eq!(model.bodies().len(), 1);
+}
