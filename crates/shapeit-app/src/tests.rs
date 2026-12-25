@@ -6180,6 +6180,23 @@ fn the_text_tool_writes_outlines_into_the_sketch() {
 }
 
 #[test]
+fn the_text_tool_takes_its_place_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.key_press(Key::W);
+    h.run_steps(2);
+    h.event(egui::Event::Text("15;-7".to_owned()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    let lettering = h.state().sketch.as_ref().unwrap().lettering.as_ref();
+    assert_eq!(lettering.map(|l| l.0), Some([15.0, -7.0]));
+}
+
+#[test]
 fn a_line_in_space_is_drawn_by_clicks() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(app_in(dir.path()));
@@ -7829,4 +7846,47 @@ fn a_hole_of_12_is_offered_m14_and_only_holes_as_deep_are_like_it() {
         "{:?}",
         h.state().workspace.built.errors
     );
+}
+
+#[test]
+fn real_turns_from_the_card_keep_the_gap_asked_for() {
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let workspace = &mut h.state_mut().workspace;
+    let args = serde_json::json!({ "radius": 4, "height": 5 });
+    let c =
+        shapeit_document::commands::command(workspace.document(), "model.cylinder", &args).unwrap();
+    workspace.change("rod", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let rod = h.state().workspace.document().steps[0].id;
+    let mesh = h.state().workspace.built.meshes[&rod].clone();
+    let wall = mesh
+        .face_roots()
+        .find(|&k| !mesh.face_info(k).flat)
+        .unwrap();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((rod, Part::Face(wall))), false);
+    h.state_mut().run_command(&ctx, CommandId::Thread);
+    settle(&mut h);
+    let card = h.state_mut().feature.as_mut().unwrap();
+    card.real = true;
+    card.gap = "0,4".to_owned();
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    assert!(h.state().workspace.built.errors.is_empty());
+    let steps = &h.state().workspace.document().steps;
+    assert!(matches!(
+        steps.last().unwrap().operation,
+        shapeit_document::Operation::Thread { real: true, gap, .. } if (gap - 0.4).abs() < 1e-9
+    ));
+    let mass = &h.state().workspace.built.mass[&rod];
+    let across = mass.max[0] - mass.min[0];
+    assert!((across - 7.6).abs() < 0.05, "{across}");
 }

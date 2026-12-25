@@ -33,6 +33,7 @@ pub fn noted(document: &Document, bodies: &BTreeMap<StepId, Body>) -> Vec<Noted>
             length,
             flip,
             real: false,
+            ..
         } = step.operation
         else {
             continue;

@@ -703,7 +703,13 @@ impl SketchMode {
     /// Whether keys go to the sketch (numbers typed for a shape, the
     /// dimension being edited) rather than to shortcuts.
     pub fn wants_keys(&self) -> bool {
-        self.tool.draws() || self.editing.is_some() || self.lettering.is_some()
+        self.takes_numbers() || self.editing.is_some() || self.lettering.is_some()
+    }
+
+    /// A tool placing points, and text before its place is known, take the
+    /// coordinates typed.
+    fn takes_numbers(&self) -> bool {
+        self.tool.draws() || (self.tool == Tool::Text && self.lettering.is_none())
     }
 
     /// Escape: stops the shape being drawn, then clears the selection;
@@ -878,6 +884,12 @@ impl SketchMode {
             .map(|n| n * scale)
             .collect();
         self.typed.clear();
+        if self.tool == Tool::Text {
+            if let [x, y] = numbers.as_slice() {
+                self.lettering = Some(([*x, *y], String::new(), "10".to_owned()));
+            }
+            return None;
+        }
         let last = self.spots.last().map(|s| s.at(sketch));
         let spot = match (numbers.as_slice(), last) {
             ([x, y], None) => [*x, *y],
@@ -1008,7 +1020,7 @@ impl SketchMode {
         }
 
         // Keys typed for the shape.
-        if self.editing.is_none() && self.tool.draws() {
+        if self.editing.is_none() && self.takes_numbers() {
             let (text, enter, back, escape) = ui.input(|i| {
                 let mut text = String::new();
                 for e in &i.events {

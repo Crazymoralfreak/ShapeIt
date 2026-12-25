@@ -129,8 +129,23 @@ impl Body {
 
     /// The body with the turns of `thread` cut into the round face at `at`.
     pub fn threaded(&self, at: [f64; 3], thread: &Thread, reach: f64) -> Result<Body> {
+        self.threaded_with_gap(at, thread, 0.0, reach)
+    }
+
+    /// The same with play left for printed parts: the turns in a hole are
+    /// `gap` wider across than nominal, on a rod `gap` narrower.
+    pub fn threaded_with_gap(
+        &self,
+        at: [f64; 3],
+        thread: &Thread,
+        gap: f64,
+        reach: f64,
+    ) -> Result<Body> {
+        if !(gap.is_finite() && gap >= 0.0 && gap <= thread.pitch / 2.0) {
+            return Err(bad("the gap must be from 0 to half the pitch"));
+        }
         let place = self.thread_place(at, thread, reach)?;
-        let cutter = cutter(&place, thread)?;
+        let cutter = cutter(&place, thread, gap)?;
         let axis = Vector3::new(place.axis[0], place.axis[1], place.axis[2]).normalize();
         let cutter = cutter.z_onto(axis)?.translated(place.base);
         self.boolean(Boolean::Difference, &cutter)
@@ -139,7 +154,7 @@ impl Body {
 
 /// What is taken away, along +Z from the origin: for a hole a threaded
 /// rod, for a rod a sleeve threaded inside.
-fn cutter(place: &ThreadPlace, thread: &Thread) -> Result<Body> {
+fn cutter(place: &ThreadPlace, thread: &Thread, gap: f64) -> Result<Body> {
     let Thread {
         diameter, pitch, ..
     } = *thread;
@@ -152,7 +167,13 @@ fn cutter(place: &ThreadPlace, thread: &Thread) -> Result<Body> {
     }
     let outer = (!place.internal).then(|| place.radius.max(diameter / 2.0) + 0.2 * pitch);
     // The crest of a rod's thread stands a hair off its surface.
-    let lift = if place.internal { 0.0 } else { 0.002 };
+    let lift = if place.internal {
+        gap / 2.0
+    } else if gap > 0.0 {
+        -gap / 2.0
+    } else {
+        0.002
+    };
     let mut points = Vec::new();
     let ring = |points: &mut Vec<[f64; 3]>, z: f64, radius: &dyn Fn(f64) -> f64| {
         for k in 0..AROUND {
@@ -287,6 +308,55 @@ mod tests {
         let threaded = drilled.threaded(wall, &m8(), 0.5).unwrap();
         let gone = volume(&drilled) - volume(&threaded);
         assert!(gone > 20.0 && gone < groove(8.0, 1.25) * 10.0, "{gone}");
+    }
+
+    #[test]
+    fn a_bolt_and_a_nut_with_a_gap_do_not_touch() {
+        let rod = Primitive::Cylinder {
+            radius: 4.0,
+            height: 8.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let block = Primitive::Box {
+            size: [16.0, 16.0, 8.0],
+        }
+        .build([-8.0, -8.0, 0.0])
+        .unwrap();
+        let nut = block
+            .hole(
+                [0.0, 0.0, 8.0],
+                &Hole {
+                    diameter: 6.8,
+                    depth: None,
+                    flat: false,
+                    head: None,
+                },
+                0.5,
+            )
+            .unwrap();
+        let overlap = |gap: f64| {
+            let bolt = rod
+                .threaded_with_gap([4.0, 0.0, 4.0], &m8(), gap, 0.5)
+                .unwrap();
+            let nut = nut
+                .threaded_with_gap([3.4, 0.0, 4.0], &m8(), gap, 0.5)
+                .unwrap();
+            // Nothing shared is told as an error: an empty body.
+            bolt.boolean(Boolean::Intersection, &nut)
+                .map_or(0.0, |shared| volume(&shared))
+        };
+        let shared = overlap(0.4);
+        assert!(shared < 0.5, "{shared}");
+        let narrower = rod
+            .threaded_with_gap([4.0, 0.0, 4.0], &m8(), 0.4, 0.5)
+            .unwrap();
+        let (min, max) = narrower.bounding_box();
+        assert!((max[0] - min[0] - 7.6).abs() < 0.05, "{}", max[0] - min[0]);
+        assert!(
+            rod.threaded_with_gap([4.0, 0.0, 4.0], &m8(), 1.0, 0.5)
+                .is_err()
+        );
     }
 
     #[test]

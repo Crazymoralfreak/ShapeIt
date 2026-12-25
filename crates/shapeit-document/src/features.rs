@@ -206,7 +206,7 @@ pub(crate) const SPECS: &[Spec] = &[
     },
     Spec {
         name: "model.thread",
-        summary: "A metric thread on the round wall at `face`: `diameter` nominal, `pitch`; `real` cuts the turns, else it is only noted.",
+        summary: "A metric thread on the round wall at `face`: `diameter` nominal, `pitch`; `real` cuts the turns, else it is only noted; `gap` is play across real turns for printing.",
         args: &[
             arg("body", "body", ""),
             arg("face", "vector", "mm"),
@@ -215,6 +215,7 @@ pub(crate) const SPECS: &[Spec] = &[
             arg("length", "number", "mm"),
             arg("flip", "boolean", ""),
             arg("real", "boolean", ""),
+            arg("gap", "number", "mm"),
         ],
     },
     Spec {
@@ -822,6 +823,7 @@ fn body_operation(
                 },
                 flip: flag("flip")?,
                 real: flag("real")?,
+                gap: number(spec, args, "gap", Some(0.0))?,
             })
         }
         "model.delete_faces" => Ok(Operation::DeleteFaces {
@@ -1024,6 +1026,7 @@ pub(crate) fn apply_body(
                 length,
                 flip,
                 real,
+                gap,
                 ..
             } => {
                 let thread = shapeit_core::Thread {
@@ -1033,7 +1036,7 @@ pub(crate) fn apply_body(
                     flip: *flip,
                 };
                 if *real {
-                    solid.threaded(*face, &thread, reach)
+                    solid.threaded_with_gap(*face, &thread, *gap, reach)
                 } else {
                     // Only a note: the face must still be able to take it.
                     solid.thread_place(*face, &thread, reach)?;

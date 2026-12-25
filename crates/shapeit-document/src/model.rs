@@ -261,6 +261,9 @@ pub enum Operation {
         /// The turns are cut into the body; else the thread is only noted.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         real: bool,
+        /// Play left across real turns, for printed parts.
+        #[serde(default, skip_serializing_if = "no_gap")]
+        gap: f64,
     },
     /// A body reflected in a plane: joined to the body, or a new body.
     Mirror {
@@ -972,4 +975,8 @@ fn is_zero(n: &u32) -> bool {
 /// Whether an offset is not worth writing.
 fn no_offset(v: &f64) -> bool {
     *v == 0.0
+}
+
+fn no_gap(value: &f64) -> bool {
+    *value == 0.0
 }

@@ -319,6 +319,8 @@ pub struct FeatureCard {
     /// A thread: its pitch, and whether its turns are cut.
     pub pitch: String,
     pub real: bool,
+    /// Play across real turns, typed; empty: none.
+    pub gap: String,
     /// What an extrusion goes into, for `Auto` to cut.
     pub aim: Option<crate::sweep_aim::Aim>,
     /// The body `Auto` cuts now.
@@ -434,6 +436,7 @@ impl FeatureCard {
             picking: Picking::Nothing,
             pitch: String::new(),
             real: false,
+            gap: String::new(),
             aim: None,
             cuts: None,
             with: None,
@@ -548,6 +551,9 @@ impl FeatureCard {
                     "flip": self.flip,
                     "real": self.real,
                 });
+                if self.real && !self.gap.trim().is_empty() {
+                    args["gap"] = crate::units::typed_length(&self.gap, self.units);
+                }
                 if !self.depth.trim().is_empty() {
                     args["length"] = crate::units::typed_length(&self.depth, self.units);
                 }
@@ -1315,7 +1321,30 @@ impl FeatureCard {
         }
         changed |= ui
             .checkbox(&mut self.real, tr.tr("feature-thread-real"))
+            .on_hover_text(tr.tr("feature-thread-real-hint"))
             .changed();
+        if self.real {
+            let label = ui.label(tr.tr("feature-thread-gap"));
+            let before = self.gap.clone();
+            ui.horizontal(|ui| {
+                field(
+                    ui,
+                    egui::TextEdit::singleline(&mut self.gap).desired_width(120.0),
+                )
+                .labelled_by(label.id)
+                .on_hover_text(tr.tr("feature-thread-gap-hint"));
+                ui.label(&unit);
+            });
+            changed |= self.gap != before
+                && (self.gap.trim().is_empty()
+                    || shapeit_numbers::evaluate_plain(&self.gap).is_ok());
+        } else {
+            ui.label(
+                egui::RichText::new(tr.tr("feature-thread-noted"))
+                    .small()
+                    .weak(),
+            );
+        }
         changed
     }
 
