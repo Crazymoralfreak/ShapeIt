@@ -1399,15 +1399,13 @@ impl FeatureCard {
                 let now = crate::units::length_text(across, self.units);
                 let need = if hole { diameter - pitch } else { diameter };
                 let need = crate::units::length_text(need, self.units);
-                let key = if hole {
-                    "feature-thread-hole-size"
+                let args = [("now", now.as_str()), ("need", &need), ("unit", &unit)];
+                let text = if hole {
+                    tr.tr_args("feature-thread-hole-size", &args)
                 } else {
-                    "feature-thread-rod-size"
+                    tr.tr_args("feature-thread-rod-size", &args)
                 };
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    tr.tr_args(key, &[("now", &now), ("need", &need), ("unit", &unit)]),
-                );
+                ui.colored_label(ui.visuals().warn_fg_color, text);
             }
         }
         let label = ui.label(tr.tr("feature-thread-length"));
