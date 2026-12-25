@@ -617,7 +617,10 @@ impl Cylinder {
                 .iter()
                 .all(|&i| {
                     let p = pt(mesh.positions[i as usize].map(f64::from));
-                    (self.off_axis(p) - self.radius).abs() < self.slack()
+                    // A boolean leaves corners on the chords of a wall, a
+                    // little inside the circle.
+                    let off = self.off_axis(p) - self.radius;
+                    off < self.slack() && off > -self.slack().max(self.radius * 2e-2)
                 })
     }
 
@@ -953,7 +956,16 @@ pub fn measure_mesh(mesh: &Mesh, element: Element) -> Option<Measure> {
                         sides: None,
                     }
                 } else {
-                    fit_cylinder(mesh, &members).map_or(FaceShape::Other, |c| c.shape())
+                    fit_cylinder(mesh, &members)
+                        // One clean piece speaks for the wall when all the
+                        // others lie on the same cylinder.
+                        .or_else(|| {
+                            members
+                                .iter()
+                                .filter_map(|&m| fit_cylinder(mesh, &[m]))
+                                .find(|c| members.iter().all(|&m| c.holds(mesh, m)))
+                        })
+                        .map_or(FaceShape::Other, |c| c.shape())
                 },
                 at,
             })
