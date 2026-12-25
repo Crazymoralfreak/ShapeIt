@@ -510,20 +510,73 @@ impl Body {
                 Err(e) => left(k, e)?,
             }
         }
-        let mut body = self.clone();
-        for (k, convex, tool) in tools {
-            let operation = if convex {
+        // On a mesh every boolean goes over the whole body, so tools that
+        // are apart from each other are applied together.
+        let groups = if self.is_exact() {
+            (0..tools.len()).map(|i| vec![i]).collect()
+        } else {
+            apart(
+                &tools
+                    .iter()
+                    .map(|(_, convex, tool)| (*convex, tool.bounding_box()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let operation = |i: usize| {
+            if tools[i].1 {
                 Boolean::Difference
             } else {
                 Boolean::Union
-            };
-            match body.boolean(operation, &tool) {
-                Ok(done) => body = done,
-                Err(e) => left(k, e)?,
+            }
+        };
+        let mut body = self.clone();
+        for group in groups {
+            if let [first, _, ..] = group[..] {
+                let many: Vec<&Body> = group.iter().map(|&i| &tools[i].2).collect();
+                let done = Body::together(&many, &body)
+                    .and_then(|tool| body.boolean(operation(first), &tool));
+                if let Ok(done) = done {
+                    body = done;
+                    continue;
+                }
+            }
+            // One at a time: to find which of them will not go.
+            for i in group {
+                match body.boolean(operation(i), &tools[i].2) {
+                    Ok(done) => body = done,
+                    Err(e) => left(tools[i].0, e)?,
+                }
             }
         }
         Ok(body)
     }
+}
+
+/// The least and the greatest corner of a box.
+type Bounds = ([f64; 3], [f64; 3]);
+
+/// The tools, each with whether it cuts and its box, in groups that can be
+/// applied at once: alike, and clear of each other. A tool that meets one of
+/// another group stays after it.
+fn apart(tools: &[(bool, Bounds)]) -> Vec<Vec<usize>> {
+    let meet = |a: &Bounds, b: &Bounds| (0..3).all(|k| a.0[k] <= b.1[k] && b.0[k] <= a.1[k]);
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (i, (cuts, bounds)) in tools.iter().enumerate() {
+        let mut home = None;
+        for (g, group) in groups.iter().enumerate().rev() {
+            if group.iter().any(|&other| meet(bounds, &tools[other].1)) {
+                break;
+            }
+            if tools[group[0]].0 == *cuts {
+                home = Some(g);
+            }
+        }
+        match home {
+            Some(g) => groups[g].push(i),
+            None => groups.push(vec![i]),
+        }
+    }
+    groups
 }
 
 #[cfg(test)]
@@ -611,5 +664,33 @@ mod tests {
         let done = body.fillet(&edges, 2.0, EdgeProfile::Chamfer, 0.5).unwrap();
         let taken = 6000.0 - done.mass_properties(0.01).volume;
         assert!(taken > 90.0 && taken < 100.0, "{taken}");
+    }
+
+    #[test]
+    fn tools_apart_go_together_and_those_that_meet_keep_their_order() {
+        let at = |x: f64| ([x, 0.0, 0.0], [x + 1.0, 1.0, 1.0]);
+        // Two cuts apart, a filling apart from them, a cut into the first.
+        let tools = [
+            (true, at(0.0)),
+            (true, at(5.0)),
+            (false, at(10.0)),
+            (true, at(0.5)),
+            (true, at(20.0)),
+        ];
+        assert_eq!(apart(&tools), vec![vec![0, 1, 4], vec![2], vec![3]]);
+    }
+
+    #[test]
+    fn many_edges_rounded_at_once_lose_what_each_would() {
+        let points: Vec<[f64; 3]> = [[0.0, 0.0], [10.0, 0.0], [0.0, 20.0], [10.0, 20.0]]
+            .iter()
+            .map(|p| [p[0], p[1], 15.0])
+            .collect();
+        let rounded = brick()
+            .mesh_fillet(&points, 2.0, EdgeProfile::Round, 0.5)
+            .unwrap();
+        let lost = 4.0 * (4.0 - std::f64::consts::PI) * 30.0;
+        let volume = rounded.mass_properties(0.01).volume;
+        assert!((6000.0 - volume - lost).abs() < 2.0, "{volume}");
     }
 }

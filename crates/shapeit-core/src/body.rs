@@ -218,6 +218,32 @@ impl Body {
         })
     }
 
+    /// Bodies that do not touch each other as one mesh, to combine them
+    /// with another in one go. Each is meshed as finely as beside `beside`.
+    pub(crate) fn together(tools: &[&Body], beside: &Body) -> Result<Body> {
+        let mut all: Option<Facets> = None;
+        for tool in tools {
+            let Shape::Faceted(mut next) = tool.meshed_beside(beside)?.shape else {
+                continue;
+            };
+            match &mut all {
+                None => all = Some(next),
+                Some(all) => {
+                    let (points, faces) = (all.positions.len() as u32, all.face_count);
+                    all.positions.append(&mut next.positions);
+                    all.triangles
+                        .extend(next.triangles.iter().map(|t| t.map(|i| i + points)));
+                    all.faces.extend(next.faces.iter().map(|f| f + faces));
+                    all.face_count += next.face_count;
+                }
+            }
+        }
+        all.map(|facets| Body {
+            shape: Shape::Faceted(facets),
+        })
+        .ok_or_else(|| CoreError::new(ErrorKind::InvalidInput, "no tools to combine"))
+    }
+
     /// `self` combined with `other`: exactly when the kernel can, otherwise
     /// on fine meshes.
     pub fn boolean(&self, operation: Boolean, other: &Body) -> Result<Body> {
