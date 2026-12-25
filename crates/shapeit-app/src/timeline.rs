@@ -16,7 +16,7 @@ use shapeit_ui_kit::Palette;
 use crate::{ShapeItApp, toolbar};
 
 /// How many steps alike in a row are shown as one.
-const ALIKE: usize = 4;
+const ALIKE: usize = 3;
 
 /// The command whose icon and name a step shows.
 pub fn command_of(operation: &Operation) -> CommandId {

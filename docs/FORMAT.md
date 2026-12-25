@@ -15,6 +15,7 @@ A ZIP archive (deflate or stored). Names are UTF-8.
 | Entry | Required | What |
 |---|---|---|
 | `manifest.json` | yes | What the file is and which schema it uses |
+| `cache.bin` | no | Built bodies, see below |
 | `document.json` | yes | The steps and everything about the document |
 
 Entries ShapeIt does not know are ignored when reading and not written back.
@@ -25,6 +26,18 @@ ShapeIt writes the entries in this order, with no timestamps, so the same
 document always gives the same bytes.
 
 Limits: each entry at most 256 MiB uncompressed.
+
+## `cache.bin` (optional)
+
+What was built, so that the file opens without building it again. It is only a
+cache: a reader may ignore it, and ShapeIt does when the version or the steps do
+not match. It holds the bodies at the end of the history and at the point the
+quick-history limit back, each different body once.
+
+Layout: `SIC1`, then parts, each a little-endian `u32` length and its bytes. The
+first part is JSON (`version`, `application`, `points`, `steps`); the rest are
+bodies: a tag byte `1` (exact, the kernel's compressed solid as JSON) or `2`
+(mesh: counts, points as `f64`, triangles and their face as `u32`).
 
 ## `manifest.json`
 

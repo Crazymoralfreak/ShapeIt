@@ -407,6 +407,37 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
         CommandId::ConstructionPlane => {
             poly(&[(0.08, 0.7), (0.36, 0.3), (0.92, 0.3), (0.64, 0.7)], fill);
         }
+        CommandId::OffsetFaces => {
+            poly(
+                &[(0.08, 0.92), (0.08, 0.52), (0.6, 0.52), (0.6, 0.92)],
+                fill,
+            );
+            line(p, vec![at(r, 0.08, 0.14), at(r, 0.6, 0.14)], thin);
+            arrow(p, r, (0.34, 0.52), (0.34, 0.14), s);
+            arrow(p, r, (0.6, 0.72), (0.98, 0.72), s);
+        }
+        CommandId::DeleteFaces => {
+            poly(
+                &[(0.08, 0.34), (0.66, 0.34), (0.66, 0.92), (0.08, 0.92)],
+                fill,
+            );
+            line(
+                p,
+                vec![at(r, 0.58, 0.08), at(r, 0.94, 0.44)],
+                Stroke::new(2.0, ink),
+            );
+            line(
+                p,
+                vec![at(r, 0.94, 0.08), at(r, 0.58, 0.44)],
+                Stroke::new(2.0, ink),
+            );
+        }
+        CommandId::SelectSimilar => {
+            circle(0.24, 0.24, 0.16, fill, s);
+            circle(0.76, 0.24, 0.16, fill, s);
+            circle(0.24, 0.76, 0.16, fill, s);
+            circle(0.76, 0.76, 0.16, clear, thin);
+        }
         CommandId::PushPull => {
             poly(&[(0.08, 0.8), (0.3, 0.6), (0.92, 0.6), (0.7, 0.8)], fill);
             arrow(p, r, (0.5, 0.7), (0.5, 0.08), s);

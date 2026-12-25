@@ -662,7 +662,9 @@ impl ShapeItApp {
                     .tr_count("context-selected", "count", parts.len() as f64),
             );
         }
-        for (body, part) in parts.into_iter().take(4) {
+        // Parts of the same sizes are one line with their number.
+        let mut alike: Vec<(String, usize)> = Vec::new();
+        for (body, part) in parts {
             let Some(measured) = self.workspace.measure(body, part) else {
                 continue;
             };
@@ -671,9 +673,21 @@ impl ShapeItApp {
                 decimals: usize::from(self.settings.decimals.min(6)),
                 tr: &self.tr,
             };
-            for line in sizes.of(&measured) {
-                ui.label(line);
+            let text = sizes.of(&measured).join(", ");
+            match alike.iter_mut().find(|(t, _)| *t == text) {
+                Some((_, n)) => *n += 1,
+                None => alike.push((text, 1)),
             }
+        }
+        for (text, n) in alike.iter().take(8) {
+            if *n > 1 {
+                ui.label(format!("{n} × {text}"));
+            } else {
+                ui.label(text);
+            }
+        }
+        if alike.len() > 8 {
+            ui.weak("…");
         }
     }
 
@@ -989,121 +1003,141 @@ impl ShapeItApp {
             // Empty or full, the same height: the view above must not move.
             ui.set_min_height(STATUS_HEIGHT);
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-            if !self.workspace.document().requirements.is_empty() {
-                let results = self.requirement_results();
-                let failed = results.iter().filter(|(_, s)| !s.passed()).count();
-                let palette = self.palette(ui.ctx());
-                let (text, tint) = if failed == 0 {
-                    (self.tr.tr("status-requirements-met"), palette.accent)
-                } else {
-                    (
-                        self.tr
-                            .tr_count("status-requirements-failed", "count", failed as f64),
-                        palette.warning,
-                    )
-                };
-                if ui
-                    .add(egui::Button::new(egui::RichText::new(text).color(tint)).frame(false))
-                    .clicked()
-                {
-                    self.side_tab = crate::sidebar::SideTab::Requirements;
-                }
-                ui.separator();
-            }
-            if self.viewport.placing.is_some() {
-                ui.label(self.tr.tr("status-placing"));
-            }
-            if let Some(what) = self.exchange.busy() {
-                ui.spinner();
-                ui.label(what.to_owned());
-                ui.separator();
-            }
-            if self.workspace.busy() {
-                ui.spinner();
-                ui.label(self.tr.tr("status-rebuilding"));
-                if ui.button(self.tr.tr("status-cancel")).clicked() {
-                    self.workspace.cancel();
-                }
-            } else if self.workspace.built.cancelled {
-                ui.label(self.tr.tr("status-cancelled"));
-                if ui.button(self.tr.tr("status-rebuild")).clicked() {
-                    self.workspace.rebuild();
-                }
-            }
-            let mass: Vec<_> = self
-                .workspace
-                .selection
-                .iter()
-                .filter_map(|id| self.workspace.built.mass.get(id))
-                .collect();
-            let sizes = crate::units::Sizes {
-                units: self.workspace.document().units,
-                decimals: usize::from(self.settings.decimals.min(6)),
-                tr: &self.tr,
-            };
-            if let [(body, part)] = self.workspace.parts.as_slice() {
-                let name = self.object_name(*body);
-                let text = self
-                    .workspace
-                    .measure(*body, *part)
-                    .map(|m| sizes.of(&m).join(", "))
-                    .unwrap_or_default();
-                let line = match part {
-                    Part::Edge(k) => Some(self.tr.tr_args(
-                        "status-edge",
-                        &[("body", &name), ("edge", &k.to_string()), ("sizes", &text)],
-                    )),
-                    Part::Vertex(k) => Some(self.tr.tr_args(
-                        "status-vertex",
-                        &[
-                            ("body", &name),
-                            ("vertex", &k.to_string()),
-                            ("sizes", &text),
-                        ],
-                    )),
-                    Part::Face(k) => Some(self.tr.tr_args(
-                        "status-face",
-                        &[("body", &name), ("face", &k.to_string()), ("sizes", &text)],
-                    )),
-                    Part::Body => None,
-                };
-                if let Some(line) = line {
-                    ui.label(line);
-                }
-            } else if self.workspace.parts.len() > 1 {
-                ui.label(self.tr.tr_args(
-                    "status-parts",
-                    &[("count", &self.workspace.parts.len().to_string())],
-                ));
-                if let [(a, pa), (b, pb)] = self.workspace.parts.as_slice()
-                    && let (Some(ma), Some(mb)) = (
-                        self.workspace.measure(*a, *pa),
-                        self.workspace.measure(*b, *pb),
-                    )
-                {
-                    let gap = sizes.between(&shapeit_core::measure::between(&ma, &mb));
-                    ui.label(self.tr.tr_args("status-gap", &[("gap", &gap)]));
-                }
-            }
-            if !mass.is_empty() {
-                let volume: f64 = mass.iter().map(|m| m.volume).sum();
-                let area: f64 = mass.iter().map(|m| m.area).sum();
-                ui.label(self.tr.tr_args(
-                    "status-volume",
-                    &[
-                        ("volume", &sizes.volume(volume)),
-                        ("area", &sizes.area(area)),
-                    ],
-                ));
-                if let Some(grams) = self.selected_mass() {
-                    ui.label(
-                        self.tr
-                            .tr_args("status-mass", &[("mass", &sizes.mass(grams))]),
-                    );
-                }
-            }
-            self.failed_steps(ui);
+            // The volume and the area keep the right end; the rest is cut
+            // short before them.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.status_sizes(ui);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    self.status_state(ui);
+                });
+            });
         });
+    }
+
+    fn status_sizes(&mut self, ui: &mut egui::Ui) {
+        let mass: Vec<_> = self
+            .workspace
+            .selection
+            .iter()
+            .filter_map(|id| self.workspace.built.mass.get(id))
+            .collect();
+        if mass.is_empty() {
+            return;
+        }
+        let sizes = crate::units::Sizes {
+            units: self.workspace.document().units,
+            decimals: usize::from(self.settings.decimals.min(6)),
+            tr: &self.tr,
+        };
+        if let Some(grams) = self.selected_mass() {
+            ui.label(
+                self.tr
+                    .tr_args("status-mass", &[("mass", &sizes.mass(grams))]),
+            );
+        }
+        let volume: f64 = mass.iter().map(|m| m.volume).sum();
+        let area: f64 = mass.iter().map(|m| m.area).sum();
+        ui.label(self.tr.tr_args(
+            "status-volume",
+            &[
+                ("volume", &sizes.volume(volume)),
+                ("area", &sizes.area(area)),
+            ],
+        ));
+    }
+
+    fn status_state(&mut self, ui: &mut egui::Ui) {
+        if !self.workspace.document().requirements.is_empty() {
+            let results = self.requirement_results();
+            let failed = results.iter().filter(|(_, s)| !s.passed()).count();
+            let palette = self.palette(ui.ctx());
+            let (text, tint) = if failed == 0 {
+                (self.tr.tr("status-requirements-met"), palette.accent)
+            } else {
+                (
+                    self.tr
+                        .tr_count("status-requirements-failed", "count", failed as f64),
+                    palette.warning,
+                )
+            };
+            if ui
+                .add(egui::Button::new(egui::RichText::new(text).color(tint)).frame(false))
+                .clicked()
+            {
+                self.side_tab = crate::sidebar::SideTab::Requirements;
+            }
+            ui.separator();
+        }
+        if self.viewport.placing.is_some() {
+            ui.label(self.tr.tr("status-placing"));
+        }
+        if let Some(what) = self.exchange.busy() {
+            ui.spinner();
+            ui.label(what.to_owned());
+            ui.separator();
+        }
+        if self.workspace.busy() {
+            ui.spinner();
+            ui.label(self.tr.tr("status-rebuilding"));
+            if ui.button(self.tr.tr("status-cancel")).clicked() {
+                self.workspace.cancel();
+            }
+        } else if self.workspace.built.cancelled {
+            ui.label(self.tr.tr("status-cancelled"));
+            if ui.button(self.tr.tr("status-rebuild")).clicked() {
+                self.workspace.rebuild();
+            }
+        }
+        let sizes = crate::units::Sizes {
+            units: self.workspace.document().units,
+            decimals: usize::from(self.settings.decimals.min(6)),
+            tr: &self.tr,
+        };
+        if let [(body, part)] = self.workspace.parts.as_slice() {
+            let name = self.object_name(*body);
+            let text = self
+                .workspace
+                .measure(*body, *part)
+                .map(|m| sizes.of(&m).join(", "))
+                .unwrap_or_default();
+            let line = match part {
+                Part::Edge(k) => Some(self.tr.tr_args(
+                    "status-edge",
+                    &[("body", &name), ("edge", &k.to_string()), ("sizes", &text)],
+                )),
+                Part::Vertex(k) => Some(self.tr.tr_args(
+                    "status-vertex",
+                    &[
+                        ("body", &name),
+                        ("vertex", &k.to_string()),
+                        ("sizes", &text),
+                    ],
+                )),
+                Part::Face(k) => Some(self.tr.tr_args(
+                    "status-face",
+                    &[("body", &name), ("face", &k.to_string()), ("sizes", &text)],
+                )),
+                Part::Body => None,
+            };
+            if let Some(line) = line {
+                ui.label(line);
+            }
+        } else if self.workspace.parts.len() > 1 {
+            ui.label(self.tr.tr_args(
+                "status-parts",
+                &[("count", &self.workspace.parts.len().to_string())],
+            ));
+            if let [(a, pa), (b, pb)] = self.workspace.parts.as_slice()
+                && let (Some(ma), Some(mb)) = (
+                    self.workspace.measure(*a, *pa),
+                    self.workspace.measure(*b, *pb),
+                )
+            {
+                let gap = sizes.between(&shapeit_core::measure::between(&ma, &mb));
+                ui.label(self.tr.tr_args("status-gap", &[("gap", &gap)]));
+            }
+        }
+        self.failed_steps(ui);
     }
 }
 

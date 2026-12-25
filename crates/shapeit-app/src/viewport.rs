@@ -1262,24 +1262,26 @@ impl ViewportPanel {
             return;
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar));
-        egui::Frame::new()
-            .fill(palette.surface_raised)
-            .stroke(egui::Stroke::new(1.0, palette.border))
-            .corner_radius(6.0)
-            .inner_margin(egui::Margin::symmetric(6, 3))
-            .show(&mut child, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(tr.tr("pick-filter"));
-                    for filter in Filter::ALL {
-                        if ui
-                            .selectable_label(current == filter, tr.tr(filter.label_key()))
-                            .clicked()
-                        {
-                            actions.push(ViewportAction::Filter(filter));
-                        }
+        let shown = crate::layout::bar_frame(palette).show(&mut child, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_min_height(crate::layout::BAR_HEIGHT - 8.0);
+                ui.label(tr.tr("pick-filter"));
+                for filter in Filter::ALL {
+                    if ui
+                        .selectable_label(current == filter, tr.tr(filter.label_key()))
+                        .clicked()
+                    {
+                        actions.push(ViewportAction::Filter(filter));
                     }
-                });
+                }
             });
+        });
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(
+                egui::Id::unique(crate::layout::FILTER_BAR),
+                shown.response.rect,
+            );
+        });
     }
 
     /// The field a size is changed in, by its label.
