@@ -614,7 +614,9 @@ impl Cylinder {
         };
         start < end
             && mesh.indices[start as usize * 3..end as usize * 3]
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .all(|t| {
                     let p =
                         [t[0], t[1], t[2]].map(|i| pt(mesh.positions[i as usize].map(f64::from)));
