@@ -7979,3 +7979,36 @@ fn a_thread_step_is_changed_in_all_it_has() {
         }
     ));
 }
+
+#[test]
+fn a_long_history_is_folded_and_a_saved_model_keeps_what_was_built() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let workspace = &mut h.state_mut().workspace;
+    let mut add = |name: &str, args: serde_json::Value| {
+        let c = shapeit_document::commands::command(workspace.document(), name, &args).unwrap();
+        workspace.change(name, |d| shapeit_document::commands::apply(d, c));
+    };
+    add("model.box", serde_json::json!({ "size": [400, 30, 10] }));
+    for i in 0..24 {
+        let at = [10 + i * 16, 15, 10];
+        add(
+            "model.hole",
+            serde_json::json!({ "body": "b1", "at": at, "diameter": 6 }),
+        );
+    }
+    settle(&mut h);
+    // Twenty steps are at hand, and the holes alike are one chip.
+    h.get_by_label("Earlier: 5");
+    h.get_by_label_contains("×20").click();
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("×20").is_none());
+
+    let path = dir.path().join("holes.shapeit");
+    h.state_mut().workspace.save_to(&path).unwrap();
+    assert!(shapeit_document::file::load_cache(&path).is_some());
+    h.state_mut().workspace.open(&path).unwrap();
+    settle(&mut h);
+    assert!(h.state().workspace.built.errors.is_empty());
+    assert_eq!(h.state().workspace.built.states.len(), 25);
+}

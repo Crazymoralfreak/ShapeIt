@@ -15,6 +15,9 @@ use shapeit_ui_kit::Palette;
 
 use crate::{ShapeItApp, toolbar};
 
+/// How many steps alike in a row are shown as one.
+const ALIKE: usize = 4;
+
 /// The command whose icon and name a step shows.
 pub fn command_of(operation: &Operation) -> CommandId {
     use shapeit_core::Boolean;
@@ -173,6 +176,10 @@ pub fn title(
                 Extent::ThroughAll { .. } => format!("{what} {}", tr.tr("step-through")),
             }
         }
+        // Metric sizes are millimetres whatever the units.
+        Operation::Thread { diameter, .. } => {
+            format!("{plain} M{}", shapeit_numbers::format(*diameter, 2, comma))
+        }
         Operation::Fillet {
             radius, chamfer, ..
         } => {
@@ -278,9 +285,58 @@ impl ShapeItApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 3.0;
-                        for (i, step) in steps.iter().enumerate() {
+                        let names: Vec<String> = steps
+                            .iter()
+                            .map(|s| title(&self.tr, self.workspace.document(), s))
+                            .collect();
+                        let plain: Vec<bool> = steps
+                            .iter()
+                            .enumerate()
+                            .map(|(i, s)| {
+                                !s.suppressed && i < built_until && !errors.contains_key(&s.id)
+                            })
+                            .collect();
+                        let older = steps
+                            .len()
+                            .saturating_sub(self.settings.history_steps.max(1) as usize);
+                        let mut at = 0;
+                        if older > 0 {
+                            let text = format!("{}: {older}", self.tr.tr("timeline-older"));
+                            if ui
+                                .selectable_label(self.timeline_older, text)
+                                .on_hover_text(self.tr.tr("timeline-older-hint"))
+                                .clicked()
+                            {
+                                self.timeline_older = !self.timeline_older;
+                            }
+                            if !self.timeline_older {
+                                at = older;
+                            }
+                        }
+                        while at < steps.len() {
+                            let i = at;
+                            at += 1;
+                            let step = &steps[i];
                             let id = command_of(&step.operation);
-                            let name = title(&self.tr, self.workspace.document(), step);
+                            let name = names[i].clone();
+                            // Steps alike in a row are one chip until it
+                            // is opened.
+                            let run = (i..steps.len())
+                                .take_while(|&k| plain[k] && names[k] == name)
+                                .count();
+                            if run >= ALIKE && self.timeline_group != Some(step.id) {
+                                at = i + run;
+                                let label = format!("{name} ×{run}");
+                                let lit = steps[i..at].iter().any(|s| selected.contains(&s.id));
+                                let tip = format!("#{}–#{at}", i + 1);
+                                if chip(ui, palette, id, i + 1, &label, lit, false, false)
+                                    .on_hover_text(tip)
+                                    .clicked()
+                                {
+                                    self.timeline_group = Some(step.id);
+                                }
+                                continue;
+                            }
                             let after = i >= built_until;
                             let error = errors.get(&step.id);
                             let mut tip = format!("{} · #{}", name, i + 1);
@@ -478,6 +534,12 @@ impl ShapeItApp {
                 }
             }
             TimelineAction::Edit(id) => {
+                let steps = &self.workspace.document().steps;
+                let back = steps.iter().position(|s| s.id == id);
+                let kept = self.settings.history_steps.max(1) as usize;
+                if back.is_some_and(|i| i + kept < steps.len()) {
+                    self.notices.push(self.tr.tr("timeline-older-slow"));
+                }
                 match self.workspace.document().step(id).map(|s| &s.operation) {
                     Some(Operation::Sketch { .. }) => self.edit_sketch(id),
                     Some(Operation::Part { .. }) => self.edit_part(id),

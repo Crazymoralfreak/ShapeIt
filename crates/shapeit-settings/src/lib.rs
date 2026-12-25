@@ -152,6 +152,9 @@ pub struct Settings {
     pub hidden_tools: Vec<String>,
     /// The history timeline along the bottom of the view (plan phase 5).
     pub timeline: bool,
+    /// How many of the last history steps are shown one by one and stay
+    /// quick to change.
+    pub history_steps: u32,
     /// How far each lesson went, by its id.
     pub lessons: std::collections::BTreeMap<String, LessonProgress>,
     /// Keys and mouse like another CAD (`shapeit`, `fusion`, `solidworks`,
@@ -273,6 +276,7 @@ impl Default for Settings {
             keys: Default::default(),
             hidden_tools: Vec::new(),
             timeline: true,
+            history_steps: 20,
             lessons: std::collections::BTreeMap::new(),
             preset: "shapeit".to_owned(),
             printers: Vec::new(),

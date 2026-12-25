@@ -17,6 +17,11 @@ use shapeit_sketch::{PlaneSource, SketchPlane};
 /// Bodies of the model, by the step that made them.
 pub type Bodies = BTreeMap<StepId, Body>;
 
+mod store;
+
+/// How many of the last steps stay quick to change, unless told otherwise.
+pub const KEPT_STEPS: usize = 20;
+
 /// What one step did.
 #[derive(Clone, Debug)]
 pub struct StepState {
@@ -35,6 +40,9 @@ struct Cached {
     plane: Option<SketchPlane>,
     step: Step,
     bodies: Bodies,
+    /// Whether `bodies` is here: they are let go far back in the history,
+    /// which would else grow with a copy of the model for every step.
+    held: bool,
     error: Option<CoreError>,
     time: Duration,
 }
@@ -113,6 +121,8 @@ pub struct Model {
     cache: Vec<Cached>,
     /// Where a rebuild says which step it is on.
     at: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// 0: [`KEPT_STEPS`].
+    keep: usize,
 }
 
 impl Model {
@@ -142,6 +152,11 @@ impl Model {
                 cached.step == **step && cached.meetings == crate::bim::meetings(document, step.id)
             })
             .count();
+        let mut same = same;
+        // Building goes on from the last step whose bodies are here.
+        while same > 0 && !self.cache[same - 1].held {
+            same -= 1;
+        }
         self.cache.truncate(same);
         // The document as it is built: sketches on faces that have moved
         // go with them.
@@ -191,9 +206,37 @@ impl Model {
                 step: step.clone(),
                 plane,
                 bodies,
+                held: true,
                 error,
                 time: started.elapsed(),
             });
+            self.trim(index + 1);
+        }
+        self.trim(self.cache.len());
+    }
+
+    /// Sets how many of the last steps stay quick to change.
+    pub fn set_keep(&mut self, steps: usize) {
+        self.keep = steps;
+    }
+
+    pub fn keep(&self) -> usize {
+        if self.keep == 0 {
+            KEPT_STEPS
+        } else {
+            self.keep
+        }
+    }
+
+    /// Lets go of the bodies further back than the kept steps, but one of
+    /// every so many, so that an old step is not built from the very start.
+    fn trim(&mut self, done: usize) {
+        let keep = self.keep();
+        for (index, cached) in self.cache.iter_mut().enumerate() {
+            if index + keep + 1 < done && (index + 1) % keep != 0 {
+                cached.held = false;
+                cached.bodies = Bodies::new();
+            }
         }
     }
 

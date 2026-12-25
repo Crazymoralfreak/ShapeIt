@@ -50,6 +50,12 @@ struct Request {
     document: Document,
     cancel: Cancel,
     serial: u64,
+    /// What the file stored as built, to take up before building.
+    cache: Option<Vec<u8>>,
+    /// How many of the last steps stay quick to change.
+    keep: usize,
+    /// Asks for the built model as bytes instead of a rebuild.
+    stored: Option<mpsc::Sender<Option<Vec<u8>>>>,
 }
 
 /// The worker thread that owns the model. The document and a proposal on
@@ -68,12 +74,22 @@ impl Rebuilder {
             .name("shapeit-rebuild".into())
             .spawn(move || {
                 let mut model = Model::new();
-                model.watch(at);
+                let watched = at;
+                model.watch(watched.clone());
                 while let Ok(first) = inbox.recv() {
                     // Only the newest of each kind matters; the document
                     // goes first.
                     let mut newest: [Option<Request>; 2] = [None, None];
-                    let mut keep = |r: Request| {
+                    let mut asked: Vec<Request> = Vec::new();
+                    // A file's stored build must not be lost with a
+                    // request a newer one replaces.
+                    let mut cache = None;
+                    let mut keep = |mut r: Request| {
+                        if r.stored.is_some() {
+                            asked.push(r);
+                            return;
+                        }
+                        cache = r.cache.take().or(cache.take());
                         let slot = usize::from(r.kind == Kind::Proposal);
                         newest[slot] = Some(r);
                     };
@@ -82,12 +98,33 @@ impl Rebuilder {
                         keep(newer);
                     }
                     for request in newest.into_iter().flatten() {
+                        model.set_keep(request.keep);
+                        if let Some(bytes) = cache.take() {
+                            // Kernel code reads it: a bad file only costs
+                            // the time to build.
+                            let document = request.document.clone();
+                            let mut taken = std::mem::take(&mut model);
+                            taken =
+                                isolate::run(isolate::DEFAULT_LIMIT, &request.cancel, move || {
+                                    taken.restore(&document, &bytes);
+                                    Ok(taken)
+                                })
+                                .unwrap_or_default();
+                            taken.watch(watched.clone());
+                            model = taken;
+                        }
                         let built = build(&mut model, &request.document, &request.cancel);
                         if outbox.send((request.kind, request.serial, built)).is_err() {
                             return;
                         }
                         if let Some(ctx) = ctx.get() {
                             ctx.request_repaint();
+                        }
+                    }
+                    for request in asked {
+                        if let Some(reply) = request.stored {
+                            // Nobody waiting any more is no matter.
+                            let _ = reply.send(model.snapshot(&request.document));
                         }
                     }
                 }
@@ -202,6 +239,9 @@ pub struct Workspace {
     pub xray: bool,
     pub built: Built,
     rebuilder: Rebuilder,
+    /// Read from the file being opened, for the next rebuild.
+    cache: Option<Vec<u8>>,
+    keep: usize,
     /// The step the worker is on.
     at: Arc<AtomicUsize>,
     /// Since when the model on screen has been behind the document.
@@ -274,6 +314,8 @@ impl Workspace {
             heat: None,
             built: Built::default(),
             rebuilder: Rebuilder::start(ctx.clone(), at.clone()),
+            cache: None,
+            keep: shapeit_document::regen::KEPT_STEPS,
             at,
             behind: None,
             ctx,
@@ -311,6 +353,9 @@ impl Workspace {
             document: self.editor.document().clone(),
             cancel: self.cancel.clone(),
             serial: self.asked,
+            cache: self.cache.take(),
+            keep: self.keep,
+            stored: None,
         };
         if self.rebuilder.requests.send(request).is_err() {
             eprintln!("the rebuild thread is gone");
@@ -414,6 +459,9 @@ impl Workspace {
             document: proposal.document.clone(),
             cancel: self.cancel.clone(),
             serial: self.proposal_asked,
+            cache: None,
+            keep: self.keep,
+            stored: None,
         };
         if self.rebuilder.requests.send(request).is_err() {
             eprintln!("the rebuild thread is gone");
@@ -716,8 +764,41 @@ impl Workspace {
         self.selection.clear();
         self.parts.clear();
         self.drop_proposal();
+        self.cache = self
+            .newer
+            .is_none()
+            .then(|| file::load_cache(path))
+            .flatten();
         self.rebuild();
         Ok(())
+    }
+
+    /// Sets how many of the last steps stay quick to change.
+    pub fn keep_steps(&mut self, steps: usize) {
+        self.keep = steps.max(1);
+    }
+
+    /// The built model as the file stores it; none while it is being built,
+    /// when the file goes without.
+    fn stored(&self) -> Option<Vec<u8>> {
+        if self.busy() {
+            return None;
+        }
+        let (reply, answer) = mpsc::channel();
+        let request = Request {
+            kind: Kind::Document,
+            document: self.editor.document().clone(),
+            cancel: Cancel::new(),
+            serial: self.asked,
+            cache: None,
+            keep: self.keep,
+            stored: Some(reply),
+        };
+        self.rebuilder.requests.send(request).ok()?;
+        answer
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .ok()
+            .flatten()
     }
 
     /// Saves to `path` and keeps writing there.
@@ -735,7 +816,7 @@ impl Workspace {
             self.read_only = false;
             self.newer = None;
         }
-        file::save(self.editor.document(), path)?;
+        file::save_with(self.editor.document(), self.stored().as_deref(), path)?;
         self.path = Some(path.to_owned());
         self.editor.mark_saved();
         Ok(())

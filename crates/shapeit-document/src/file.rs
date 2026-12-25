@@ -76,8 +76,16 @@ impl From<io::Error> for FileError {
     }
 }
 
+/// The entry holding what was built: see [`crate::regen::Model::snapshot`].
+const CACHE: &str = "cache.bin";
+
 /// The document as `.shapeit` bytes.
 pub fn to_bytes(document: &Document) -> Result<Vec<u8>, FileError> {
+    to_bytes_with(document, None)
+}
+
+/// The same with what was built, so that the file opens without building.
+pub fn to_bytes_with(document: &Document, cache: Option<&[u8]>) -> Result<Vec<u8>, FileError> {
     let mut buffer = io::Cursor::new(Vec::new());
     let mut zip = ZipWriter::new(&mut buffer);
     let options = SimpleFileOptions::default();
@@ -91,6 +99,10 @@ pub fn to_bytes(document: &Document) -> Result<Vec<u8>, FileError> {
     zip.write_all(&json(&manifest)?)?;
     zip.start_file("document.json", options).map_err(corrupt)?;
     zip.write_all(&json(document)?)?;
+    if let Some(cache) = cache {
+        zip.start_file(CACHE, options).map_err(corrupt)?;
+        zip.write_all(cache)?;
+    }
     zip.finish().map_err(corrupt)?;
     Ok(buffer.into_inner())
 }
@@ -202,11 +214,23 @@ pub fn load(path: &Path) -> Result<Document, FileError> {
     from_reader(io::BufReader::new(File::open(path)?))
 }
 
+/// What was built, as stored in the file at `path`; none when the file has
+/// none or cannot be read.
+pub fn load_cache(path: &Path) -> Option<Vec<u8>> {
+    let mut zip = ZipArchive::new(io::BufReader::new(File::open(path).ok()?)).ok()?;
+    entry(&mut zip, CACHE, FileError::Corrupt).ok()
+}
+
 /// Saves atomically: writes a temporary file beside `path`, flushes it to
 /// disk and renames it over `path`. An existing file is kept as
 /// `<name>.bak` first. Asking before overwriting is the caller's job.
 pub fn save(document: &Document, path: &Path) -> Result<(), FileError> {
-    let bytes = to_bytes(document)?;
+    save_with(document, None, path)
+}
+
+/// [`save`] with what was built beside the steps.
+pub fn save_with(document: &Document, cache: Option<&[u8]>, path: &Path) -> Result<(), FileError> {
+    let bytes = to_bytes_with(document, cache)?;
     let temporary = sibling(path, &format!(".tmp-{}", std::process::id()));
     let written = (|| -> io::Result<()> {
         let mut file = File::create(&temporary)?;

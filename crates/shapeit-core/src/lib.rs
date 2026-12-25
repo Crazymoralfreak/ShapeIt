@@ -25,6 +25,7 @@ pub mod profile;
 pub mod push_pull;
 pub mod shell;
 pub mod split;
+mod store;
 pub mod thread;
 
 pub use body::{Body, Boolean, Primitive};

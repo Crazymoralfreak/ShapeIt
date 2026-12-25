@@ -20,3 +20,4 @@ monstertruck-modeling = { path = "../../kernel/monstertruck-modeling", features 
 monstertruck-solid = { path = "../../kernel/monstertruck-solid" }
 monstertruck-topology = { path = "../../kernel/monstertruck-topology" }
 serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }

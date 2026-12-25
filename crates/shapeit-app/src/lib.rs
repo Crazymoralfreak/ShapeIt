@@ -295,6 +295,10 @@ struct ShapeItApp {
     feature: Option<feature_card::FeatureCard>,
     /// The history step whose numbers are being changed.
     edited: Option<step_edit::Edited>,
+    /// The history further back than the kept steps is shown too.
+    timeline_older: bool,
+    /// The run of like steps shown one by one, by its first.
+    timeline_group: Option<shapeit_document::StepId>,
     side_tab: sidebar::SideTab,
     /// The "why is it slow" window (plan Д-35).
     slow_open: bool,
@@ -497,6 +501,8 @@ impl ShapeItApp {
             sketch: None,
             naming_step: None,
             feature: None,
+            timeline_older: false,
+            timeline_group: None,
             edited: None,
             side_tab: sidebar::SideTab::default(),
             slow_open: false,
@@ -1491,6 +1497,24 @@ impl ShapeItApp {
                         });
                         ui.end_row();
 
+                        let label = ui
+                            .label(self.tr.tr("settings-history"))
+                            .on_hover_text(self.tr.tr("settings-history-hint"))
+                            .id;
+                        ui.vertical(|ui| {
+                            changed_updates |= ui
+                                .add(egui::Slider::new(&mut self.settings.history_steps, 5..=200))
+                                .labelled_by(label)
+                                .changed();
+                            if self.settings.history_steps > 20 {
+                                ui.label(
+                                    egui::RichText::new(self.tr.tr("settings-history-slow"))
+                                        .small(),
+                                );
+                            }
+                        });
+                        ui.end_row();
+
                         ui.label(self.tr.tr("settings-graphics"));
                         changed_updates |= ui
                             .checkbox(
@@ -1638,6 +1662,8 @@ impl ShapeItApp {
         self.focused = focused;
         ctx.input(|i| self.layout.observe(&i.events));
         self.guard_close(&ctx);
+        self.workspace
+            .keep_steps(self.settings.history_steps as usize);
         if self.workspace.poll(&ctx) && self.frame_after_build && !self.workspace.busy() {
             self.frame_after_build = false;
             self.viewport.frame_all(self.workspace.bounds());
