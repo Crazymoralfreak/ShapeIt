@@ -2179,8 +2179,13 @@ impl ShapeItApp {
                 .project(p, f64::from(rect.width()), f64::from(rect.height()))
                 .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
         };
+        // Only on what is picked: on every body at once they bury the part.
+        let picked = |body: StepId| {
+            self.workspace.selection.contains(&body)
+                || self.workspace.parts.iter().any(|(b, _)| *b == body)
+        };
         for (k, noted) in self.workspace.built.threads.iter().enumerate() {
-            if self.thread_seen.seen.get(k) != Some(&true) {
+            if !picked(noted.body) || self.thread_seen.seen.get(k) != Some(&true) {
                 continue;
             }
             let hidden = document.looks.get(&noted.body).is_some_and(|l| l.hidden);
@@ -2925,10 +2930,12 @@ impl ShapeItApp {
         )
         .with_units(units);
         match id {
-            // Beside the body, with a gap.
+            // Beside the body, with a gap: along whichever of X and Y it is
+            // narrower in, so that a long part does not land far away.
             CommandId::Copy => {
-                let width = max[0] - min[0];
-                card.distance = crate::units::length_text((width * 1.2).max(10.0), units);
+                card.world_axis = usize::from(max[1] - min[1] < max[0] - min[0]);
+                let width = max[card.world_axis] - min[card.world_axis];
+                card.distance = crate::units::length_text(width + (width * 0.2).max(2.0), units);
             }
             // Across the height; turned round the vertical.
             CommandId::Split => card.world_axis = 2,

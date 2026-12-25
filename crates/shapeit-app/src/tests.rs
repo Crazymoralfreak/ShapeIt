@@ -8108,3 +8108,41 @@ fn linked_copies_are_made_in_a_row_and_say_what_they_repeat() {
     h.run_steps(3);
     h.get_by_label_contains("A linked copy of");
 }
+
+#[test]
+fn a_picked_body_can_be_seen_alone_and_a_copy_lands_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    for (at, size) in [([0, 0, 0], [400, 10, 10]), ([0, 100, 0], [20, 20, 10])] {
+        let c = shapeit_document::commands::command(
+            h.state().workspace.document(),
+            "model.box",
+            &serde_json::json!({ "size": size, "at": at }),
+        )
+        .unwrap();
+        h.state_mut()
+            .workspace
+            .change("box", |d| shapeit_document::commands::apply(d, c));
+    }
+    settle(&mut h);
+    let long = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.select(Some(long), false);
+    h.run_steps(3);
+    h.get_by_label("Show only the selection").click();
+    h.run_steps(3);
+    assert!(h.state().workspace.isolation.is_some());
+    // With nothing picked the way back is still there.
+    h.state_mut().workspace.select(None, false);
+    h.run_steps(3);
+    h.get_by_label("Show only the selection").click();
+    h.run_steps(3);
+    assert!(h.state().workspace.isolation.is_none());
+
+    // A long part is copied across, not end to end.
+    h.state_mut().workspace.select(Some(long), false);
+    h.state_mut().run_command(&ctx, CommandId::Copy);
+    settle(&mut h);
+    let card = h.state().feature.as_ref().unwrap();
+    assert_eq!((card.world_axis, card.distance.as_str()), (1, "12"));
+}

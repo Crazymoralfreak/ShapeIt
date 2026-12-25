@@ -589,6 +589,23 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
                 );
             }
         }
+        CommandId::ViewIsolate => {
+            // An eye.
+            poly(
+                &[
+                    (0.04, 0.5),
+                    (0.27, 0.26),
+                    (0.5, 0.18),
+                    (0.73, 0.26),
+                    (0.96, 0.5),
+                    (0.73, 0.74),
+                    (0.5, 0.82),
+                    (0.27, 0.74),
+                ],
+                clear,
+            );
+            p.circle(at(r, 0.5, 0.5), r.width() * 0.16, fill, s);
+        }
         CommandId::Mirror => {
             poly(&[(0.42, 0.15), (0.42, 0.85), (0.08, 0.85)], fill);
             poly(&[(0.58, 0.15), (0.58, 0.85), (0.92, 0.85)], clear);

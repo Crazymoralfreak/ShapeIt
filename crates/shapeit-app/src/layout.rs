@@ -393,11 +393,16 @@ impl ShapeItApp {
         use shapeit_document::commands::Part;
         let parts = &self.workspace.parts;
         match parts.as_slice() {
+            // The way back from seeing one body alone.
+            [] if self.workspace.selection.is_empty() && self.workspace.isolation.is_some() => {
+                vec![CommandId::ViewIsolate]
+            }
             [] if self.workspace.selection.is_empty() => Vec::new(),
             [] if self.workspace.selection.len() > 1 => vec![
                 CommandId::Union,
                 CommandId::Subtract,
                 CommandId::Intersect,
+                CommandId::ViewIsolate,
                 CommandId::Delete,
             ],
             [] => vec![
@@ -408,6 +413,7 @@ impl ShapeItApp {
                 CommandId::Mirror,
                 CommandId::Pattern,
                 CommandId::Material,
+                CommandId::ViewIsolate,
                 CommandId::Delete,
             ],
             _ if parts.iter().all(|(_, p)| matches!(p, Part::Edge(_))) => {
