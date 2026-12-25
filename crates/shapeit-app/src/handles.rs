@@ -5,6 +5,7 @@
 //! MCP make the same step.
 
 use eframe::egui::{self, Color32, Pos2, Stroke};
+use shapeit_commands::CommandId;
 use shapeit_core::measure::{EdgeShape, FaceShape, Measure};
 use shapeit_document::StepId;
 use shapeit_document::commands::Part;
@@ -174,6 +175,21 @@ pub struct Handle {
     pub ring: bool,
     /// Degrees a ring's grip has turned during a drag.
     pub turned: f64,
+}
+
+/// The handles shown for a body selected whole: only those of the tool
+/// taken in hand, so that a picked body is not covered by arrows and
+/// rings. The handles of faces and edges are not held back.
+pub fn for_tool(handles: Vec<Handle>, tool: Option<CommandId>) -> Vec<Handle> {
+    handles
+        .into_iter()
+        .filter(|h| match h.grip {
+            Grip::Move { .. } => tool == Some(CommandId::MoveBody),
+            Grip::Rotate { .. } => tool == Some(CommandId::RotateBody),
+            Grip::Scale { .. } => tool == Some(CommandId::Scale),
+            _ => true,
+        })
+        .collect()
 }
 
 /// The handles of what is selected.
@@ -458,7 +474,9 @@ fn body_handles(workspace: &Workspace, body: StepId) -> Vec<Handle> {
                 centre: origin.to_array(),
                 reach: out.length(),
             },
-            origin: hi,
+            // By the middle like the arrows, a fixed way out on the
+            // screen: a far corner of a long part is not to be hunted for.
+            origin,
             direction: out.normalize(),
             tint: 3,
             ring: false,

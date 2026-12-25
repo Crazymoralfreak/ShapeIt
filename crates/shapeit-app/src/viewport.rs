@@ -43,6 +43,8 @@ pub struct ViewportPanel {
     pub view_chosen: bool,
     /// Which drags turn and move the view.
     pub navigation: Navigation,
+    /// Moving, turning or scaling was chosen for a body: its handles.
+    pub body_tool: Option<(shapeit_commands::CommandId, shapeit_document::StepId)>,
     /// A primitive waiting for a click on the grid to be placed there.
     pub placing: Option<shapeit_core::Primitive>,
     /// The corners of a line in space being drawn.
@@ -646,7 +648,14 @@ impl ViewportPanel {
         } else if !self.card_handles.is_empty() {
             self.card_handles.clone()
         } else {
-            crate::handles::of_selection(workspace)
+            // A tool stays in hand while its body alone is selected.
+            self.body_tool = self.body_tool.filter(|(_, body)| {
+                workspace.selection.len() == 1 && workspace.selection.contains(body)
+            });
+            crate::handles::for_tool(
+                crate::handles::of_selection(workspace),
+                self.body_tool.map(|(tool, _)| tool),
+            )
         };
         let pointer = ui.input(|i| i.pointer.latest_pos());
         let hot = match &self.grip {

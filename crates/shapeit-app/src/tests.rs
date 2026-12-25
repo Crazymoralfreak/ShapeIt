@@ -2073,6 +2073,9 @@ fn a_ring_dragged_a_quarter_turn_rotates_the_body_like_the_command() {
     let body = *h.state().workspace.built.meshes.keys().next().unwrap();
     h.state_mut().workspace.select(Some(body), false);
     settle(&mut h);
+    // The rings come with the tool that turns.
+    h.state_mut().viewport.body_tool = Some((CommandId::RotateBody, body));
+    h.run_steps(2);
     let steps = h.state().workspace.document().steps.len();
     let handles = crate::handles::of_selection(&h.state().workspace);
     assert_eq!(
@@ -8228,4 +8231,35 @@ fn many_selected_parts_share_one_size_label() {
     h.run_steps(3);
     // The panel says it, and the one label in the view.
     assert_eq!(h.query_all_by_label_contains("12 ×").count(), 2);
+}
+
+#[test]
+fn the_handles_of_a_body_come_with_their_tool() {
+    use crate::handles::{Grip, for_tool, of_selection};
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    let body = *h.state().workspace.built.meshes.keys().next().unwrap();
+    h.state_mut().workspace.select(Some(body), false);
+    settle(&mut h);
+    let all = of_selection(&h.state().workspace);
+    // A body that is only picked has nothing over it.
+    assert!(for_tool(all.clone(), None).is_empty());
+    assert_eq!(for_tool(all.clone(), Some(CommandId::RotateBody)).len(), 3);
+    let scale = for_tool(all.clone(), Some(CommandId::Scale));
+    assert!(matches!(scale[..], [ref one] if matches!(one.grip, Grip::Scale { .. })));
+    // Its grip starts at the middle, as the arrows do.
+    assert_eq!(scale[0].origin, all[0].origin);
+    h.state_mut().run_command(&ctx, CommandId::MoveBody);
+    settle(&mut h);
+    assert_eq!(
+        h.state().viewport.body_tool,
+        Some((CommandId::MoveBody, body))
+    );
+    // Letting the body go puts the tool down.
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Cancel);
+    h.state_mut().workspace.select(None, false);
+    h.run_steps(3);
+    assert_eq!(h.state().viewport.body_tool, None);
 }

@@ -212,10 +212,14 @@ impl ShapeItApp {
                 self.notices.push(text);
             }
             CommandId::Scale | CommandId::Copy | CommandId::Split | CommandId::RotateBody => {
+                self.hold_tool(id);
                 self.start_body_tool(id)
             }
             CommandId::PushPull => self.start_push_pull(),
-            CommandId::MoveBody => self.start_move(),
+            CommandId::MoveBody => {
+                self.hold_tool(id);
+                self.start_move();
+            }
             CommandId::SelectSimilar => {
                 let meshes = &self.workspace.built.meshes;
                 self.workspace.parts =
@@ -2631,6 +2635,18 @@ impl ShapeItApp {
     }
 
     /// The bodies selected moved along X, 10 mm to start.
+    /// Takes the handles of moving, turning or scaling in hand for the
+    /// body selected.
+    fn hold_tool(&mut self, id: CommandId) {
+        if matches!(
+            id,
+            CommandId::MoveBody | CommandId::RotateBody | CommandId::Scale
+        ) && let [body] = self.workspace.selection.iter().collect::<Vec<_>>()[..]
+        {
+            self.viewport.body_tool = Some((id, *body));
+        }
+    }
+
     pub(crate) fn start_move(&mut self) {
         if self.refuse_read_only() || self.feature.is_some() {
             return;
