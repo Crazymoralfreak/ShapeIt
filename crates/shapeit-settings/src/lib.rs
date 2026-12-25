@@ -139,7 +139,7 @@ pub struct Settings {
     pub show_sizes: bool,
     /// The toolbar under the menu (plan Д-41), and names under its icons.
     pub toolbar: bool,
-    pub toolbar_labels: bool,
+    pub rail_labels: bool,
     /// Views and panels move smoothly instead of jumping.
     pub animations: bool,
     /// The size of the interface, per cent (75–200).
@@ -269,7 +269,7 @@ impl Default for Settings {
             decimals: 2,
             show_sizes: true,
             toolbar: true,
-            toolbar_labels: true,
+            rail_labels: false,
             animations: true,
             ui_scale: 100,
             density: 1,

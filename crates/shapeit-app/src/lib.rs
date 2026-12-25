@@ -1162,7 +1162,7 @@ impl ShapeItApp {
     ) -> Option<CommandId> {
         let mac = cfg!(target_os = "macos");
         let lit = self.lesson_highlight();
-        let labels = self.settings.toolbar_labels;
+        let labels = self.settings.rail_labels;
         let mut chosen = None;
         match entry {
             toolbar::Entry::One(id) => {
@@ -1855,7 +1855,7 @@ impl ShapeItApp {
             .add_enabled(
                 self.settings.toolbar,
                 egui::Checkbox::new(
-                    &mut self.settings.toolbar_labels,
+                    &mut self.settings.rail_labels,
                     self.tr.tr("menu-toolbar-labels"),
                 ),
             )

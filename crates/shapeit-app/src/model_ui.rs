@@ -2173,20 +2173,25 @@ impl ShapeItApp {
             let turns = (place.length / noted.pitch).min(200.0);
             let steps = (turns * 24.0).ceil().max(2.0) as usize;
             let stroke = egui::Stroke::new(1.0, palette.accent);
-            let points: Vec<egui::Pos2> = (0..=steps)
-                .filter_map(|k| {
-                    let t = k as f64 / steps as f64;
-                    let angle = t * turns * std::f64::consts::TAU;
-                    screen(
-                        DVec3::from(place.base)
-                            + axis * (t * place.length)
-                            + (side * angle.cos() + other * angle.sin()) * radius,
-                    )
-                })
-                .collect();
-            painter.add(egui::Shape::line(points, stroke));
+            // What the section has taken away takes its mark with it: the
+            // line breaks there.
+            let kept = |p: DVec3| self.workspace.section.is_none_or(|cut| !cut.hides(p));
+            let mut run: Vec<egui::Pos2> = Vec::new();
+            for k in 0..=steps {
+                let t = k as f64 / steps as f64;
+                let angle = t * turns * std::f64::consts::TAU;
+                let p = DVec3::from(place.base)
+                    + axis * (t * place.length)
+                    + (side * angle.cos() + other * angle.sin()) * radius;
+                if let Some(at) = screen(p).filter(|_| kept(p)) {
+                    run.push(at);
+                } else if !run.is_empty() {
+                    painter.add(egui::Shape::line(std::mem::take(&mut run), stroke));
+                }
+            }
+            painter.add(egui::Shape::line(run, stroke));
             let end = DVec3::from(place.base) + axis * place.length;
-            if let Some(at) = screen(end) {
+            if let Some(at) = screen(end).filter(|_| kept(end)) {
                 painter.text(
                     at,
                     egui::Align2::LEFT_BOTTOM,

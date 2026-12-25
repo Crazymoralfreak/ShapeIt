@@ -220,7 +220,14 @@ impl ShapeItApp {
         let widest = (root.available_width() * 0.5).max(240.0);
         let wide = |usual: f32| self.panel_width(panel).map_or(usual, f32::from);
         let base = match panel {
-            PanelId::Tools if side.upright() => base.resizable(false).exact_size(74.0),
+            PanelId::Tools if side.upright() => {
+                base.resizable(false)
+                    .exact_size(if self.settings.rail_labels {
+                        74.0
+                    } else {
+                        42.0
+                    })
+            }
             PanelId::Tools | PanelId::History => base.resizable(false),
             _ if !side.upright() => base.resizable(true),
             PanelId::Objects => base
