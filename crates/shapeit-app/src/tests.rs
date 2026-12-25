@@ -7335,12 +7335,17 @@ fn a_thread_mark_is_not_drawn_through_a_body_in_front_of_it() {
         "model.thread",
         serde_json::json!({"body": "b1", "face": [4, 0, 10], "diameter": 8, "pitch": 1.25}),
     );
+    // Only on what is picked.
+    assert!(!written(&mut h));
+    let rod = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.select(Some(rod), false);
     assert!(written(&mut h));
     add(
         &mut h,
         "model.box",
         serde_json::json!({"size": [40, 40, 40], "at": [-20, -20, -10]}),
     );
+    h.state_mut().workspace.select(Some(rod), false);
     assert!(!written(&mut h));
 }
 
