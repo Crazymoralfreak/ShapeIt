@@ -6,7 +6,8 @@ use std::f64::consts::PI;
 use monstertruck_modeling::{InnerSpace, Vector3};
 
 use crate::error::{CoreError, ErrorKind};
-use crate::faces::Kind;
+use crate::faces::{Kind, bulges};
+use crate::measure::{Element, FaceShape, Measure};
 use crate::{Body, Boolean, Result};
 
 /// Steps round a turn, and along one pitch.
@@ -66,6 +67,53 @@ impl Body {
     }
 
     /// The same with the mesh at the display tolerance at hand, for asking
+    /// The round wall that would pass through `at` if it ran on: its base,
+    /// axis, radius, height and whether it bulges out. The nearest along
+    /// the axis of those `fits` takes.
+    fn wall_through(
+        &self,
+        mesh: &crate::Mesh,
+        at: [f64; 3],
+        reach: f64,
+        fits: impl Fn(f64, bool) -> bool,
+    ) -> Option<([f64; 3], [f64; 3], f64, f64, bool)> {
+        let mut best = None;
+        for k in 0..mesh.faces.len() {
+            let Ok(measured) = self.measure_on(Element::Face(k), mesh) else {
+                continue;
+            };
+            let Measure::Face {
+                shape:
+                    FaceShape::Cylinder {
+                        base,
+                        axis,
+                        radius,
+                        height,
+                    },
+                ..
+            } = measured.measure
+            else {
+                continue;
+            };
+            let to = [0, 1, 2].map(|i| at[i] - base[i]);
+            let along: f64 = (0..3).map(|i| to[i] * axis[i]).sum();
+            let out = (0..3)
+                .map(|i| (to[i] - along * axis[i]).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            let gap = (-along).max(along - height).max(0.0);
+            if (out - radius).abs() > reach || best.is_some_and(|(g, _)| g <= gap) {
+                continue;
+            }
+            if let Ok(convex) = bulges(mesh, k, base, axis)
+                && fits(radius, convex)
+            {
+                best = Some((gap, (base, axis, radius, height, convex)));
+            }
+        }
+        best.map(|(_, wall)| wall)
+    }
+
     /// about many threads or many sizes of one body.
     pub fn thread_place_on(
         &self,
@@ -86,29 +134,45 @@ impl Body {
         if length.is_some_and(|l| !(l.is_finite() && l >= pitch)) {
             return Err(bad("a thread is at least one pitch long"));
         }
-        let Kind::Round {
-            base,
-            axis,
-            radius,
-            height,
-            convex,
-        } = self.face_kind_on(mesh, at, reach)?.1
-        else {
-            return Err(bad("a thread goes on a round face"));
-        };
-        let across = 2.0 * radius;
-        if convex {
-            if across > diameter + 0.2 * pitch || across < diameter - 1.2 * pitch {
+        let fits = |radius: f64, convex: bool| {
+            let across = 2.0 * radius;
+            if convex && (across > diameter + 0.2 * pitch || across < diameter - 1.2 * pitch) {
                 return Err(bad(format!(
                     "the rod is ⌀{across:.2}: this thread needs about ⌀{diameter}"
                 )));
             }
-        } else if across > diameter - 0.1 * pitch || across < diameter - 1.6 * pitch {
-            return Err(bad(format!(
-                "the hole is ⌀{across:.2}: this thread needs about ⌀{:.2}",
-                diameter - pitch
-            )));
-        }
+            if !convex && (across > diameter - 0.1 * pitch || across < diameter - 1.6 * pitch) {
+                return Err(bad(format!(
+                    "the hole is ⌀{across:.2}: this thread needs about ⌀{:.2}",
+                    diameter - pitch
+                )));
+            }
+            Ok(())
+        };
+        let at_point = self.face_kind_on(mesh, at, reach).and_then(|found| {
+            let Kind::Round {
+                base,
+                axis,
+                radius,
+                height,
+                convex,
+            } = found.1
+            else {
+                return Err(bad("a thread goes on a round face"));
+            };
+            fits(radius, convex)?;
+            Ok((base, axis, radius, height, convex))
+        });
+        // The point may lie where turns were cut since it was noted: the
+        // wall it was on still runs past it.
+        let (base, axis, radius, height, convex) = match at_point {
+            Ok(wall) => wall,
+            Err(e) => self
+                .wall_through(mesh, at, reach, |radius, convex| {
+                    fits(radius, convex).is_ok()
+                })
+                .ok_or(e)?,
+        };
         let length = length.map_or(height, |l| l.min(height));
         let (base, axis) = if flip {
             (
@@ -357,6 +421,23 @@ mod tests {
             rod.threaded_with_gap([4.0, 0.0, 4.0], &m8(), 1.0, 0.5)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_hole_threaded_from_one_end_still_takes_a_thread_from_the_other() {
+        let tube = Body::tube([0.0; 3], [0.0, 0.0, 1.0], 60.0, 6.0, 12.0).unwrap();
+        let m14 = Thread {
+            diameter: 14.0,
+            pitch: 2.0,
+            length: Some(15.0),
+            flip: false,
+        };
+        // A point near the first end: its turns will lie there.
+        let at = [6.0, 0.0, 5.0];
+        let once = tube.threaded_with_gap(at, &m14, 0.0, 0.5).unwrap();
+        let other = Thread { flip: true, ..m14 };
+        let twice = once.threaded_with_gap(at, &other, 0.0, 0.5).unwrap();
+        assert!(volume(&twice) < volume(&once) - 100.0);
     }
 
     #[test]

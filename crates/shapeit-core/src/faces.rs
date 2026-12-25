@@ -74,7 +74,7 @@ impl Unholed {
 }
 
 /// Whether the outward normal of face `k` points away from its axis.
-fn bulges(mesh: &crate::Mesh, k: usize, base: [f64; 3], axis: [f64; 3]) -> Result<bool> {
+pub(crate) fn bulges(mesh: &crate::Mesh, k: usize, base: [f64; 3], axis: [f64; 3]) -> Result<bool> {
     let &(start, end) = mesh
         .faces
         .get(k)
@@ -240,7 +240,13 @@ impl Body {
 
     /// A round body along `axis` from `base`, `height` long, between radii
     /// `inner` (0: solid) and `outer`.
-    fn tube(base: [f64; 3], axis: [f64; 3], height: f64, inner: f64, outer: f64) -> Result<Body> {
+    pub(crate) fn tube(
+        base: [f64; 3],
+        axis: [f64; 3],
+        height: f64,
+        inner: f64,
+        outer: f64,
+    ) -> Result<Body> {
         let place = |b: Body| -> Result<Body> {
             Ok(b.z_onto(Vector3::new(axis[0], axis[1], axis[2]))?
                 .translated(base))
