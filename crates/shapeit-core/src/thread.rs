@@ -28,6 +28,9 @@ pub fn profile(u: f64) -> f64 {
     }
 }
 
+/// A round wall: its base, axis, radius, height and whether it bulges out.
+type Wall = ([f64; 3], [f64; 3], f64, f64, bool);
+
 /// Where a thread runs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThreadPlace {
@@ -76,7 +79,7 @@ impl Body {
         at: [f64; 3],
         reach: f64,
         fits: impl Fn(f64, bool) -> bool,
-    ) -> Option<([f64; 3], [f64; 3], f64, f64, bool)> {
+    ) -> Option<Wall> {
         let mut best = None;
         for k in 0..mesh.faces.len() {
             let Ok(measured) = self.measure_on(Element::Face(k), mesh) else {
