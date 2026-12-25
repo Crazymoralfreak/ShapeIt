@@ -133,6 +133,19 @@ fn made_of(document: &Document, id: StepId) -> Option<(&shapeit_document::Step, 
             } if *path == id => *body,
             _ => return None,
         };
+        // A body later joined into another goes by that one's name.
+        let body = document
+            .steps
+            .iter()
+            .fold(body, |body, s| match &s.operation {
+                Operation::Boolean {
+                    target,
+                    tools,
+                    keep_tools: false,
+                    ..
+                } if tools.contains(&body) => *target,
+                _ => body,
+            });
         Some((step, body))
     })
 }
