@@ -2731,10 +2731,32 @@ impl ShapeItApp {
                 }
             }
         }
+        // Several faces picked by hand: exactly those get the thread.
+        let picked: Vec<[f64; 3]> = self
+            .workspace
+            .built
+            .meshes
+            .get(&body)
+            .map(|mesh| {
+                self.workspace
+                    .parts
+                    .iter()
+                    .filter_map(|&(b, p)| match p {
+                        Part::Face(k) if b == body => crate::picking::face_point(mesh, k),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let chosen = picked.len() > 1;
+        if chosen {
+            like = picked.into_iter().filter(|p| *p != face).collect();
+        }
         self.open_body_card(crate::feature_card::Kind::Thread { body, face }, &[]);
         if let Some(card) = &mut self.feature {
             card.set_thread(size);
             card.like = like;
+            card.all_like = chosen;
         }
         self.feature_action(crate::feature_card::CardAction::Changed);
     }

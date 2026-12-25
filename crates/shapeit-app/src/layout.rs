@@ -436,8 +436,20 @@ impl ShapeItApp {
                 }
             }
             _ if parts.iter().all(|(_, p)| matches!(p, Part::Face(_))) => {
+                let round = parts.iter().all(|&(body, p)| {
+                    let Part::Face(k) = p else { return false };
+                    let mesh = self.workspace.built.meshes.get(&body);
+                    mesh.is_some_and(|m| !m.face_info(k).flat)
+                });
+                // A row of holes is threaded or widened all at once.
+                let first = if round {
+                    CommandId::Thread
+                } else {
+                    CommandId::Shell
+                };
                 vec![
-                    CommandId::Shell,
+                    first,
+                    CommandId::OffsetFaces,
                     CommandId::DeleteFaces,
                     CommandId::SelectSimilar,
                 ]

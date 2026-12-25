@@ -116,9 +116,12 @@ impl Mesh {
         let mut faces = Sets::new(self.faces.len());
         let mut neighbours: BTreeSet<(usize, usize, bool)> = BTreeSet::new();
         for list in sides.values() {
-            if let [(a, na), (b, nb)] = list[..]
-                && a != b
-            {
+            // One face may bring the same edge several times: a boolean
+            // leaves needles lying along a seam.
+            let mut two = list.clone();
+            two.sort_by_key(|(face, _)| *face);
+            two.dedup_by_key(|(face, _)| *face);
+            if let [(a, na), (b, nb)] = two[..] {
                 neighbours.insert((a.min(b), a.max(b), dot(na, nb) > SMOOTH_COS));
             }
         }
@@ -154,7 +157,7 @@ impl Mesh {
                 let here: Vec<u32> = list
                     .map(|l| l.iter().map(|(f, _)| self.face_group[*f]).collect())
                     .unwrap_or_default();
-                seam &= here.len() == 2 && here[0] == here[1];
+                seam &= here.len() >= 2 && here.iter().all(|&g| g == here[0]);
                 found.extend(here);
             }
             between.push((!(seam && found.len() == 1)).then(|| found.into_iter().collect()));
@@ -309,6 +312,28 @@ mod tests {
             mesh.edge_roots().count(),
             mesh.corners().len(),
         )
+    }
+
+    #[test]
+    fn a_needle_along_a_seam_does_not_split_a_face() {
+        // Two halves of a square; the right one also has a triangle with no
+        // width lying on the edge they share.
+        let mut mesh = crate::mesh::Mesh {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [2.0, 0.0, 0.0],
+                [2.0, 1.0, 0.0],
+                [1.0, 0.5, 0.0],
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3, 1, 4, 5, 1, 5, 2, 1, 6, 2],
+            faces: vec![(0, 2), (2, 5)],
+            ..Default::default()
+        };
+        mesh.group();
+        assert_eq!(mesh.face_roots().count(), 1);
     }
 
     fn cuboid(size: [f64; 3], at: [f64; 3]) -> Body {

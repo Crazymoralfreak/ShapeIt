@@ -7890,3 +7890,47 @@ fn real_turns_from_the_card_keep_the_gap_asked_for() {
     let across = mass.max[0] - mass.min[0];
     assert!((across - 7.6).abs() < 0.05, "{across}");
 }
+
+#[test]
+fn several_round_faces_picked_are_offered_to_be_moved_and_threaded() {
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let workspace = &mut h.state_mut().workspace;
+    for (name, args) in [
+        ("model.box", serde_json::json!({ "size": [60, 30, 20] })),
+        (
+            "model.hole",
+            serde_json::json!({ "body": "b1", "at": [15, 15, 20], "diameter": 12 }),
+        ),
+        (
+            "model.hole",
+            serde_json::json!({ "body": "b1", "at": [45, 15, 20], "diameter": 12 }),
+        ),
+    ] {
+        let c = shapeit_document::commands::command(workspace.document(), name, &args).unwrap();
+        workspace.change(name, |d| shapeit_document::commands::apply(d, c));
+    }
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    let face_at = |h: &Harness<'static, ShapeItApp>, at: [f64; 3]| {
+        let body = &h.state().workspace.built.bodies[&block];
+        body.face_near(at).unwrap().0
+    };
+    for (i, at) in [[21.0, 15.0, 10.0], [51.0, 15.0, 10.0]]
+        .into_iter()
+        .enumerate()
+    {
+        let wall = face_at(&h, at);
+        h.state_mut()
+            .workspace
+            .pick_part(Some((block, Part::Face(wall))), i > 0);
+    }
+    h.run_steps(2);
+    h.get_by_label("Offset faces");
+    h.get_by_label("Thread").click();
+    settle(&mut h);
+    let card = h.state().feature.as_ref().unwrap();
+    assert_eq!(card.like.len(), 1);
+    assert!(card.all_like);
+}
