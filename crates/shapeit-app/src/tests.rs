@@ -8601,3 +8601,45 @@ fn a_long_name_does_not_move_the_view() {
     h.run_steps(3);
     assert_eq!(view(&h), before);
 }
+
+/// Shift in the list takes the run between two rows, as any list does.
+#[test]
+fn shift_takes_a_run_of_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    for _ in 0..10 {
+        let c = shapeit_document::commands::command(
+            h.state().workspace.document(),
+            "model.box",
+            &serde_json::json!({ "size": [10, 10, 10] }),
+        )
+        .unwrap();
+        h.state_mut()
+            .workspace
+            .change("box", |d| shapeit_document::commands::apply(d, c));
+    }
+    settle(&mut h);
+    let ids: Vec<_> = h
+        .state()
+        .workspace
+        .document()
+        .steps
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    for (at, id) in ids.iter().enumerate() {
+        h.state_mut()
+            .workspace
+            .change("name", |d| d.look_mut(*id).name = format!("Part {at}"));
+    }
+    settle(&mut h);
+    h.get_by_label("Part 0").click();
+    h.run_steps(2);
+    h.get_by_label("Part 9")
+        .click_modifiers(egui::Modifiers::SHIFT);
+    h.run_steps(2);
+    assert_eq!(h.state().workspace.selection, ids);
+    // One label for them all, not one each.
+    assert!(h.query_by_label_contains("10 ×").is_some());
+}

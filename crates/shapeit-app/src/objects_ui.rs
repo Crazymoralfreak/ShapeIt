@@ -18,6 +18,9 @@ pub struct ObjectsUi {
     pub focus: Option<StepId>,
     /// The name being typed, and whether the field has had the focus.
     rename: Option<(Renamed, String, bool)>,
+    /// The bodies as the list showed them this frame, top to bottom: what a
+    /// click with Shift takes a run of.
+    listed: Vec<StepId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +39,8 @@ enum Kind {
 
 enum Do {
     Pick(StepId, Kind, bool),
+    /// Every body from the one clicked before to this one.
+    Range(StepId),
     Rename(Renamed, String),
     Named(Renamed, String),
     Hidden(Vec<StepId>, bool),
@@ -330,6 +335,7 @@ impl ShapeItApp {
         if rows.is_empty() {
             ui.label(RichText::new(self.tr.tr("bodies-empty")).color(palette.text_muted));
         }
+        self.objects_ui.listed.clear();
         let mut wanted = Vec::new();
         let mut groups: BTreeMap<String, Vec<(StepId, Kind)>> = BTreeMap::new();
         let mut loose = Vec::new();
@@ -462,6 +468,30 @@ impl ShapeItApp {
         }
     }
 
+    /// Adds every body listed between the one picked last and `id`.
+    fn pick_run(&mut self, id: StepId) {
+        let listed = &self.objects_ui.listed;
+        let place = |body: &StepId| listed.iter().position(|b| b == body);
+        let from = self
+            .objects_ui
+            .focus
+            .filter(|b| self.workspace.selection.contains(b))
+            .or_else(|| self.workspace.selection.last().copied());
+        let run: Vec<StepId> = match (from.and_then(|b| place(&b)), place(&id)) {
+            (Some(a), Some(b)) if a <= b => listed[a..=b].to_vec(),
+            (Some(a), Some(b)) => listed[b..=a].iter().rev().copied().collect(),
+            _ => {
+                self.objects_ui.focus = Some(id);
+                vec![id]
+            }
+        };
+        for body in run {
+            if !self.workspace.selection.contains(&body) {
+                self.workspace.select(Some(body), true);
+            }
+        }
+    }
+
     fn object_row(
         &mut self,
         ui: &mut egui::Ui,
@@ -530,12 +560,18 @@ impl ShapeItApp {
                 .sense(egui::Sense::click_and_drag());
             let response = ui.add(row);
             response.dnd_set_drag_payload(id);
+            if kind == Kind::Body {
+                self.objects_ui.listed.push(id);
+            }
             if response.double_clicked() {
                 wanted.push(Do::Rename(Renamed::Object(id), name.clone()));
             } else if response.clicked() {
                 let held = crate::keys::clicked_with(ui);
-                let add = held.shift || held.command;
-                wanted.push(Do::Pick(id, kind, add));
+                wanted.push(if held.shift && kind == Kind::Body {
+                    Do::Range(id)
+                } else {
+                    Do::Pick(id, kind, held.shift || held.command)
+                });
             }
             // The menu acts on the whole selection when the row is in it.
             let those = if kind == Kind::Body && self.workspace.selection.contains(&id) {
@@ -614,6 +650,7 @@ impl ShapeItApp {
 
     fn object_action(&mut self, action: Do) {
         match action {
+            Do::Range(id) => self.pick_run(id),
             Do::Pick(id, kind, add) => {
                 self.objects_ui.focus = Some(id);
                 match kind {

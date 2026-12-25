@@ -180,10 +180,18 @@ pub fn draw(
         labels.push(label);
     }
     // Whole bodies selected without a part of them: size and volume.
-    for body in &workspace.selection {
-        if workspace.parts.iter().any(|(b, _)| b == body) {
-            continue;
-        }
+    let whole: Vec<StepId> = workspace
+        .selection
+        .iter()
+        .copied()
+        .filter(|body| !workspace.parts.iter().any(|(b, _)| b == body))
+        .collect();
+    // Many of them would hide the model under their labels: one for all.
+    let many = whole.len() > APART;
+    if many && let Some(label) = all_of(sizes, workspace, &whole, &screen) {
+        labels.push(label);
+    }
+    for body in whole.iter().filter(|_| !many) {
         let Some(mass) = workspace.built.mass.get(body) else {
             continue;
         };
@@ -250,6 +258,38 @@ pub fn draw(
         });
     }
     place(ui, scene, labels)
+}
+
+/// How many bodies are selected, the box round them all and their volume.
+fn all_of(
+    sizes: &Sizes<'_>,
+    workspace: &Workspace,
+    bodies: &[StepId],
+    screen: &impl Fn(DVec3) -> Option<egui::Pos2>,
+) -> Option<Label> {
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    let (mut volume, mut exact) = (0.0, true);
+    for body in bodies {
+        let mass = workspace.built.mass.get(body)?;
+        for i in 0..3 {
+            lo[i] = lo[i].min(mass.min[i]);
+            hi[i] = hi[i].max(mass.max[i]);
+        }
+        volume += mass.volume;
+        exact &= !workspace.built.faceted.contains(body);
+    }
+    let approx = |t: String| if exact { t } else { format!("≈ {t}") };
+    let top = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, hi[2]];
+    Some(Label {
+        anchor: screen_of(top, screen)?,
+        lines: vec![
+            format!("{} ×", bodies.len()),
+            approx(sizes.sides(&[hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]])),
+            approx(format!("V {}", sizes.volume(volume))),
+        ],
+        kind: Kind::Selected,
+        editable: None,
+    })
 }
 
 /// How many are selected, and their size when they all have the same one.
