@@ -1045,6 +1045,7 @@ feature-thread-own = Own
 feature-thread-diameter = Nominal diameter
 feature-thread-pitch = Pitch
 feature-thread-length = Length (empty: whole)
+step-thread-length = Length (0: whole)
 feature-thread-all-like = All faces like this one
 feature-thread-flip = From the other end
 feature-thread-real = Cut real turns

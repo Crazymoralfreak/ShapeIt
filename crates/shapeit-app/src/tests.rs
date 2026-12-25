@@ -7934,3 +7934,42 @@ fn several_round_faces_picked_are_offered_to_be_moved_and_threaded() {
     assert_eq!(card.like.len(), 1);
     assert!(card.all_like);
 }
+
+#[test]
+fn a_thread_step_is_changed_in_all_it_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let workspace = &mut h.state_mut().workspace;
+    for (name, args) in [
+        ("model.box", serde_json::json!({ "size": [30, 30, 20] })),
+        (
+            "model.hole",
+            serde_json::json!({ "body": "b1", "at": [15, 15, 20], "diameter": 10.2 }),
+        ),
+        (
+            "model.thread",
+            serde_json::json!({ "body": "b1", "face": [20.1, 15, 10], "diameter": 12, "pitch": 1.75 }),
+        ),
+    ] {
+        let c = shapeit_document::commands::command(workspace.document(), name, &args).unwrap();
+        workspace.change(name, |d| shapeit_document::commands::apply(d, c));
+    }
+    settle(&mut h);
+    let step = h.state().workspace.document().steps.last().unwrap().id;
+    h.state_mut().open_step(step);
+    h.run_steps(2);
+    h.get_by_label("Pitch");
+    h.get_by_label("Length (0: whole)");
+    h.get_by_label("From the other end").click();
+    settle(&mut h);
+    let edited = h.state().workspace.document().step(step).unwrap();
+    assert!(matches!(
+        edited.operation,
+        shapeit_document::Operation::Thread {
+            flip: true,
+            real: false,
+            length: None,
+            ..
+        }
+    ));
+}

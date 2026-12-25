@@ -135,6 +135,59 @@ impl ShapeItApp {
         }
     }
 
+    /// What a thread has besides its diameter. A length or a gap of zero is
+    /// none: the whole face, and no play.
+    fn thread_step_fields(&self, ui: &mut egui::Ui, value: &mut Value) -> bool {
+        let Some(map) = value.as_object_mut() else {
+            return false;
+        };
+        let units = self.workspace.document().units;
+        let per = units.millimetres();
+        let unit = crate::units::unit_name(&self.tr, units);
+        let mut changed = false;
+        let real = map.get("real") == Some(&Value::Bool(true));
+        let mut length = |ui: &mut egui::Ui, key: &str, name: String| {
+            let mut shown = map.get(key).and_then(Value::as_f64).unwrap_or(0.0) / per;
+            ui.horizontal(|ui| {
+                let label = ui.label(name);
+                let drag = egui::DragValue::new(&mut shown)
+                    .speed(0.1)
+                    .range(0.0..=f64::MAX)
+                    .update_while_editing(false)
+                    .custom_parser(|text| shapeit_numbers::evaluate_plain(text).ok())
+                    .suffix(format!(" {unit}"));
+                if ui.add(drag).labelled_by(label.id).changed() {
+                    if shown > 0.0 || key == "pitch" {
+                        map.insert(key.to_owned(), Value::from(shown * per));
+                    } else {
+                        map.remove(key);
+                    }
+                    changed = true;
+                }
+            });
+        };
+        length(ui, "pitch", self.tr.tr("feature-thread-pitch"));
+        length(ui, "length", self.tr.tr("step-thread-length"));
+        if real {
+            length(ui, "gap", self.tr.tr("feature-thread-gap"));
+        }
+        for (key, name) in [
+            ("flip", "feature-thread-flip"),
+            ("real", "feature-thread-real"),
+        ] {
+            let mut on = map.get(key) == Some(&Value::Bool(true));
+            if ui.checkbox(&mut on, self.tr.tr(name)).changed() {
+                map.insert(key.to_owned(), Value::Bool(on));
+                // A gap is only of real turns.
+                if key == "real" && !on {
+                    map.remove("gap");
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub(crate) fn step_panel(&mut self, ui: &mut egui::Ui) {
         let Some(id) = self.edited.as_ref().map(|e| e.step) else {
             return;
@@ -154,9 +207,12 @@ impl ShapeItApp {
         let Ok(mut value) = serde_json::to_value(&operation) else {
             return;
         };
+        let thread = matches!(operation, Operation::Thread { .. });
         let mut fields = Vec::new();
         let hole = matches!(operation, Operation::Hole { .. });
         numbers(&value, "", hole, &mut fields);
+        // A thread's pitch is a length and its own field, below.
+        fields.retain(|f| !(thread && f.key == "pitch"));
         if fields.is_empty() {
             ui.label(self.tr.tr("step-nothing-to-change"));
         }
@@ -210,6 +266,9 @@ impl ShapeItApp {
                     ui.end_row();
                 }
             });
+        if thread {
+            changed |= self.thread_step_fields(ui, &mut value);
+        }
         if changed && !self.refuse_read_only() {
             match serde_json::from_value::<Operation>(value) {
                 Ok(new) => {
