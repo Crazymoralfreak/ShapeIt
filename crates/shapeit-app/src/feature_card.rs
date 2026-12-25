@@ -104,6 +104,8 @@ pub enum Kind {
     },
     /// Regions of the card's sketch carried along the sketch `path`;
     /// `choices` are the sketches that can be the path.
+    /// A round tube along the sketch: diameter and wall.
+    Tube,
     Sweep {
         choices: Vec<StepId>,
         path: StepId,
@@ -230,6 +232,7 @@ impl Kind {
             Kind::Move { .. } => "cmd-move-along",
             Kind::Hole { .. } => "cmd-hole",
             Kind::Sweep { .. } => "cmd-sweep",
+            Kind::Tube => "cmd-tube",
             Kind::Loft { .. } => "cmd-loft",
             Kind::Scale { .. } => "cmd-scale",
             Kind::Copy { .. } => "cmd-copy",
@@ -810,6 +813,17 @@ impl FeatureCard {
                 }
                 return ("sheet.cut", args);
             }
+            Kind::Tube => {
+                return (
+                    "model.tube",
+                    json!({
+                        "path": format!("s{}", self.sketch.0),
+                        "diameter": length,
+                        "wall": crate::units::typed_length(&self.head_size, self.units),
+                        "combine": combine,
+                    }),
+                );
+            }
             Kind::Extrude | Kind::Revolve | Kind::Sweep { .. } | Kind::Loft { .. } => {}
         }
         let sketch = format!("s{}", self.sketch.0);
@@ -880,6 +894,20 @@ impl FeatureCard {
                     Kind::Revolve => self.revolve_fields(ui, tr, lines),
                     Kind::Extrude => self.extrude_fields(ui, tr),
                     Kind::Sweep { .. } => self.path_fields(ui, tr),
+                    Kind::Tube => {
+                        let unit = crate::units::unit_name(tr, self.units);
+                        Self::length_field(
+                            ui,
+                            &tr.tr("feature-diameter"),
+                            &mut self.distance,
+                            &unit,
+                        ) | Self::length_field(
+                            ui,
+                            &tr.tr("feature-wall"),
+                            &mut self.head_size,
+                            &unit,
+                        )
+                    }
                     Kind::Loft { .. } => self.section_fields(ui, tr),
                     Kind::Fillet { .. } => Self::length_field(
                         ui,
@@ -994,7 +1022,11 @@ impl FeatureCard {
                 }
                 let sweeps = matches!(
                     self.kind,
-                    Kind::Extrude | Kind::Revolve | Kind::Sweep { .. } | Kind::Loft { .. }
+                    Kind::Extrude
+                        | Kind::Revolve
+                        | Kind::Sweep { .. }
+                        | Kind::Loft { .. }
+                        | Kind::Tube
                 );
                 if sweeps {
                     let label = ui.label(tr.tr("feature-combine"));

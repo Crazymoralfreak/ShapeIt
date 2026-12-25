@@ -8340,3 +8340,38 @@ fn a_smooth_curve_takes_typed_points_and_closes_on_the_first() {
         )
     ));
 }
+
+#[test]
+fn a_tube_is_made_along_a_smooth_curve_drawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.run_steps(40);
+    h.key_press(egui::Key::B);
+    h.run_steps(3);
+    for point in ["0;0", "60;30", "120;-10", "180;20"] {
+        h.event(egui::Event::Text(point.into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        settle(&mut h);
+    }
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    settle(&mut h);
+    h.get_by_label("Tube").click();
+    h.run_steps(5);
+    settle(&mut h);
+    let card = h.state().feature.as_ref().unwrap();
+    assert_eq!(card.kind, crate::feature_card::Kind::Tube);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    assert!(h.state().workspace.built.errors.is_empty());
+    let mass = h.state().workspace.built.mass.values().next().unwrap();
+    // 20 mm across with 2 mm walls, something over 180 mm long.
+    let ring = std::f64::consts::PI * (100.0 - 64.0);
+    assert!(mass.volume > ring * 180.0 && mass.volume < ring * 260.0);
+}

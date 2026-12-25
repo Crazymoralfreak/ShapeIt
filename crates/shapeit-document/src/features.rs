@@ -135,6 +135,17 @@ pub(crate) const SPECS: &[Spec] = &[
         ],
     },
     Spec {
+        name: "model.tube",
+        summary: "A round tube along `path` (a sketch whose curves make one chain: lines, arcs, splines): `diameter` outside, `wall` thick (0: a rod).",
+        args: &[
+            arg("path", "sketch", ""),
+            arg("diameter", "number", "mm"),
+            optional("wall", "number", "mm", "0"),
+            COMBINE,
+            TARGET,
+        ],
+    },
+    Spec {
         name: "model.loft",
         summary: "Joins a region of `sketch` through one region of each sketch in `sections`, in order; each profile one loop without holes.",
         args: &[
@@ -485,6 +496,40 @@ fn combine_and_target(
     Ok((combine, target))
 }
 
+/// A tube is a sweep that needs no profile drawn: the path alone.
+fn tube_operation(
+    document: &Document,
+    spec: &Spec,
+    args: &Value,
+) -> Result<Operation, CommandError> {
+    let path = step_arg(document, spec, args, "path")?;
+    let diameter = number(spec, args, "diameter", None)?;
+    let wall = number(spec, args, "wall", Some(0.0))?;
+    if !(diameter >= 0.1 && wall >= 0.0 && wall * 2.0 < diameter) {
+        return Err(bad(
+            "a tube needs a diameter, and a wall thinner than half of it",
+        ));
+    }
+    let (combine, target) = combine_and_target(
+        document,
+        args,
+        &Sketch::new(shapeit_sketch::SketchPlane::xy()),
+    )?;
+    Ok(Operation::Sweep {
+        sketch: path,
+        regions: Vec::new(),
+        path,
+        diameter,
+        wall,
+        // Auto would cut a body the path starts on; a tube is a part.
+        combine: match combine {
+            Combine::Auto => Combine::New,
+            chosen => chosen,
+        },
+        target,
+    })
+}
+
 /// Command `spec.name` as the step it adds.
 pub(crate) fn operation(
     document: &Document,
@@ -493,6 +538,9 @@ pub(crate) fn operation(
 ) -> Result<Operation, CommandError> {
     if matches!(spec.name, "model.fillet" | "model.chamfer") {
         return edge_operation(document, spec, args);
+    }
+    if spec.name == "model.tube" {
+        return tube_operation(document, spec, args);
     }
     if matches!(
         spec.name,
@@ -553,6 +601,8 @@ pub(crate) fn operation(
             sketch: sketch_step,
             regions,
             path: step_arg(document, spec, args, "path")?,
+            diameter: 0.0,
+            wall: 0.0,
             combine,
             target,
         }),
@@ -1304,9 +1354,25 @@ fn path_before(document: &Document, id: StepId, step: StepId) -> Result<Vec<[f64
                                     })
                                     .collect()
                             }
+                            Geometry::Spline {
+                                points,
+                                spline,
+                                closed,
+                            } => {
+                                let through: Vec<[f64; 2]> =
+                                    points.iter().map(|p| sketch.at(*p)).collect();
+                                let mut line = shapeit_sketch::regions::spline_points(
+                                    &through, *spline, *closed,
+                                );
+                                if *closed {
+                                    line.extend(line.first().copied());
+                                }
+                                line
+                            }
+                            Geometry::Point { .. } => continue,
                             _ => {
                                 return Err(bad(format!(
-                                    "the path {} may hold only lines and arcs",
+                                    "the path {} may hold only lines, arcs and splines",
                                     step_id(id)
                                 )));
                             }
@@ -1567,6 +1633,15 @@ pub(crate) fn apply(
         .filter(|b| !b.is_exact())
         .cloned();
     let swept = isolate::run(limit, cancel, move || -> Result<Body, CoreError> {
+        if let Operation::Sweep { diameter, wall, .. } = operation_copy
+            && diameter > 0.0
+        {
+            let tube = Body::route(&path, diameter, wall, 0.0)?;
+            return match &meshed {
+                Some(target) => tube.meshed_beside(target),
+                None => Ok(tube),
+            };
+        }
         let mut body: Option<Body> = None;
         for profile in profiles(&sketch, &chosen)? {
             let next = match &operation_copy {
@@ -1576,6 +1651,7 @@ pub(crate) fn apply(
                     profile.revolve(point, direction, *degrees)?
                 }
                 Operation::Sweep { .. } => profile.sweep(&path)?,
+                // (A tube was made before this.)
                 Operation::Loft { .. } => {
                     let mut all = vec![profile];
                     all.extend(sections.iter().cloned());

@@ -162,6 +162,8 @@ pub enum SketchAction {
     Outside(egui::Pos2),
     /// Leave sketch mode and sweep the chosen regions (all when none):
     /// extrude, or revolve about the chosen line if one is.
+    /// A tube along the curves of this sketch.
+    Tube,
     Sweep {
         revolve: bool,
         regions: Vec<[f64; 2]>,
@@ -2185,6 +2187,13 @@ impl SketchMode {
                                     regions: self.regions.clone(),
                                     axis: line.cloned(),
                                 });
+                            }
+                            if ui
+                                .button(tr.tr("cmd-tube"))
+                                .on_hover_text(tr.tr("sketch-tube-hint"))
+                                .clicked()
+                            {
+                                actions.push(SketchAction::Tube);
                             }
                             ui.separator();
                             let done = egui::RichText::new(tr.tr("sketch-done"))

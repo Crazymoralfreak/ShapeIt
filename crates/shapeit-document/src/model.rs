@@ -15,6 +15,11 @@ pub const MAX_ID: u64 = 1 << 53;
 
 /// A step of the history. A body is known by the id of the step that made
 /// it, so steps can refer to bodies made before them.
+/// A number that was not given, and is not written to the file.
+pub(crate) fn none(value: &f64) -> bool {
+    *value == 0.0
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct StepId(pub u64);
@@ -106,6 +111,13 @@ pub enum Operation {
         regions: Vec<[f64; 2]>,
         /// A sketch (on a plane or in space) whose curves make one chain.
         path: StepId,
+        /// Above zero: a round tube of this outer diameter runs along the
+        /// path, and no profile of a sketch is carried.
+        #[serde(default, skip_serializing_if = "crate::model::none")]
+        diameter: f64,
+        /// The wall of that tube; zero makes a rod.
+        #[serde(default, skip_serializing_if = "crate::model::none")]
+        wall: f64,
         #[serde(default)]
         combine: crate::features::Combine,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1749,6 +1749,11 @@ impl ShapeItApp {
         match action {
             SketchAction::Exit => self.sketch = None,
             SketchAction::Outside(at) => self.leave_sketch_for(at),
+            SketchAction::Tube => {
+                if let Some(mode) = self.sketch.take() {
+                    self.open_feature(crate::feature_card::Kind::Tube, mode.step, Vec::new(), None);
+                }
+            }
             SketchAction::Sweep {
                 revolve,
                 regions,
@@ -1900,6 +1905,14 @@ impl ShapeItApp {
         let mut card = crate::feature_card::FeatureCard::new(kind, sketch, regions.clone(), axis)
             .with_units(self.workspace.document().units)
             .recall(&self.settings.last);
+        if card.kind == crate::feature_card::Kind::Tube {
+            let units = self.workspace.document().units;
+            card.distance = crate::units::length_text(20.0, units);
+            card.head_size = crate::units::length_text(2.0, units);
+            card.combine = shapeit_document::features::Combine::New;
+            self.viewport
+                .set_view(shapeit_render::camera::StandardView::Isometric);
+        }
         if card.kind == crate::feature_card::Kind::Extrude
             && let Some(Operation::Sketch { sketch }) =
                 self.workspace.document().step(sketch).map(|s| &s.operation)

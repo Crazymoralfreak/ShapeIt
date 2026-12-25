@@ -53,8 +53,9 @@ fn distance(a: V3, b: V3) -> f64 {
 
 /// The run through `points` with corners of `radius` (0: sharp).
 pub fn run(points: &[V3], radius: f64) -> Result<Run> {
-    if points.len() < 2 || points.len() > 200 {
-        return Err(bad("a route needs 2 to 200 points"));
+    // A smooth curve drawn in a sketch comes as many short chords.
+    if points.len() < 2 || points.len() > 4000 {
+        return Err(bad("a route needs 2 to 4000 points"));
     }
     if !(radius.is_finite() && radius >= 0.0) || points.iter().flatten().any(|v| !v.is_finite()) {
         return Err(bad("a route needs finite points and a radius of 0 or more"));
