@@ -523,8 +523,12 @@ impl ShapeItApp {
             if hidden {
                 text = text.color(palette.text_muted);
             }
-            let response = ui
-                .add(egui::Button::selectable(selected, text).sense(egui::Sense::click_and_drag()));
+            // A long name is cut: it must not push the panel wider and the
+            // drawing tools along with it.
+            let row = egui::Button::selectable(selected, text)
+                .truncate()
+                .sense(egui::Sense::click_and_drag());
+            let response = ui.add(row);
             response.dnd_set_drag_payload(id);
             if response.double_clicked() {
                 wanted.push(Do::Rename(Renamed::Object(id), name.clone()));

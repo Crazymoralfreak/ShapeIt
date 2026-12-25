@@ -8574,3 +8574,30 @@ fn a_pasted_outline_closes() {
     assert_eq!(sketch.curves.len(), 4);
     assert_eq!(shapeit_sketch::regions::regions(&sketch).len(), 1);
 }
+
+/// A long name is cut in the list; the view beside it stays where it was.
+#[test]
+fn a_long_name_does_not_move_the_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.cylinder",
+        &serde_json::json!({ "radius": 5, "height": 10 }),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let view = |h: &Harness<'static, ShapeItApp>| h.state().viewport.last.clone().unwrap().0;
+    let before = view(&h);
+    let block = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.change("name", |d| {
+        d.look_mut(block).name = "Тарелки клапанных пружин выпускных ".repeat(4);
+    });
+    settle(&mut h);
+    h.run_steps(3);
+    assert_eq!(view(&h), before);
+}
