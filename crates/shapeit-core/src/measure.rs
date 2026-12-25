@@ -632,11 +632,25 @@ impl Cylinder {
 }
 
 pub(crate) fn fit_cylinder(mesh: &Mesh, faces: &[usize]) -> Option<Cylinder> {
+    let runs = faces.iter().filter_map(|&f| <[_]>::get(&mesh.faces, f));
+    fit_triangles(
+        mesh,
+        runs.flat_map(|&(start, end)| start as usize..end as usize),
+        None,
+    )
+}
+
+/// The cylinder the triangles numbered `triangles` lie on, if they do.
+/// `along`, when the axis is already known, is not estimated again.
+pub(crate) fn fit_triangles(
+    mesh: &Mesh,
+    triangles: impl Iterator<Item = usize>,
+    along: Option<Vector3>,
+) -> Option<Cylinder> {
     let mut corners: Vec<Point3> = Vec::new();
     let mut normals: Vec<Vector3> = Vec::new();
     let mut areas: Vec<f64> = Vec::new();
-    let runs = faces.iter().filter_map(|&f| <[_]>::get(&mesh.faces, f));
-    for t in runs.flat_map(|&(start, end)| start as usize..end as usize) {
+    for t in triangles {
         let mut tri = [Point3::new(0.0, 0.0, 0.0); 3];
         for (k, corner) in tri.iter_mut().enumerate() {
             let i = *<[_]>::get(&mesh.indices, t * 3 + k)? as usize;
@@ -654,7 +668,7 @@ pub(crate) fn fit_cylinder(mesh: &Mesh, faces: &[usize]) -> Option<Cylinder> {
     if normals.len() < 2 || corners.len() < 6 {
         return None;
     }
-    let axis = least_direction(&normals);
+    let axis = along.unwrap_or_else(|| least_direction(&normals));
     // A cut leaves needles whose corners are on the wall but which lean
     // across it; only a real share of the area speaks against the fit.
     let leaning: f64 = normals

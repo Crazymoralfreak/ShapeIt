@@ -3,11 +3,12 @@
 
 use std::f64::consts::PI;
 
-use monstertruck_modeling::{InnerSpace, Vector3};
+use monstertruck_modeling::{InnerSpace, Point3, Vector3};
 
 use crate::error::{CoreError, ErrorKind};
 use crate::faces::{Kind, bulges};
-use crate::measure::fit_cylinder;
+use crate::measure::{fit_cylinder, fit_triangles};
+use crate::push_pull::triangle_distance;
 use crate::{Body, Boolean, Result};
 
 /// Steps round a turn, and along one pitch.
@@ -27,6 +28,9 @@ pub fn profile(u: f64) -> f64 {
         1.0 - flank(11.0 / 16.0)
     }
 }
+
+/// How far round a point its wall is looked for, mm.
+const NEAR: f64 = 2.5;
 
 /// A round wall: its base, axis, radius, height and whether it bulges out.
 type Wall = ([f64; 3], [f64; 3], f64, f64, bool);
@@ -70,6 +74,83 @@ impl Body {
     }
 
     /// The same with the mesh at the display tolerance at hand, for asking
+    /// The round wall right at `at`, from the triangles within a little of
+    /// it: a long wall that turns, cross holes and cuts have joined into a
+    /// face of no one shape is still a cylinder where nothing happened to
+    /// it. It runs as far as triangles lie on that cylinder.
+    fn wall_at(
+        &self,
+        mesh: &crate::Mesh,
+        at: [f64; 3],
+        reach: f64,
+        fits: impl Fn(f64, bool) -> bool,
+    ) -> Option<Wall> {
+        let point = Point3::new(at[0], at[1], at[2]);
+        let corners = |t: usize| {
+            let c = mesh.indices.get(3 * t..3 * t + 3)?;
+            Some([0, 1, 2].map(|i| {
+                let q = mesh.positions[c[i] as usize];
+                Point3::new(f64::from(q[0]), f64::from(q[1]), f64::from(q[2]))
+            }))
+        };
+        let count = mesh.indices.len() / 3;
+        let near: Vec<usize> = (0..count)
+            .filter(|&t| {
+                corners(t).is_some_and(|[a, b, c]| triangle_distance(point, a, b, c) < NEAR)
+            })
+            .collect();
+        let mut found = fit_triangles(mesh, near.iter().copied(), None)?;
+        // A short arc of long facets gives an axis a hair off, which over a
+        // long bore is most of a millimetre: along a main axis it is meant.
+        let straight = [Vector3::unit_x(), Vector3::unit_y(), Vector3::unit_z()]
+            .into_iter()
+            .find(|main| found.axis.dot(*main).abs() > 1.0 - 1e-5);
+        if let Some(main) = straight {
+            let main = if found.axis.dot(main) < 0.0 {
+                -main
+            } else {
+                main
+            };
+            found = fit_triangles(mesh, near.iter().copied(), Some(main))?;
+        }
+        let off = |p: Point3| {
+            let d = p - found.base;
+            (d - found.axis * d.dot(found.axis)).magnitude()
+        };
+        if (off(point) - found.radius).abs() > reach {
+            return None;
+        }
+        let slack = found.radius * 3e-3 + 1e-3;
+        let (mut low, mut high, mut facing) = (f64::INFINITY, f64::NEG_INFINITY, 0.0);
+        for t in 0..count {
+            let Some(tri) = corners(t) else { continue };
+            if tri.iter().any(|&p| (off(p) - found.radius).abs() > slack) {
+                continue;
+            }
+            for p in tri {
+                let along = (p - found.base).dot(found.axis);
+                low = low.min(along);
+                high = high.max(along);
+            }
+            // Which way the wall looks, by area.
+            let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]);
+            let d = tri[0] - found.base;
+            facing += n.dot(d - found.axis * d.dot(found.axis));
+        }
+        let convex = facing > 0.0;
+        if low >= high || !fits(found.radius, convex) {
+            return None;
+        }
+        let base = found.base + found.axis * low;
+        Some((
+            [base.x, base.y, base.z],
+            [found.axis.x, found.axis.y, found.axis.z],
+            found.radius,
+            high - low,
+            convex,
+        ))
+    }
+
     /// The round wall that ran through `at` before turns were cut there:
     /// its surface would pass through the point, and from where it now
     /// runs to the point the body keeps within `depth` of that surface, as
@@ -177,11 +258,15 @@ impl Body {
         // wall it was on still runs past it.
         let (base, axis, radius, height, convex) = match at_point {
             Ok(wall) => wall,
-            Err(e) => self
-                .wall_before(mesh, at, reach, 0.7 * pitch, |radius, convex| {
-                    fits(radius, convex).is_ok()
-                })
-                .ok_or(e)?,
+            Err(e) => {
+                // The caller's reach is for finding a face at all: a wall
+                // behind the point is another matter.
+                let reach = reach.min(0.5);
+                let fits = |radius, convex| fits(radius, convex).is_ok();
+                self.wall_at(mesh, at, reach, fits)
+                    .or_else(|| self.wall_before(mesh, at, reach, 0.7 * pitch, fits))
+                    .ok_or(e)?
+            }
         };
         let length = length.map_or(height, |l| l.min(height));
         let (base, axis) = if flip {

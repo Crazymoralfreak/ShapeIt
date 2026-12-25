@@ -160,7 +160,7 @@ impl Body {
 }
 
 /// The distance from `p` to the triangle `a b c`.
-fn triangle_distance(p: Point3, a: Point3, b: Point3, c: Point3) -> f64 {
+pub(crate) fn triangle_distance(p: Point3, a: Point3, b: Point3, c: Point3) -> f64 {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let n = ab.cross(ac);
     let area = n.magnitude();
