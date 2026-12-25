@@ -161,3 +161,31 @@ fn a_saved_model_keeps_the_links() {
     again.rebuild_all(&d);
     assert!((volume(&again, 2) - volume(&again, 1)).abs() < 1e-6);
 }
+
+#[test]
+fn a_mated_copy_stays_where_it_was_put_and_goes_on_following() {
+    let mut d = pair();
+    with(
+        &mut d,
+        "model.box",
+        json!({ "size": [40, 40, 10], "at": [0, 100, 0] }),
+    );
+    // The bottom of the copy onto the top of the third body.
+    with(
+        &mut d,
+        "assembly.mate",
+        json!({ "bodies": ["b2"], "mates": [
+            { "kind": "coincident", "at": [110, 10, 0], "to": "b3", "to_at": [20, 120, 10] }
+        ]}),
+    );
+    let placed = low(&built(&d), 2);
+    assert!((placed[2] - 10.0).abs() < 0.2, "{placed:?}");
+    with(
+        &mut d,
+        "model.hole",
+        json!({ "body": "b1", "at": [10, 10, 10], "diameter": 6 }),
+    );
+    let model = built(&d);
+    near(low(&model, 2), placed);
+    assert!((volume(&model, 2) - volume(&model, 1)).abs() < 1e-6);
+}
