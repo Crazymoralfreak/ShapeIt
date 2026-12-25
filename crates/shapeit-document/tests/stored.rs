@@ -111,3 +111,33 @@ fn the_stored_model_does_not_grow_with_the_history() {
     // The end and one point before it, however long the history.
     assert!(stored < 3 * body + 4096, "{stored} against {body}");
 }
+
+#[test]
+fn a_model_opened_from_its_file_is_stored_again_after_more_steps() {
+    let mut document = plate(30);
+    let mut model = Model::new();
+    model.set_keep(5);
+    model.rebuild_all(&document);
+    let bytes = model.snapshot(&document).unwrap();
+
+    let mut opened = Model::new();
+    opened.set_keep(5);
+    assert_eq!(opened.restore(&document, &bytes), document.steps.len());
+    opened.rebuild_all(&document);
+    for i in 0..2 {
+        with(
+            &mut document,
+            "model.move",
+            json!({ "bodies": ["b1"], "offset": [i + 1, 0, 0] }),
+        );
+        opened.rebuild_all(&document);
+    }
+    let bytes = opened
+        .snapshot(&document)
+        .expect("the end state is stored whatever else is held");
+    let mut again = Model::new();
+    again.set_keep(5);
+    assert_eq!(again.restore(&document, &bytes), document.steps.len());
+    again.rebuild_all(&document);
+    assert!((volume(&again) - volume(&opened)).abs() < 1e-6);
+}

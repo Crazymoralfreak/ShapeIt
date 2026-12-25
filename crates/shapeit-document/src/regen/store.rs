@@ -93,10 +93,12 @@ impl Model {
         }
         let mut blobs: Vec<Vec<u8>> = Vec::new();
         let mut points = Vec::new();
-        for at in [done.checked_sub(self.keep()), Some(done)] {
-            let Some(at) = at.filter(|&at| at > 0) else {
-                continue;
-            };
+        // The end, and the nearest earlier step still in memory from where
+        // the last steps can be built again. After a restore there may be
+        // none: the end is stored all the same.
+        let before = done.saturating_sub(self.keep());
+        let earlier = (1..=before).rev().find(|&at| self.cache[at - 1].held);
+        for at in earlier.into_iter().chain([done]) {
             let cached = self.cache.get(at - 1).filter(|c| c.held)?;
             let mut bodies = Vec::new();
             for (id, body) in &cached.bodies {
