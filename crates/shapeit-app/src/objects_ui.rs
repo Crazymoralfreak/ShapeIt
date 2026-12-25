@@ -72,7 +72,19 @@ pub fn name(tr: &Localizer, document: &Document, id: StepId) -> String {
                 })
                 .position(|s| s.id == id)
                 .map_or(0, |n| n + 1);
-            tr.tr_args("sketch-name", &[("number", &number.to_string())])
+            let number = number.to_string();
+            // What was made of the sketch says what it is for.
+            match made_of(document, id) {
+                Some((step, body)) => tr.tr_args(
+                    "sketch-used-name",
+                    &[
+                        ("body", &name(tr, document, body)),
+                        ("what", &crate::timeline::title(tr, document, step)),
+                        ("number", &number),
+                    ],
+                ),
+                None => tr.tr_args("sketch-name", &[("number", &number)]),
+            }
         }
         Some(Operation::Plane { .. }) => format!(
             "{} {}",
@@ -89,6 +101,40 @@ pub fn name(tr: &Localizer, document: &Document, id: StepId) -> String {
         }
         _ => tr.tr_args("object-name", &[("number", &id.0.to_string())]),
     }
+}
+
+/// The first step made of sketch `id`, and the body it works on.
+fn made_of(document: &Document, id: StepId) -> Option<(&shapeit_document::Step, StepId)> {
+    use shapeit_document::features::Pattern;
+    let at = document.steps.iter().position(|s| s.id == id)?;
+    document.steps[at + 1..].iter().find_map(|step| {
+        let body = match &step.operation {
+            Operation::Extrude { sketch, target, .. }
+            | Operation::Revolve { sketch, target, .. }
+                if *sketch == id =>
+            {
+                target.unwrap_or(step.id)
+            }
+            Operation::Sweep {
+                sketch,
+                path,
+                target,
+                ..
+            } if *sketch == id || *path == id => target.unwrap_or(step.id),
+            Operation::Loft {
+                sketch,
+                sections,
+                target,
+                ..
+            } if *sketch == id || sections.contains(&id) => target.unwrap_or(step.id),
+            Operation::Pattern {
+                body,
+                pattern: Pattern::Path { path, .. },
+            } if *path == id => *body,
+            _ => return None,
+        };
+        Some((step, body))
+    })
 }
 
 /// Whether a later step is built on `id`.

@@ -1130,6 +1130,7 @@ sketch-freedom = { $count ->
 }
 sketch-typing-hint = Type a length, or x;y, then Enter. Esc steps back.
 sketches-heading = Sketches
+sketch-used-name = { $body }: { $what } ({ $number })
 sketch-name = Sketch { $number }
 
 ## Import and export (phase 7)

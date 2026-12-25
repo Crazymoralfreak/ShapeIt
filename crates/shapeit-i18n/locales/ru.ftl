@@ -1139,6 +1139,7 @@ sketch-freedom = { $count ->
 }
 sketch-typing-hint = Введите длину или x;y и нажмите Enter. Esc — шаг назад.
 sketches-heading = Эскизы
+sketch-used-name = { $body }: { $what } ({ $number })
 sketch-name = Эскиз { $number }
 
 ## Импорт и экспорт (фаза 7)
