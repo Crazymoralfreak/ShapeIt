@@ -8552,3 +8552,25 @@ fn values_pasted_into_a_sketch_are_taken_one_to_a_line() {
     let sketch = h.state().workspace.sketch_of(step).unwrap();
     assert_eq!(sketch.curves.len(), 2);
 }
+
+/// A pasted outline closes on itself, though it all comes in one frame.
+#[test]
+fn a_pasted_outline_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    let step = h.state().sketch.as_ref().unwrap().step;
+    h.key_press(egui::Key::L);
+    h.run_steps(2);
+    h.event(egui::Event::Paste(
+        "0;0\n20;0\n20;10\n0;10\n0;0\n".to_owned(),
+    ));
+    h.run_steps(12);
+    settle(&mut h);
+    let sketch = h.state().workspace.sketch_of(step).unwrap();
+    assert_eq!(sketch.curves.len(), 4);
+    assert_eq!(shapeit_sketch::regions::regions(&sketch).len(), 1);
+}

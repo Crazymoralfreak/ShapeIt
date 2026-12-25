@@ -2094,6 +2094,8 @@ impl ShapeItApp {
                     Err(e) => {
                         card.error = Some(if no_target {
                             self.tr.tr("feature-needs-target")
+                        } else if e.code == "no_region" {
+                            self.tr.tr("feature-no-region")
                         } else {
                             e.message
                         });

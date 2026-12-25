@@ -448,6 +448,7 @@ cmd-revolve = Повернуть
 feature-distance = Расстояние
 feature-start-offset = Начать на расстоянии от эскиза
 feature-symmetric = Симметрично в обе стороны
+feature-no-region = В эскизе нет замкнутого контура. Проверьте, что концы линий сходятся.
 feature-axis-click = Ось — из списка или щелчком по линии в виде.
 feature-axis = Ось
 feature-axis-x = Ось X эскиза

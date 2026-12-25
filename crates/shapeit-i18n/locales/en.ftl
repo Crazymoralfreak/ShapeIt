@@ -448,6 +448,7 @@ cmd-revolve = Revolve
 feature-distance = Distance
 feature-start-offset = Start away from the sketch
 feature-symmetric = Symmetric, both ways
+feature-no-region = The sketch has no closed outline. Check that the line ends meet.
 feature-axis-click = Choose the axis from the list or click a line in the view.
 feature-axis = Axis
 feature-axis-x = Sketch X axis

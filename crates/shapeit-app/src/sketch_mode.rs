@@ -171,6 +171,27 @@ pub enum SketchAction {
     },
 }
 
+/// A pasted list of values as the keys that would have typed it: one to a
+/// line, Enter after each.
+fn typed_out(text: &str) -> impl Iterator<Item = egui::Event> {
+    let enter = egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let lines = text.split('\n').map(str::trim).enumerate();
+    lines.flat_map(move |(n, line)| {
+        // Enter before every line but the first; an empty line in the
+        // middle ends a curve, as Enter twice does.
+        let after = (n > 0).then(|| enter.clone());
+        after
+            .into_iter()
+            .chain((!line.is_empty()).then(|| egui::Event::Text(line.to_owned())))
+    })
+}
+
 /// What a plane button says of its plane.
 fn plane_key(name: &str) -> &'static str {
     match name {
@@ -187,6 +208,8 @@ pub struct SketchMode {
     spots: Vec<Spot>,
     /// Numbers typed for the shape being drawn.
     pub typed: String,
+    /// Keys not taken yet: a value waits for the one before it to be drawn.
+    waiting: Vec<egui::Event>,
     /// Ids of selected points and curves (`p3`, `c4`).
     pub selected: Vec<String>,
     /// A point being dragged and where it is now.
@@ -754,6 +777,7 @@ impl SketchMode {
             tool: Tool::Line,
             spots: Vec::new(),
             typed: String::new(),
+            waiting: Vec::new(),
             selected: Vec::new(),
             pattern: PatternForm::default(),
             dragging: None,
@@ -1137,21 +1161,18 @@ impl SketchMode {
         if self.editing.is_none() && self.takes_numbers() {
             // One key after another, in the order pressed: a slow frame
             // brings several values with their Enters at once.
-            let events = ui.input(|i| i.events.clone());
+            let mut events = std::mem::take(&mut self.waiting);
+            for event in ui.input(|i| i.events.clone()) {
+                match event {
+                    egui::Event::Paste(text) => events.extend(typed_out(&text)),
+                    event => events.push(event),
+                }
+            }
             let (mut escape, mut curve_ended) = (false, false);
-            for event in events {
+            let mut events = events.into_iter();
+            for event in events.by_ref() {
                 match event {
                     egui::Event::Text(text) => self.take_typed(&text),
-                    // A list of values is pasted one to a line, each taken
-                    // as if Enter followed it.
-                    egui::Event::Paste(text) => {
-                        for (n, line) in text.split('\n').enumerate() {
-                            if n > 0 && !self.typed.is_empty() {
-                                actions.extend(self.apply_typed(sketch, pointer));
-                            }
-                            self.take_typed(line);
-                        }
-                    }
                     egui::Event::Key {
                         key, pressed: true, ..
                     } => match key {
@@ -1167,12 +1188,21 @@ impl SketchMode {
                         egui::Key::Enter if self.typed.is_empty() => curve_ended = true,
                         egui::Key::Enter => {
                             actions.extend(self.apply_typed(sketch, pointer));
+                            // The next value builds on this one, which is
+                            // not in the sketch until the next frame.
+                            if !actions.is_empty() {
+                                break;
+                            }
                         }
                         egui::Key::Escape => escape = true,
                         _ => {}
                     },
                     _ => {}
                 }
+            }
+            self.waiting = events.collect();
+            if !self.waiting.is_empty() {
+                ui.ctx().request_repaint();
             }
             // While a number is typed the keys stay with the drawing: Tab
             // would otherwise walk to a button and Enter press it.
