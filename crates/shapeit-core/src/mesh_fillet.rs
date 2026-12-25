@@ -15,6 +15,8 @@ use crate::mesh::Mesh;
 const ARC: usize = 16;
 /// The fewest steps of a tool round a whole circle.
 const ROUND: usize = 96;
+/// How far off a chord a point may be and still lie on it, mm.
+const STRAIGHT: f64 = 1e-3;
 /// The share of a chosen chain that may be left sharp when its bits cannot
 /// be rounded: earlier roundings leave such crumbs at the corners.
 const CRUMBS: f64 = 0.05;
@@ -134,6 +136,21 @@ fn sides(mesh: &Mesh, a: Point3, b: Point3, tolerance: f64) -> Option<[Side; 2]>
     Some([first, second])
 }
 
+/// The pieces of a line once the points in the middle of a straight run
+/// are left out.
+fn corners(line: &[Point3]) -> usize {
+    let mut pieces = 0;
+    let mut from = line.first().copied();
+    for pair in line.windows(2).skip(1) {
+        let (here, next) = (pair[0], pair[1]);
+        if from.is_some_and(|f| off_segment(here, f, next) > STRAIGHT) {
+            pieces += 1;
+            from = Some(here);
+        }
+    }
+    pieces + 1
+}
+
 impl Edge {
     fn of(mesh: &Mesh, k: usize, tolerance: f64) -> Option<Edge> {
         let line: Vec<Point3> = mesh.edge_line(k).into_iter().map(point).collect();
@@ -196,7 +213,10 @@ impl Edge {
             })
             .sum();
         let closed = mesh.edge_closed(k) || turned > 6.0;
-        let segments = line.len() - 1;
+        // Booleans leave points along the chords of a circle; only the
+        // body's own corners count, or each rounding would make a finer
+        // tool than the one before it.
+        let segments = corners(&line).min(2 * ROUND);
         let (sweep, steps) = if closed {
             // In step with the body's own corners, so no slivers come of
             // the boolean.
@@ -567,6 +587,21 @@ mod tests {
         let done = body.fillet(&chain, 3.0, EdgeProfile::Round, 0.05).unwrap();
         let taken = body.mass_properties(0.01).volume - done.mass_properties(0.01).volume;
         assert!(taken > 50.0, "{taken}");
+    }
+
+    #[test]
+    fn points_along_a_straight_run_are_not_corners() {
+        let p = |x: f64, y: f64| Point3::new(x, y, 0.0);
+        let line = [
+            p(0.0, 0.0),
+            p(1.0, 0.0),
+            p(2.0, 0.0),
+            p(3.0, 0.0),
+            p(3.0, 2.0),
+            p(3.0, 3.0),
+        ];
+        assert_eq!(corners(&line), 2);
+        assert_eq!(corners(&line[..2]), 1);
     }
 
     #[test]

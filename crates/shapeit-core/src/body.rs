@@ -202,6 +202,22 @@ impl Body {
         matches!(self.shape, Shape::Exact(_))
     }
 
+    /// This body as a mesh, as fine as a boolean with `beside` would make
+    /// it. Tools for a body that is a mesh already are combined among
+    /// themselves far faster this way than by the kernel.
+    pub fn meshed_beside(&self, beside: &Body) -> Result<Body> {
+        let (a_min, a_max) = beside.bounding_box();
+        let (b_min, b_max) = self.bounding_box();
+        let size = (0..3)
+            .map(|i| (a_max[i].max(b_max[i]) - a_min[i].min(b_min[i])).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        let tolerance = (size * RELATIVE_TOLERANCE).max(MIN_TOLERANCE);
+        Ok(Body {
+            shape: Shape::Faceted(self.facets(tolerance)?),
+        })
+    }
+
     /// `self` combined with `other`: exactly when the kernel can, otherwise
     /// on fine meshes.
     pub fn boolean(&self, operation: Boolean, other: &Body) -> Result<Body> {
@@ -320,6 +336,8 @@ impl Body {
         // Faces meshed one by one can meet with a vertex of one lying on
         // an edge of the other.
         facets.close_t_junctions();
+        facets.check()?;
+        facets.thin();
         facets.check()?;
         Ok(facets)
     }
@@ -628,4 +646,26 @@ fn nudged(a: &Facets, operation: Boolean, b: &Facets) -> Option<Facets> {
         }
         a.boolean(operation, &grown).ok()
     })
+}
+
+#[cfg(test)]
+mod tessellation_tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+    use crate::Primitive;
+
+    #[test]
+    fn a_long_cylinder_needs_no_more_triangles_than_a_short_one() {
+        let triangles = |height: f64| {
+            let cylinder = Primitive::Cylinder {
+                radius: 43.0,
+                height,
+            }
+            .build([0.0; 3])
+            .unwrap();
+            cylinder.facets(0.14).unwrap().triangles.len()
+        };
+        let (short, long) = (triangles(90.0), triangles(1300.0));
+
+        assert!(long < 600 && long == short, "{short} {long}");
+    }
 }

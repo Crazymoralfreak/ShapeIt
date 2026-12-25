@@ -1562,6 +1562,10 @@ pub(crate) fn apply(
         }
     }
     let resolved_combine = resolved(operation);
+    let meshed = changes_target(combine, target)
+        .and_then(|t| before.get(&t))
+        .filter(|b| !b.is_exact())
+        .cloned();
     let swept = isolate::run(limit, cancel, move || -> Result<Body, CoreError> {
         let mut body: Option<Body> = None;
         for profile in profiles(&sketch, &chosen)? {
@@ -1580,6 +1584,10 @@ pub(crate) fn apply(
                 _ => {
                     return Err(CoreError::new(ErrorKind::InvalidInput, "not a sweep"));
                 }
+            };
+            let next = match &meshed {
+                Some(target) => next.meshed_beside(target)?,
+                None => next,
             };
             body = Some(match body {
                 None => next,

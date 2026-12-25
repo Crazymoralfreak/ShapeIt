@@ -164,6 +164,13 @@ impl Facets {
             welded.check()?;
             welded
         };
+        // A boolean leaves points along every seam it crossed.
+        let mut thinned = result.clone();
+        thinned.thin();
+        let result = match thinned.check() {
+            Ok(()) => thinned,
+            Err(_) => result,
+        };
         // A shape that only touches itself along an edge looks closed, but
         // nothing can be combined with it afterwards.
         result.manifold(0)?;
@@ -463,6 +470,166 @@ impl Facets {
             }
             self.triangles = triangles;
             self.faces = faces;
+        }
+    }
+
+    /// Takes out the vertices the shape does not need: inside a flat piece,
+    /// or in the middle of a straight stretch where two flat pieces meet.
+    /// The surface stays exactly where it was; a mesh of a cylinder or one
+    /// left by a boolean can be many times smaller for it.
+    pub(crate) fn thin(&mut self) {
+        let (min, max) = self.bounds();
+        let size = (0..3)
+            .map(|i| (max[i] - min[i]).max(0.0))
+            .fold(0.0, f64::max);
+        let near = (size * 1e-9).max(1e-9);
+        let mut around: Vec<Vec<usize>> = vec![Vec::new(); self.positions.len()];
+        for (i, t) in self.triangles.iter().enumerate() {
+            for &v in t {
+                around[v as usize].push(i);
+            }
+        }
+        let mut alive = vec![true; self.triangles.len()];
+        for _ in 0..8 {
+            let mut changed = false;
+            for v in 0..self.positions.len() as u32 {
+                if let Some(u) = self.removable(v, &around, near) {
+                    self.collapse(v, u, &mut around, &mut alive);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut kept = alive.iter();
+        self.triangles
+            .retain(|_| kept.next().copied().unwrap_or(false));
+        let mut kept = alive.iter();
+        self.faces.retain(|_| kept.next().copied().unwrap_or(false));
+        let mut renumber = vec![u32::MAX; self.positions.len()];
+        let mut positions = Vec::new();
+        for t in &mut self.triangles {
+            for v in t.iter_mut() {
+                let at = *v as usize;
+                if renumber[at] == u32::MAX {
+                    renumber[at] = positions.len() as u32;
+                    positions.push(self.positions[at]);
+                }
+                *v = renumber[at];
+            }
+        }
+        self.positions = positions;
+    }
+
+    /// The neighbour `v` can be merged into without moving the surface.
+    fn removable(&self, v: u32, around: &[Vec<usize>], near: f64) -> Option<u32> {
+        let own = &around[v as usize];
+        if own.len() < 3 {
+            return None;
+        }
+        // The flat pieces round the vertex: a face and a direction.
+        let mut pieces: Vec<(u32, [f64; 3])> = Vec::new();
+        let mut piece_of = Vec::with_capacity(own.len());
+        for &i in own {
+            let n = self.unit_normal(&self.triangles[i])?;
+            let face = self.faces[i];
+            let found = pieces
+                .iter()
+                .position(|&(f, m)| f == face && dot(m, n) > 1.0 - 1e-10);
+            piece_of.push(found.unwrap_or_else(|| {
+                pieces.push((face, n));
+                pieces.len() - 1
+            }));
+            if pieces.len() > 2 {
+                return None;
+            }
+        }
+        // The edges from `v` and the pieces on either side of each.
+        let mut edges: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (&i, &piece) in own.iter().zip(&piece_of) {
+            for &w in &self.triangles[i] {
+                if w != v {
+                    edges.entry(w).or_default().push(piece);
+                }
+            }
+        }
+        if edges.values().any(|p| p.len() != 2) {
+            return None;
+        }
+        let mut creases: Vec<u32> = edges
+            .iter()
+            .filter(|(_, p)| p[0] != p[1])
+            .map(|(&w, _)| w)
+            .collect();
+        creases.sort_unstable();
+        let mut candidates: Vec<u32> = match (pieces.len(), creases.as_slice()) {
+            (1, []) => edges.keys().copied().collect(),
+            (2, &[a, b]) => {
+                let at = self.positions[v as usize];
+                let (pa, pb) = (self.positions[a as usize], self.positions[b as usize]);
+                let line = sub(pb, pa);
+                let length2 = dot(line, line);
+                let s = dot(sub(at, pa), line) / length2;
+                let foot = [0, 1, 2].map(|k| pa[k] + line[k] * s);
+                let off = sub(at, foot);
+                if !(s > 0.0 && s < 1.0 && dot(off, off) <= near * near) {
+                    return None;
+                }
+                vec![a, b]
+            }
+            _ => return None,
+        };
+        candidates.sort_unstable();
+        candidates.into_iter().find(|&u| {
+            // Merging must not pinch the surface.
+            let mut shared = 0;
+            let others: std::collections::HashSet<u32> = around[u as usize]
+                .iter()
+                .flat_map(|&i| self.triangles[i])
+                .collect();
+            for &w in edges.keys() {
+                shared += usize::from(w != u && others.contains(&w));
+            }
+            let target = self.positions[u as usize];
+            shared == 2
+                && own.iter().zip(&piece_of).all(|(&i, &piece)| {
+                    let t = self.triangles[i];
+                    if t.contains(&u) {
+                        return true;
+                    }
+                    let n = pieces[piece].1;
+                    let off = dot(n, sub(target, self.positions[v as usize]));
+                    let moved = t.map(|w| if w == v { u } else { w });
+                    let now = self.normal(&moved);
+                    off.abs() <= near && dot(now, n) > near * near
+                })
+        })
+    }
+
+    fn unit_normal(&self, t: &[u32; 3]) -> Option<[f64; 3]> {
+        let n = self.normal(t);
+        let length = dot(n, n).sqrt();
+        (length > 0.0).then(|| n.map(|v| v / length))
+    }
+
+    fn collapse(&mut self, v: u32, u: u32, around: &mut [Vec<usize>], alive: &mut [bool]) {
+        for i in std::mem::take(&mut around[v as usize]) {
+            if self.triangles[i].contains(&u) {
+                alive[i] = false;
+                for w in self.triangles[i] {
+                    if w != v {
+                        around[w as usize].retain(|&t| t != i);
+                    }
+                }
+            } else {
+                for w in &mut self.triangles[i] {
+                    if *w == v {
+                        *w = u;
+                    }
+                }
+                around[u as usize].push(i);
+            }
         }
     }
 
