@@ -6006,8 +6006,14 @@ fn the_remaining_commands_do_what_they_say() {
     h.state_mut().workspace.select(Some(ids[0]), false);
     run(&mut h, CommandId::Rename);
     assert!(h.state().objects_ui.renaming());
-    h.key_press(Key::Escape);
+    // The old name is selected: what is typed takes its place.
+    h.run_steps(2);
+    h.event(egui::Event::Text("Shaft".to_owned()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
     settle(&mut h);
+    h.get_by_label("Shaft");
+    run(&mut h, CommandId::Undo);
     h.state_mut().workspace.select(Some(ids[0]), false);
     run(&mut h, CommandId::CopyObjects);
     run(&mut h, CommandId::PasteObjects);

@@ -378,10 +378,17 @@ impl ShapeItApp {
         let Some((what, text, focused)) = &mut self.objects_ui.rename else {
             return;
         };
-        let field = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
+        let mut shown = egui::TextEdit::singleline(text)
+            .desired_width(f32::INFINITY)
+            .show(ui);
+        let field = shown.response.response.clone();
         field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &label));
         if !*focused {
             field.request_focus();
+            // What is typed takes the old name's place.
+            let all = egui::text::CCursorRange::select_all(&shown.galley);
+            shown.state.cursor.set_char_range(Some(all));
+            shown.state.store(ui.ctx(), field.id);
             *focused = true;
             return;
         }

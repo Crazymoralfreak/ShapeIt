@@ -120,7 +120,16 @@ impl ShapeItApp {
         if renaming {
             let mut done = false;
             if let Some((_, text)) = &mut self.variants_ui.rename {
-                let field = ui.add(egui::TextEdit::singleline(text).desired_width(140.0));
+                let mut shown = egui::TextEdit::singleline(text)
+                    .desired_width(140.0)
+                    .show(ui);
+                let field = shown.response.response.clone();
+                // What is typed takes the old name's place.
+                if field.gained_focus() {
+                    let all = egui::text::CCursorRange::select_all(&shown.galley);
+                    shown.state.cursor.set_char_range(Some(all));
+                    shown.state.store(ui.ctx(), field.id);
+                }
                 let label = self.tr.tr("variant-rename");
                 field
                     .widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &label));
