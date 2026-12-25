@@ -317,6 +317,8 @@ pub struct FeatureCard {
     /// picked, and whether they get the thread too.
     pub like: Vec<[f64; 3]>,
     pub all_like: bool,
+    /// How wide the round face of a thread is, and whether it is a hole.
+    pub round: Option<(f64, bool)>,
     /// Why the values give no body.
     pub error: Option<String>,
     /// Edges of a chain a rounding or bevel could not take and left as
@@ -500,6 +502,7 @@ impl FeatureCard {
             also: Vec::new(),
             like: Vec::new(),
             all_like: false,
+            round: None,
             error: None,
             left_sharp: 0,
             units: shapeit_document::Units::Mm,
@@ -1380,6 +1383,33 @@ impl FeatureCard {
         );
         changed |= Self::length_field(ui, &tr.tr("feature-thread-pitch"), &mut self.pitch, &unit);
         // Empty: the whole face.
+        // A thread too far from the face it is cut on: say which fits.
+        if let Some((across, hole)) = self.round
+            && let Ok(diameter) = shapeit_numbers::evaluate_plain(&self.distance)
+            && let Ok(pitch) = shapeit_numbers::evaluate_plain(&self.pitch)
+        {
+            let mm = self.units.millimetres();
+            let (diameter, pitch) = (diameter * mm, pitch * mm);
+            let fits = if hole {
+                (diameter - 1.6 * pitch..=diameter - 0.1 * pitch).contains(&across)
+            } else {
+                (diameter - 1.2 * pitch..=diameter + 0.2 * pitch).contains(&across)
+            };
+            if !fits {
+                let now = crate::units::length_text(across, self.units);
+                let need = if hole { diameter - pitch } else { diameter };
+                let need = crate::units::length_text(need, self.units);
+                let key = if hole {
+                    "feature-thread-hole-size"
+                } else {
+                    "feature-thread-rod-size"
+                };
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    tr.tr_args(key, &[("now", &now), ("need", &need), ("unit", &unit)]),
+                );
+            }
+        }
         let label = ui.label(tr.tr("feature-thread-length"));
         let before = self.depth.clone();
         ui.horizontal(|ui| {

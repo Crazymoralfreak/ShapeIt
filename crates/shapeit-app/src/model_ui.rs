@@ -2947,8 +2947,24 @@ impl ShapeItApp {
         if chosen {
             like = picked.into_iter().filter(|p| *p != face).collect();
         }
+        let hole = self.workspace.built.bodies.get(&body).and_then(|solid| {
+            let thread = shapeit_core::Thread {
+                diameter: size.0,
+                pitch: size.1,
+                length: None,
+                flip: false,
+            };
+            let mesh = solid.mesh(shapeit_core::mesh::DISPLAY_TOLERANCE);
+            Some(
+                solid
+                    .thread_place_on(&mesh, face, &thread, 0.5)
+                    .ok()?
+                    .internal,
+            )
+        });
         self.open_body_card(crate::feature_card::Kind::Thread { body, face }, &[]);
         if let Some(card) = &mut self.feature {
+            card.round = hole.map(|hole| (across, hole));
             card.set_thread(size);
             card.like = like;
             card.all_like = chosen;

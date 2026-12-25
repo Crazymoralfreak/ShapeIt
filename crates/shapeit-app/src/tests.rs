@@ -8475,3 +8475,29 @@ fn values_typed_within_one_frame_stay_apart() {
     let sketch = h.state().workspace.sketch_of(step).unwrap();
     assert_eq!(sketch.curves.len(), 2);
 }
+
+/// A thread too wide for its hole says what would fit.
+#[test]
+fn a_thread_that_does_not_fit_says_what_the_hole_should_be() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    let mut card = crate::feature_card::FeatureCard::new(
+        crate::feature_card::Kind::Thread {
+            body: shapeit_document::StepId(1),
+            face: [0.0; 3],
+        },
+        shapeit_document::StepId(1),
+        Vec::new(),
+        None,
+    );
+    card.round = Some((14.0, true));
+    card.set_thread((14.0, 1.25));
+    h.state_mut().feature = Some(card);
+    h.run_steps(3);
+    let text = h.state().tr.tr_args(
+        "feature-thread-hole-size",
+        &[("now", "14"), ("need", "12.75"), ("unit", "mm")],
+    );
+    let _ = h.get_by_label(&text);
+}
