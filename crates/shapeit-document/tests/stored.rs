@@ -132,9 +132,7 @@ fn a_model_opened_from_its_file_is_stored_again_after_more_steps() {
         );
         opened.rebuild_all(&document);
     }
-    let bytes = opened
-        .snapshot(&document)
-        .expect("the end state is stored whatever else is held");
+    let bytes = opened.snapshot(&document).unwrap();
     let mut again = Model::new();
     again.set_keep(5);
     assert_eq!(again.restore(&document, &bytes), document.steps.len());
