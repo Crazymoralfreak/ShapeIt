@@ -3082,7 +3082,9 @@ impl ShapeItApp {
             CommandId::Copy => {
                 card.world_axis = usize::from(max[1] - min[1] < max[0] - min[0]);
                 let width = max[card.world_axis] - min[card.world_axis];
-                card.distance = crate::units::length_text(width + (width * 0.2).max(2.0), units);
+                // A whole number of millimetres: nobody types 30.233208.
+                let beside = (width + (width * 0.2).max(2.0)).ceil();
+                card.distance = crate::units::length_text(beside, units);
             }
             // Across the height; turned round the vertical.
             CommandId::Split => card.world_axis = 2,
