@@ -1,5 +1,7 @@
 //! Meshes for the viewport and mass properties of bodies.
 
+use std::collections::HashMap;
+
 use monstertruck_meshing::prelude::*;
 
 use crate::body::{Body, Shape};
@@ -27,6 +29,7 @@ pub struct Mesh {
     pub face_group: Vec<u32>,
     /// The same for edges; seams inside a face have none.
     pub edge_group: Vec<u32>,
+    pub(crate) members: crate::logical::Members,
 }
 
 /// Volume, area, centre of mass and bounds of a body, in millimetres.
@@ -64,14 +67,33 @@ impl Mesh {
     /// The body's vertices: the ends of its open edges, each once, in the
     /// order the edges list them. Vertex `k` is `b<n>.v<k>` everywhere.
     pub fn corners(&self) -> Vec<[f32; 3]> {
+        self.members
+            .corners
+            .get_or_init(|| self.find_corners())
+            .clone()
+    }
+
+    fn find_corners(&self) -> Vec<[f32; 3]> {
         let mut out: Vec<[f32; 3]> = Vec::new();
+        // The corners found so far by the cell they are in, so that one is
+        // looked for only round where it would be.
+        let mut cells: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
+        let cell = |p: [f32; 3]| p.map(|v| (f64::from(v) / CELL).floor() as i64);
         for index in self.edge_roots() {
             if self.edge_closed(index) {
                 continue;
             }
             let line = self.edge_line(index);
             for p in [line.first(), line.last()].into_iter().flatten() {
-                if !out.iter().any(|q| distance(*p, *q) < SAME_POINT) {
+                let [x, y, z] = cell(*p);
+                let known = (0..27).any(|n| {
+                    let near = [x + n / 9 - 1, y + n / 3 % 3 - 1, z + n % 3 - 1];
+                    cells
+                        .get(&near)
+                        .is_some_and(|list| list.iter().any(|&i| distance(*p, out[i]) < SAME_POINT))
+                });
+                if !known {
+                    cells.entry([x, y, z]).or_default().push(out.len());
                     out.push(*p);
                 }
             }
@@ -174,6 +196,8 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// The side of a cell corners are sorted into, mm: not under SAME_POINT.
+const CELL: f64 = 0.01;
 /// Points closer than this, in millimetres, are one point.
 pub const SAME_POINT: f64 = 1e-6;
 

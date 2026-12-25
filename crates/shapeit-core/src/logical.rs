@@ -3,6 +3,8 @@
 //! here the pieces of one surface become one face and the pieces of one
 //! line or circle one edge. Each group is named by its lowest piece.
 
+use std::sync::OnceLock;
+
 use std::collections::{BTreeSet, HashMap};
 
 use crate::measure::{Cylinder, fit_cylinder};
@@ -184,6 +186,7 @@ impl Mesh {
             }
         }
         self.edge_group = group;
+        self.members = Members::default();
     }
 
     /// The face that piece `k` belongs to.
@@ -196,10 +199,14 @@ impl Mesh {
         if self.face_group.is_empty() {
             return (k < self.faces.len()).then_some(k).into_iter().collect();
         }
-        let root = self.face_root(k);
-        (0..self.faces.len())
-            .filter(|&i| self.face_root(i) == root)
-            .collect()
+        let lists = self
+            .members
+            .faces
+            .get_or_init(|| listed(self.faces.len(), |i| Some(self.face_root(i))));
+        lists
+            .get(self.face_root(k))
+            .map(|list| list.to_vec())
+            .unwrap_or_default()
     }
 
     /// Every face once.
@@ -224,9 +231,14 @@ impl Mesh {
         if self.edge_group.is_empty() {
             return vec![root];
         }
-        (0..self.edges.len())
-            .filter(|&i| self.edge_root(i) == Some(root))
-            .collect()
+        let lists = self
+            .members
+            .edges
+            .get_or_init(|| listed(self.edges.len(), |i| self.edge_root(i)));
+        lists
+            .get(root)
+            .map(|list| list.to_vec())
+            .unwrap_or_default()
     }
 
     /// Every edge once, seams left out.
@@ -239,6 +251,33 @@ impl Mesh {
         let members = self.edge_members(k);
         join_lines(members.iter().map(|&i| self.edges[i].as_slice()).collect())
     }
+}
+
+/// The pieces of each whole face or edge, by the piece that names it:
+/// found once, so that going through all of them is not a search of the
+/// mesh for each.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Members {
+    faces: OnceLock<Vec<Vec<usize>>>,
+    edges: OnceLock<Vec<Vec<usize>>>,
+    pub(crate) corners: OnceLock<Vec<[f32; 3]>>,
+}
+
+/// What was looked up is no part of what a mesh is.
+impl PartialEq for Members {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+fn listed(count: usize, root: impl Fn(usize) -> Option<usize>) -> Vec<Vec<usize>> {
+    let mut lists = vec![Vec::new(); count];
+    for i in 0..count {
+        if let Some(list) = root(i).and_then(|r| lists.get_mut(r)) {
+            list.push(i);
+        }
+    }
+    lists
 }
 
 /// Lines that share ends, strung into one. Starts at a loose end if there

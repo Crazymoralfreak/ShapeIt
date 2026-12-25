@@ -280,8 +280,12 @@ fn wall_of_rim(workspace: &Workspace, body: StepId, edge: Part) -> Option<(usize
     };
     let mesh = workspace.built.meshes.get(&body)?;
     let (centre, axis) = (DVec3::from(centre), DVec3::from(axis).normalize_or_zero());
+    let touches = |k: usize| {
+        let info = mesh.face_info(k);
+        !info.flat && (0..3).all(|i| at[i] >= info.min[i] - 0.1 && at[i] <= info.max[i] + 0.1)
+    };
     mesh.face_roots()
-        .filter(|&k| !mesh.face_info(k).flat)
+        .filter(|&k| mesh.face_members(k).into_iter().any(touches))
         .find(|&k| {
             let Some(Measure::Face {
                 shape:

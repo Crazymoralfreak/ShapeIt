@@ -897,8 +897,8 @@ impl ViewportPanel {
             && !response.dragged()
             && let Some(at) = response.hover_pos()
         {
-            Self::draw_hover(&painter, workspace, view, local(at), palette, screen);
             hovered = picking::at(workspace, view, local(at), workspace.filter);
+            Self::draw_hover(&painter, workspace, hovered, palette, screen);
         }
         if let Some(sizes) = sizes.filter(|_| !sketching) {
             let scene = crate::size_labels::Scene {
@@ -1211,13 +1211,12 @@ impl ViewportPanel {
     fn draw_hover(
         painter: &egui::Painter,
         workspace: &Workspace,
-        view: View<'_>,
-        at: DVec2,
+        under: Option<(StepId, Part)>,
         palette: &Palette,
         screen: impl Fn(DVec3) -> Option<egui::Pos2>,
     ) {
         let colour = palette.viewport.selection.gamma_multiply(0.7);
-        match picking::at(workspace, view, at, workspace.filter) {
+        match under {
             Some((body, Part::Edge(k))) => {
                 let Some(line) = workspace.built.meshes.get(&body).map(|m| m.edge_line(k)) else {
                     return;
