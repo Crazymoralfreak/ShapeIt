@@ -407,6 +407,22 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
         CommandId::ConstructionPlane => {
             poly(&[(0.08, 0.7), (0.36, 0.3), (0.92, 0.3), (0.64, 0.7)], fill);
         }
+        CommandId::Delete => {
+            poly(&[(0.2, 0.3), (0.8, 0.3), (0.72, 0.92), (0.28, 0.92)], clear);
+            line(p, vec![at(r, 0.1, 0.24), at(r, 0.9, 0.24)], s);
+            line(
+                p,
+                vec![
+                    at(r, 0.36, 0.22),
+                    at(r, 0.4, 0.08),
+                    at(r, 0.6, 0.08),
+                    at(r, 0.64, 0.22),
+                ],
+                s,
+            );
+            line(p, vec![at(r, 0.42, 0.44), at(r, 0.44, 0.76)], thin);
+            line(p, vec![at(r, 0.58, 0.44), at(r, 0.56, 0.76)], thin);
+        }
         CommandId::OffsetFaces => {
             poly(
                 &[(0.08, 0.92), (0.08, 0.52), (0.6, 0.52), (0.6, 0.92)],

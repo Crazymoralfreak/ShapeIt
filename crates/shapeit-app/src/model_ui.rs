@@ -853,7 +853,22 @@ impl ShapeItApp {
         else {
             return;
         };
-        let (mut primitive, mut at) = (primitive, at);
+        // Where the body is now: the moves after it count too.
+        let (mut moved, mut held_on) = ([0.0; 3], false);
+        for step in &self.workspace.document().steps {
+            match &step.operation {
+                Operation::Move { bodies, offset } if bodies.contains(&body) => {
+                    moved = [0, 1, 2].map(|i| moved[i] + offset[i]);
+                }
+                Operation::Rotate { .. } => {}
+                operation => {
+                    let (_, changed, used) = shapeit_document::commands::effect(operation, step.id);
+                    held_on |= changed.contains(&body) || used.contains(&body);
+                }
+            }
+        }
+        let was = [0, 1, 2].map(|i| at[i] + moved[i]);
+        let (mut primitive, mut place) = (primitive, was);
         let mut commit = false;
         let units = self.workspace.document().units;
         let per = units.millimetres();
@@ -911,7 +926,7 @@ impl ShapeItApp {
                     ui.end_row();
                 }
             }
-            for (axis, v) in ["X", "Y", "Z"].iter().zip(at.iter_mut()) {
+            for (axis, v) in ["X", "Y", "Z"].iter().zip(place.iter_mut()) {
                 field(
                     ui,
                     format!("{} {axis}", self.tr.tr("prop-position")),
@@ -923,9 +938,32 @@ impl ShapeItApp {
         });
         if commit && !self.workspace.read_only {
             let label = self.tr.tr("body-edit");
+            let delta = [0, 1, 2].map(|i| place[i] - was[i]);
+            // Later steps know its faces by where they are: the body is
+            // then moved after them, not built elsewhere.
+            let by_move = held_on && delta != [0.0; 3];
+            let at = if by_move {
+                at
+            } else {
+                [0, 1, 2].map(|i| at[i] + delta[i])
+            };
             self.workspace.change(&label, |d| {
                 if let Some(step) = d.steps.iter_mut().find(|s| s.id == body) {
                     step.operation = Operation::Primitive { primitive, at };
+                }
+                if !by_move {
+                    return;
+                }
+                if let Some(Operation::Move { bodies, offset }) =
+                    d.steps.last_mut().map(|s| &mut s.operation)
+                    && *bodies == [body]
+                {
+                    *offset = [0, 1, 2].map(|i| offset[i] + delta[i]);
+                } else {
+                    d.push(Operation::Move {
+                        bodies: vec![body],
+                        offset: delta,
+                    });
                 }
             });
         }

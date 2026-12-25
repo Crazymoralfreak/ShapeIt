@@ -8012,3 +8012,49 @@ fn a_long_history_is_folded_and_a_saved_model_keeps_what_was_built() {
     assert!(h.state().workspace.built.errors.is_empty());
     assert_eq!(h.state().workspace.built.states.len(), 25);
 }
+
+#[test]
+fn a_threaded_rod_is_placed_by_its_position_and_keeps_the_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let workspace = &mut h.state_mut().workspace;
+    let mut add = |name: &str, args: serde_json::Value| {
+        let c = shapeit_document::commands::command(workspace.document(), name, &args).unwrap();
+        workspace.change(name, |d| shapeit_document::commands::apply(d, c));
+    };
+    add(
+        "model.cylinder",
+        serde_json::json!({ "radius": 7, "height": 14 }),
+    );
+    add(
+        "model.thread",
+        serde_json::json!({ "body": "b1", "face": [7, 0, 7], "diameter": 14, "pitch": 2 }),
+    );
+    settle(&mut h);
+    let body = *h.state().workspace.built.meshes.keys().next().unwrap();
+    h.state_mut().workspace.select(Some(body), false);
+    h.run_steps(3);
+
+    // The third position field down is Z; X is the first.
+    let at = h
+        .get_all_by_label("Position X")
+        .last()
+        .unwrap()
+        .rect()
+        .center();
+    click_at(&mut h, at);
+    h.event(egui::Event::Text("-7".into()));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    settle(&mut h);
+    let state = h.state();
+    assert!(state.workspace.built.errors.is_empty());
+    let steps = &state.workspace.document().steps;
+    assert!(matches!(
+        steps.last().unwrap().operation,
+        shapeit_document::Operation::Move {
+            offset: [-7.0, 0.0, 0.0],
+            ..
+        }
+    ));
+}
