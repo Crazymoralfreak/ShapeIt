@@ -1008,6 +1008,17 @@ impl SketchMode {
             }
             _ => return None,
         };
+        // Typed back onto its first point a smooth curve closes, as a
+        // click there does.
+        if self.tool == Tool::Spline
+            && self.spots.len() >= 3
+            && self
+                .spots
+                .first()
+                .is_some_and(|s| length(sub(spot, s.at(sketch))) < 1e-6)
+        {
+            return self.finish_spline(sketch, true);
+        }
         self.spots.push(Spot::At(spot));
         self.complete(sketch)
     }
@@ -1168,6 +1179,8 @@ impl SketchMode {
             if escape && !self.cancel() {
                 actions.push(SketchAction::Exit);
             }
+            // The Enter that takes typed numbers does not also end a curve.
+            let bare = self.typed.is_empty();
             if enter
                 && !self.typed.is_empty()
                 && let Some(action) = self.apply_typed(sketch, pointer)
@@ -1175,7 +1188,7 @@ impl SketchMode {
                 actions.push(action);
             }
             // Enter with nothing typed ends a smooth curve.
-            if enter && self.typed.is_empty() && self.tool == Tool::Spline {
+            if enter && bare && self.tool == Tool::Spline {
                 actions.extend(self.finish_spline(sketch, false));
             }
         }

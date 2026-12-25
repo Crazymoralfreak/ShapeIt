@@ -8312,3 +8312,31 @@ fn a_smooth_curve_and_an_ellipse_are_drawn_by_clicks() {
         shapeit_sketch::Geometry::Ellipse { minor, .. } if (minor - 8.0).abs() < 1.0
     ));
 }
+
+#[test]
+fn a_smooth_curve_takes_typed_points_and_closes_on_the_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.run_steps(40);
+    let step = h.state().sketch.as_ref().unwrap().step;
+    h.key_press(egui::Key::B);
+    h.run_steps(3);
+    for point in ["0;0", "20;10", "10;30", "-10;15", "0;0"] {
+        h.event(egui::Event::Text(point.into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        settle(&mut h);
+    }
+    let curves = h.state().workspace.sketch_of(step).unwrap().curves.clone();
+    assert!(matches!(
+        &curves[..],
+        [c] if matches!(
+            &c.geometry,
+            shapeit_sketch::Geometry::Spline { points, closed: true, .. } if points.len() == 4
+        )
+    ));
+}
