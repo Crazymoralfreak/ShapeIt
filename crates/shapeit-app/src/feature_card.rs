@@ -207,6 +207,18 @@ pub enum Kind {
     },
 }
 
+/// A sketch as the tree calls it, or by its step when the tree was not asked.
+fn sketch_name(
+    names: &std::collections::BTreeMap<StepId, String>,
+    tr: &Localizer,
+    id: StepId,
+) -> String {
+    names
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| tr.tr_args("feature-sketch-name", &[("id", &format!("s{}", id.0))]))
+}
+
 /// The materials a sheet can be, as `sheet.base` names them.
 pub const MATERIALS: [&str; 4] = ["steel", "aluminium", "stainless", "copper"];
 
@@ -288,6 +300,8 @@ pub struct FeatureCard {
     pub along: Option<StepId>,
     /// The sketches a pattern can follow.
     pub paths: Vec<StepId>,
+    /// What the objects tree calls the sketches a card can name.
+    pub names: std::collections::BTreeMap<StepId, String>,
     /// A curve was asked for and there is none yet.
     pub no_path: bool,
     pub count: String,
@@ -431,6 +445,7 @@ impl FeatureCard {
             circular: false,
             along: None,
             paths: Vec::new(),
+            names: std::collections::BTreeMap::new(),
             no_path: false,
             count: "3".into(),
             linked: true,
@@ -1547,8 +1562,8 @@ impl FeatureCard {
         if let Some(path) = &mut self.along {
             let before = *path;
             let label = ui.label(tr.tr("feature-path"));
-            let name =
-                |id: StepId| tr.tr_args("feature-sketch-name", &[("id", &format!("s{}", id.0))]);
+            let names = &self.names;
+            let name = |id: StepId| sketch_name(names, tr, id);
             egui::ComboBox::from_id_salt("pattern-path")
                 .selected_text(name(*path))
                 .show_ui(ui, |ui| {
@@ -1711,7 +1726,8 @@ impl FeatureCard {
         };
         let before = *path;
         let label = ui.label(tr.tr("feature-path"));
-        let name = |id: StepId| tr.tr_args("feature-sketch-name", &[("id", &format!("s{}", id.0))]);
+        let names = &self.names;
+        let name = |id: StepId| sketch_name(names, tr, id);
         egui::ComboBox::from_id_salt("feature-path")
             .selected_text(name(*path))
             .show_ui(ui, |ui| {
@@ -1732,7 +1748,7 @@ impl FeatureCard {
         let mut changed = false;
         for &id in choices.iter() {
             let mut on = sections.contains(&id);
-            let name = tr.tr_args("feature-sketch-name", &[("id", &format!("s{}", id.0))]);
+            let name = sketch_name(&self.names, tr, id);
             if ui.checkbox(&mut on, name).changed() {
                 if on {
                     sections.push(id);

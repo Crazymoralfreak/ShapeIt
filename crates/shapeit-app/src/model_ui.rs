@@ -1934,8 +1934,25 @@ impl ShapeItApp {
             self.viewport
                 .set_view(shapeit_render::camera::StandardView::Isometric);
         }
+        card.names = self.sketch_names();
         self.feature = Some(card);
         self.feature_action(crate::feature_card::CardAction::Changed);
+    }
+
+    /// Every sketch by the name the objects tree gives it.
+    fn sketch_names(&self) -> std::collections::BTreeMap<shapeit_document::StepId, String> {
+        self.workspace
+            .document()
+            .steps
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.operation,
+                    Operation::Sketch { .. } | Operation::SpaceSketch { .. }
+                )
+            })
+            .map(|s| (s.id, self.object_name(s.id)))
+            .collect()
     }
 
     /// The lines of sketch `step`, by id.
@@ -2942,8 +2959,10 @@ impl ShapeItApp {
             .map(|s| s.id)
             .collect();
         self.open_body_card(kind, also);
+        let names = self.sketch_names();
         if let Some(card) = &mut self.feature {
             card.anchor = anchor;
+            card.names = names;
             if pattern {
                 card.paths = paths;
                 (card.depth, card.head_size) = (String::new(), String::new());
