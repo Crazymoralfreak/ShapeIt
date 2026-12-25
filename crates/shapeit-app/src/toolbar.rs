@@ -144,6 +144,7 @@ pub fn short_key(id: CommandId) -> &'static str {
         CommandId::RotateBody => "tb-rotate",
         CommandId::Scale => "tb-scale",
         CommandId::Mirror => "tb-mirror",
+        CommandId::Copy => "tb-copy",
         CommandId::Pattern => "tb-pattern",
         CommandId::Parts => "tb-parts",
         CommandId::Frame => "tb-bars",
@@ -576,6 +577,17 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
                 egui::StrokeKind::Middle,
             );
             arrow(p, r, (0.42, 0.58), (0.86, 0.14), s);
+        }
+        CommandId::Copy => {
+            for (x, y, inside) in [(0.1, 0.1, clear), (0.36, 0.36, fill)] {
+                p.rect(
+                    Rect::from_min_max(at(r, x, y), at(r, x + 0.54, y + 0.54)),
+                    1.0,
+                    inside,
+                    s,
+                    egui::StrokeKind::Middle,
+                );
+            }
         }
         CommandId::Mirror => {
             poly(&[(0.42, 0.15), (0.42, 0.85), (0.08, 0.85)], fill);

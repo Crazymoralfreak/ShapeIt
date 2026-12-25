@@ -973,6 +973,7 @@ tb-intersect = Intersect
 tb-move = Move
 tb-rotate = Rotate
 tb-scale = Scale
+tb-copy = Copy
 tb-mirror = Mirror
 tb-pattern = Pattern
 tb-undo = Undo

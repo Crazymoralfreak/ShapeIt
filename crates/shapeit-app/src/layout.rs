@@ -404,6 +404,7 @@ impl ShapeItApp {
                 CommandId::MoveBody,
                 CommandId::RotateBody,
                 CommandId::Scale,
+                CommandId::Copy,
                 CommandId::Mirror,
                 CommandId::Pattern,
                 CommandId::Material,

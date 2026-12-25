@@ -979,6 +979,7 @@ tb-intersect = Пересеч.
 tb-move = Перенос
 tb-rotate = Поворот
 tb-scale = Масштаб
+tb-copy = Копия
 tb-mirror = Зеркало
 tb-pattern = Массив
 tb-undo = Отменить
