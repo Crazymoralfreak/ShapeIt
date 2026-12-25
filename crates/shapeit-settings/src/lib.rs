@@ -155,6 +155,9 @@ pub struct Settings {
     /// How many of the last history steps are shown one by one and stay
     /// quick to change.
     pub history_steps: u32,
+    /// A body whose steps take longer than this to build is offered to be
+    /// fixed as it is; 0 never offers.
+    pub fix_after_seconds: u32,
     /// How far each lesson went, by its id.
     pub lessons: std::collections::BTreeMap<String, LessonProgress>,
     /// Keys and mouse like another CAD (`shapeit`, `fusion`, `solidworks`,
@@ -277,6 +280,7 @@ impl Default for Settings {
             hidden_tools: Vec::new(),
             timeline: true,
             history_steps: 20,
+            fix_after_seconds: 30,
             lessons: std::collections::BTreeMap::new(),
             preset: "shapeit".to_owned(),
             printers: Vec::new(),

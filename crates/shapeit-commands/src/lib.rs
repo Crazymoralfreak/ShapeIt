@@ -285,6 +285,7 @@ pub enum CommandId {
     Thread,
     Mirror,
     Pattern,
+    FixBody,
     Parts,
     Frame,
     Script,
@@ -406,6 +407,7 @@ impl CommandId {
             CommandId::Thread => "model.thread",
             CommandId::Mirror => "model.mirror",
             CommandId::Pattern => "model.pattern",
+            CommandId::FixBody => "model.fix",
             CommandId::Parts => "model.parts",
             CommandId::Frame => "model.frame",
             CommandId::Script => "model.script",
@@ -794,6 +796,12 @@ pub const COMMANDS: &[Command] = &[
         id: CommandId::Pattern,
         menu: Menu::Model,
         label_key: "cmd-pattern",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::FixBody,
+        menu: Menu::Model,
+        label_key: "cmd-fix-body",
         shortcut: None,
     },
     Command {

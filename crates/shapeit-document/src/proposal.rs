@@ -230,6 +230,7 @@ fn uses(operation: &Operation) -> Vec<StepId> {
         | Operation::Part { .. }
         | Operation::Frame { .. }
         | Operation::Import { .. }
+        | Operation::Fixed { .. }
         | Operation::Enclosure { .. }
         | Operation::SheetBase { .. }
         | Operation::Scan { .. }

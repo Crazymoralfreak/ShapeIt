@@ -2580,7 +2580,7 @@ impl ShapeItApp {
     }
 
     /// The one body selected, or a notice.
-    fn one_body(&mut self) -> Option<shapeit_document::StepId> {
+    pub(crate) fn one_body(&mut self) -> Option<shapeit_document::StepId> {
         let picked = self.workspace.selection.to_vec();
         match picked.as_slice() {
             [one] => Some(*one),

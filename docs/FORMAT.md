@@ -35,6 +35,12 @@ moves, turns, scaling and mates of either leave the other where it is. A step
 that changes the shape of the copy itself ends the link. Nothing else is
 stored: the link follows from the steps.
 
+## Fixed bodies
+
+A `fixed` step holds a body as it was built: `data` is the base64 of the body
+(exact bodies as their surfaces, faceted ones as their triangles). It stands
+in place of the steps that built the body and keeps the body's number.
+
 ## `cache.bin` (optional)
 
 What was built, so that the file opens without building it again. It is only a

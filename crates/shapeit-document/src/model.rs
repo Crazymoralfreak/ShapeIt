@@ -320,6 +320,11 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "no_turn")]
         rotation: f64,
     },
+    /// A body as it was built, in place of the steps that built it.
+    Fixed {
+        /// [`shapeit_core::body::Body::to_bytes`] in base64.
+        data: String,
+    },
     /// A new body read from a file and kept in the document (phase 7).
     Import {
         name: String,

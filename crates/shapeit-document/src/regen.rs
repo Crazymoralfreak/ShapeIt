@@ -383,6 +383,9 @@ fn apply(
             let made = isolate::run(limit, cancel, move || process.apply(&solid))?;
             after.insert(*body, made);
         }
+        Operation::Fixed { data } => {
+            after.insert(step.id, crate::fix::thaw(data)?);
+        }
         Operation::Import { data, .. } => {
             let data = data.clone();
             let body = isolate::run(limit, cancel, move || data.build())?;

@@ -1075,6 +1075,21 @@ feature-needs-flat-face = Select a flat face for the hole.
 cmd-push-pull = Push/pull face
 cmd-move-along = Move along axis
 cmd-mirror = Mirror
+cmd-fix-body = Fix the body
+fix-text = The steps of "{ $name }" give way to one step holding the built shape. The sizes of earlier steps can no longer be changed. It can be undone while the document is open; the file as it was is kept beside.
+fix-steps = { $count ->
+    [one] { $count } step goes.
+   *[other] { $count } steps go.
+}
+fix-do = Fix
+fix-do-ask = Fix…
+fix-later = Not now
+fix-offer = "{ $name }" takes long to build. Fix the body so that changes go faster?
+fix-used = It cannot be fixed: step { $step } takes this body on the way, and it changes after that.
+fix-failed = The body could not be fixed.
+fix-kept = The file as it was is kept as { $name }.
+settings-fix-after = Offer to fix after, s
+settings-fix-after-hint = When the steps of one part take longer than this to build, you are offered to replace them with the built body. 0 never offers.
 cmd-pattern = Pattern
 feature-thickness = Wall thickness
 feature-needs-body = Select one body first (for a shell, the faces to leave open).

@@ -663,6 +663,7 @@ pub fn effect(operation: &Operation, step: StepId) -> (Vec<StepId>, Vec<StepId>,
         | Operation::Part { .. }
         | Operation::Frame { .. }
         | Operation::Import { .. }
+        | Operation::Fixed { .. }
         | Operation::Enclosure { .. }
         | Operation::SheetBase { .. }
         | Operation::Blank { .. }
@@ -736,6 +737,7 @@ pub fn label(operation: &Operation) -> String {
         Operation::Part { part, params, .. } => crate::parts::label(part, params),
         Operation::Frame { section, .. } => format!("frame {section}"),
         Operation::Import { name, .. } => format!("import {name}"),
+        Operation::Fixed { .. } => "fixed".to_owned(),
         Operation::Enclosure { lid: false, .. } => "enclosure".to_owned(),
         Operation::Enclosure { lid: true, .. } => "enclosure lid".to_owned(),
         Operation::Scan { name, .. } => format!("scan {name}"),

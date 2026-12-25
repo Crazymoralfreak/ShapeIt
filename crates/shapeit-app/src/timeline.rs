@@ -74,6 +74,7 @@ pub fn command_of(operation: &Operation) -> CommandId {
         Operation::Part { .. } => CommandId::Parts,
         Operation::Frame { .. } => CommandId::Frame,
         Operation::Import { .. } | Operation::Scan { .. } => CommandId::Import,
+        Operation::Fixed { .. } => CommandId::FixBody,
         Operation::Enclosure { .. } => CommandId::Enclosure,
         Operation::SheetBase { .. } => CommandId::SheetBase,
         Operation::Flange { flange, .. } if flange.angle >= 180.0 => CommandId::Hem,

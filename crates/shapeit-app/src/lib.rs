@@ -22,6 +22,7 @@ mod drawing_ui;
 mod examples;
 mod exchange_ui;
 mod feature_card;
+mod fix_ui;
 mod from_drawing_ui;
 mod handles;
 mod help_window;
@@ -216,6 +217,7 @@ struct ShapeItApp {
     settings_open: bool,
     /// Messages for the user, shown at the top until dismissed.
     notices: Vec<String>,
+    fixing: fix_ui::Fixing,
     /// Set by the window itself: the headless tests and pictures jump.
     animations_allowed: bool,
     /// The objects last copied.
@@ -458,6 +460,7 @@ impl ShapeItApp {
             settings: startup.settings,
             settings_open: false,
             notices,
+            fixing: Default::default(),
             animations_allowed: false,
             clipboard: Vec::new(),
             ruler: false,
@@ -959,6 +962,7 @@ impl ShapeItApp {
             CommandId::PasteObjects => self.paste_objects(),
             CommandId::ViewIsolate => self.isolate(false),
             CommandId::ViewSeeThrough => self.isolate(true),
+            CommandId::FixBody => self.ask_to_fix(None),
             CommandId::ViewXray => self.workspace.xray = !self.workspace.xray,
             CommandId::ViewNormalTo => self.look_at_face(),
             CommandId::ReportProblem => self.open_report(),
@@ -1329,6 +1333,18 @@ impl ShapeItApp {
     }
 
     fn notices(&mut self, ui: &mut egui::Ui) {
+        if let Some(body) = self.fixing.offer {
+            let name = self.object_name(body);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(self.tr.tr_args("fix-offer", &[("name", &name)]));
+                if ui.button(self.tr.tr("fix-do-ask")).clicked() {
+                    self.ask_to_fix(Some(body));
+                }
+                if ui.button(self.tr.tr("fix-later")).clicked() {
+                    self.fixing.offer = None;
+                }
+            });
+        }
         let mut dismissed = None;
         for (i, text) in self.notices.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
@@ -1515,6 +1531,19 @@ impl ShapeItApp {
                         });
                         ui.end_row();
 
+                        let label = ui
+                            .label(self.tr.tr("settings-fix-after"))
+                            .on_hover_text(self.tr.tr("settings-fix-after-hint"))
+                            .id;
+                        changed_updates |= ui
+                            .add(egui::Slider::new(
+                                &mut self.settings.fix_after_seconds,
+                                0..=300,
+                            ))
+                            .labelled_by(label)
+                            .changed();
+                        ui.end_row();
+
                         ui.label(self.tr.tr("settings-graphics"));
                         changed_updates |= ui
                             .checkbox(
@@ -1664,7 +1693,11 @@ impl ShapeItApp {
         self.guard_close(&ctx);
         self.workspace
             .keep_steps(self.settings.history_steps as usize);
-        if self.workspace.poll(&ctx) && self.frame_after_build && !self.workspace.busy() {
+        let built = self.workspace.poll(&ctx);
+        if built && !self.workspace.busy() {
+            self.offer_to_fix();
+        }
+        if built && self.frame_after_build && !self.workspace.busy() {
             self.frame_after_build = false;
             self.viewport.frame_all(self.workspace.bounds());
         }
@@ -1820,6 +1853,7 @@ impl ShapeItApp {
         self.versions_window(&ctx);
         self.autosave(&ctx);
         self.unsaved_dialog(&ctx);
+        self.fix_dialog(&ctx);
         self.carry_panel(&ctx, &palette);
         self.settings_window(&ctx);
         self.path_dialog_window(&ctx);

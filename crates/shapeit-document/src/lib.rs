@@ -12,6 +12,7 @@ pub mod design_table;
 pub mod drawing;
 pub mod features;
 pub mod file;
+pub mod fix;
 pub mod history;
 pub mod import;
 pub mod model;

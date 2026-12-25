@@ -485,6 +485,7 @@ impl Session {
             | Operation::Part { .. }
             | Operation::Frame { .. }
             | Operation::Import { .. }
+            | Operation::Fixed { .. }
             | Operation::Enclosure { .. }
             | Operation::SheetBase { .. }
             | Operation::Scan { .. }

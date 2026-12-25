@@ -8151,3 +8151,57 @@ fn a_picked_body_can_be_seen_alone_and_a_copy_lands_beside_it() {
     let card = h.state().feature.as_ref().unwrap();
     assert_eq!((card.world_axis, card.distance.as_str()), (1, "12"));
 }
+
+#[test]
+fn a_body_is_fixed_after_asking_and_a_slow_one_is_offered() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    for (name, args) in [
+        ("model.box", serde_json::json!({ "size": [40, 30, 10] })),
+        (
+            "model.hole",
+            serde_json::json!({ "body": "b1", "at": [8, 8, 10], "diameter": 6 }),
+        ),
+    ] {
+        let c = shapeit_document::commands::command(h.state().workspace.document(), name, &args)
+            .unwrap();
+        h.state_mut()
+            .workspace
+            .change(name, |d| shapeit_document::commands::apply(d, c));
+    }
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    let volume = h.state().workspace.built.mass[&block].volume;
+    let path = dir.path().join("plate.shapeit");
+    shapeit_document::file::save(h.state().workspace.document(), &path).unwrap();
+    h.state_mut().workspace.path = Some(path.clone());
+
+    h.state_mut().workspace.select(Some(block), false);
+    h.state_mut().run_command(&ctx, CommandId::FixBody);
+    h.run_steps(3);
+    h.get_by_label_contains("steps go");
+    h.get_by_label("Fix").click();
+    h.run_steps(3);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+    assert!((h.state().workspace.built.mass[&block].volume - volume).abs() < 1e-3);
+    let before = shapeit_document::file::load(&dir.path().join("plate.before-fix.shapeit"));
+    assert_eq!(before.unwrap().steps.len(), 2);
+    h.state_mut().workspace.undo();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+
+    // Slow enough, and the offer comes by itself, once.
+    for state in &mut h.state_mut().workspace.built.states {
+        state.time = std::time::Duration::from_secs(60);
+    }
+    h.state_mut().offer_to_fix();
+    h.run_steps(3);
+    h.get_by_label_contains("takes long to build");
+    h.get_by_label("Not now").click();
+    h.run_steps(3);
+    h.state_mut().offer_to_fix();
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("takes long to build").is_none());
+}
