@@ -493,6 +493,39 @@ impl Body {
         Body { shape }
     }
 
+    /// Several bodies held as one, each its own solid: nothing is fused, so
+    /// links of a chain stay apart even where their boxes cross.
+    pub fn gathered(parts: &[Body]) -> Result<Body> {
+        if let [one] = parts {
+            return Ok(one.clone());
+        }
+        if parts.iter().all(Body::is_exact) {
+            let mut shells = Vec::new();
+            for part in parts {
+                if let Shape::Exact(solid) = &part.shape {
+                    shells.extend(solid.boundaries().iter().cloned());
+                }
+            }
+            return Body::checked(Solid::new(shells));
+        }
+        let (mut points, mut triangles) = (Vec::new(), Vec::new());
+        let mut faces = 0;
+        for part in parts {
+            let (min, max) = part.bounding_box();
+            let size = (0..3).map(|i| max[i] - min[i]).fold(0.0, f64::max);
+            let (p, t, f) = part.triangles((size * RELATIVE_TOLERANCE).max(MIN_TOLERANCE))?;
+            let base = points.len();
+            points.extend(p);
+            triangles.extend(
+                t.iter()
+                    .zip(&f)
+                    .map(|(t, f)| (t.map(|i| base + i as usize), faces + f)),
+            );
+            faces += f.iter().max().map_or(0, |m| m + 1);
+        }
+        Body::from_triangles(&points, &triangles)
+    }
+
     /// The body turned by `degrees` about the line through `about` along
     /// `axis` (right-hand rule).
     pub fn rotated(&self, about: [f64; 3], axis: [f64; 3], degrees: f64) -> Result<Body> {

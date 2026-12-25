@@ -121,6 +121,137 @@ pub fn run(points: &[V3], radius: f64) -> Result<Run> {
     })
 }
 
+type Quat = [f64; 4];
+
+/// The turn taking direction `a` to direction `b`, the short way.
+fn between(a: V3, b: V3) -> Quat {
+    let c = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    let w = 1.0 + dot(a, b);
+    if w < 1e-9 {
+        // Straight back: half a turn about any line across.
+        let helper = if a[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let x = unit(add(helper, a, -dot(helper, a)));
+        return [0.0, x[0], x[1], x[2]];
+    }
+    normal([w, c[0], c[1], c[2]])
+}
+
+fn normal(q: Quat) -> Quat {
+    let n = q.iter().map(|v| v * v).sum::<f64>().sqrt();
+    q.map(|v| v / n)
+}
+
+/// `b` first, then `a`.
+fn then(a: Quat, b: Quat) -> Quat {
+    normal([
+        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+        a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+        a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+        a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+    ])
+}
+
+/// Where one copy along a path goes: the point, and the turn it has made
+/// since the start of the path.
+struct Station {
+    at: V3,
+    turn: Quat,
+    heading: V3,
+}
+
+/// `count` stations `spacing` apart along `path`; 0 spreads them over the
+/// whole of it. The turn follows the path without rolling.
+fn stations(path: &[V3], count: u32, spacing: f64) -> Result<Vec<Station>> {
+    let pieces: Vec<(V3, V3, f64)> = path
+        .windows(2)
+        .filter(|w| distance(w[0], w[1]) > 1e-6)
+        .map(|w| (w[0], w[1], distance(w[0], w[1])))
+        .collect();
+    let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
+        return Err(bad("the path needs at least two points apart"));
+    };
+    let length: f64 = pieces.iter().map(|p| p.2).sum();
+    let closed = distance(first.0, last.1) < 1e-6;
+    let gaps = if closed {
+        count
+    } else {
+        count.saturating_sub(1)
+    };
+    let spacing = if spacing > 0.0 {
+        spacing
+    } else {
+        length / f64::from(gaps.max(1))
+    };
+    if spacing * f64::from(count.saturating_sub(1)) > length + 1e-6 {
+        return Err(bad(format!(
+            "{count} copies {spacing} mm apart do not fit on a path of {length:.1} mm"
+        )));
+    }
+    let start = unit(sub(first.1, first.0));
+    let (mut turn, mut heading) = ([1.0, 0.0, 0.0, 0.0], start);
+    let (mut index, mut before) = (0, 0.0);
+    let mut out = Vec::new();
+    for i in 0..count {
+        let s = (spacing * f64::from(i)).min(length);
+        while index + 1 < pieces.len() && s > before + pieces[index].2 + 1e-9 {
+            before += pieces[index].2;
+            index += 1;
+            let next = unit(sub(pieces[index].1, pieces[index].0));
+            turn = then(between(heading, next), turn);
+            heading = next;
+        }
+        let (a, _, _) = pieces[index];
+        out.push(Station {
+            at: add(a, heading, s - before),
+            turn,
+            heading,
+        });
+    }
+    Ok(out)
+}
+
+impl Body {
+    /// `count` copies of the body, itself included, carried along `path`:
+    /// the first stays, each next one is moved as far as its station is
+    /// from the start, turned as the path turns, and rolled `roll` degrees
+    /// more than the one before (90 for the links of a chain).
+    pub fn along(&self, path: &[V3], count: u32, spacing: f64, roll: f64) -> Result<Body> {
+        if !(spacing.is_finite() && spacing >= 0.0 && roll.is_finite()) {
+            return Err(bad(
+                "spacing is 0 or more, and the turn a number of degrees",
+            ));
+        }
+        let stations = stations(path, count, spacing)?;
+        let Some(start) = stations.first().map(|s| s.at) else {
+            return Err(bad("there is nothing to copy"));
+        };
+        let mut copies = Vec::new();
+        for (i, station) in stations.iter().enumerate() {
+            let mut copy = self.translated(sub(station.at, start));
+            let [w, x, y, z] = station.turn;
+            let sine = (x * x + y * y + z * z).sqrt();
+            if sine > 1e-9 {
+                let degrees = (2.0 * sine.atan2(w)).to_degrees();
+                copy = copy.rotated(station.at, [x, y, z], degrees)?;
+            }
+            let rolled = (roll * i as f64) % 360.0;
+            if rolled.abs() > 1e-9 {
+                copy = copy.rotated(station.at, station.heading, rolled)?;
+            }
+            copies.push(copy);
+        }
+        Body::gathered(&copies)
+    }
+}
+
 /// A circle of `radius` at `at`, facing along `direction`.
 fn circle(at: V3, direction: V3, radius: f64) -> Profile {
     let helper = if direction[0].abs() < 0.9 {
@@ -207,5 +338,39 @@ mod tests {
             "{hollow}"
         );
         assert!(Body::route(&L, 6.0, 3.0, 20.0).is_err());
+    }
+}
+
+#[cfg(test)]
+mod along_tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+    use super::*;
+    use crate::Primitive;
+
+    fn link() -> Body {
+        Primitive::Box {
+            size: [6.0, 4.0, 1.0],
+        }
+        .build([-3.0, -2.0, -0.5])
+        .unwrap()
+    }
+
+    #[test]
+    fn copies_stand_along_the_path_turned_with_it_and_rolled() {
+        // Along X, then up Y.
+        let path = [[0.0; 3], [20.0, 0.0, 0.0], [20.0, 20.0, 0.0]];
+        let chain = link().along(&path, 5, 0.0, 90.0).unwrap();
+        let (min, max) = chain.bounding_box();
+        // The last link is at the end of the path, its long side along Y
+        // and, after four quarter turns, flat again.
+        assert!((max[1] - 23.0).abs() < 0.25, "{max:?}");
+        assert!((max[0] - 23.0).abs() < 0.25, "{max:?}");
+        assert!(
+            (min[2] + 2.0).abs() < 0.25,
+            "every other link stands: {min:?}"
+        );
+        let volume = chain.mass_properties(0.01).volume;
+        assert!((volume - 5.0 * 24.0).abs() < 0.1, "{volume}");
+        assert!(link().along(&path, 5, 15.0, 0.0).is_err());
     }
 }

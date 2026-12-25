@@ -2320,7 +2320,11 @@ impl ShapeItApp {
             return;
         };
         let (body, mirror) = match card.kind {
-            crate::feature_card::Kind::Pattern { body } if !card.circular => (body, false),
+            crate::feature_card::Kind::Pattern { body }
+                if !card.circular && card.along.is_none() =>
+            {
+                (body, false)
+            }
             crate::feature_card::Kind::Mirror { body } => (body, true),
             _ => return,
         };
@@ -2923,9 +2927,27 @@ impl ShapeItApp {
         } else {
             crate::feature_card::Kind::Mirror { body }
         };
+        let paths: Vec<shapeit_document::StepId> = self
+            .workspace
+            .document()
+            .steps
+            .iter()
+            .filter(|s| !s.suppressed)
+            .filter(|s| {
+                matches!(
+                    s.operation,
+                    Operation::Sketch { .. } | Operation::SpaceSketch { .. }
+                )
+            })
+            .map(|s| s.id)
+            .collect();
         self.open_body_card(kind, also);
         if let Some(card) = &mut self.feature {
             card.anchor = anchor;
+            if pattern {
+                card.paths = paths;
+                (card.depth, card.head_size) = (String::new(), String::new());
+            }
         }
     }
 

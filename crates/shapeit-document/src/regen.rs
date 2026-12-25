@@ -601,6 +601,7 @@ fn apply(
         | Operation::Mirror { .. }
         | Operation::Pattern { .. } => {
             crate::features::apply_body(
+                document,
                 step.id,
                 &step.operation,
                 before,

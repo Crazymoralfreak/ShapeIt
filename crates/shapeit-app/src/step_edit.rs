@@ -86,6 +86,7 @@ fn editable(key: &str) -> bool {
             | "rotation"
             | "wall"
             | "bend"
+            | "turn"
             | "angle"
             | "offset"
     )
@@ -129,6 +130,7 @@ impl ShapeItApp {
             "depth" => tr.tr("feature-hole-depth"),
             "spacing" => tr.tr("step-spacing"),
             "count" => tr.tr("step-count"),
+            "turn" => tr.tr("feature-pattern-turn"),
             "at" => tr.tr("feature-hole-centre"),
             "offset" | "by" => tr.tr("step-offset"),
             other => other.to_owned(),

@@ -53,3 +53,32 @@ fn a_tube_runs_along_a_spline_with_its_wall() {
         .is_err()
     );
 }
+
+#[test]
+fn links_of_a_chain_stand_along_a_path_and_follow_the_first() {
+    let mut d = Document::default();
+    with(
+        &mut d,
+        "model.box",
+        json!({ "size": [8, 5, 1.5], "at": [-4, -2.5, -0.75] }),
+    );
+    with(&mut d, "sketch.new", json!({ "plane": "xy" }));
+    with(
+        &mut d,
+        "sketch.spline",
+        json!({ "sketch": "s2", "points": [[0, 0], [60, 20], [120, 0]] }),
+    );
+    with(
+        &mut d,
+        "model.pattern_path",
+        json!({ "body": "b1", "path": "s2", "count": 12, "turn": 90 }),
+    );
+    assert!((volume(&d, 1) - 12.0 * 60.0).abs() < 1.0);
+    // The first link changed: every link changes with it.
+    if let shapeit_document::Operation::Primitive { primitive, .. } = &mut d.steps[0].operation {
+        *primitive = shapeit_core::Primitive::Box {
+            size: [8.0, 5.0, 3.0],
+        };
+    }
+    assert!((volume(&d, 1) - 12.0 * 120.0).abs() < 2.0);
+}

@@ -301,6 +301,17 @@ pub(crate) const SPECS: &[Spec] = &[
         ],
     },
     Spec {
+        name: "model.pattern_path",
+        summary: "`count` copies (body included) along the sketch `path`, turned with it; each rolled `turn` degrees more than the last (90 for a chain).",
+        args: &[
+            arg("body", "body", ""),
+            arg("path", "sketch", ""),
+            arg("count", "integer", ""),
+            optional("spacing", "number", "mm", "0"),
+            optional("turn", "number", "deg", "0"),
+        ],
+    },
+    Spec {
         name: "model.chamfer",
         summary: "Bevels edges by `distance` along each face.",
         args: &[
@@ -556,6 +567,7 @@ pub(crate) fn operation(
             | "model.mirror"
             | "model.pattern_linear"
             | "model.pattern_circular"
+            | "model.pattern_path"
     ) {
         return body_operation(document, spec, args);
     }
@@ -691,6 +703,17 @@ pub enum Pattern {
         axis: [f64; 3],
         count: u32,
         degrees: f64,
+    },
+    /// `count` copies in all along the curves of the sketch `path`, turned
+    /// with it; `spacing` 0 spreads them over its length, and each is
+    /// rolled `turn` degrees more than the one before.
+    Path {
+        path: StepId,
+        count: u32,
+        #[serde(default)]
+        spacing: f64,
+        #[serde(default)]
+        turn: f64,
     },
 }
 
@@ -968,6 +991,21 @@ fn body_operation(
                 },
             })
         }
+        "model.pattern_path" => {
+            let spacing = number(spec, args, "spacing", Some(0.0))?;
+            if spacing < 0.0 {
+                return Err(bad("`spacing` is 0 or more"));
+            }
+            Ok(Operation::Pattern {
+                body,
+                pattern: Pattern::Path {
+                    path: step_arg(document, spec, args, "path")?,
+                    count: count(spec, args)?,
+                    spacing,
+                    turn: number(spec, args, "turn", Some(0.0))?,
+                },
+            })
+        }
         "model.pattern_circular" => {
             let degrees = number(spec, args, "degrees", Some(360.0))?;
             if degrees == 0.0 || degrees.abs() > 360.0 {
@@ -988,9 +1026,15 @@ fn body_operation(
 }
 
 /// `solid` with its copies laid out by `pattern`, joined.
-fn patterned(solid: &Body, pattern: &Pattern) -> Result<Body, CoreError> {
+fn patterned(solid: &Body, pattern: &Pattern, path: &[[f64; 3]]) -> Result<Body, CoreError> {
     let mut out = solid.clone();
     match pattern {
+        Pattern::Path {
+            count,
+            spacing,
+            turn,
+            ..
+        } => return solid.along(path, *count, *spacing, *turn),
         Pattern::Linear {
             direction,
             count,
@@ -1028,6 +1072,7 @@ fn patterned(solid: &Body, pattern: &Pattern) -> Result<Body, CoreError> {
 
 /// Applies a shell, mirror or pattern to its body.
 pub(crate) fn apply_body(
+    document: &Document,
     step: StepId,
     operation: &Operation,
     before: &Bodies,
@@ -1057,6 +1102,13 @@ pub(crate) fn apply_body(
     let (min, max) = solid.bounding_box();
     let size = (0..3).map(|i| max[i] - min[i]).fold(0.0, f64::max);
     let reach = (size * 0.01).max(0.05);
+    let path = match operation {
+        Operation::Pattern {
+            pattern: Pattern::Path { path, .. },
+            ..
+        } => path_before(document, *path, step)?,
+        _ => Vec::new(),
+    };
     let operation = operation.clone();
     let separate = matches!(operation, Operation::Mirror { separate: true, .. });
     let made = isolate::run(limit, cancel, move || -> Result<Body, CoreError> {
@@ -1115,7 +1167,7 @@ pub(crate) fn apply_body(
                     solid.boolean(Boolean::Union, &copy)
                 }
             }
-            Operation::Pattern { pattern, .. } => patterned(&solid, pattern),
+            Operation::Pattern { pattern, .. } => patterned(&solid, pattern, &path),
             _ => Err(CoreError::new(
                 ErrorKind::InvalidInput,
                 "not a body operation",

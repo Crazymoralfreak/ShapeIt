@@ -60,7 +60,9 @@ pub fn report(document: &Document, states: &[StepState], faceted: &BTreeSet<Step
                 }
                 Operation::Pattern { pattern, .. } => {
                     let count = match pattern {
-                        Pattern::Linear { count, .. } | Pattern::Circular { count, .. } => *count,
+                        Pattern::Linear { count, .. }
+                        | Pattern::Circular { count, .. }
+                        | Pattern::Path { count, .. } => *count,
                         #[allow(unreachable_patterns)]
                         _ => 0,
                     };

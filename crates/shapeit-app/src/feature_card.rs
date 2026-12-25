@@ -283,6 +283,13 @@ pub struct FeatureCard {
     pub separate: bool,
     /// A pattern round an axis rather than in a row.
     pub circular: bool,
+    /// The sketch the copies of a pattern follow; none lays them out in a
+    /// row or round an axis.
+    pub along: Option<StepId>,
+    /// The sketches a pattern can follow.
+    pub paths: Vec<StepId>,
+    /// A curve was asked for and there is none yet.
+    pub no_path: bool,
     pub count: String,
     /// A copy follows later changes of the shape of its original.
     pub linked: bool,
@@ -422,6 +429,9 @@ impl FeatureCard {
             },
             separate: false,
             circular: false,
+            along: None,
+            paths: Vec::new(),
+            no_path: false,
             count: "3".into(),
             linked: true,
             copies: "1".into(),
@@ -609,6 +619,20 @@ impl FeatureCard {
             }
             Kind::Pattern { body } => {
                 let body = format!("b{}", body.0);
+                if let Some(path) = self.along {
+                    let mut args = json!({
+                        "body": body,
+                        "path": format!("s{}", path.0),
+                        "count": self.count.trim(),
+                    });
+                    if !self.depth.trim().is_empty() {
+                        args["spacing"] = crate::units::typed_length(&self.depth, self.units);
+                    }
+                    if !self.head_size.trim().is_empty() {
+                        args["turn"] = json!(self.head_size.trim());
+                    }
+                    return ("model.pattern_path", args);
+                }
                 return if self.circular {
                     (
                         "model.pattern_circular",
@@ -1491,21 +1515,60 @@ impl FeatureCard {
 
     fn pattern_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
         let mut changed = false;
-        ui.horizontal(|ui| {
-            changed |= ui
-                .selectable_value(&mut self.circular, false, tr.tr("feature-pattern-row"))
-                .changed();
+        let along = self.along.is_some();
+        ui.horizontal_wrapped(|ui| {
             if ui
-                .selectable_value(&mut self.circular, true, tr.tr("feature-pattern-round"))
-                .changed()
+                .selectable_label(!self.circular && !along, tr.tr("feature-pattern-row"))
+                .clicked()
+            {
+                (self.circular, self.along, changed) = (false, None, true);
+            }
+            if ui
+                .selectable_label(self.circular && !along, tr.tr("feature-pattern-round"))
+                .clicked()
             {
                 // Round the vertical axis unless one was chosen.
                 if self.world_axis == 0 {
                     self.world_axis = 2;
                 }
-                changed = true;
+                (self.circular, self.along, changed) = (true, None, true);
+            }
+            if ui
+                .selectable_label(along, tr.tr("feature-pattern-along"))
+                .clicked()
+                && !along
+            {
+                (self.along, changed) = (self.paths.last().copied(), true);
+                if self.along.is_none() {
+                    self.no_path = true;
+                }
             }
         });
+        if let Some(path) = &mut self.along {
+            let before = *path;
+            let label = ui.label(tr.tr("feature-path"));
+            let name =
+                |id: StepId| tr.tr_args("feature-sketch-name", &[("id", &format!("s{}", id.0))]);
+            egui::ComboBox::from_id_salt("pattern-path")
+                .selected_text(name(*path))
+                .show_ui(ui, |ui| {
+                    for &id in &self.paths {
+                        ui.selectable_value(path, id, name(id));
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+            changed |= *path != before;
+            changed |= Self::number_field(ui, &tr.tr("feature-count"), &mut self.count);
+            let unit = crate::units::unit_name(tr, self.units);
+            changed |=
+                Self::length_field(ui, &tr.tr("feature-pattern-pitch"), &mut self.depth, &unit);
+            changed |= Self::number_field(ui, &tr.tr("feature-pattern-turn"), &mut self.head_size);
+            return changed;
+        }
+        if self.no_path {
+            ui.weak(tr.tr("feature-needs-path"));
+        }
         let label = if self.circular {
             tr.tr("feature-pattern-axis")
         } else {

@@ -8377,3 +8377,49 @@ fn a_tube_is_made_along_a_smooth_curve_drawn() {
     assert!(h.state().object_name(body).starts_with("Tube "));
     assert!(mass.volume > ring * 180.0 && mass.volume < ring * 260.0);
 }
+
+#[test]
+fn copies_are_laid_along_a_curve_drawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    for (name, args) in [
+        (
+            "model.box",
+            serde_json::json!({ "size": [8, 5, 2], "at": [-4, -2.5, -1] }),
+        ),
+        ("sketch.new", serde_json::json!({ "plane": "xy" })),
+        (
+            "sketch.spline",
+            serde_json::json!({ "sketch": "s2", "points": [[0, 0], [60, 20], [120, 0]] }),
+        ),
+    ] {
+        let command =
+            shapeit_document::commands::command(h.state().workspace.document(), name, &args)
+                .unwrap();
+        h.state_mut()
+            .workspace
+            .change(name, |d| shapeit_document::commands::apply(d, command));
+        settle(&mut h);
+    }
+    let body = shapeit_document::StepId(1);
+    h.state_mut().workspace.select(Some(body), false);
+    h.state_mut().run_command(&ctx, CommandId::Pattern);
+    h.run_steps(3);
+    h.get_by_label("Along a curve").click();
+    h.run_steps(5);
+    settle(&mut h);
+    let card = h.state_mut().feature.as_mut().unwrap();
+    assert!(card.along.is_some());
+    card.count = "10".into();
+    card.head_size = "90".into();
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    settle(&mut h);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    assert!(h.state().workspace.built.errors.is_empty());
+    let mass = h.state().workspace.built.mass.values().next().unwrap();
+    assert!((mass.volume - 800.0).abs() < 1.0, "{}", mass.volume);
+}
