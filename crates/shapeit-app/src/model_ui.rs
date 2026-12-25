@@ -1864,9 +1864,8 @@ impl ShapeItApp {
             .iter()
             .filter(|s| s.id != profile && !s.suppressed)
             .filter(|s| match s.operation {
-                Operation::Sketch { .. } => true,
-                Operation::SpaceSketch { .. } => !loft,
-                _ => false,
+                Operation::Sketch { .. } if loft => true,
+                _ => !loft && shapeit_document::features::path_of(&s.operation).is_some(),
             })
             .map(|s| s.id)
             .collect();
@@ -2269,6 +2268,42 @@ impl ShapeItApp {
         }
     }
 
+    /// The curves the open card can follow, drawn to be clicked.
+    fn path_curves(&mut self) {
+        use crate::feature_card::Kind;
+        self.viewport.path_picks.clear();
+        let Some(card) = &self.feature else {
+            return;
+        };
+        let (choices, chosen) = match (&card.kind, card.along) {
+            (Kind::Sweep { choices, path }, _) => (choices, *path),
+            (Kind::Pattern { .. }, Some(along)) => (&card.paths, along),
+            _ => return,
+        };
+        let document = self.workspace.document();
+        self.viewport.path_picks = choices
+            .iter()
+            .filter_map(|&id| {
+                let line = shapeit_document::features::path_of(&document.step(id)?.operation)?;
+                Some((id, line, id == chosen))
+            })
+            .collect();
+    }
+
+    /// The open card follows the curve of sketch `step`.
+    pub(crate) fn pick_path(&mut self, step: shapeit_document::StepId) {
+        use crate::feature_card::Kind;
+        let Some(card) = &mut self.feature else {
+            return;
+        };
+        match &mut card.kind {
+            Kind::Sweep { path, .. } => *path = step,
+            Kind::Pattern { .. } => card.along = Some(step),
+            _ => return,
+        }
+        self.feature_action(crate::feature_card::CardAction::Changed);
+    }
+
     /// The arrow that pulls an open extrusion, and the outline of what it
     /// sweeps.
     fn extrude_arrow(
@@ -2440,6 +2475,7 @@ impl ShapeItApp {
                 self.thread_marks(ui, rect, palette);
             }
             self.extrude_arrow(ui, rect, palette);
+            self.path_curves();
             self.copy_arrows();
         }
         if self.feature.is_none() {
@@ -2950,12 +2986,7 @@ impl ShapeItApp {
             .steps
             .iter()
             .filter(|s| !s.suppressed)
-            .filter(|s| {
-                matches!(
-                    s.operation,
-                    Operation::Sketch { .. } | Operation::SpaceSketch { .. }
-                )
-            })
+            .filter(|s| shapeit_document::features::path_of(&s.operation).is_some())
             .map(|s| s.id)
             .collect();
         self.open_body_card(kind, also);

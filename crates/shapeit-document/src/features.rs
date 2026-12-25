@@ -1372,69 +1372,74 @@ fn axis_line(sketch: &Sketch, axis: &Axis) -> Result<([f64; 2], [f64; 2]), CoreE
 
 /// The curves of the sketch step `id` (before `step`) as one chain of
 /// points in space.
+/// The curves of a sketch as pieces of a path, in space.
+fn path_pieces(operation: &Operation) -> Result<Vec<Vec<[f64; 3]>>, &'static str> {
+    Ok(match operation {
+        Operation::SpaceSketch { sketch } => sketch
+            .curves
+            .iter()
+            .filter(|c| !c.construction)
+            .map(|c| sketch.polyline(c.id))
+            .collect(),
+        Operation::Sketch { sketch } => {
+            let mut out = Vec::new();
+            for c in sketch.curves.iter().filter(|c| !c.construction) {
+                let flat: Vec<[f64; 2]> = match &c.geometry {
+                    Geometry::Line { a, b } => vec![sketch.at(*a), sketch.at(*b)],
+                    Geometry::Arc { center, start, end } => {
+                        let (o, s, e) = (sketch.at(*center), sketch.at(*start), sketch.at(*end));
+                        let r = (s[0] - o[0]).hypot(s[1] - o[1]);
+                        let a0 = (s[1] - o[1]).atan2(s[0] - o[0]);
+                        let mut sweep = (e[1] - o[1]).atan2(e[0] - o[0]) - a0;
+                        if sweep <= 0.0 {
+                            sweep += std::f64::consts::TAU;
+                        }
+                        let n = ((sweep.to_degrees() / 5.0).ceil() as usize).max(2);
+                        (0..=n)
+                            .map(|k| {
+                                let t = a0 + sweep * k as f64 / n as f64;
+                                [o[0] + r * t.cos(), o[1] + r * t.sin()]
+                            })
+                            .collect()
+                    }
+                    Geometry::Spline {
+                        points,
+                        spline,
+                        closed,
+                    } => {
+                        let through: Vec<[f64; 2]> = points.iter().map(|p| sketch.at(*p)).collect();
+                        let mut line =
+                            shapeit_sketch::regions::spline_points(&through, *spline, *closed);
+                        if *closed {
+                            line.extend(line.first().copied());
+                        }
+                        line
+                    }
+                    Geometry::Point { .. } => continue,
+                    _ => {
+                        return Err("may hold only lines, arcs and splines");
+                    }
+                };
+                out.push(flat.iter().map(|p| sketch.plane.to_world(*p)).collect());
+            }
+            out
+        }
+        _ => return Err("is not a sketch"),
+    })
+}
+
+/// The path the curves of a sketch make, when they make one.
+pub fn path_of(operation: &Operation) -> Option<Vec<[f64; 3]>> {
+    chain(path_pieces(operation).ok()?)
+}
+
 fn path_before(document: &Document, id: StepId, step: StepId) -> Result<Vec<[f64; 3]>, CoreError> {
     let bad = |m: String| CoreError::new(ErrorKind::InvalidInput, m);
     let at = |s: StepId| document.steps.iter().position(|x| x.id == s);
     let pieces: Vec<Vec<[f64; 3]>> = match (at(id), at(step)) {
         (Some(i), Some(j)) if i < j && !document.steps[i].suppressed => {
-            match &document.steps[i].operation {
-                Operation::SpaceSketch { sketch } => sketch
-                    .curves
-                    .iter()
-                    .filter(|c| !c.construction)
-                    .map(|c| sketch.polyline(c.id))
-                    .collect(),
-                Operation::Sketch { sketch } => {
-                    let mut out = Vec::new();
-                    for c in sketch.curves.iter().filter(|c| !c.construction) {
-                        let flat: Vec<[f64; 2]> = match &c.geometry {
-                            Geometry::Line { a, b } => vec![sketch.at(*a), sketch.at(*b)],
-                            Geometry::Arc { center, start, end } => {
-                                let (o, s, e) =
-                                    (sketch.at(*center), sketch.at(*start), sketch.at(*end));
-                                let r = (s[0] - o[0]).hypot(s[1] - o[1]);
-                                let a0 = (s[1] - o[1]).atan2(s[0] - o[0]);
-                                let mut sweep = (e[1] - o[1]).atan2(e[0] - o[0]) - a0;
-                                if sweep <= 0.0 {
-                                    sweep += std::f64::consts::TAU;
-                                }
-                                let n = ((sweep.to_degrees() / 5.0).ceil() as usize).max(2);
-                                (0..=n)
-                                    .map(|k| {
-                                        let t = a0 + sweep * k as f64 / n as f64;
-                                        [o[0] + r * t.cos(), o[1] + r * t.sin()]
-                                    })
-                                    .collect()
-                            }
-                            Geometry::Spline {
-                                points,
-                                spline,
-                                closed,
-                            } => {
-                                let through: Vec<[f64; 2]> =
-                                    points.iter().map(|p| sketch.at(*p)).collect();
-                                let mut line = shapeit_sketch::regions::spline_points(
-                                    &through, *spline, *closed,
-                                );
-                                if *closed {
-                                    line.extend(line.first().copied());
-                                }
-                                line
-                            }
-                            Geometry::Point { .. } => continue,
-                            _ => {
-                                return Err(bad(format!(
-                                    "the path {} may hold only lines, arcs and splines",
-                                    step_id(id)
-                                )));
-                            }
-                        };
-                        out.push(flat.iter().map(|p| sketch.plane.to_world(*p)).collect());
-                    }
-                    out
-                }
-                _ => return Err(bad(format!("the path {} is not a sketch", step_id(id)))),
-            }
+            path_pieces(&document.steps[i].operation)
+                .map_err(|why| bad(format!("the path {} {why}", step_id(id))))?
         }
         _ => {
             return Err(CoreError::new(

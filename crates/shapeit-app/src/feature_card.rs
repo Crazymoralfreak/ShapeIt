@@ -1574,6 +1574,7 @@ impl FeatureCard {
                 .response
                 .labelled_by(label.id);
             changed |= *path != before;
+            ui.weak(tr.tr("feature-path-click"));
             changed |= Self::number_field(ui, &tr.tr("feature-count"), &mut self.count);
             let unit = crate::units::unit_name(tr, self.units);
             changed |=

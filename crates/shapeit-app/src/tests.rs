@@ -8411,6 +8411,28 @@ fn copies_are_laid_along_a_curve_drawn() {
     settle(&mut h);
     let card = h.state_mut().feature.as_mut().unwrap();
     assert!(card.along.is_some());
+    // The curve drawn in the view chooses itself by a click.
+    card.along = Some(shapeit_document::StepId(99));
+    h.run_steps(3);
+    let (_, line, _) = h.state().viewport.path_picks[0].clone();
+    let third = line[line.len() / 3];
+    let (rect, _) = h.state().viewport.last.clone().unwrap();
+    let seen = h
+        .state()
+        .viewport
+        .camera
+        .project(
+            shapeit_render::glam::DVec3::from_array(third),
+            f64::from(rect.width()),
+            f64::from(rect.height()),
+        )
+        .unwrap();
+    let at = rect.center() + egui::vec2(seen.x as f32, seen.y as f32);
+    click_at(&mut h, at);
+    h.run_steps(3);
+    settle(&mut h);
+    let card = h.state_mut().feature.as_mut().unwrap();
+    assert_eq!(card.along, Some(shapeit_document::StepId(2)));
     card.count = "10".into();
     card.head_size = "90".into();
     h.state_mut()

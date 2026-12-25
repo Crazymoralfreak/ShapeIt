@@ -1052,6 +1052,7 @@ feature-diameter = Диаметр
 feature-wall = Стенка
 cmd-sweep = Протяжка
 cmd-loft = Лофт
+feature-path-click = Щёлкните по кривой в виде или выберите из списка.
 feature-path = Путь
 feature-sections = Сечения
 feature-sketch-name = Эскиз { $id }

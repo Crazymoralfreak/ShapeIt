@@ -1046,6 +1046,7 @@ feature-diameter = Diameter
 feature-wall = Wall
 cmd-sweep = Sweep
 cmd-loft = Loft
+feature-path-click = Click a curve in the view or choose from the list.
 feature-path = Path
 feature-sections = Sections
 feature-sketch-name = Sketch { $id }

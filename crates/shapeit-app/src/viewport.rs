@@ -86,6 +86,9 @@ pub struct ViewportPanel {
     held: bool,
     /// The arrow of an open card, shown instead of the selection's grips.
     pub card_handles: Vec<crate::handles::Handle>,
+    /// Curves an open card can follow, the chosen one among them; a click
+    /// on one chooses it.
+    pub path_picks: Vec<(StepId, Vec<[f64; 3]>, bool)>,
     /// An open card keeps the body's own handles away.
     pub body_held: bool,
     /// The view's area and its response in the last frame, for sketch
@@ -150,6 +153,8 @@ pub enum ViewportAction {
     Place([f64; 3], [f64; 3]),
     /// The next corner of the line in space.
     PathPoint([f64; 3]),
+    /// The curve of this sketch was clicked for an open card.
+    PickPath(StepId),
 }
 
 /// What a drag of a handle does, in order: one start, drags, one end or
@@ -537,6 +542,28 @@ impl ViewportPanel {
             view.project(p)
                 .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
         };
+        // The curve under the pointer, of those an open card can follow.
+        let over_path = response.hover_pos().filter(|_| !sketching).and_then(|at| {
+            self.path_picks
+                .iter()
+                .filter_map(|(step, line, _)| {
+                    let points: Vec<egui::Pos2> =
+                        line.iter().filter_map(|p| screen((*p).into())).collect();
+                    let near = points
+                        .windows(2)
+                        .map(|w| from_segment(at, w[0], w[1]))
+                        .fold(f32::INFINITY, f32::min);
+                    (near < 8.0).then_some((near, *step))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, step)| step)
+        });
+        if let Some(step) = over_path {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if response.clicked_by(egui::PointerButton::Primary) {
+                actions.push(ViewportAction::PickPath(step));
+            }
+        }
         // A primitive being placed: its outline follows the pointer on
         // the grid, a click puts it there.
         let placing = self.placing.clone().filter(|_| !sketching);
@@ -766,6 +793,7 @@ impl ViewportPanel {
             && !gripping
             && hot.is_none()
             && !self.held
+            && over_path.is_none()
             && response.clicked_by(egui::PointerButton::Primary)
             && let Some(at) = response.interact_pointer_pos()
         {
@@ -862,6 +890,19 @@ impl ViewportPanel {
         if !sketching {
             let mm_per_point = camera.units_per_point(f64::from(rect.height()));
             Self::draw_datums(&painter, workspace, palette, mm_per_point, screen);
+        }
+        if !sketching {
+            for (step, line, chosen) in &self.path_picks {
+                let stroke = if *chosen {
+                    egui::Stroke::new(3.0, palette.accent)
+                } else if over_path == Some(*step) {
+                    egui::Stroke::new(3.0, palette.text)
+                } else {
+                    egui::Stroke::new(1.5, palette.text_muted)
+                };
+                let points = line.iter().filter_map(|p| screen((*p).into())).collect();
+                painter.add(egui::Shape::line(points, stroke));
+            }
         }
         // The line in space so far, and where its next corner would be.
         if let Some(path) = self.path.as_ref().filter(|_| !sketching) {
@@ -2039,6 +2080,13 @@ fn filter_button(
         _ => {}
     }
     response
+}
+
+/// How far a point of the screen is from a segment of it.
+fn from_segment(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2) -> f32 {
+    let along = b - a;
+    let t = ((p - a).dot(along) / along.length_sq().max(1e-6)).clamp(0.0, 1.0);
+    p.distance(a + along * t)
 }
 
 #[cfg(test)]
