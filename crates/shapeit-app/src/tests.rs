@@ -8263,3 +8263,52 @@ fn the_handles_of_a_body_come_with_their_tool() {
     h.run_steps(3);
     assert_eq!(h.state().viewport.body_tool, None);
 }
+
+#[test]
+fn a_smooth_curve_and_an_ellipse_are_drawn_by_clicks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.run_steps(40);
+    let step = h.state().sketch.as_ref().unwrap().step;
+    let click = |h: &mut Harness<'static, ShapeItApp>, to: [f64; 2]| {
+        let at = on_screen(h, to);
+        click_at(h, at);
+        // Apart in time, so that two clicks are not taken as a double one.
+        h.run_steps(40);
+        settle(h);
+    };
+    let curves = |h: &Harness<'static, ShapeItApp>| {
+        h.state().workspace.sketch_of(step).unwrap().curves.clone()
+    };
+    h.key_press(egui::Key::B);
+    h.run_steps(3);
+    for point in [[-30.0, 0.0], [-10.0, 20.0], [10.0, -10.0], [30.0, 10.0]] {
+        click(&mut h, point);
+    }
+    assert!(curves(&h).is_empty(), "the curve goes on until it is ended");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    settle(&mut h);
+    let made = curves(&h);
+    assert!(matches!(
+        &made[..],
+        [c] if matches!(
+            &c.geometry,
+            shapeit_sketch::Geometry::Spline { points, closed: false, .. } if points.len() == 4
+        )
+    ));
+    h.key_press(egui::Key::I);
+    h.run_steps(3);
+    for point in [[0.0, -30.0], [20.0, -30.0], [0.0, -22.0]] {
+        click(&mut h, point);
+    }
+    let made = curves(&h);
+    assert_eq!(made.len(), 2);
+    assert!(matches!(
+        made[1].geometry,
+        shapeit_sketch::Geometry::Ellipse { minor, .. } if (minor - 8.0).abs() < 1.0
+    ));
+}

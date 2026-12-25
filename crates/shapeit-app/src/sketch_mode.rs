@@ -15,7 +15,7 @@ use shapeit_render::glam::{DVec2, DVec3};
 use shapeit_settings::SnapSettings;
 use shapeit_sketch::regions::{self, segments_of};
 use shapeit_sketch::{
-    CurveId, DimensionId, Geometry, Measure, PointId, Sketch, Solved, Status, snap,
+    CurveId, DimensionId, Geometry, Measure, PointId, Sketch, Solved, SplineKind, Status, snap,
 };
 use shapeit_ui_kit::Palette;
 
@@ -38,15 +38,21 @@ pub enum Tool {
     Construction,
     /// Copies an edge of a body into the sketch.
     Project,
+    /// An ellipse: its middle, an end of the long axis, its width.
+    Ellipse,
+    /// A smooth curve through the points clicked.
+    Spline,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 12] = [
+    pub const ALL: [Tool; 14] = [
         Tool::Select,
         Tool::Line,
         Tool::Rectangle,
         Tool::Circle,
+        Tool::Ellipse,
         Tool::Arc,
+        Tool::Spline,
         Tool::Polygon,
         Tool::Point,
         Tool::Text,
@@ -70,6 +76,8 @@ impl Tool {
             Tool::Trim => "sketch-tool-trim",
             Tool::Construction => "sketch-tool-construction",
             Tool::Project => "sketch-tool-project",
+            Tool::Ellipse => "sketch-tool-ellipse",
+            Tool::Spline => "sketch-tool-spline",
         }
     }
 
@@ -88,6 +96,8 @@ impl Tool {
             Tool::Trim => egui::Key::T,
             Tool::Construction => egui::Key::X,
             Tool::Project => egui::Key::J,
+            Tool::Ellipse => egui::Key::I,
+            Tool::Spline => egui::Key::B,
         }
     }
 
@@ -95,7 +105,14 @@ impl Tool {
     pub fn draws(self) -> bool {
         matches!(
             self,
-            Tool::Line | Tool::Rectangle | Tool::Circle | Tool::Arc | Tool::Polygon | Tool::Point
+            Tool::Line
+                | Tool::Rectangle
+                | Tool::Circle
+                | Tool::Arc
+                | Tool::Polygon
+                | Tool::Point
+                | Tool::Ellipse
+                | Tool::Spline
         )
     }
 
@@ -103,7 +120,9 @@ impl Tool {
     fn clicks(self) -> usize {
         match self {
             Tool::Point => 1,
-            Tool::Arc => 3,
+            Tool::Arc | Tool::Ellipse => 3,
+            // As many as are clicked: it is ended by hand.
+            Tool::Spline => usize::MAX,
             _ => 2,
         }
     }
@@ -602,6 +621,29 @@ fn draw_tool(painter: &egui::Painter, tool: Tool, r: egui::Rect, ink: egui::Stro
             dot(p(0.0, 0.75));
             dot(p(1.0, 0.75));
         }
+        Tool::Ellipse => {
+            let points = (0..=32)
+                .map(|i| {
+                    let a = std::f32::consts::TAU * i as f32 / 32.0;
+                    p(0.5 + 0.5 * a.cos(), 0.5 + 0.3 * a.sin())
+                })
+                .collect();
+            path(points);
+            dot(r.center());
+        }
+        // A wave through three points.
+        Tool::Spline => {
+            let points = (0..=24)
+                .map(|i| {
+                    let t = i as f32 / 24.0;
+                    p(t, 0.5 - 0.35 * (std::f32::consts::TAU * t).sin())
+                })
+                .collect();
+            path(points);
+            dot(p(0.0, 0.5));
+            dot(p(0.5, 0.5));
+            dot(p(1.0, 0.5));
+        }
         Tool::Polygon => {
             let points = (0..=6)
                 .map(|i| {
@@ -661,6 +703,33 @@ fn draw_tool(painter: &egui::Painter, tool: Tool, r: egui::Rect, ink: egui::Stro
             ));
         }
     }
+}
+
+/// How far `p` lies from the line through `centre` and `major`: the
+/// half width of an ellipse with that long axis.
+fn off_axis(centre: [f64; 2], major: [f64; 2], p: [f64; 2]) -> f64 {
+    let (axis, to) = (sub(major, centre), sub(p, centre));
+    let long = length(axis);
+    if long < 1e-9 {
+        return 0.0;
+    }
+    ((axis[0] * to[1] - axis[1] * to[0]) / long).abs()
+}
+
+/// The outline of an ellipse, for the preview.
+fn ellipse_points(centre: [f64; 2], major: [f64; 2], minor: f64) -> Vec<[f64; 2]> {
+    let axis = sub(major, centre);
+    let long = length(axis);
+    if long < 1e-9 {
+        return Vec::new();
+    }
+    let across = [-axis[1] / long * minor, axis[0] / long * minor];
+    (0..=64)
+        .map(|i| {
+            let (s, c) = (std::f64::consts::TAU * f64::from(i) / 64.0).sin_cos();
+            [0, 1].map(|k| centre[k] + axis[k] * c + across[k] * s)
+        })
+        .collect()
 }
 
 /// Reads typed numbers: one, or two separated by `;` (the comma is the
@@ -865,6 +934,17 @@ impl SketchMode {
                 json!({ "center": s[0].at(sketch), "corner": s[1].at(sketch), "sides": 6 }),
             ),
             Tool::Point => self.run("sketch.point", json!({ "at": s[0].at(sketch) })),
+            Tool::Ellipse => {
+                let (centre, major) = (s[0].at(sketch), s[1].at(sketch));
+                self.run(
+                    "sketch.ellipse",
+                    json!({
+                        "center": centre,
+                        "major": major,
+                        "minor": off_axis(centre, major, s[2].at(sketch)),
+                    }),
+                )
+            }
             _ => return None,
         };
         // A line keeps its spots until `after` knows where it ended.
@@ -872,6 +952,20 @@ impl SketchMode {
             self.spots.clear();
         }
         Some(action)
+    }
+
+    /// The smooth curve through the spots clicked, if there are enough.
+    fn finish_spline(&mut self, sketch: &Sketch, closed: bool) -> Option<SketchAction> {
+        let enough = if closed { 3 } else { 2 };
+        if self.spots.len() < enough {
+            return None;
+        }
+        let points: Vec<[f64; 2]> = self.spots.iter().map(|s| s.at(sketch)).collect();
+        self.spots.clear();
+        Some(self.run(
+            "sketch.spline",
+            json!({ "points": points, "closed": closed }),
+        ))
     }
 
     /// Numbers typed and Enter: the next spot, as far along the pointer's
@@ -1080,6 +1174,10 @@ impl SketchMode {
             {
                 actions.push(action);
             }
+            // Enter with nothing typed ends a smooth curve.
+            if enter && self.typed.is_empty() && self.tool == Tool::Spline {
+                actions.extend(self.finish_spline(sketch, false));
+            }
         }
 
         // The handles round what is chosen.
@@ -1124,6 +1222,16 @@ impl SketchMode {
             self.refusal = None;
             let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
             match self.tool {
+                // Back on its first point a smooth curve closes.
+                Tool::Spline
+                    if self.spots.len() >= 3
+                        && self
+                            .spots
+                            .first()
+                            .is_some_and(|s| length(sub(p, s.at(sketch))) <= radius) =>
+                {
+                    actions.extend(self.finish_spline(sketch, true));
+                }
                 tool if tool.draws() => {
                     self.spots.push(spot_at(p));
                     if let Some(action) = self.complete(sketch) {
@@ -1206,8 +1314,12 @@ impl SketchMode {
             }
         }
 
+        if self.tool == Tool::Spline && response.double_clicked_by(egui::PointerButton::Primary) {
+            actions.extend(self.finish_spline(sketch, false));
+        }
+
         // A shape dragged out: pressed where it starts, let go where it ends.
-        if self.tool.draws() && self.tool != Tool::Point {
+        if self.tool.draws() && !matches!(self.tool, Tool::Point | Tool::Ellipse | Tool::Spline) {
             if response.drag_started_by(egui::PointerButton::Primary)
                 && self.spots.is_empty()
                 && let Some(start) = ui
@@ -1402,9 +1514,27 @@ impl SketchMode {
                         .collect();
                     painter.add(egui::Shape::line(corners, stroke));
                 }
+                Tool::Ellipse | Tool::Spline => {}
                 _ => {
                     painter.line_segment([a, b], stroke);
                 }
+            }
+            let smooth: Vec<[f64; 2]> = match (self.tool, self.spots.as_slice()) {
+                (Tool::Spline, spots) => {
+                    let mut through: Vec<[f64; 2]> = spots.iter().map(|s| s.at(sketch)).collect();
+                    through.push(to);
+                    regions::spline_points(&through, SplineKind::Through, false)
+                }
+                (Tool::Ellipse, [centre]) => vec![centre.at(sketch), to],
+                (Tool::Ellipse, [centre, major]) => {
+                    let (centre, major) = (centre.at(sketch), major.at(sketch));
+                    ellipse_points(centre, major, off_axis(centre, major, to))
+                }
+                _ => Vec::new(),
+            };
+            if smooth.len() > 1 {
+                let line = smooth.iter().filter_map(|c| frame.to_screen(*c)).collect();
+                painter.add(egui::Shape::line(line, stroke));
             }
         }
         if self.tool == Tool::Project {
@@ -1575,6 +1705,18 @@ impl SketchMode {
             Tool::Rectangle => format!("{} × {}", show(d[0].abs()), show(d[1].abs())),
             Tool::Circle => format!("R {}  Ø {}", show(length(d)), show(2.0 * length(d))),
             Tool::Polygon => format!("R {}", show(length(d))),
+            Tool::Spline => show(length(d)),
+            Tool::Ellipse => match self.spots.as_slice() {
+                [centre, major] => {
+                    let (centre, major) = (centre.at(sketch), major.at(sketch));
+                    format!(
+                        "{} × {}",
+                        show(length(sub(major, centre))),
+                        show(off_axis(centre, major, to))
+                    )
+                }
+                _ => show(length(d)),
+            },
             Tool::Line | Tool::Arc => {
                 let angle = d[1].atan2(d[0]).to_degrees();
                 format!(
