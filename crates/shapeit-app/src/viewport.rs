@@ -1264,11 +1264,13 @@ impl ViewportPanel {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar));
         let shown = crate::layout::bar_frame(palette).show(&mut child, |ui| {
             ui.horizontal(|ui| {
-                ui.set_min_height(crate::layout::BAR_HEIGHT - 8.0);
-                ui.label(tr.tr("pick-filter"));
+                ui.set_min_height(crate::layout::BAR_BUTTON);
+                ui.spacing_mut().item_spacing.x = 2.0;
                 for filter in Filter::ALL {
-                    if ui
-                        .selectable_label(current == filter, tr.tr(filter.label_key()))
+                    let name = tr.tr(filter.label_key());
+                    let on = current == filter;
+                    if filter_button(ui, palette, filter, on, &name)
+                        .on_hover_text(format!("{}: {name}", tr.tr("pick-filter")))
                         .clicked()
                     {
                         actions.push(ViewportAction::Filter(filter));
@@ -1955,6 +1957,80 @@ fn footprint(primitive: &shapeit_core::Primitive) -> Vec<[f64; 2]> {
         Primitive::Sphere { radius } => circle(radius),
         Primitive::Torus { major, minor } => circle(major + minor),
     }
+}
+
+/// A choice of what a click picks: a box for whole objects, a filled face,
+/// a marked edge, a marked corner, or the pointer for whatever is under it.
+fn filter_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    filter: Filter,
+    on: bool,
+    name: &str,
+) -> egui::Response {
+    let side = crate::layout::BAR_BUTTON;
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
+    let p = ui.painter();
+    if on {
+        p.rect_filled(rect, 4.0, palette.accent.gamma_multiply(0.35));
+    } else if response.hovered() {
+        p.rect_filled(rect, 4.0, palette.surface_sunken);
+    }
+    let at = |x: f32, y: f32| rect.min + egui::vec2(x, y) * side;
+    let line = egui::Stroke::new(1.4, palette.text);
+    let marked = egui::Stroke::new(2.6, palette.accent);
+    let face = palette.accent.gamma_multiply(0.7);
+    if filter == Filter::Auto {
+        // The pointer.
+        let arrow = [
+            (0.3, 0.2),
+            (0.74, 0.56),
+            (0.52, 0.59),
+            (0.63, 0.8),
+            (0.53, 0.84),
+        ];
+        let mut points: Vec<egui::Pos2> = arrow.iter().map(|&(x, y)| at(x, y)).collect();
+        points.extend([at(0.42, 0.63), at(0.3, 0.74)]);
+        p.add(egui::Shape::closed_line(points, line));
+        return response;
+    }
+    let front = egui::Rect::from_min_max(at(0.22, 0.38), at(0.62, 0.78));
+    if filter == Filter::Bodies {
+        p.rect_filled(front, 0.0, face);
+    }
+    if filter == Filter::Faces {
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                at(0.22, 0.38),
+                at(0.38, 0.22),
+                at(0.78, 0.22),
+                at(0.62, 0.38),
+            ],
+            face,
+            egui::Stroke::NONE,
+        ));
+    }
+    p.rect_stroke(front, 0.0, line, egui::StrokeKind::Middle);
+    for (a, b) in [
+        ((0.22, 0.38), (0.38, 0.22)),
+        ((0.62, 0.38), (0.78, 0.22)),
+        ((0.62, 0.78), (0.78, 0.62)),
+        ((0.38, 0.22), (0.78, 0.22)),
+        ((0.78, 0.22), (0.78, 0.62)),
+    ] {
+        p.line_segment([at(a.0, a.1), at(b.0, b.1)], line);
+    }
+    match filter {
+        Filter::Edges => {
+            p.line_segment([at(0.62, 0.38), at(0.62, 0.78)], marked);
+        }
+        Filter::Vertices => {
+            p.circle_filled(at(0.62, 0.38), 0.11 * side, palette.accent);
+        }
+        _ => {}
+    }
+    response
 }
 
 #[cfg(test)]

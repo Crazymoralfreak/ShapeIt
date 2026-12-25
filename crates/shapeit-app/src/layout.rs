@@ -493,12 +493,14 @@ impl ShapeItApp {
                 bar_frame(palette).show(ui, |ui| {
                     ui.set_max_width((view.width() - 32.0).max(160.0));
                     ui.horizontal_wrapped(|ui| {
-                        ui.set_min_height(BAR_HEIGHT - 8.0);
+                        ui.set_min_height(BAR_BUTTON);
+                        ui.spacing_mut().item_spacing.x = 2.0;
                         for (i, id) in commands.into_iter().enumerate() {
                             let Some(command) = shapeit_commands::find(id) else {
                                 continue;
                             };
-                            if i > 0 {
+                            // Deleting stands apart from the rest.
+                            if i > 0 && id == CommandId::Delete {
                                 ui.separator();
                             }
                             let name = self.tr.tr(command.label_key);
@@ -526,7 +528,10 @@ impl ShapeItApp {
 }
 
 /// The height of the bars along the bottom of the view.
-pub(crate) const BAR_HEIGHT: f32 = 32.0;
+pub(crate) const BAR_HEIGHT: f32 = 30.0;
+
+/// The side of a button in them: they show icons, the names on hover.
+pub(crate) const BAR_BUTTON: f32 = BAR_HEIGHT - 6.0;
 
 /// Where the selection filter stands, for the actions to stand beside it.
 pub(crate) const FILTER_BAR: &str = "filter-bar";
@@ -540,7 +545,7 @@ pub(crate) fn bar_frame(palette: &Palette) -> egui::Frame {
         .inner_margin(egui::Margin::symmetric(6, 3))
 }
 
-/// An action of what is picked: its icon and its name.
+/// An action of what is picked, as its icon.
 fn action(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -548,13 +553,8 @@ fn action(
     name: &str,
     ink: egui::Color32,
 ) -> egui::Response {
-    let words = ui.painter().layout_no_wrap(
-        name.to_owned(),
-        egui::TextStyle::Button.resolve(ui.style()),
-        ink,
-    );
-    let size = egui::vec2(words.size().x + 28.0, BAR_HEIGHT - 8.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(egui::Vec2::splat(BAR_BUTTON), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     let fill = if response.hovered() {
         palette.surface_sunken
@@ -562,22 +562,13 @@ fn action(
         palette.surface_raised
     };
     ui.painter().rect_filled(rect, 4.0, fill);
-    let icon = egui::Rect::from_min_size(
-        rect.left_center() + egui::vec2(3.0, -8.0),
-        egui::vec2(16.0, 16.0),
-    );
     crate::toolbar::paint(
         ui.painter(),
         id,
-        icon,
+        rect.shrink(4.0),
         ink,
         palette.accent.gamma_multiply(0.6),
         fill,
     );
-    ui.painter().galley(
-        egui::pos2(rect.left() + 24.0, rect.center().y - words.size().y / 2.0),
-        words,
-        ink,
-    );
-    response
+    response.on_hover_text(name)
 }
