@@ -5294,6 +5294,7 @@ dependencies = [
  "monstertruck-solid",
  "monstertruck-topology",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
