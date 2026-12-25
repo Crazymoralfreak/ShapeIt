@@ -7,7 +7,7 @@ use monstertruck_modeling::{InnerSpace, Vector3};
 
 use crate::error::{CoreError, ErrorKind};
 use crate::faces::{Kind, bulges};
-use crate::measure::{Element, FaceShape, Measure};
+use crate::measure::fit_cylinder;
 use crate::{Body, Boolean, Result};
 
 /// Steps round a turn, and along one pitch.
@@ -70,42 +70,49 @@ impl Body {
     }
 
     /// The same with the mesh at the display tolerance at hand, for asking
-    /// The round wall that would pass through `at` if it ran on: its base,
-    /// axis, radius, height and whether it bulges out. The nearest along
-    /// the axis of those `fits` takes.
-    fn wall_through(
+    /// The round wall that ran through `at` before turns were cut there:
+    /// its surface would pass through the point, and from where it now
+    /// runs to the point the body keeps within `depth` of that surface, as
+    /// turns do. Any other hole that merely points past the spot fails the
+    /// second.
+    fn wall_before(
         &self,
         mesh: &crate::Mesh,
         at: [f64; 3],
         reach: f64,
+        depth: f64,
         fits: impl Fn(f64, bool) -> bool,
     ) -> Option<Wall> {
         let mut best = None;
         for k in 0..mesh.faces.len() {
-            let Ok(measured) = self.measure_on(Element::Face(k), mesh) else {
+            // Piece by piece: the whole face now takes in the turns too,
+            // and is of no one shape.
+            let Some(found) = fit_cylinder(mesh, &[k]) else {
                 continue;
             };
-            let Measure::Face {
-                shape:
-                    FaceShape::Cylinder {
-                        base,
-                        axis,
-                        radius,
-                        height,
-                    },
-                ..
-            } = measured.measure
-            else {
-                continue;
-            };
+            let base = [found.base.x, found.base.y, found.base.z];
+            let axis = [found.axis.x, found.axis.y, found.axis.z];
+            let (radius, height) = (found.radius, found.height);
             let to = [0, 1, 2].map(|i| at[i] - base[i]);
             let along: f64 = (0..3).map(|i| to[i] * axis[i]).sum();
             let out = (0..3)
                 .map(|i| (to[i] - along * axis[i]).powi(2))
                 .sum::<f64>()
                 .sqrt();
+            // What the turns left of the wall often spans the whole of it.
             let gap = (-along).max(along - height).max(0.0);
-            if (out - radius).abs() > reach || best.is_some_and(|(g, _)| g <= gap) {
+            let worse = |&(g, (_, _, _, h, _)): &(f64, Wall)| (g, -h) <= (gap, -height);
+            if (out - radius).abs() > reach || best.as_ref().is_some_and(worse) {
+                continue;
+            }
+            // Along the wall from the point back to where it now ends.
+            let back = if along < 0.0 { 1.0 } else { -1.0 };
+            let cut_all_the_way = (0..8).all(|i| {
+                let step = back * gap * f64::from(i) / 8.0;
+                let p = [0, 1, 2].map(|i| at[i] + axis[i] * step);
+                self.face_near_on(mesh, p).is_some_and(|(_, d)| d <= depth)
+            });
+            if !cut_all_the_way {
                 continue;
             }
             if let Ok(convex) = bulges(mesh, k, base, axis)
@@ -171,7 +178,7 @@ impl Body {
         let (base, axis, radius, height, convex) = match at_point {
             Ok(wall) => wall,
             Err(e) => self
-                .wall_through(mesh, at, reach, |radius, convex| {
+                .wall_before(mesh, at, reach, 0.7 * pitch, |radius, convex| {
                     fits(radius, convex).is_ok()
                 })
                 .ok_or(e)?,
@@ -441,6 +448,38 @@ mod tests {
         let other = Thread { flip: true, ..m14 };
         let twice = once.threaded_with_gap(at, &other, 0.0, 0.5).unwrap();
         assert!(volume(&twice) < volume(&once) - 100.0);
+    }
+
+    #[test]
+    fn a_hole_that_only_points_past_the_spot_takes_no_thread() {
+        let block = Primitive::Box {
+            size: [60.0, 100.0, 100.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let gallery = Body::tube([0.0, 62.0, 50.0], [1.0, 0.0, 0.0], 60.0, 0.0, 6.0).unwrap();
+        // From the top, stopping well above the gallery, its wall in line
+        // with the noted point.
+        let other = Body::tube([11.0, 68.0, 80.0], [0.0, 0.0, 1.0], 20.0, 0.0, 6.0).unwrap();
+        let block = block
+            .boolean(Boolean::Difference, &gallery)
+            .unwrap()
+            .boolean(Boolean::Difference, &other)
+            .unwrap();
+        let m14 = Thread {
+            diameter: 14.0,
+            pitch: 2.0,
+            length: Some(15.0),
+            flip: false,
+        };
+        let at = [5.0, 68.0, 50.0];
+        let once = block.threaded_with_gap(at, &m14, 0.0, 0.5).unwrap();
+        let place = once
+            .thread_place(at, &Thread { flip: true, ..m14 }, 0.5)
+            .unwrap();
+        // Along the gallery still, from its far end.
+        assert!(place.axis[0] < -0.99, "{:?}", place.axis);
+        assert!((place.base[0] - 60.0).abs() < 0.5, "{:?}", place.base);
     }
 
     #[test]
