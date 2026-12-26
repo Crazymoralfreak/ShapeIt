@@ -104,20 +104,32 @@ pub fn name(tr: &Localizer, document: &Document, id: StepId) -> String {
         Some(Operation::Sweep { diameter, .. }) if *diameter > 0.0 => {
             format!("{} {}", tr.tr("cmd-tube"), id.0)
         }
-        Some(Operation::Copy { .. }) => copy_name(tr, document, id),
+        Some(Operation::Copy { .. } | Operation::Mirror { separate: true, .. }) => {
+            copy_name(tr, document, id)
+        }
         _ => tr.tr_args("object-name", &[("number", &id.0.to_string())]),
     }
 }
 
-/// A copy goes by the name of what it was copied from, numbered on from
-/// the copies made of it before.
+/// A copy, mirrored or not, goes by the name of what it was copied from,
+/// numbered on from the copies made of it before.
 fn copy_name(tr: &Localizer, document: &Document, id: StepId) -> String {
+    // What a step that made a new body was copied from.
+    let source = |operation: &Operation| match operation {
+        Operation::Copy { body, .. }
+        | Operation::Mirror {
+            body,
+            separate: true,
+            ..
+        } => Some(*body),
+        _ => None,
+    };
     let original = |mut id: StepId| {
-        while let Some(Operation::Copy { body, .. }) = document.step(id).map(|s| &s.operation) {
-            if *body == id {
+        while let Some(body) = document.step(id).and_then(|s| source(&s.operation)) {
+            if body == id {
                 break;
             }
-            id = *body;
+            id = body;
         }
         id
     };
@@ -126,7 +138,7 @@ fn copy_name(tr: &Localizer, document: &Document, id: StepId) -> String {
         .steps
         .iter()
         .take_while(|s| s.id != id)
-        .filter(|s| matches!(s.operation, Operation::Copy { .. }) && original(s.id) == root)
+        .filter(|s| source(&s.operation).is_some() && original(s.id) == root)
         .count();
     let base = name(tr, document, root);
     // «Bolt (2)» copied is «Bolt (3)», not «Bolt (2) (2)».
@@ -842,5 +854,43 @@ impl ObjectsUi {
     #[cfg(test)]
     pub(crate) fn renaming(&self) -> bool {
         self.rename.is_some()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use serde_json::json;
+    use shapeit_document::commands::{apply, command};
+
+    use super::*;
+
+    #[test]
+    fn a_mirrored_copy_is_named_after_its_original() {
+        let mut d = Document::new();
+        let step = |d: &mut Document, name: &str, args: serde_json::Value| {
+            let c = command(d, name, &args).unwrap();
+            apply(d, c)
+        };
+        let bolt = step(
+            &mut d,
+            "part.bolt_socket",
+            json!({"size": "M6", "length": 20}),
+        );
+        let body = shapeit_document::commands::body_id(bolt);
+        let mirrored = step(
+            &mut d,
+            "model.mirror",
+            json!({"body": body, "normal": [0, 1, 0], "separate": true}),
+        );
+        let copy = step(
+            &mut d,
+            "model.copy",
+            json!({"body": shapeit_document::commands::body_id(mirrored), "offset": [80, 0, 0]}),
+        );
+        let tr = Localizer::new(shapeit_i18n::Language::Russian);
+        let base = name(&tr, &d, bolt);
+        assert_eq!(name(&tr, &d, mirrored), format!("{base} (2)"));
+        assert_eq!(name(&tr, &d, copy), format!("{base} (3)"));
     }
 }
