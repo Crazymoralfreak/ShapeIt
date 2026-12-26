@@ -390,7 +390,7 @@ impl ShapeItApp {
         };
         let label = self.tr.tr(key);
         let (target, tools) = (*target, tools.to_vec());
-        self.workspace.change(&label, |d| {
+        let step = self.workspace.change(&label, |d| {
             d.push(Operation::Boolean {
                 operation,
                 target,
@@ -398,6 +398,10 @@ impl ShapeItApp {
                 keep_tools: false,
             })
         });
+        // Bodies joined into one may give up their history.
+        if operation == Boolean::Union {
+            self.fixing.joined = Some((step, target));
+        }
         self.workspace.select(Some(target), false);
     }
 

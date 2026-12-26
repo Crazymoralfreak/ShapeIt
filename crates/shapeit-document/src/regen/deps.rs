@@ -118,7 +118,7 @@ pub(super) fn reads(step: &Step, state: &State) -> Vec<StepId> {
 }
 
 /// The other steps the step is built from, as they stand in `document`.
-pub(super) fn refs(document: &Document, step: &Step) -> Vec<Step> {
+pub(crate) fn refs(document: &Document, step: &Step) -> Vec<Step> {
     if step.suppressed {
         return Vec::new();
     }

@@ -8741,3 +8741,66 @@ fn turning_the_view_does_not_make_the_meshes_anew() {
     h.run_steps(1);
     assert_eq!(made(&h).1, shown.1 + 1);
 }
+
+/// Unites `b` into `a` as the user does from the menu.
+fn unite(
+    h: &mut Harness<'static, ShapeItApp>,
+    a: shapeit_document::StepId,
+    b: shapeit_document::StepId,
+) {
+    let ctx = h.ctx.clone();
+    h.state_mut().workspace.select(Some(a), false);
+    h.state_mut().workspace.select(Some(b), true);
+    h.state_mut().run_command(&ctx, CommandId::Union);
+    // With nothing to ask, the union goes straight on to a second rebuild.
+    for _ in 0..3 {
+        h.state_mut().workspace.wait(&ctx);
+        h.run_steps(3);
+    }
+}
+
+#[test]
+fn a_union_offers_to_give_up_the_history_of_what_was_joined() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let run = |h: &mut Harness<'_, ShapeItApp>, name: &str, args: serde_json::Value| {
+        h.state_mut().workspace.change(name, |d| {
+            let c = shapeit_document::commands::command(d, name, &args).unwrap();
+            shapeit_document::commands::apply(d, c)
+        })
+    };
+    let a = run(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [10, 10, 10]}),
+    );
+    let b = run(&mut h, "model.box", serde_json::json!({"size": [4, 4, 14]}));
+    settle(&mut h);
+    unite(&mut h, a, b);
+    assert_eq!(h.state().workspace.document().steps.len(), 3);
+    // Asked, and kept: the steps stay.
+    h.get_by_label("Keep").click();
+    h.run_steps(3);
+    assert_eq!(h.state().workspace.document().steps.len(), 3);
+    h.state_mut().workspace.undo();
+    settle(&mut h);
+
+    // Removed, and not to be asked again: one step holds the body.
+    unite(&mut h, a, b);
+    h.get_by_label_contains("Do not ask again").click();
+    h.run_steps(2);
+    h.get_by_label("Remove history").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+    assert_eq!(h.state().settings.union_history, "remove");
+    // Undo still brings it back while the program is open.
+    h.state_mut().workspace.undo();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), 3);
+    h.state_mut().workspace.undo();
+    settle(&mut h);
+    unite(&mut h, a, b);
+    settle(&mut h);
+    assert!(h.query_by_label("Keep").is_none(), "no more questions");
+    assert_eq!(h.state().workspace.document().steps.len(), 1);
+}

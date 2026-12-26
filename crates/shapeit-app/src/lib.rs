@@ -1536,6 +1536,22 @@ impl ShapeItApp {
                         });
                         ui.end_row();
 
+                        ui.label(self.tr.tr("settings-union-history"));
+                        ui.horizontal(|ui| {
+                            for (value, text) in [
+                                ("", "union-history-ask"),
+                                (fix_ui::REMOVE, "union-history-remove"),
+                                (fix_ui::KEEP, "union-history-keep"),
+                            ] {
+                                let on = self.settings.union_history == value;
+                                if ui.selectable_label(on, self.tr.tr(text)).clicked() && !on {
+                                    self.settings.union_history = value.to_owned();
+                                    changed_updates = true;
+                                }
+                            }
+                        });
+                        ui.end_row();
+
                         let label = ui
                             .label(self.tr.tr("settings-fix-after"))
                             .on_hover_text(self.tr.tr("settings-fix-after-hint"))
@@ -1699,6 +1715,10 @@ impl ShapeItApp {
         self.workspace
             .keep_steps(self.settings.history_steps as usize);
         let built = self.workspace.poll(&ctx);
+        // A union waits for its body, however the result was taken up.
+        if !self.workspace.busy() {
+            self.joined_built();
+        }
         if built && !self.workspace.busy() {
             self.offer_to_fix();
         }
@@ -1859,6 +1879,7 @@ impl ShapeItApp {
         self.autosave(&ctx);
         self.unsaved_dialog(&ctx);
         self.fix_dialog(&ctx);
+        self.joined_dialog(&ctx);
         self.carry_panel(&ctx, &palette);
         self.settings_window(&ctx);
         self.path_dialog_window(&ctx);

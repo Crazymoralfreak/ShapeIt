@@ -1095,6 +1095,13 @@ fix-steps = { $count ->
    *[other] { $count } steps go.
 }
 fix-do = Fix
+union-history-title = Remove the history of the joined bodies?
+union-history-text = “{ $name }” becomes a finished body without steps. This cannot be reversed: only Undo brings the history back while the program is open. A copy of the saved file is kept beside it.
+union-history-remove = Remove history
+union-history-keep = Keep
+union-history-ask = Ask
+union-history-always = Do not ask again (can be changed in Settings)
+settings-union-history = History on union
 fix-do-ask = Fix…
 fix-later = Not now
 fix-offer = "{ $name }" takes long to build. Fix the body so that changes go faster?

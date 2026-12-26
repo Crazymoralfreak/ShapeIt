@@ -49,6 +49,44 @@ fn read(operation: &Operation) -> Vec<StepId> {
     }
 }
 
+/// Takes out of `steps` the sketches and planes that only the steps given
+/// up were built from.
+fn drop_orphans(document: &Document, body: StepId, steps: &mut Vec<Step>) {
+    let closure = |mut next: Vec<Step>| {
+        let mut ids = BTreeSet::new();
+        while let Some(step) = next.pop() {
+            for of in crate::regen::refs(document, &step) {
+                if ids.insert(of.id) {
+                    next.push(of);
+                }
+            }
+        }
+        ids
+    };
+    let gone = closure(
+        document
+            .steps
+            .iter()
+            .filter(|s| s.id == body || !steps.iter().any(|kept| kept.id == s.id))
+            .cloned()
+            .collect(),
+    );
+    let held = closure(
+        steps
+            .iter()
+            .filter(|s| !gone.contains(&s.id))
+            .cloned()
+            .collect(),
+    );
+    steps.retain(|s| {
+        !(matches!(
+            s.operation,
+            Operation::Sketch { .. } | Operation::Plane { .. }
+        ) && gone.contains(&s.id)
+            && !held.contains(&s.id))
+    });
+}
+
 /// Whether the step only notes something on the body and builds nothing.
 fn only_notes(operation: &Operation) -> bool {
     matches!(operation, Operation::Thread { real: false, .. })
@@ -131,6 +169,7 @@ pub fn fix(document: &Document, body: StepId, built: &Body) -> Result<Document, 
         binding_error: None,
     };
     steps.splice(at..at, std::iter::once(frozen).chain(notes));
+    drop_orphans(document, body, &mut steps);
     let mut out = document.clone();
     out.steps = steps;
     Ok(out)

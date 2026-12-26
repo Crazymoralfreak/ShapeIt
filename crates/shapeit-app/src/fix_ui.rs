@@ -19,7 +19,18 @@ pub(crate) struct Fixing {
     pub(crate) offer: Option<StepId>,
     /// Bodies already offered, each once in a run.
     offered: std::collections::BTreeSet<StepId>,
+    /// A union whose history is to be given up once it is built: the step
+    /// and the body.
+    pub(crate) joined: Option<(StepId, StepId)>,
+    /// The question whether to: the body and how many steps would go.
+    ask_joined: Option<(StepId, usize)>,
+    /// Ticked in that question.
+    remember: bool,
 }
+
+/// What a union does with history, as the settings name it.
+pub(crate) const REMOVE: &str = "remove";
+pub(crate) const KEEP: &str = "keep";
 
 impl ShapeItApp {
     /// The body as built and the document with its history given up.
@@ -55,6 +66,72 @@ impl ShapeItApp {
                 self.fixing.offer = None;
             }
             Err(why) => self.not_fixed(&why),
+        }
+    }
+
+    /// After a union has been built: gives up the history of what was
+    /// joined, or asks whether to.
+    pub(crate) fn joined_built(&mut self) {
+        let Some((step, body)) = self.fixing.joined.take() else {
+            return;
+        };
+        // Undone meanwhile, or it did not join.
+        let built = self.workspace.built.states.iter().any(|s| s.step == step);
+        let failed = self
+            .workspace
+            .built
+            .errors
+            .iter()
+            .any(|(id, _)| *id == step);
+        if !built || failed || self.settings.union_history == KEEP {
+            return;
+        }
+        match self.fixed(body) {
+            Ok(_) if self.settings.union_history == REMOVE => self.fix_body(body),
+            Ok(after) => {
+                let steps = self.workspace.document().steps.len() + 1 - after.steps.len();
+                self.fixing.ask_joined = Some((body, steps));
+                self.fixing.remember = false;
+            }
+            Err(why) => self.not_fixed(&why),
+        }
+    }
+
+    pub(crate) fn joined_dialog(&mut self, ctx: &egui::Context) {
+        let Some((body, steps)) = self.fixing.ask_joined else {
+            return;
+        };
+        let name = self.object_name(body);
+        let mut answer = None;
+        egui::Modal::new(egui::Id::unique("union-history")).show(ctx, |ui| {
+            ui.set_max_width(440.0);
+            ui.heading(self.tr.tr("union-history-title"));
+            ui.label(self.tr.tr_args("union-history-text", &[("name", &name)]));
+            ui.label(self.tr.tr_count("fix-steps", "count", steps as f64));
+            ui.add_space(8.0);
+            ui.checkbox(
+                &mut self.fixing.remember,
+                self.tr.tr("union-history-always"),
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(self.tr.tr("union-history-remove")).clicked() {
+                    answer = Some(REMOVE);
+                }
+                if ui.button(self.tr.tr("union-history-keep")).clicked() {
+                    answer = Some(KEEP);
+                }
+            });
+        });
+        if let Some(answer) = answer {
+            self.fixing.ask_joined = None;
+            if self.fixing.remember {
+                self.settings.union_history = answer.to_owned();
+                self.save_settings();
+            }
+            if answer == REMOVE {
+                self.fix_body(body);
+            }
         }
     }
 

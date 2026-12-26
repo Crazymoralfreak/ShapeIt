@@ -2426,3 +2426,49 @@ mod built_only_when_touched {
         assert!((76..=81).contains(&ran), "{ran}");
     }
 }
+
+#[test]
+fn a_fixed_body_takes_the_sketches_of_its_history_with_it() {
+    use crate::commands::{apply, command};
+    let mut d = Document::new();
+    let run = |d: &mut Document, name: &str, args: serde_json::Value| {
+        let c = command(d, name, &args).unwrap();
+        apply(d, c)
+    };
+    let profile = |d: &mut Document, at: f64, size: f64| {
+        let sketch = run(d, "sketch.new", serde_json::json!({}));
+        let id = format!("s{}", sketch.0);
+        run(
+            d,
+            "sketch.rectangle",
+            serde_json::json!({"sketch": id, "corner": [at, 0], "opposite": [at + size, size]}),
+        );
+        (id, sketch)
+    };
+    let (first, _) = profile(&mut d, 0.0, 10.0);
+    let block = run(
+        &mut d,
+        "model.extrude",
+        serde_json::json!({"sketch": first, "distance": 10}),
+    );
+    let (second, _) = profile(&mut d, 2.0, 4.0);
+    let boss = run(
+        &mut d,
+        "model.extrude",
+        serde_json::json!({"sketch": second, "distance": 14, "combine": "new"}),
+    );
+    // Drawn and not built from: it stays.
+    let (_, spare) = profile(&mut d, 30.0, 2.0);
+    run(
+        &mut d,
+        "model.union",
+        serde_json::json!({"target": format!("b{}", block.0), "tools": [format!("b{}", boss.0)]}),
+    );
+    let mut model = Model::new();
+    model.rebuild_all(&d);
+    assert!(model.errors().is_empty(), "{:?}", model.errors());
+    let out = crate::fix::fix(&d, block, &model.bodies()[&block]).unwrap();
+    let left: Vec<StepId> = out.steps.iter().map(|s| s.id).collect();
+    // The fixed body stands where its last step did.
+    assert_eq!(left, [spare, block]);
+}
