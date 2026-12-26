@@ -2,10 +2,14 @@
 //! (Д-33): a step that fails is marked with its error and the model keeps
 //! the state before it; later steps still run.
 //!
-//! The rebuild starts at the first step that changed: the bodies after each
-//! step are cached with the step they came from.
+//! A step is built again only when it has changed, or what it reads has: the
+//! bodies are kept by version, and each step remembers which versions it
+//! read and which it made. A change to one body leaves the others alone,
+//! and going back finds what was built before.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use shapeit_core::building::{self, Gap, Meeting};
@@ -17,11 +21,24 @@ use shapeit_sketch::{PlaneSource, SketchPlane};
 /// Bodies of the model, by the step that made them.
 pub type Bodies = BTreeMap<StepId, Body>;
 
+mod deps;
 mod links;
 mod store;
 
+use deps::{Out, State};
+
 /// How many of the last steps stay quick to change, unless told otherwise.
 pub const KEPT_STEPS: usize = 20;
+
+/// How many builds of one step, and ends of the history, are remembered:
+/// what an undo goes back to.
+const REMEMBERED: usize = 4;
+
+/// A number no version of a body has had yet, in this model or another.
+fn new_version() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 /// What one step did.
 #[derive(Clone, Debug)]
@@ -33,21 +50,38 @@ pub struct StepState {
     pub time: Duration,
 }
 
-struct Cached {
+/// One step built: from what, and what came of it.
+struct Built {
+    step: Step,
     /// The walls a wall step met: they shape it, though they are other
     /// steps.
     meetings: [Option<Meeting>; 2],
+    /// The other steps it was built from.
+    refs: Vec<Step>,
+    /// The bodies it read, by their versions.
+    read: Vec<(StepId, u64)>,
     /// The plane of a sketch that followed its face.
     plane: Option<SketchPlane>,
-    step: Step,
-    bodies: Bodies,
-    /// The linked copies after this step.
-    links: links::Links,
-    /// Whether `bodies` is here: they are let go far back in the history,
-    /// which would else grow with a copy of the model for every step.
-    held: bool,
+    /// The bodies it made or changed, with their new versions; none: taken
+    /// away.
+    out: Vec<(StepId, Option<Out>)>,
     error: Option<CoreError>,
     time: Duration,
+}
+
+/// A body as one step left it.
+struct Value {
+    body: Body,
+    link: Option<links::Link>,
+}
+
+fn take(state: &mut State, built: &Built) {
+    for &(id, out) in &built.out {
+        match out {
+            Some(out) => state.insert(id, out),
+            None => state.remove(&id),
+        };
+    }
 }
 
 fn set_plane(document: &mut Document, step: StepId, plane: &SketchPlane) {
@@ -121,11 +155,37 @@ fn follow(plane: &SketchPlane, bodies: &Bodies, document: &Document) -> Option<S
 /// The model of a document, rebuilt as its steps change.
 #[derive(Default)]
 pub struct Model {
-    cache: Vec<Cached>,
+    /// The steps of the document as last built, in order.
+    chain: Vec<Arc<Built>>,
+    /// The builds of each step still remembered, the latest first.
+    memory: HashMap<StepId, Vec<Arc<Built>>>,
+    /// The bodies held, by version. Far back in the history they are let
+    /// go, which would else grow with a copy of a body for every step.
+    values: HashMap<u64, Value>,
+    /// The bodies after the last step built.
+    state: State,
+    /// The versions the last rebuilds ended with: held, so that going back
+    /// is at once.
+    past: VecDeque<Vec<u64>>,
+    /// How many times a step was run through the kernel.
+    runs: usize,
+    /// Bodies that could not be built again, though they once were.
+    lost: Vec<(StepId, CoreError)>,
     /// Where a rebuild says which step it is on.
-    at: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    at: Arc<AtomicUsize>,
     /// 0: [`KEPT_STEPS`].
     keep: usize,
+}
+
+/// What a rebuild goes by besides the model.
+struct Pass<'a> {
+    /// The document as it is built: sketches on faces that have moved go
+    /// with them.
+    followed: Document,
+    /// The step that made each version met so far, by its place.
+    made_at: HashMap<u64, usize>,
+    limit: Duration,
+    cancel: &'a Cancel,
 }
 
 impl Model {
@@ -134,97 +194,249 @@ impl Model {
     }
 
     /// Has a rebuild write the index of the step it is on into `at`.
-    pub fn watch(&mut self, at: std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    pub fn watch(&mut self, at: Arc<AtomicUsize>) {
         self.at = at;
     }
 
-    /// Rebuilds `document` from its first changed step. Each operation has
+    /// Builds what of `document` is not built yet. Each operation has
     /// `limit` and stops on `cancel`; on cancel the rest is left undone and
-    /// rebuilt next time.
+    /// built next time.
     pub fn rebuild(&mut self, document: &Document, limit: Duration, cancel: &Cancel) {
         let built = document
             .built_until()
             .unwrap_or(document.steps.len())
             .min(document.steps.len());
-        let steps = &document.steps[..built];
-        let same = self
-            .cache
-            .iter()
-            .zip(steps)
-            .take_while(|(cached, step)| {
-                cached.step == **step && cached.meetings == crate::bim::meetings(document, step.id)
-            })
-            .count();
-        let mut same = same;
-        // Building goes on from the last step whose bodies are here.
-        while same > 0 && !self.cache[same - 1].held {
-            same -= 1;
-        }
-        self.cache.truncate(same);
-        // The document as it is built: sketches on faces that have moved
-        // go with them.
-        let mut followed = document.clone();
-        for cached in &self.cache {
-            if let Some(plane) = &cached.plane {
-                set_plane(&mut followed, cached.step.id, plane);
-            }
-        }
-        for (index, step) in steps.iter().enumerate().skip(same) {
+        self.remember_end();
+        self.chain.clear();
+        self.lost.clear();
+        let mut pass = Pass {
+            followed: document.clone(),
+            made_at: HashMap::new(),
+            limit,
+            cancel,
+        };
+        let mut state = State::new();
+        for (index, step) in document.steps[..built].iter().enumerate() {
             if cancel.is_cancelled() {
-                return;
+                break;
             }
-            self.at.store(index, std::sync::atomic::Ordering::Relaxed);
-            let before = self
-                .cache
-                .last()
-                .map(|c| c.bodies.clone())
-                .unwrap_or_default();
-            let plane = match &step.operation {
-                Operation::Sketch { sketch } if !step.suppressed => {
-                    follow(&sketch.plane, &before, &followed)
-                }
-                Operation::Plane { plane } if !step.suppressed => follow(plane, &before, &followed),
-                _ => None,
-            };
-            if let Some(plane) = &plane {
-                set_plane(&mut followed, step.id, plane);
-            }
-            let started = Instant::now();
-            let mut links = self
-                .cache
-                .last()
-                .map(|c| c.links.clone())
-                .unwrap_or_default();
-            let (bodies, error) = if step.suppressed {
-                (before, None)
-            } else if let Some(why) = &step.binding_error {
-                (
-                    before,
-                    Some(CoreError::new(ErrorKind::InvalidInput, why.clone())),
-                )
-            } else {
-                match apply(&followed, step, &before, limit, cancel) {
-                    Ok(mut after) => {
-                        links::follow(&mut links, step, &before, &mut after);
-                        (after, None)
-                    }
-                    Err(e) if e.kind == ErrorKind::Cancelled => return,
-                    Err(e) => (before, Some(e)),
-                }
-            };
-            self.cache.push(Cached {
-                meetings: crate::bim::meetings(document, step.id),
-                step: step.clone(),
-                plane,
-                bodies,
-                links,
-                held: true,
-                error,
-                time: started.elapsed(),
+            self.at.store(index, Ordering::Relaxed);
+            let meetings = crate::bim::meetings(document, step.id);
+            let refs = deps::refs(&pass.followed, step);
+            let read: Vec<(StepId, u64)> = deps::reads(step, &state)
+                .into_iter()
+                .filter_map(|id| Some((id, state.get(&id)?.version)))
+                .collect();
+            let known = self.memory.get(&step.id).and_then(|known| {
+                known
+                    .iter()
+                    .find(|b| {
+                        b.step == *step
+                            && b.meetings == meetings
+                            && b.refs == refs
+                            && b.read == read
+                    })
+                    .cloned()
             });
-            self.trim(index + 1);
+            let was_known = known.is_some();
+            let made = match known {
+                Some(made) => made,
+                None => {
+                    let asked = Built {
+                        step: step.clone(),
+                        meetings,
+                        refs,
+                        read,
+                        plane: None,
+                        out: Vec::new(),
+                        error: None,
+                        time: Duration::ZERO,
+                    };
+                    match self.build(&mut pass, asked, &state) {
+                        Some(made) => Arc::new(made),
+                        None => break,
+                    }
+                }
+            };
+            if let Some(plane) = &made.plane {
+                set_plane(&mut pass.followed, step.id, plane);
+            }
+            take(&mut state, &made);
+            for &(_, out) in &made.out {
+                if let Some(out) = out {
+                    pass.made_at.insert(out.version, index);
+                }
+            }
+            self.chain.push(Arc::clone(&made));
+            let known = self.memory.entry(step.id).or_default();
+            if was_known {
+                known.retain(|b| !Arc::ptr_eq(b, &made));
+            }
+            known.insert(0, made);
+            known.truncate(REMEMBERED);
+            if index % 16 == 15 {
+                self.trim(&state);
+            }
         }
-        self.trim(self.cache.len());
+        // The bodies as they stand now must all be here.
+        let wanted: Vec<(StepId, u64)> = state.iter().map(|(id, o)| (*id, o.version)).collect();
+        for (id, version) in wanted {
+            match self.materialize(&mut pass, version) {
+                Err(e) if e.kind != ErrorKind::Cancelled => self.lost.push((id, e)),
+                _ => {}
+            }
+        }
+        self.state = state;
+        let state = self.state.clone();
+        self.trim(&state);
+    }
+
+    fn remember_end(&mut self) {
+        let end: Vec<u64> = self.state.values().map(|o| o.version).collect();
+        if !end.is_empty() && self.past.front() != Some(&end) {
+            self.past.push_front(end);
+            self.past.truncate(REMEMBERED);
+        }
+    }
+
+    /// The bodies and links a step reads, as they are held.
+    fn inputs(&self, read: &[(StepId, u64)]) -> (Bodies, links::Links) {
+        let (mut bodies, mut links) = (Bodies::new(), links::Links::new());
+        for (id, version) in read {
+            if let Some(value) = self.values.get(version) {
+                bodies.insert(*id, value.body.clone());
+                if let Some(link) = &value.link {
+                    links.insert(*id, link.clone());
+                }
+            }
+        }
+        (bodies, links)
+    }
+
+    /// Runs `step` on the bodies it reads.
+    fn run(
+        &mut self,
+        pass: &Pass<'_>,
+        step: &Step,
+        read: &[(StepId, u64)],
+    ) -> Result<(Bodies, links::Links), CoreError> {
+        let (before, mut links) = self.inputs(read);
+        self.runs += 1;
+        let mut after = apply(&pass.followed, step, &before, pass.limit, pass.cancel)?;
+        links::follow(&mut links, step, &before, &mut after);
+        Ok((after, links))
+    }
+
+    /// Builds a step not met before; none when cancelled.
+    fn build(&mut self, pass: &mut Pass<'_>, mut built: Built, state: &State) -> Option<Built> {
+        let started = Instant::now();
+        for &(_, version) in &built.read {
+            match self.materialize(pass, version) {
+                Ok(()) => {}
+                Err(e) if e.kind == ErrorKind::Cancelled => return None,
+                Err(e) => {
+                    built.error = Some(e);
+                    return Some(built);
+                }
+            }
+        }
+        let step = built.step.clone();
+        built.plane = match &step.operation {
+            Operation::Sketch { sketch } if !step.suppressed => {
+                follow(&sketch.plane, &self.inputs(&built.read).0, &pass.followed)
+            }
+            Operation::Plane { plane } if !step.suppressed => {
+                follow(plane, &self.inputs(&built.read).0, &pass.followed)
+            }
+            _ => None,
+        };
+        if let Some(plane) = &built.plane {
+            set_plane(&mut pass.followed, step.id, plane);
+        }
+        if step.suppressed {
+        } else if let Some(why) = &step.binding_error {
+            built.error = Some(CoreError::new(ErrorKind::InvalidInput, why.clone()));
+        } else {
+            match self.run(pass, &step, &built.read) {
+                Ok((after, links)) => {
+                    let mut writes = deps::writes(&step, state);
+                    // Whatever is new was made by this step too.
+                    let new: Vec<StepId> = after
+                        .keys()
+                        .filter(|id| !state.contains_key(id) && !writes.contains(id))
+                        .copied()
+                        .collect();
+                    writes.extend(new);
+                    for id in writes {
+                        match after.get(&id) {
+                            Some(body) => {
+                                let link = links.get(&id).cloned();
+                                let out = Out {
+                                    version: new_version(),
+                                    source: link.as_ref().map(|l| l.source),
+                                };
+                                let body = body.clone();
+                                self.values.insert(out.version, Value { body, link });
+                                built.out.push((id, Some(out)));
+                            }
+                            None if state.contains_key(&id) => built.out.push((id, None)),
+                            None => {}
+                        }
+                    }
+                }
+                Err(e) if e.kind == ErrorKind::Cancelled => return None,
+                Err(e) => built.error = Some(e),
+            }
+        }
+        built.time = started.elapsed();
+        Some(built)
+    }
+
+    /// Puts the body of `version` back in memory, building again what led
+    /// to it.
+    fn materialize(&mut self, pass: &mut Pass<'_>, version: u64) -> Result<(), CoreError> {
+        let gone = || CoreError::new(ErrorKind::MissingBody, "a body could not be built again");
+        let mut wanted = vec![version];
+        while let Some(&next) = wanted.last() {
+            if self.values.contains_key(&next) {
+                wanted.pop();
+                continue;
+            }
+            if pass.cancel.is_cancelled() {
+                return Err(CoreError::new(ErrorKind::Cancelled, "cancelled"));
+            }
+            let built = pass
+                .made_at
+                .get(&next)
+                .and_then(|&at| self.chain.get(at))
+                .cloned()
+                .ok_or_else(gone)?;
+            let before = wanted.len();
+            wanted.extend(
+                built
+                    .read
+                    .iter()
+                    .map(|r| r.1)
+                    .filter(|v| !self.values.contains_key(v)),
+            );
+            if wanted.len() > before {
+                continue;
+            }
+            let (after, links) = self.run(pass, &built.step, &built.read)?;
+            for &(id, out) in &built.out {
+                if let (Some(out), Some(body)) = (out, after.get(&id)) {
+                    let value = Value {
+                        body: body.clone(),
+                        link: links.get(&id).cloned(),
+                    };
+                    self.values.insert(out.version, value);
+                }
+            }
+            if !self.values.contains_key(&next) {
+                return Err(gone());
+            }
+        }
+        Ok(())
     }
 
     /// Sets how many of the last steps stay quick to change.
@@ -240,16 +452,31 @@ impl Model {
         }
     }
 
-    /// Lets go of the bodies further back than the kept steps, but one of
-    /// every so many, so that an old step is not built from the very start.
-    fn trim(&mut self, done: usize) {
+    /// Lets go of bodies but those there are now, those of the last ends
+    /// and of the last steps, and one of every so many changes of a body, so
+    /// that an old step is not built from the very start.
+    fn trim(&mut self, state: &State) {
         let keep = self.keep();
-        for (index, cached) in self.cache.iter_mut().enumerate() {
-            if index + keep + 1 < done && (index + 1) % keep != 0 {
-                cached.held = false;
-                cached.bodies = Bodies::new();
+        let mut held: HashSet<u64> = state.values().map(|o| o.version).collect();
+        held.extend(self.past.iter().flatten());
+        let recent = self.chain.len().saturating_sub(keep);
+        for built in self.chain.iter().skip(recent) {
+            held.extend(built.read.iter().map(|r| r.1));
+            held.extend(built.out.iter().filter_map(|o| o.1.map(|o| o.version)));
+        }
+        let mut changes: HashMap<StepId, usize> = HashMap::new();
+        for built in &self.chain {
+            for &(id, out) in &built.out {
+                if let Some(out) = out {
+                    let count = changes.entry(id).or_default();
+                    *count += 1;
+                    if count.is_multiple_of(keep) {
+                        held.insert(out.version);
+                    }
+                }
             }
         }
+        self.values.retain(|version, _| held.contains(version));
     }
 
     /// Rebuilds with the default limit and no cancel.
@@ -257,46 +484,62 @@ impl Model {
         self.rebuild(document, isolate::DEFAULT_LIMIT, &Cancel::new());
     }
 
+    /// How many steps have been run through the kernel since the model was
+    /// made: what a change cost.
+    pub fn runs(&self) -> usize {
+        self.runs
+    }
+
     /// The linked copies and the body each repeats.
     pub fn links(&self) -> BTreeMap<StepId, StepId> {
-        self.cache
-            .last()
-            .map(|c| c.links.iter().map(|(copy, l)| (*copy, l.source)).collect())
-            .unwrap_or_default()
+        self.state
+            .iter()
+            .filter_map(|(id, out)| Some((*id, out.source?)))
+            .collect()
     }
 
     /// Where the sketches that followed their faces lie now.
     pub fn planes(&self) -> BTreeMap<StepId, SketchPlane> {
-        self.cache
+        self.chain
             .iter()
-            .filter_map(|c| Some((c.step.id, c.plane.clone()?)))
+            .filter_map(|b| Some((b.step.id, b.plane.clone()?)))
+            .collect()
+    }
+
+    /// Which version of itself each body is: one that has the number it
+    /// had is the body it was.
+    pub fn versions(&self) -> BTreeMap<StepId, u64> {
+        self.state
+            .iter()
+            .map(|(id, out)| (*id, out.version))
             .collect()
     }
 
     /// The bodies after the last step.
     pub fn bodies(&self) -> Bodies {
-        self.cache
-            .last()
-            .map(|c| c.bodies.clone())
-            .unwrap_or_default()
+        self.state
+            .iter()
+            .filter_map(|(id, out)| Some((*id, self.values.get(&out.version)?.body.clone())))
+            .collect()
     }
 
     pub fn states(&self) -> Vec<StepState> {
-        self.cache
+        self.chain
             .iter()
-            .map(|c| StepState {
-                step: c.step.id,
-                error: c.error.clone(),
-                time: c.time,
+            .map(|b| StepState {
+                step: b.step.id,
+                error: b.error.clone(),
+                time: b.time,
             })
             .collect()
     }
 
     /// Steps that failed.
     pub fn errors(&self) -> Vec<(StepId, CoreError)> {
-        self.cache
+        self.chain
             .iter()
-            .filter_map(|c| c.error.clone().map(|e| (c.step.id, e)))
+            .filter_map(|b| b.error.clone().map(|e| (b.step.id, e)))
+            .chain(self.lost.iter().cloned())
             .collect()
     }
 }

@@ -2,7 +2,7 @@
 //! worker thread (the window never waits for the kernel), the selection,
 //! and the file it came from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
@@ -76,6 +76,7 @@ impl Rebuilder {
             .name("shapeit-rebuild".into())
             .spawn(move || {
                 let mut model = Model::new();
+                let mut looks = Looks::default();
                 let watched = at;
                 model.watch(watched.clone());
                 while let Ok(first) = inbox.recv() {
@@ -115,7 +116,8 @@ impl Rebuilder {
                             taken.watch(watched.clone());
                             model = taken;
                         }
-                        let built = build(&mut model, &request.document, &request.cancel);
+                        let built =
+                            build(&mut model, &mut looks, &request.document, &request.cancel);
                         if outbox.send((request.kind, request.serial, built)).is_err() {
                             return;
                         }
@@ -149,7 +151,16 @@ fn tolerance_for(bodies: usize) -> f64 {
     DISPLAY_TOLERANCE * coarser
 }
 
-fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
+/// The mesh and mass of each body, by its version and how fine the mesh
+/// is, for the last two builds: a change to one body leaves the others as
+/// they are, and going back one finds them.
+#[derive(Default)]
+struct Looks {
+    now: HashMap<(u64, u64), (Mesh, MassProperties)>,
+    before: HashMap<(u64, u64), (Mesh, MassProperties)>,
+}
+
+fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Cancel) -> Built {
     model.rebuild(document, isolate::DEFAULT_LIMIT, cancel);
     let mut built = Built {
         errors: model.errors(),
@@ -160,21 +171,31 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
         ..Built::default()
     };
     let bodies = model.bodies();
+    let versions = model.versions();
     let tolerance = tolerance_for(bodies.len());
+    let mut shown = HashMap::new();
     for (id, body) in bodies {
         // Tessellation is kernel code too: isolated like the operations.
         if !body.is_exact() {
             built.faceted.insert(id);
         }
+        let key = versions.get(&id).map(|&v| (v, tolerance.to_bits()));
+        let made = key.and_then(|k| looks.now.remove(&k).or_else(|| looks.before.remove(&k)));
         let meshed = body.clone();
-        let mesh = isolate::run(isolate::DEFAULT_LIMIT, cancel, move || {
-            Ok((
-                meshed.mesh(tolerance),
-                meshed.mass_properties(DISPLAY_TOLERANCE),
-            ))
-        });
+        let mesh = match made {
+            Some(made) => Ok(made),
+            None => isolate::run(isolate::DEFAULT_LIMIT, cancel, move || {
+                Ok((
+                    meshed.mesh(tolerance),
+                    meshed.mass_properties(DISPLAY_TOLERANCE),
+                ))
+            }),
+        };
         match mesh {
             Ok((mesh, mass)) => {
+                if let Some(key) = key {
+                    shown.insert(key, (mesh.clone(), mass));
+                }
                 built.meshes.insert(id, mesh);
                 built.mass.insert(id, mass);
                 built.bodies.insert(id, body);
@@ -182,9 +203,19 @@ fn build(model: &mut Model, document: &Document, cancel: &Cancel) -> Built {
             Err(e) => built.errors.push((id, e)),
         }
     }
-    let (noted, shown) = (document.clone(), built.bodies.clone());
+    // What the last build showed and this one did not stays for going back.
+    looks.before = std::mem::replace(&mut looks.now, shown);
+    let (noted, solids) = (document.clone(), built.bodies.clone());
+    // The marks of the threads are found on meshes as fine as sizes are.
+    let meshes = if tolerance == DISPLAY_TOLERANCE {
+        built.meshes.clone()
+    } else {
+        BTreeMap::new()
+    };
     match isolate::run(isolate::DEFAULT_LIMIT, cancel, move || {
-        Ok(shapeit_document::threads::noted(&noted, &shown))
+        Ok(shapeit_document::threads::noted_on(
+            &noted, &solids, &meshes,
+        ))
     }) {
         Ok(threads) => built.threads = threads,
         Err(e) => built.cancelled |= e.kind == shapeit_core::ErrorKind::Cancelled,
@@ -1085,7 +1116,51 @@ mod take_up_tests {
         )
         .unwrap();
         shapeit_document::commands::apply(&mut document, c);
-        build(&mut Model::new(), &document, &Cancel::new())
+        build(
+            &mut Model::new(),
+            &mut Looks::default(),
+            &document,
+            &Cancel::new(),
+        )
+    }
+
+    #[test]
+    fn a_change_to_one_body_makes_only_its_mesh_anew() {
+        let mut document = Document::new();
+        let run = |d: &mut Document, name: &str, args: serde_json::Value| {
+            let c = shapeit_document::commands::command(d, name, &args).unwrap();
+            shapeit_document::commands::apply(d, c)
+        };
+        run(
+            &mut document,
+            "model.box",
+            serde_json::json!({"size": [10, 10, 10]}),
+        );
+        run(
+            &mut document,
+            "model.cylinder",
+            serde_json::json!({"radius": 3, "height": 8}),
+        );
+        let (mut model, mut looks, cancel) = (Model::new(), Looks::default(), Cancel::new());
+        let first = build(&mut model, &mut looks, &document, &cancel);
+        assert_eq!(looks.now.len(), 2);
+        let was: Vec<_> = looks.now.keys().copied().collect();
+
+        let before = document.clone();
+        run(
+            &mut document,
+            "model.move",
+            serde_json::json!({"bodies": ["b2"], "offset": [20, 0, 0]}),
+        );
+        let moved = build(&mut model, &mut looks, &document, &cancel);
+        // The box is the one it was; the cylinder is new.
+        assert_eq!(looks.now.keys().filter(|k| was.contains(k)).count(), 1);
+        for (id, mesh) in &moved.meshes {
+            assert_eq!(mesh.positions == first.meshes[id].positions, id.0 == 1);
+        }
+        // Going back finds both as they were.
+        build(&mut model, &mut looks, &before, &cancel);
+        assert!(looks.now.keys().all(|k| was.contains(k)));
     }
 
     #[test]

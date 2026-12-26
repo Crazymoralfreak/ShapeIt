@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use glam::{DQuat, DVec3};
-use shapeit_core::{Body, Thread, ThreadPlace, mesh::DISPLAY_TOLERANCE};
+use shapeit_core::{Body, Mesh, Thread, ThreadPlace, mesh::DISPLAY_TOLERANCE};
 
 use crate::{Document, Operation, StepId};
 
@@ -21,6 +21,16 @@ pub struct Noted {
 /// The threads of `document` whose turns are not cut, on `bodies`. A body
 /// moved or turned after its thread was made takes the thread with it.
 pub fn noted(document: &Document, bodies: &BTreeMap<StepId, Body>) -> Vec<Noted> {
+    noted_on(document, bodies, &BTreeMap::new())
+}
+
+/// [`noted`], with the meshes at [`DISPLAY_TOLERANCE`] that there already
+/// are: what is not among them is made here.
+pub fn noted_on(
+    document: &Document,
+    bodies: &BTreeMap<StepId, Body>,
+    made: &BTreeMap<StepId, Mesh>,
+) -> Vec<Noted> {
     let steps = &document.steps;
     let mut out = Vec::new();
     let mut meshes = BTreeMap::new();
@@ -70,9 +80,11 @@ pub fn noted(document: &Document, bodies: &BTreeMap<StepId, Body>) -> Vec<Noted>
             flip,
         };
         let place = bodies.get(&body).and_then(|solid| {
-            let mesh = meshes
-                .entry(body)
-                .or_insert_with(|| solid.mesh(DISPLAY_TOLERANCE));
+            let mesh = made.get(&body).unwrap_or_else(|| {
+                meshes
+                    .entry(body)
+                    .or_insert_with(|| solid.mesh(DISPLAY_TOLERANCE))
+            });
             solid
                 .thread_place_on(mesh, at.to_array(), &thread, 0.5)
                 .ok()

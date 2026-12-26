@@ -1525,6 +1525,16 @@ fn sketch_before(document: &Document, id: StepId, step: StepId) -> Result<&Sketc
     }
 }
 
+/// The body a step that only takes material away works on.
+pub(crate) fn cut_target(
+    operation: &Operation,
+    combine: Combine,
+    target: Option<StepId>,
+) -> Option<StepId> {
+    changes_target(combine, target)
+        .filter(|_| matches!(resolved(operation), Combine::Cut | Combine::Intersect))
+}
+
 /// What the swept body does with the target, `auto` decided.
 fn resolved(operation: &Operation) -> Combine {
     let (combine, pulled_out) = match operation {
@@ -1634,9 +1644,13 @@ pub(crate) fn apply(
         && let Extent::ThroughAll { forward } = *extent
     {
         let (o, n) = (sketch.plane.to_world([0.0, 0.0]), sketch.plane.normal());
+        // A cut only has its target to get through; what else stands
+        // about is no matter to it.
+        let only = cut_target(operation, combine, target);
         let reach = before
-            .values()
-            .map(|body| {
+            .iter()
+            .filter(|(id, _)| only.is_none_or(|t| **id == t))
+            .map(|(_, body)| {
                 let (min, max) = body.bounding_box();
                 (0..8)
                     .map(|k| {

@@ -7,6 +7,7 @@
 //! aside, and the model is built from the start.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -15,8 +16,9 @@ use shapeit_core::error::{CoreError, ErrorKind};
 
 use shapeit_sketch::SketchPlane;
 
+use super::deps::{self, Out, State};
 use super::links::Links;
-use super::{Bodies, Cached, Model};
+use super::{Bodies, Built, Model, Value, new_version, set_plane, take};
 use crate::model::{Document, Step, StepId};
 
 const MAGIC: &[u8; 4] = b"SIC1";
@@ -79,6 +81,15 @@ fn built_steps(document: &Document) -> &[Step] {
 }
 
 impl Model {
+    /// The bodies after the first `at` steps.
+    fn state_after(&self, at: usize) -> State {
+        let mut state = State::new();
+        for built in self.chain.iter().take(at) {
+            take(&mut state, built);
+        }
+        state
+    }
+
     /// The built model of `document` as bytes; none when the model has not
     /// got to the end of it.
     pub fn snapshot(&self, document: &Document) -> Option<Vec<u8>> {
@@ -86,8 +97,8 @@ impl Model {
         let done = steps.len();
         // The model may run on past the document: a proposal was on it.
         if done == 0
-            || self.cache.len() < done
-            || self.cache.iter().zip(steps).any(|(c, s)| c.step != *s)
+            || self.chain.len() < done
+            || self.chain.iter().zip(steps).any(|(b, s)| b.step != *s)
         {
             return None;
         }
@@ -97,26 +108,35 @@ impl Model {
         // the last steps can be built again. After a restore there may be
         // none: the end is stored all the same.
         let before = done.saturating_sub(self.keep());
-        let earlier = (1..=before).rev().find(|&at| self.cache[at - 1].held);
+        let mut state = State::new();
+        let mut earlier = None;
+        for (index, built) in self.chain.iter().take(before).enumerate() {
+            take(&mut state, built);
+            if state.values().all(|o| self.values.contains_key(&o.version)) {
+                earlier = Some(index + 1);
+            }
+        }
         for at in earlier.into_iter().chain([done]) {
-            let cached = self.cache.get(at - 1).filter(|c| c.held)?;
             let mut bodies = Vec::new();
-            for (id, body) in &cached.bodies {
-                if cached.links.contains_key(id) {
+            let mut links = Links::new();
+            for (id, out) in self.state_after(at) {
+                let value = self.values.get(&out.version)?;
+                if let Some(link) = &value.link {
+                    links.insert(id, link.clone());
                     continue;
                 }
-                let bytes = body.to_bytes().ok()?;
+                let bytes = value.body.to_bytes().ok()?;
                 let index = blobs.iter().position(|b| *b == bytes).unwrap_or_else(|| {
                     blobs.push(bytes);
                     blobs.len() - 1
                 });
-                bodies.push((*id, index));
+                bodies.push((id, index));
             }
             points.push(Point {
                 steps: at,
                 key: key(&steps[..at])?,
                 bodies,
-                links: cached.links.clone(),
+                links,
             });
         }
         let header = Header {
@@ -124,16 +144,16 @@ impl Model {
             application: application(),
             points,
             steps: self
-                .cache
+                .chain
                 .iter()
                 .take(done)
-                .map(|c| Done {
-                    error: c
+                .map(|b| Done {
+                    error: b
                         .error
                         .as_ref()
                         .map(|e| (format!("{:?}", e.kind), e.detail.clone())),
-                    millis: c.time.as_millis().min(u128::from(u64::MAX)) as u64,
-                    plane: c.plane.clone(),
+                    millis: b.time.as_millis().min(u128::from(u64::MAX)) as u64,
+                    plane: b.plane.clone(),
                 })
                 .collect(),
         };
@@ -191,30 +211,75 @@ impl Model {
         if header.steps.len() < done {
             return None;
         }
-        self.cache = steps
-            .iter()
-            .zip(header.steps)
-            .take(done)
-            .enumerate()
-            .map(|(index, (step, was))| {
-                // Between the stored points the links are only needed to
-                // go on from one of them.
-                let (bodies, links) = points.remove(&(index + 1)).unzip();
-                Cached {
-                    meetings: crate::bim::meetings(document, step.id),
-                    plane: was.plane,
-                    step: step.clone(),
-                    held: bodies.is_some(),
-                    bodies: bodies.unwrap_or_default(),
-                    links: links.unwrap_or_default(),
-                    error: was.error.and_then(|(kind, detail)| {
-                        let kind = KINDS.into_iter().find(|k| format!("{k:?}") == kind)?;
-                        Some(CoreError::new(kind, detail))
-                    }),
-                    time: Duration::from_millis(was.millis),
+        // The steps up to there are remembered as built, with the bodies of
+        // the stored points; those between are built when something asks.
+        let mut followed = document.clone();
+        let mut state = State::new();
+        let mut chain = Vec::new();
+        let mut values = Vec::new();
+        for (index, (step, was)) in steps.iter().zip(header.steps).take(done).enumerate() {
+            let meetings = crate::bim::meetings(document, step.id);
+            let refs = deps::refs(&followed, step);
+            let read = deps::reads(step, &state)
+                .into_iter()
+                .filter_map(|id| Some((id, state.get(&id)?.version)))
+                .collect();
+            let error = was.error.and_then(|(kind, detail)| {
+                let kind = KINDS.into_iter().find(|k| format!("{k:?}") == kind)?;
+                Some(CoreError::new(kind, detail))
+            });
+            let mut out = Vec::new();
+            if error.is_none() && !step.suppressed {
+                let (_, _, removed) = crate::commands::effect(&step.operation, step.id);
+                for id in deps::writes(step, &state) {
+                    if !removed.contains(&id) {
+                        let source = deps::linked_after(step, &state, id);
+                        let version = new_version();
+                        out.push((id, Some(Out { version, source })));
+                    } else if state.contains_key(&id) {
+                        out.push((id, None));
+                    }
                 }
-            })
-            .collect();
+            }
+            if let Some(plane) = &was.plane {
+                set_plane(&mut followed, step.id, plane);
+            }
+            let built = Built {
+                step: step.clone(),
+                meetings,
+                refs,
+                read,
+                plane: was.plane,
+                out,
+                error,
+                time: Duration::from_millis(was.millis),
+            };
+            take(&mut state, &built);
+            chain.push(Arc::new(built));
+            if let Some((bodies, links)) = points.remove(&(index + 1)) {
+                // What was stored must be what the steps say there is.
+                if !bodies.keys().eq(state.keys())
+                    || state
+                        .iter()
+                        .any(|(id, o)| o.source != links.get(id).map(|l| l.source))
+                {
+                    return None;
+                }
+                for (id, body) in bodies {
+                    let value = Value {
+                        body,
+                        link: links.get(&id).cloned(),
+                    };
+                    values.push((state.get(&id)?.version, value));
+                }
+            }
+        }
+        for built in &chain {
+            self.memory.insert(built.step.id, vec![Arc::clone(built)]);
+        }
+        self.chain = chain;
+        self.values.extend(values);
+        self.state = state;
         Some(done)
     }
 }

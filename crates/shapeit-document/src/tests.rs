@@ -2219,3 +2219,179 @@ fn a_union_does_not_depend_on_the_order_picked() {
     assert!(model.errors().is_empty(), "{:?}", model.errors());
     assert_eq!(model.bodies().len(), 1);
 }
+
+mod built_only_when_touched {
+    #![allow(clippy::panic)]
+    use serde_json::{Value, json};
+    use shapeit_core::Primitive;
+
+    use crate::commands::{apply, command};
+    use crate::{Document, Model, Operation, StepId};
+
+    fn run(d: &mut Document, name: &str, args: Value) -> StepId {
+        let c = command(d, name, &args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        apply(d, c)
+    }
+
+    fn cube(d: &mut Document, size: f64, x: f64) -> StepId {
+        d.push(Operation::Primitive {
+            primitive: Primitive::Box { size: [size; 3] },
+            at: [x, 0.0, 0.0],
+        })
+    }
+
+    fn shift(d: &mut Document, body: StepId, by: f64) -> StepId {
+        d.push(Operation::Move {
+            bodies: vec![body],
+            offset: [by, 0.0, 0.0],
+        })
+    }
+
+    /// Where each body lies and how big it is.
+    fn shape(model: &Model) -> Vec<(StepId, i64, i64)> {
+        model
+            .bodies()
+            .iter()
+            .map(|(id, b)| {
+                let mass = b.mass_properties(0.01);
+                (*id, mass.volume.round() as i64, mass.min[0].round() as i64)
+            })
+            .collect()
+    }
+
+    fn afresh(d: &Document) -> Vec<(StepId, i64, i64)> {
+        let mut model = Model::new();
+        model.rebuild_all(d);
+        shape(&model)
+    }
+
+    /// The model brought up to `d`, and how many steps that ran.
+    fn cost(model: &mut Model, d: &Document) -> usize {
+        let before = model.runs();
+        model.rebuild_all(d);
+        assert!(model.errors().is_empty(), "{:?}", model.errors());
+        assert_eq!(shape(model), afresh(d), "as built from the start");
+        model.runs() - before
+    }
+
+    #[test]
+    fn a_change_to_one_body_leaves_the_others_alone() {
+        let mut d = Document::new();
+        let first = cube(&mut d, 10.0, 0.0);
+        let second = cube(&mut d, 5.0, 100.0);
+        for _ in 0..30 {
+            shift(&mut d, first, 1.0);
+        }
+        let last = shift(&mut d, second, 1.0);
+        let mut model = Model::new();
+        assert_eq!(cost(&mut model, &d), 33);
+
+        // The second body is made anew: it and its one move, though thirty
+        // steps of the first lie between them.
+        let before = d.clone();
+        d.replace(
+            second,
+            Operation::Primitive {
+                primitive: Primitive::Box { size: [6.0; 3] },
+                at: [100.0, 0.0, 0.0],
+            },
+        );
+        assert_eq!(cost(&mut model, &d), 2);
+        // Going back and forth again is free.
+        assert_eq!(cost(&mut model, &before), 0, "undo");
+        assert_eq!(cost(&mut model, &d), 0, "redo");
+
+        // A step put in the middle, taken out again, one removed.
+        let mut inserted = d.clone();
+        let extra = shift(&mut inserted, second, 2.0);
+        assert_eq!(cost(&mut model, &inserted), 1);
+        inserted.steps.retain(|s| s.id != extra && s.id != last);
+        // The bare cube was last a result far back and has been let go:
+        // its one step is run for it, and nothing of the other body.
+        assert_eq!(cost(&mut model, &inserted), 1);
+    }
+
+    #[test]
+    fn a_linked_copy_follows_its_original_and_no_other_does() {
+        let mut d = Document::new();
+        let original = cube(&mut d, 10.0, 0.0);
+        let other = cube(&mut d, 4.0, 200.0);
+        let copy = run(
+            &mut d,
+            "model.copy",
+            json!({"body": format!("b{}", original.0), "offset": [50, 0, 0], "linked": true}),
+        );
+        shift(&mut d, copy, 5.0);
+        let grown = shift(&mut d, other, 1.0);
+        let mut model = Model::new();
+        cost(&mut model, &d);
+        assert_eq!(model.links().get(&copy), Some(&original));
+
+        let mut moved = d.clone();
+        moved.replace(
+            grown,
+            Operation::Move {
+                bodies: vec![other],
+                offset: [2.0, 0.0, 0.0],
+            },
+        );
+        assert_eq!(
+            cost(&mut model, &moved),
+            1,
+            "the copy is none of its concern"
+        );
+
+        d.replace(
+            original,
+            Operation::Primitive {
+                primitive: Primitive::Box { size: [12.0; 3] },
+                at: [0.0; 3],
+            },
+        );
+        // The original, the copy of it and the move of the copy, which
+        // changes where the copy stands and so reads it.
+        assert_eq!(cost(&mut model, &d), 3);
+        assert_eq!(model.links().get(&copy), Some(&original));
+    }
+
+    #[test]
+    fn a_body_from_the_file_is_changed_without_building_the_rest() {
+        let mut d = Document::new();
+        let first = cube(&mut d, 10.0, 0.0);
+        let second = cube(&mut d, 5.0, 100.0);
+        for _ in 0..50 {
+            shift(&mut d, first, 1.0);
+        }
+        shift(&mut d, second, 1.0);
+        for _ in 0..30 {
+            shift(&mut d, first, 1.0);
+        }
+        let mut built = Model::new();
+        built.rebuild_all(&d);
+        let bytes = built.snapshot(&d).unwrap_or_else(|| panic!("a cache"));
+
+        let mut opened = Model::new();
+        assert_eq!(opened.restore(&d, &bytes), d.steps.len());
+        assert_eq!(cost(&mut opened, &d), 0, "as it was saved");
+        d.replace(
+            second,
+            Operation::Primitive {
+                primitive: Primitive::Box { size: [6.0; 3] },
+                at: [100.0, 0.0, 0.0],
+            },
+        );
+        assert_eq!(cost(&mut opened, &d), 2);
+        // Far back in the first body: built again from the start of that
+        // body, and the second is not touched.
+        let early = d.steps[5].id;
+        d.replace(
+            early,
+            Operation::Move {
+                bodies: vec![first],
+                offset: [3.0, 0.0, 0.0],
+            },
+        );
+        let ran = cost(&mut opened, &d);
+        assert!((76..=81).contains(&ran), "{ran}");
+    }
+}
