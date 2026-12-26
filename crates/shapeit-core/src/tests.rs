@@ -478,6 +478,39 @@ mod profiles {
     }
 
     #[test]
+    fn holes_that_only_touch_the_wall_of_two_tubes_are_cut_exactly() {
+        // Two hollow shafts in one body, and an oil hole in each that
+        // begins on the lowest line of the outer wall.
+        let tube = |y: f64| {
+            Profile {
+                origin: [0.0; 3],
+                x_axis: [0.0, 1.0, 0.0],
+                y_axis: [0.0, 0.0, 1.0],
+                outer: circle([y, 0.0], 6.0, false),
+                holes: vec![circle([y, 0.0], 3.5, true)],
+            }
+            .extrude(Extent::Distance { distance: 40.0 })
+            .unwrap()
+        };
+        let hole = |y: f64| {
+            Profile {
+                origin: [0.0, 0.0, -6.0],
+                ..on_xy(circle([20.0, y], 1.5, false), vec![])
+            }
+            .extrude(Extent::Distance { distance: 6.0 })
+            .unwrap()
+        };
+        let shafts = tube(34.0).boolean(Boolean::Union, &tube(-34.0)).unwrap();
+        let tool = hole(34.0).boolean(Boolean::Union, &hole(-34.0)).unwrap();
+        let cut = shafts.boolean(Boolean::Difference, &tool).unwrap();
+        assert!(cut.is_exact());
+        // Each shaft lost a little, and is still in one piece.
+        let lost = shafts.mass_properties(FINE).volume - cut.mass_properties(FINE).volume;
+        assert!((25.0..45.0).contains(&lost), "{lost}");
+        assert!(cut.face_count() > shafts.face_count());
+    }
+
+    #[test]
     fn a_profile_on_a_tilted_plane_extrudes_along_its_normal() {
         // The front plane: its normal is -y.
         let profile = Profile {

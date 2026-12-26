@@ -40,6 +40,9 @@ pub enum Primitive {
     Torus { major: f64, minor: f64 },
 }
 
+/// The two corners of the box around something.
+type Around = ([f64; 3], [f64; 3]);
+
 /// A solid body.
 #[derive(Clone, Debug)]
 pub struct Body {
@@ -270,6 +273,11 @@ impl Body {
             if let Some(Ok(body)) = crate::coaxial::boolean(self, other, operation) {
                 return Ok(body);
             }
+            if operation == Boolean::Difference
+                && let Some(body) = self.cut_apart(other)
+            {
+                return Ok(body);
+            }
             match exact_boolean(a, b, operation) {
                 Ok(body) => return Ok(body),
                 Err(e) => exact_error = Some(e),
@@ -300,18 +308,162 @@ impl Body {
                     _ => nudged(&a, operation, &b).ok_or(e),
                 })
             });
-        match (result, exact_error) {
-            (Ok(facets), _) => {
-                let body = Body {
-                    shape: Shape::Faceted(facets),
-                };
-                Ok(if flat { body.sharpened() } else { body })
-            }
+        let meshed = result.map(|facets| {
+            let body = Body {
+                shape: Shape::Faceted(facets),
+            };
+            if flat { body.sharpened() } else { body }
+        });
+        // A tool whose face only touches a round wall is not taken by the
+        // kernel; a micrometre larger, it crosses the wall. Tried only
+        // where the answer would not be exact otherwise.
+        if operation == Boolean::Difference
+            && !meshed.as_ref().is_ok_and(Body::is_exact)
+            && let Shape::Exact(a) = &self.shape
+            && other.is_exact()
+            && self.is_simple()
+            && other.is_drill()
+            && let Shape::Exact(larger) = &other.grown().shape
+            && let Ok(body) = exact_boolean(a, larger, operation)
+        {
+            return Ok(body);
+        }
+        match (meshed, exact_error) {
+            (Ok(body), _) => Ok(body),
             (Err(e), Some(exact)) if e.kind != ErrorKind::InvalidInput => Err(CoreError::new(
                 exact.kind,
                 format!("{}; then {}", exact.detail, e.detail),
             )),
             (Err(e), _) => Err(e),
+        }
+    }
+
+    /// The separate pieces of an exact body; shells whose boxes meet (a
+    /// cavity and the wall around it) stay together.
+    fn lumps(&self) -> Vec<Body> {
+        let Shape::Exact(solid) = &self.shape else {
+            return vec![self.clone()];
+        };
+        if solid.boundaries().len() < 2 {
+            return vec![self.clone()];
+        }
+        let of = |shells: Vec<_>| Body {
+            shape: Shape::Exact(Solid::new(shells)),
+        };
+        let mut groups: Vec<(Vec<_>, Around)> = Vec::new();
+        for shell in solid.boundaries() {
+            let mut shells = vec![shell.clone()];
+            let mut around = of(shells.clone()).bounding_box();
+            while let Some(k) = groups.iter().position(|g| overlap(g.1, around)) {
+                let (others, b) = groups.swap_remove(k);
+                shells.extend(others);
+                around = (
+                    [0, 1, 2].map(|i| around.0[i].min(b.0[i])),
+                    [0, 1, 2].map(|i| around.1[i].max(b.1[i])),
+                );
+            }
+            groups.push((shells, around));
+        }
+        groups.into_iter().map(|(shells, _)| of(shells)).collect()
+    }
+
+    /// A difference where the body or the tool is in several pieces, made
+    /// one piece at a time: the kernel does not combine them whole. `None`
+    /// when there is one of each, or a piece cannot be cut exactly.
+    fn cut_apart(&self, tool: &Body) -> Option<Body> {
+        let mut pieces = self.lumps();
+        let tools = tool.lumps();
+        // Only holes being drilled, where the result has few faces: elsewhere
+        // a cut that fails part way, or a large exact body that a later step
+        // turns into a mesh anyway, costs more than the whole cut.
+        if self.face_count() + tool.face_count() > SIMPLE
+            || !tools.iter().all(Body::is_drill)
+            || pieces.len() < 2 && tools.len() < 2
+        {
+            return None;
+        }
+        for tool in &tools {
+            let around = tool.bounding_box();
+            let mut next = Vec::new();
+            for piece in pieces {
+                if !overlap(piece.bounding_box(), around) {
+                    next.push(piece);
+                    continue;
+                }
+                next.extend(piece.cut_exactly(tool)?.lumps());
+            }
+            pieces = next;
+        }
+        let shells = pieces
+            .iter()
+            .filter_map(|piece| match &piece.shape {
+                Shape::Exact(solid) => Some(solid.boundaries().clone()),
+                Shape::Faceted(_) => None,
+            })
+            .flatten()
+            .collect();
+        Body::checked(Solid::new(shells)).ok()
+    }
+
+    /// One exact piece cut from another by the kernel; `None` sends the
+    /// whole cut to the meshes, without working them out piece by piece.
+    fn cut_exactly(&self, tool: &Body) -> Option<Body> {
+        let (Shape::Exact(a), Shape::Exact(b)) = (&self.shape, &tool.shape) else {
+            return None;
+        };
+        if let Some(Ok(body)) = crate::coaxial::boolean(self, tool, Boolean::Difference) {
+            return Some(body);
+        }
+        exact_boolean(a, b, Boolean::Difference)
+            .ok()
+            .or_else(|| match &tool.grown().shape {
+                Shape::Exact(larger) if self.is_simple() && tool.is_drill() => {
+                    exact_boolean(a, larger, Boolean::Difference).ok()
+                }
+                _ => None,
+            })
+    }
+
+    /// Few enough faces for one more try at the kernel to cost little; a
+    /// casting full of holes that it cannot cut is not asked twice.
+    fn is_simple(&self) -> bool {
+        self.face_count() <= SIMPLE
+    }
+
+    /// A round tool of a few faces, as a drilled hole is.
+    fn is_drill(&self) -> bool {
+        let Shape::Exact(solid) = &self.shape else {
+            return false;
+        };
+        self.face_count() <= 8
+            && solid
+                .boundaries()
+                .iter()
+                .flat_map(|shell| shell.face_iter())
+                .any(|face| !matches!(face.surface(), monstertruck_modeling::Surface::Plane(_)))
+    }
+
+    /// The exact body a micrometre larger at most, about its middle.
+    fn grown(&self) -> Body {
+        let Shape::Exact(solid) = &self.shape else {
+            return self.clone();
+        };
+        let (min, max) = self.bounding_box();
+        let longest = (0..3).map(|i| max[i] - min[i]).fold(MIN_SIZE, f64::max);
+        let factor = 1.0 + 2.0 * TOUCH / longest;
+        let middle = Vector3::new(
+            (min[0] + max[0]) / 2.0,
+            (min[1] + max[1]) / 2.0,
+            (min[2] + max[2]) / 2.0,
+        );
+        let moved = builder::translated(solid, -middle);
+        let scaled = builder::scaled(
+            &moved,
+            Point3::origin(),
+            Vector3::new(factor, factor, factor),
+        );
+        Body {
+            shape: Shape::Exact(builder::translated(&scaled, middle)),
         }
     }
 
@@ -574,6 +726,12 @@ impl Body {
 }
 
 /// Whether two boxes share any volume.
+/// The faces a body may have for a second try at the kernel to be quick.
+const SIMPLE: usize = 120;
+
+/// How far a tool that only touches is made to reach in, mm.
+const TOUCH: f64 = 1e-3;
+
 fn overlap((a_min, a_max): ([f64; 3], [f64; 3]), (b_min, b_max): ([f64; 3], [f64; 3])) -> bool {
     (0..3).all(|i| a_min[i] < b_max[i] && b_min[i] < a_max[i])
 }
