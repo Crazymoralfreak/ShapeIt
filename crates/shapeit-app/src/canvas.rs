@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::{Arc, Weak};
 
 use shapeit_core::Mesh;
 use shapeit_document::StepId;
@@ -33,7 +34,8 @@ pub(crate) fn body_of(key: u64) -> StepId {
 /// One body as it is to look.
 pub(crate) struct Coat<'a> {
     pub key: u64,
-    pub mesh: &'a Mesh,
+    /// Shared, so that the same one is known without reading it.
+    pub mesh: &'a Arc<Mesh>,
     /// The material besides its colour, kept in the vertices.
     pub material: [f32; 4],
     /// The stress painted over it, and the colour of the step and run it is of.
@@ -271,6 +273,8 @@ struct Made {
     /// The model they were last looked over against.
     content: u64,
     print: u64,
+    /// The mesh they were made from, kept from being another at its address.
+    mesh: Weak<Mesh>,
     material: [u32; 4],
     heat: Option<(u64, u64)>,
     parts: Parts,
@@ -309,8 +313,11 @@ impl Canvas {
                     return false;
                 }
                 if made.content != content {
-                    if made.print != print_of(coat.mesh) {
-                        return false;
+                    if !std::ptr::eq(made.mesh.as_ptr(), Arc::as_ptr(coat.mesh)) {
+                        if made.print != print_of(coat.mesh) {
+                            return false;
+                        }
+                        made.mesh = Arc::downgrade(coat.mesh);
                     }
                     made.content = content;
                 }
@@ -324,6 +331,7 @@ impl Canvas {
                     Made {
                         content,
                         print: print_of(coat.mesh),
+                        mesh: Arc::downgrade(coat.mesh),
                         material,
                         heat,
                         parts: geometry.parts.clone(),

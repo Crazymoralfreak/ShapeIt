@@ -159,7 +159,7 @@ fn tolerance_for(bodies: usize) -> f64 {
 }
 
 /// What was made of one body for the window.
-type Look = (Mesh, MassProperties, Arc<Offered>);
+type Look = (Arc<Mesh>, MassProperties, Arc<Offered>);
 
 /// The mesh and mass of each body, by its version and how fine the mesh
 /// is, for the last two builds: a change to one body leaves the others as
@@ -201,7 +201,7 @@ fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Can
                 mesh.prepare();
                 let offered = Arc::new(sketch_places::offered(&mesh));
                 let mass = meshed.mass_properties(DISPLAY_TOLERANCE);
-                Ok((mesh, mass, offered))
+                Ok((Arc::new(mesh), mass, offered))
             }),
         };
         match mesh {
@@ -210,7 +210,7 @@ fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Can
                     shown.insert(key, (mesh.clone(), mass, offered.clone()));
                 }
                 built.offered.insert(id, offered);
-                built.meshes.insert(id, Arc::new(mesh));
+                built.meshes.insert(id, mesh);
                 built.mass.insert(id, mass);
                 built.bodies.insert(id, body);
                 if let Some(&version) = versions.get(&id) {
