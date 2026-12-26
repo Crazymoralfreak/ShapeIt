@@ -104,8 +104,38 @@ pub fn name(tr: &Localizer, document: &Document, id: StepId) -> String {
         Some(Operation::Sweep { diameter, .. }) if *diameter > 0.0 => {
             format!("{} {}", tr.tr("cmd-tube"), id.0)
         }
+        Some(Operation::Copy { .. }) => copy_name(tr, document, id),
         _ => tr.tr_args("object-name", &[("number", &id.0.to_string())]),
     }
+}
+
+/// A copy goes by the name of what it was copied from, numbered on from
+/// the copies made of it before.
+fn copy_name(tr: &Localizer, document: &Document, id: StepId) -> String {
+    let original = |mut id: StepId| {
+        while let Some(Operation::Copy { body, .. }) = document.step(id).map(|s| &s.operation) {
+            if *body == id {
+                break;
+            }
+            id = *body;
+        }
+        id
+    };
+    let root = original(id);
+    let number = 2 + document
+        .steps
+        .iter()
+        .take_while(|s| s.id != id)
+        .filter(|s| matches!(s.operation, Operation::Copy { .. }) && original(s.id) == root)
+        .count();
+    let base = name(tr, document, root);
+    // «Bolt (2)» copied is «Bolt (3)», not «Bolt (2) (2)».
+    let base = base
+        .strip_suffix(')')
+        .and_then(|cut| cut.rsplit_once(" ("))
+        .filter(|(_, n)| n.parse::<u32>().is_ok())
+        .map_or(base.as_str(), |(head, _)| head);
+    format!("{base} ({number})")
 }
 
 /// The first step made of sketch `id`, and the body it works on.

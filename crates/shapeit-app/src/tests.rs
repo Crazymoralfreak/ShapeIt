@@ -8683,6 +8683,23 @@ fn several_bodies_are_copied_together() {
             );
         }
     }
+    // Each goes by the name of its original, numbered on.
+    let originals: Vec<String> = ids.iter().map(|id| h.state().object_name(*id)).collect();
+    let copies: Vec<String> = h
+        .state()
+        .workspace
+        .built
+        .meshes
+        .keys()
+        .filter(|id| !ids.contains(id))
+        .map(|id| h.state().object_name(*id))
+        .collect();
+    for original in &originals {
+        for number in 2..=4 {
+            let want = format!("{original} ({number})");
+            assert!(copies.contains(&want), "no {want} in {copies:?}");
+        }
+    }
     // The whole of it is one change to undo.
     h.state_mut().workspace.undo();
     settle(&mut h);
