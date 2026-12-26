@@ -8657,6 +8657,8 @@ fn several_bodies_are_copied_together() {
     let ids: Vec<_> = h.state().workspace.built.meshes.keys().copied().collect();
     assert_eq!(ids.len(), 2);
     h.state_mut().workspace.selection = ids.clone();
+    // The bar by the selection offers it.
+    assert!(h.state().context_commands().contains(&CommandId::Copy));
     h.state_mut().run_command(&ctx, CommandId::Copy);
     {
         let card = h.state_mut().feature.as_mut().unwrap();

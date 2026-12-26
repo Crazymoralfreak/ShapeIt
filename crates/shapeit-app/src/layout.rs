@@ -389,7 +389,7 @@ impl ShapeItApp {
 
 /// What can be done with what is selected, offered right by it.
 impl ShapeItApp {
-    fn context_commands(&self) -> Vec<CommandId> {
+    pub(crate) fn context_commands(&self) -> Vec<CommandId> {
         use shapeit_document::commands::Part;
         let parts = &self.workspace.parts;
         match parts.as_slice() {
@@ -399,6 +399,7 @@ impl ShapeItApp {
             }
             [] if self.workspace.selection.is_empty() => Vec::new(),
             [] if self.workspace.selection.len() > 1 => vec![
+                CommandId::Copy,
                 CommandId::Union,
                 CommandId::Subtract,
                 CommandId::Intersect,
