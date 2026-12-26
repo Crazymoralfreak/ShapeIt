@@ -688,7 +688,16 @@ pub(crate) fn fit_triangles(
     if normals.len() < 2 || corners.len() < 6 {
         return None;
     }
-    let axis = along.unwrap_or_else(|| least_direction(&normals));
+    // Weighed by area: the needles a cut leaves lean every way and would
+    // tilt the axis of a short piece of wall.
+    let axis = along.unwrap_or_else(|| {
+        let weighed: Vec<Vector3> = normals
+            .iter()
+            .zip(&areas)
+            .map(|(n, a)| n * a.sqrt())
+            .collect();
+        least_direction(&weighed)
+    });
     // A cut leaves needles whose corners are on the wall but which lean
     // across it; only a real share of the area speaks against the fit.
     let leaning: f64 = normals
@@ -1112,4 +1121,43 @@ pub fn between(a: &Measured, b: &Measured) -> Between {
         }
     }
     make(label(ma), label(mb), None, false)
+}
+
+#[cfg(test)]
+mod axis_tests {
+    use super::*;
+
+    #[test]
+    fn needles_do_not_tilt_a_short_wall() {
+        // A quarter of a ⌀6.8 wall in six flats, and the needles a cut
+        // leaves on it: corners on the wall, leaning across it.
+        let at = |angle: f64, z: f64| {
+            [
+                (3.4 * angle.cos()) as f32,
+                (3.4 * angle.sin()) as f32,
+                z as f32,
+            ]
+        };
+        let mut mesh = Mesh::default();
+        let mut add = |corners: [[f32; 3]; 3]| {
+            for p in corners {
+                mesh.indices.push(mesh.positions.len() as u32);
+                mesh.positions.push(p);
+            }
+        };
+        let step = std::f64::consts::FRAC_PI_2 / 6.0;
+        for i in 0..6 {
+            let (a, b) = (step * f64::from(i), step * f64::from(i + 1));
+            add([at(a, 0.0), at(b, 0.0), at(b, 20.0)]);
+            add([at(a, 0.0), at(b, 20.0), at(a, 20.0)]);
+        }
+        for k in 0..8 {
+            let a = step * 0.5 + 0.02 * f64::from(k);
+            add([at(a, 0.0), at(a + 0.004, 7.0), at(a + 0.012, 14.0)]);
+        }
+        let count = mesh.indices.len() / 3;
+        let wall = fit_triangles(&mesh, 0..count, None).unwrap();
+        assert!(wall.axis.z.abs() > 1.0 - 1e-6, "{:?}", wall.axis);
+        assert!((wall.radius - 3.4).abs() < 0.01, "{}", wall.radius);
+    }
 }
