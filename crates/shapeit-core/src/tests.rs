@@ -1592,3 +1592,24 @@ fn collars_on_a_shaft_stay_exact() {
         .translated([20.0, 0.0, 10.0]);
     assert!(shaft.with_collars(&[aside]).is_none());
 }
+
+#[test]
+fn a_collar_with_holes_stays_exact() {
+    let cylinder = |radius: f64, height: f64, at: [f64; 3]| {
+        crate::Primitive::Cylinder { radius, height }
+            .build(at)
+            .unwrap()
+    };
+    let shaft = cylinder(6.0, 40.0, [0.0, 0.0, 0.0]);
+    let flange = cylinder(15.0, 4.0, [0.0, 0.0, 10.0])
+        .boolean(Boolean::Difference, &cylinder(2.0, 10.0, [10.0, 0.0, 7.0]))
+        .unwrap();
+    let body = shaft.with_collars(&[flange]).unwrap().unwrap();
+    assert!(body.is_exact());
+    let want = std::f64::consts::PI * (36.0 * 40.0 + 4.0 * (225.0 - 36.0 - 4.0));
+    let volume = body.mass_properties(0.01).volume;
+    assert!(
+        (volume - want).abs() < want * 0.01,
+        "{volume} against {want}"
+    );
+}

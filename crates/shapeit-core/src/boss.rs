@@ -138,30 +138,33 @@ fn prism_of(body: &Body, shaft: &Shaft) -> Option<Prism> {
             if !flat {
                 continue;
             }
-            let wires = face.boundaries();
-            let [wire] = wires.as_slice() else {
-                return None;
-            };
-            // Clear of the shaft everywhere, and once round it.
-            let mut turned = 0.0;
-            let mut last: Option<Vector3> = None;
-            for edge in wire.edge_iter() {
-                let curve = edge.oriented_curve();
-                let (a, b) = curve.range_tuple();
-                for k in 0..=16 {
-                    let p = curve.subs(a + (b - a) * f64::from(k) / 16.0);
-                    let (r, h) = shaft.of(p);
-                    if r <= shaft.radius + near || !level(h, want) {
-                        return None;
+            // Clear of the shaft everywhere; one outline goes once round
+            // it, any others are holes beside it.
+            let mut round = 0;
+            for wire in face.boundaries() {
+                let mut turned = 0.0;
+                let mut last: Option<Vector3> = None;
+                for edge in wire.edge_iter() {
+                    let curve = edge.oriented_curve();
+                    let (a, b) = curve.range_tuple();
+                    for k in 0..=16 {
+                        let p = curve.subs(a + (b - a) * f64::from(k) / 16.0);
+                        let (r, h) = shaft.of(p);
+                        if r <= shaft.radius + near || !level(h, want) {
+                            return None;
+                        }
+                        let out = p - shaft.origin - shaft.direction * h;
+                        if let Some(last) = last {
+                            turned += last.cross(out).dot(shaft.direction).atan2(last.dot(out));
+                        }
+                        last = Some(out);
                     }
-                    let out = p - shaft.origin - shaft.direction * h;
-                    if let Some(last) = last {
-                        turned += last.cross(out).dot(shaft.direction).atan2(last.dot(out));
-                    }
-                    last = Some(out);
+                }
+                if turned.abs() > std::f64::consts::PI {
+                    round += 1;
                 }
             }
-            if turned.abs() < std::f64::consts::PI || caps[side].replace(i).is_some() {
+            if round != 1 || caps[side].replace(i).is_some() {
                 return None;
             }
         }
