@@ -1005,6 +1005,34 @@ mod measures {
     }
 
     #[test]
+    fn a_small_round_wall_of_a_long_body_has_its_true_area() {
+        let rod = Primitive::Cylinder {
+            radius: 3.4,
+            height: 600.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let wall = find(
+            &rod,
+            |m| {
+                matches!(
+                    m,
+                    Measure::Face {
+                        shape: FaceShape::Cylinder { .. },
+                        ..
+                    }
+                )
+            },
+            true,
+        );
+        let Measure::Face { area, .. } = &wall.measure else {
+            panic!("{wall:?}")
+        };
+        let true_area = 2.0 * std::f64::consts::PI * 3.4 * 600.0;
+        assert!((area / true_area - 1.0).abs() < 0.01, "{area} {true_area}");
+    }
+
+    #[test]
     fn a_sphere_and_a_vertex() {
         let ball = Primitive::Sphere { radius: 7.0 }
             .build([1.0, 2.0, 3.0])

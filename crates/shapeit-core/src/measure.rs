@@ -500,6 +500,13 @@ impl Body {
                         });
                     };
                     let (shape, area) = face_shape(face, polygon, size);
+                    // This polygon is as coarse as the whole body is large,
+                    // so that a small round wall is four flats in it: the
+                    // area of a curved face is read off the shown mesh.
+                    let area = match shape {
+                        FaceShape::Plane { .. } => area,
+                        _ => mesh.face_info(i).area,
+                    };
                     pieces.push((shape, area, polygon_centre(polygon)));
                     for edge in face.boundaries().iter().flat_map(|w| w.edge_iter()) {
                         let entry = border
