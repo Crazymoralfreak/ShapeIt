@@ -1,7 +1,7 @@
 //! Threads that are only noted: where each runs on the model as built, for
 //! the view to mark it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use glam::{DQuat, DVec3};
 use shapeit_core::{Body, Mesh, Thread, ThreadPlace, mesh::DISPLAY_TOLERANCE};
@@ -21,15 +21,38 @@ pub struct Noted {
 /// The threads of `document` whose turns are not cut, on `bodies`. A body
 /// moved or turned after its thread was made takes the thread with it.
 pub fn noted(document: &Document, bodies: &BTreeMap<StepId, Body>) -> Vec<Noted> {
-    noted_on(document, bodies, &BTreeMap::new())
+    noted_on(document, bodies, &BTreeMap::new(), &mut Found::default())
+}
+
+/// Where threads were found before: by the version of the body and all that
+/// the search goes by.
+#[derive(Default)]
+pub struct Found {
+    places: HashMap<(StepId, u64, [u64; 7]), Option<ThreadPlace>>,
+    versions: BTreeMap<StepId, u64>,
+}
+
+/// How many places are remembered before starting over.
+const REMEMBERED: usize = 4000;
+
+impl Found {
+    /// Says which version each body is now; a body without one is searched
+    /// every time.
+    pub fn of(&mut self, versions: &BTreeMap<StepId, u64>) {
+        self.versions.clone_from(versions);
+        if self.places.len() > REMEMBERED {
+            self.places.clear();
+        }
+    }
 }
 
 /// [`noted`], with the meshes at [`DISPLAY_TOLERANCE`] that there already
-/// are: what is not among them is made here.
+/// are (what is not among them is made here) and what was found before.
 pub fn noted_on(
     document: &Document,
     bodies: &BTreeMap<StepId, Body>,
     made: &BTreeMap<StepId, Mesh>,
+    found: &mut Found,
 ) -> Vec<Noted> {
     let steps = &document.steps;
     let mut out = Vec::new();
@@ -79,15 +102,34 @@ pub fn noted_on(
             length,
             flip,
         };
-        let place = bodies.get(&body).and_then(|solid| {
-            let mesh = made.get(&body).unwrap_or_else(|| {
-                meshes
-                    .entry(body)
-                    .or_insert_with(|| solid.mesh(DISPLAY_TOLERANCE))
+        let key = found.versions.get(&body).map(|&version| {
+            let how = [
+                at.x,
+                at.y,
+                at.z,
+                diameter,
+                pitch,
+                length.unwrap_or(-1.0),
+                f64::from(u8::from(flip)),
+            ];
+            (step.id, version, how.map(f64::to_bits))
+        });
+        let before = key.and_then(|k| found.places.get(&k).copied());
+        let place = before.unwrap_or_else(|| {
+            let place = bodies.get(&body).and_then(|solid| {
+                let mesh = made.get(&body).unwrap_or_else(|| {
+                    meshes
+                        .entry(body)
+                        .or_insert_with(|| solid.mesh(DISPLAY_TOLERANCE))
+                });
+                solid
+                    .thread_place_on(mesh, at.to_array(), &thread, 0.5)
+                    .ok()
             });
-            solid
-                .thread_place_on(mesh, at.to_array(), &thread, 0.5)
-                .ok()
+            if let Some(key) = key {
+                found.places.insert(key, place);
+            }
+            place
         });
         if let Some(place) = place {
             out.push(Noted {

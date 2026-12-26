@@ -160,6 +160,7 @@ fn tolerance_for(bodies: usize) -> f64 {
 struct Looks {
     now: HashMap<(u64, u64), (Mesh, MassProperties)>,
     before: HashMap<(u64, u64), (Mesh, MassProperties)>,
+    threads: shapeit_document::threads::Found,
 }
 
 fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Cancel) -> Built {
@@ -217,12 +218,16 @@ fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Can
     } else {
         BTreeMap::new()
     };
+    let mut found = std::mem::take(&mut looks.threads);
+    found.of(&built.versions);
     match isolate::run(isolate::DEFAULT_LIMIT, cancel, move || {
-        Ok(shapeit_document::threads::noted_on(
-            &noted, &solids, &meshes,
-        ))
+        let threads = shapeit_document::threads::noted_on(&noted, &solids, &meshes, &mut found);
+        Ok((threads, found))
     }) {
-        Ok(threads) => built.threads = threads,
+        Ok((threads, found)) => {
+            built.threads = threads;
+            looks.threads = found;
+        }
         Err(e) => built.cancelled |= e.kind == shapeit_core::ErrorKind::Cancelled,
     }
     built.cancelled |= cancel.is_cancelled();
