@@ -2203,7 +2203,6 @@ impl SketchMode {
                                     self.set_tool(tool);
                                 }
                             }
-                            self.copy_menus(ui, tr, actions);
                             ui.separator();
                             self.plane_buttons(ui, tr, actions);
                             self.snap_menu(ui, palette, tr);
@@ -2253,6 +2252,9 @@ impl SketchMode {
                             {
                                 actions.push(SketchAction::Exit);
                             }
+                            // Last, so that what a selection adds moves
+                            // nothing else.
+                            self.copy_menus(ui, tr, actions);
                         });
                     });
             });

@@ -226,6 +226,9 @@ struct ShapeItApp {
     clipboard: Vec<shapeit_document::StepId>,
     /// Clicks pick the two things to measure between.
     ruler: bool,
+    /// The thread tool waits for a round face; with the pick filter it
+    /// took over from.
+    thread_waits: Option<picking::Filter>,
     /// The note with "Undo" after something was taken away.
     toast: Option<toast::Toast>,
     diagnostics: diagnostics::Diagnostics,
@@ -470,6 +473,7 @@ impl ShapeItApp {
             animations_allowed: false,
             clipboard: Vec::new(),
             ruler: false,
+            thread_waits: None,
             toast: None,
             diagnostics: diagnostics::Diagnostics::default(),
             frames: frames::Frames::default(),
@@ -1779,6 +1783,14 @@ impl ShapeItApp {
             if paste {
                 self.run_command(&ctx, CommandId::PasteObjects);
             }
+        }
+        // Another tool taken up: the thread no longer waits for a face.
+        if self.sketch.is_some()
+            || self.feature.is_some()
+            || self.viewport.placing.is_some()
+            || self.ruler
+        {
+            self.stop_waiting_for_thread();
         }
         // Enter puts a primitive being placed beside the other bodies.
         if self.viewport.placing.is_some()

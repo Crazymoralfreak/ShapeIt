@@ -144,8 +144,13 @@ pub fn draw(
     } = *scene;
     let painter = ui.painter_at(rect);
     let document = workspace.document();
+    // What is not seen has no size written over the view.
+    let seen = |body: &StepId| {
+        !document.looks.get(body).is_some_and(|l| l.hidden) && !workspace.left_out(*body)
+    };
     let mut labels = Vec::new();
-    let selected = measured(workspace, &workspace.parts);
+    let mut selected = measured(workspace, &workspace.parts);
+    selected.retain(|((body, _), _)| seen(body));
     let together = (selected.len() > APART).then(|| counted(sizes, &selected));
     for ((body, _), m) in &selected {
         marks(&painter, m, palette, &screen);
@@ -184,7 +189,7 @@ pub fn draw(
         .selection
         .iter()
         .copied()
-        .filter(|body| !workspace.parts.iter().any(|(b, _)| b == body))
+        .filter(|body| seen(body) && !workspace.parts.iter().any(|(b, _)| b == body))
         .collect();
     // Many of them would hide the model under their labels: one for all.
     let many = whole.len() > APART;
@@ -226,6 +231,9 @@ pub fn draw(
         let Some(parts) = pin_parts(workspace, pin) else {
             continue;
         };
+        if !parts.iter().all(|(body, _)| seen(body)) {
+            continue;
+        }
         let found = measured(workspace, &parts);
         let kind = Kind::Pinned(index);
         match found.as_slice() {

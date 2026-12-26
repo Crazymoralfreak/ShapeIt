@@ -42,6 +42,8 @@ impl ShapeItApp {
     fn hint_key(&self) -> Option<&'static str> {
         if let Some(sketch) = &self.sketch {
             Some(tool_key(sketch.tool))
+        } else if self.thread_waits.is_some() {
+            Some("hint-thread-pick")
         } else if self.viewport.placing.is_some() {
             Some("hint-place")
         } else if self.viewport.path.is_some() {
@@ -75,6 +77,10 @@ impl ShapeItApp {
             }
             return;
         }
+        if self.thread_waits.is_some() {
+            self.pick_for_thread(hit);
+            return;
+        }
         let add = if self.ruler && hit.is_some() {
             if self.workspace.parts.len() >= 2 {
                 self.workspace.parts.clear();
@@ -85,6 +91,37 @@ impl ShapeItApp {
             add
         };
         self.workspace.pick_part(hit, add);
+    }
+
+    /// The click the thread tool waited for: a round face starts its card,
+    /// anything else is said to be of no use and the tool goes on waiting.
+    fn pick_for_thread(&mut self, hit: Option<(StepId, Part)>) {
+        use shapeit_core::measure::{FaceShape, Measure};
+        let Some((body, part)) = hit else {
+            return;
+        };
+        let round = matches!(
+            self.workspace.measure(body, part).map(|m| m.measure),
+            Some(Measure::Face {
+                shape: FaceShape::Cylinder { .. },
+                ..
+            })
+        );
+        if round {
+            self.stop_waiting_for_thread();
+            self.workspace.pick_part(hit, false);
+            self.start_thread();
+        } else {
+            self.notices.push(self.tr.tr("feature-needs-round-face"));
+        }
+    }
+
+    pub(crate) fn stop_waiting_for_thread(&mut self) {
+        if let Some(filter) = self.thread_waits.take()
+            && self.workspace.filter == crate::picking::Filter::Faces
+        {
+            self.workspace.filter = filter;
+        }
     }
 
     /// Hands the point of a picked part to the open card, as it was before

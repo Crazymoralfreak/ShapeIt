@@ -1902,6 +1902,7 @@ cmd-paste-objects = Paste objects
 copy-nothing = Pick what to copy first.
 copy-gone = The copied objects are gone.
 hint-place = Click the grid to put it there. Enter puts it beside the rest, Esc cancels.
+hint-thread-pick = Click the round wall of a hole or a rod. Esc cancels.
 hint-fit = Click a point of the scan to fit a surface to. Esc cancels.
 hint-card = Set the sizes in the card or drag the arrow. Enter applies, Esc cancels.
 hint-measure-first = Ruler: click the first point, edge or face. Esc leaves.

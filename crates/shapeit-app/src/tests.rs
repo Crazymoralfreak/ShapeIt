@@ -7591,8 +7591,12 @@ fn the_array_menu_copies_the_chosen_circle() {
         .to_string();
     h.state_mut().edit_sketch(sketch);
     settle(&mut h);
+    let extrude = h.state().tr.tr("cmd-extrude");
+    let before = h.get_by_label(&extrude).rect();
     h.state_mut().sketch.as_mut().unwrap().selected = vec![first];
     settle(&mut h);
+    // What the selection adds goes after the buttons that are always there.
+    assert_eq!(h.get_by_label(&extrude).rect(), before);
     let (array, make) = {
         let tr = &h.state().tr;
         (tr.tr("sketch-array"), tr.tr("sketch-array-make"))
@@ -8840,4 +8844,90 @@ fn the_search_button_opens_the_finder_for_a_real_click() {
     // A click elsewhere still closes it.
     click_at(&mut h, egui::pos2(40.0, 400.0));
     assert!(h.state().scripts.find.is_none());
+}
+
+#[test]
+fn the_thread_tool_waits_for_a_round_face_to_be_clicked() {
+    use shapeit_core::measure::{FaceShape, Measure};
+    use shapeit_document::commands::Part;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.cylinder",
+        serde_json::json!({"radius": 4, "height": 20}),
+    );
+    let body = h.state().workspace.document().steps[0].id;
+    let (flat, round) = {
+        let w = &h.state().workspace;
+        let of = |want: bool| {
+            w.built.meshes[&body]
+                .face_roots()
+                .into_iter()
+                .find(|&k| {
+                    let shape = w.measure(body, Part::Face(k)).map(|m| m.measure);
+                    want == matches!(
+                        shape,
+                        Some(Measure::Face {
+                            shape: FaceShape::Cylinder { .. },
+                            ..
+                        })
+                    )
+                })
+                .unwrap()
+        };
+        (of(false), of(true))
+    };
+    let ctx = h.ctx.clone();
+    let thread = |h: &mut Harness<'static, ShapeItApp>| {
+        h.state_mut().run_command(&ctx, CommandId::Thread);
+        settle(h);
+    };
+    let filter = h.state().workspace.filter;
+    thread(&mut h);
+    assert!(h.state().thread_waits.is_some());
+    assert_eq!(h.state().workspace.filter, crate::picking::Filter::Faces);
+    // Escape gives the tool up and the filter back.
+    h.state_mut().run_command(&ctx, CommandId::Cancel);
+    settle(&mut h);
+    assert!(h.state().thread_waits.is_none());
+    assert_eq!(h.state().workspace.filter, filter);
+    thread(&mut h);
+    h.state_mut().pick(Some((body, Part::Face(flat))), false);
+    settle(&mut h);
+    assert!(h.state().thread_waits.is_some() && h.state().feature.is_none());
+    h.state_mut().pick(Some((body, Part::Face(round))), false);
+    settle(&mut h);
+    assert!(h.state().thread_waits.is_none());
+    assert_eq!(h.state().workspace.filter, filter);
+    assert!(h.state().feature.is_some(), "the thread card is open");
+}
+
+#[test]
+fn a_hidden_body_picked_in_the_list_has_no_size_over_the_view() {
+    fn volumes(shape: &egui::Shape) -> usize {
+        match shape {
+            egui::Shape::Vec(all) => all.iter().map(volumes).sum(),
+            egui::Shape::Text(text) => usize::from(text.galley.text().contains("V ")),
+            _ => 0,
+        }
+    }
+    let written = |h: &Harness<'static, ShapeItApp>| -> usize {
+        h.output().shapes.iter().map(|c| volumes(&c.shape)).sum()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    add_step(
+        &mut h,
+        "model.box",
+        serde_json::json!({"size": [10, 20, 30]}),
+    );
+    let body = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.selection = vec![body];
+    settle(&mut h);
+    let shown = written(&h);
+    h.state_mut().workspace.editor.look_mut(body).hidden = true;
+    settle(&mut h);
+    // The properties keep the size; the view no longer writes it.
+    assert_eq!(written(&h), shown - 1);
 }

@@ -177,6 +177,7 @@ impl ShapeItApp {
             CommandId::Cancel if self.ruler && self.sketch.is_none() => {
                 self.ruler = false;
             }
+            CommandId::Cancel if self.thread_waits.is_some() => self.stop_waiting_for_thread(),
             CommandId::Cancel if self.viewport.placing.is_some() => {
                 self.viewport.placing = None;
             }
@@ -446,6 +447,7 @@ impl ShapeItApp {
     }
 
     fn carry_out(&mut self, pending: Pending, ctx: &egui::Context) {
+        self.stop_waiting_for_thread();
         match pending {
             Pending::New => {
                 self.workspace.clear();
@@ -2933,9 +2935,16 @@ impl ShapeItApp {
             ))
         });
         let Some((body, face, (across, deep))) = found else {
-            self.notices.push(self.tr.tr("feature-needs-round-face"));
+            // Nothing to thread yet: the next click on a round face is it.
+            if self.thread_waits.is_none() {
+                self.viewport.placing = None;
+                self.ruler = false;
+                self.thread_waits = Some(self.workspace.filter);
+                self.workspace.filter = crate::picking::Filter::Faces;
+            }
             return;
         };
+        self.stop_waiting_for_thread();
         let size = self
             .workspace
             .built
