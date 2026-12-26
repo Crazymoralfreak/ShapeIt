@@ -8,7 +8,7 @@ use std::f64::consts::PI;
 use shapeit_core::profile::Segment;
 use shapeit_core::{Body, Result};
 
-use crate::shapes::{circle, cut, hexagon, outer, prism, turned, union};
+use crate::shapes::{circle, cut, hexagon, outer, prism, union};
 use crate::standards::{
     MATERIAL_NAMES, METRIC_SIZES, Metric, PROPERTY_CLASSES, key_for, material_named, metric,
     property_class,
@@ -102,23 +102,19 @@ fn build_socket(v: &Values) -> Result<Body> {
     check_length(m, l)?;
     let [dk, k, s, t] = m.socket;
     let (r, rk) = (m.d / 2.0, dk / 2.0);
-    let body = if v.text("thread")? == "yes" {
-        let head = turned(vec![[0.0, 0.0], [rk, 0.0], [rk, k], [0.0, k]])?;
-        // Up into the head, below the bottom of the socket.
-        let rod = threaded(m, -l, (k - t) / 2.0, -l + thread_length(m, l))?;
-        union(&head, &rod)?
-    } else {
-        turned(vec![
-            [0.0, -l],
-            [r, -l],
-            [r, 0.0],
-            [rk, 0.0],
-            [rk, k],
-            [0.0, k],
-        ])?
-    };
+    // The socket first, into the head alone: the kernel cuts it from a
+    // swept circle, and not from a turned screw.
+    let head = prism(circle([0.0, 0.0], rk, false), vec![], 0.0, k)?;
     let socket = prism(outer(hexagon(s)), vec![], k - t, t + 1.0)?;
-    cut(&body, &socket)
+    let head = cut(&head, &socket)?;
+    // Up into the head, below the bottom of the socket.
+    let into = (k - t) / 2.0;
+    let shank = if v.text("thread")? == "yes" {
+        threaded(m, -l, into, -l + thread_length(m, l))?
+    } else {
+        prism(circle([0.0, 0.0], r, false), vec![], -l, l + into)?
+    };
+    union(&head, &shank)
 }
 
 /// Set screws with a hexagon socket and a flat point by thread size: socket
@@ -148,20 +144,13 @@ fn build_set_screw(v: &Values) -> Result<Body> {
         .map(|(_, sizes)| *sizes)
         .ok_or_else(|| impossible(format!("there is no set screw {}", m.size)))?;
     let (r, rp) = (m.d / 2.0, point / 2.0);
-    let body = if v.text("thread")? == "yes" {
+    if v.text("thread")? == "yes" {
         // The thread runs out into the flat point by itself.
-        threaded(m, -l, 0.0, 0.0)?
-    } else {
-        turned(vec![
-            [0.0, -l],
-            [rp, -l],
-            [r, -l + (r - rp)],
-            [r, 0.0],
-            [0.0, 0.0],
-        ])?
-    };
-    let socket = prism(outer(hexagon(s)), vec![], -t, t + 1.0)?;
-    cut(&body, &socket)
+        let rod = threaded(m, -l, 0.0, 0.0)?;
+        let socket = prism(outer(hexagon(s)), vec![], -t, t + 1.0)?;
+        return cut(&rod, &socket);
+    }
+    Body::pocketed_pin(r, l, rp, &hexagon(s), t)
 }
 
 fn build_hex_bolt(v: &Values) -> Result<Body> {

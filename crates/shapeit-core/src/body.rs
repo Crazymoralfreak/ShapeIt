@@ -787,6 +787,78 @@ fn boxed(x: f64, y: f64, z: f64) -> Solid {
     builder::extrude(&f, Vector3::unit_z() * z)
 }
 
+impl Body {
+    /// A round pin of `radius` along −z from the xy plane, `length` long,
+    /// bevelled at 45° down to `point` at its lower end, with a pocket in
+    /// its top: `pocket` is the outline on the xy plane, counter-clockwise,
+    /// and `depth` how deep it goes. It is put together face by face, as the
+    /// kernel cannot cut such a pocket out of a turned body.
+    pub fn pocketed_pin(
+        radius: f64,
+        length: f64,
+        point: f64,
+        pocket: &[[f64; 2]],
+        depth: f64,
+    ) -> Result<Body> {
+        let bevel = radius - point;
+        let inside = |p: &[f64; 2]| p[0].hypot(p[1]) < radius - MIN_SIZE;
+        if !(point > MIN_SIZE && bevel >= 0.0 && depth > MIN_SIZE && depth < length - bevel)
+            || pocket.len() < 3
+            || !pocket.iter().all(inside)
+        {
+            return Err(CoreError::new(
+                ErrorKind::InvalidInput,
+                "the pocket or the bevel does not fit the pin",
+            ));
+        }
+        let broken = |e: String| CoreError::new(ErrorKind::InvalidResult, e);
+        let ring = |radius: f64, z: f64| -> Wire {
+            let start = builder::vertex(Point3::new(radius, 0.0, z));
+            builder::revolve(
+                &start,
+                Point3::new(0.0, 0.0, z),
+                Vector3::unit_z(),
+                builder::SweepAngle::Closed,
+                4,
+            )
+        };
+        let outline = |z: f64| -> Wire {
+            let corners: Vec<Vertex> = pocket
+                .iter()
+                .map(|p| builder::vertex(Point3::new(p[0], p[1], z)))
+                .collect();
+            (0..corners.len())
+                .map(|i| builder::line(&corners[i], &corners[(i + 1) % corners.len()]))
+                .collect()
+        };
+        let flat = |wires: Vec<Wire>| -> Result<Face> {
+            builder::try_attach_plane(wires).map_err(|e| broken(format!("an end of the pin: {e}")))
+        };
+        let skin = |from: &Wire, to: &Wire| -> Result<Shell> {
+            builder::try_wire_homotopy(from, to)
+                .map_err(|e| broken(format!("a wall of the pin: {e}")))
+        };
+        let (lowest, above, top) = (
+            ring(point, -length),
+            ring(radius, -length + bevel),
+            ring(radius, 0.0),
+        );
+        let (mouth, floor) = (outline(0.0), outline(-depth));
+        let mut shell = Shell::new();
+        shell.push(flat(vec![lowest.inverse()])?);
+        if bevel > MIN_SIZE {
+            shell.extend(skin(&lowest, &above)?);
+            shell.extend(skin(&above, &top)?);
+        } else {
+            shell.extend(skin(&lowest, &top)?);
+        }
+        shell.push(flat(vec![top, mouth.inverse()])?);
+        shell.extend(skin(&mouth, &floor)?);
+        shell.push(flat(vec![floor])?);
+        Body::checked(Solid::new(vec![shell]))
+    }
+}
+
 fn cylinder(radius: f64, height: f64) -> Result<Solid> {
     let v = builder::vertex(Point3::new(radius, 0.0, 0.0));
     let circle = builder::revolve(

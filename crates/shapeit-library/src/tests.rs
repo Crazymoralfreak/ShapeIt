@@ -273,3 +273,22 @@ fn a_spring_washer_is_a_split_ring_with_its_ends_apart() {
     // One thickness of section and one of rise.
     assert!((mass.max[2] - mass.min[2] - 4.4).abs() < 1e-6);
 }
+
+#[test]
+fn screws_with_a_socket_are_exact_at_every_size() {
+    for id in ["screw_set", "bolt_socket"] {
+        for size in ["M2", "M6", "M24"] {
+            for length in [1.0, 5.0] {
+                let length = crate::standards::metric(size).unwrap().d * length;
+                let body = generator(id)
+                    .unwrap()
+                    .build(
+                        &params(&[("size", json!(size)), ("length", json!(length))]),
+                        [0.0; 3],
+                    )
+                    .unwrap_or_else(|e| panic!("{id} {size} {length}: {}", e.detail));
+                assert!(body.is_exact(), "{id} {size} {length}");
+            }
+        }
+    }
+}

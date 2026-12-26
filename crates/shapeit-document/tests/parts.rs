@@ -17,8 +17,8 @@ fn a_part_is_one_step_that_builds_a_body() {
     let bodies = model.bodies();
     let body = bodies.get(&id).unwrap();
     let (lo, hi) = body.bounding_box();
-    // Head 6 mm plus 20 mm of shank.
-    assert!((hi[2] - lo[2] - 26.0).abs() < 0.2, "{lo:?} {hi:?}");
+    // Head 6 mm plus 20 mm of shank; the box of an exact body is a little generous.
+    assert!((hi[2] - lo[2] - 26.0).abs() < 0.4, "{lo:?} {hi:?}");
     assert!(matches!(
         d.step(id).map(|s| &s.operation),
         Some(Operation::Part { part, .. }) if part == "bolt_socket"
