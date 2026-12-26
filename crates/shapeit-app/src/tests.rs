@@ -8827,3 +8827,17 @@ fn a_slow_frame_is_written_to_the_log_with_what_was_being_done() {
     assert_eq!(log.matches("slow frame").count(), 1, "{log}");
     assert!(log.contains("slow frame 50 ms: view, still"), "{log}");
 }
+
+#[test]
+fn the_search_button_opens_the_finder_for_a_real_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run_steps(3);
+    let name = h.state().tr.tr("top-search");
+    let at = h.get_by_label(&name).rect().center();
+    click_at(&mut h, at);
+    assert!(h.state().scripts.find.is_some(), "it stays open");
+    // A click elsewhere still closes it.
+    click_at(&mut h, egui::pos2(40.0, 400.0));
+    assert!(h.state().scripts.find.is_none());
+}

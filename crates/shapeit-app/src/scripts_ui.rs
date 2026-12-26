@@ -1004,6 +1004,8 @@ impl ShapeItApp {
             return;
         };
         let list = found(&self.tr, &saved, &finder.query);
+        // The click that opened the finder is still there on its first frame.
+        let opening = finder.focus;
         let (down, up, enter, escape) = ctx.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
@@ -1128,7 +1130,8 @@ impl ShapeItApp {
                             });
                     });
             });
-        if ctx.input(|i| i.pointer.any_click())
+        if !opening
+            && ctx.input(|i| i.pointer.any_click())
             && !ctx
                 .pointer_interact_pos()
                 .is_some_and(|p| area.response.rect.contains(p))
