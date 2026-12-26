@@ -146,8 +146,8 @@ impl ShapeItApp {
             egui::Id::unique("frame-figures"),
         ))
         .text(
-            area.left_top() + egui::vec2(8.0, 6.0),
-            egui::Align2::LEFT_TOP,
+            area.right_bottom() + egui::vec2(-8.0, -6.0),
+            egui::Align2::RIGHT_BOTTOM,
             text,
             egui::FontId::proportional(11.0),
             colour,
