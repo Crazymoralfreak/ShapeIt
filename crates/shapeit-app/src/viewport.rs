@@ -37,6 +37,8 @@ const SCAN_DOTS: usize = 40_000;
 #[derive(Default)]
 pub struct ViewportPanel {
     pub camera: Camera,
+    /// The meshes last made for drawing, by their key.
+    pub(crate) drawn: Option<(u64, Vec<MeshData>)>,
     /// The user's saved scripts, offered in the context menu (plan Д-15).
     pub scripts: Vec<(String, std::path::PathBuf)>,
     /// A standard view was chosen since the app last looked.
@@ -234,13 +236,8 @@ impl ViewportPanel {
         ctx.request_repaint();
     }
 
-    /// The meshes of `workspace` as the viewport draws them, and a key that
-    /// changes whenever they would look different.
-    pub(crate) fn meshes(
-        workspace: &Workspace,
-        palette: &Palette,
-        realistic: bool,
-    ) -> (Vec<MeshData>, u64) {
+    /// A key that changes whenever the meshes would look different.
+    fn mesh_key(workspace: &Workspace, palette: &Palette, realistic: bool) -> u64 {
         use std::hash::{Hash, Hasher};
         let document = workspace.document();
         let mut key = std::collections::hash_map::DefaultHasher::new();
@@ -279,6 +276,26 @@ impl ViewportPanel {
         for m in &document.materials {
             format!("{m:?}").hash(&mut key);
         }
+        key.finish()
+    }
+
+    /// The meshes of `workspace` as the viewport draws them, and their key.
+    /// Every vertex of every body is made anew here: a frame asks only
+    /// when the key has changed.
+    pub(crate) fn meshes(
+        workspace: &Workspace,
+        palette: &Palette,
+        realistic: bool,
+    ) -> (Vec<MeshData>, u64) {
+        let document = workspace.document();
+        let key = Self::mesh_key(workspace, palette, realistic);
+        let v = &palette.viewport;
+        let (added, changed, removed) = (
+            palette.diff_added,
+            palette.diff_changed,
+            palette.diff_removed,
+        );
+        let hidden = |id: &StepId| document.looks.get(id).is_some_and(|l| l.hidden);
         // A body's colour: in the realistic view its material's, in
         // modelling the theme's unless it was given a material or colour.
         let appearance = |id: &StepId| -> (Color32, [f32; 4], f32) {
@@ -354,7 +371,7 @@ impl ViewportPanel {
                     true,
                 ));
             }
-            return (out, key.finish());
+            return (out, key);
         }
 
         for (id, mesh) in &workspace.built.meshes {
@@ -416,7 +433,7 @@ impl ViewportPanel {
                 glass,
             ));
         }
-        (out, key.finish())
+        (out, key)
     }
 
     pub fn toggle_projection(&mut self) {
@@ -840,7 +857,11 @@ impl ViewportPanel {
         }
 
         let style = self.style(palette, &workspace.document().scene);
-        let (meshes, content) = Self::meshes(workspace, palette, style.realistic);
+        let content = Self::mesh_key(workspace, palette, style.realistic);
+        let meshes = match self.drawn.take() {
+            Some((key, meshes)) if key == content => meshes,
+            _ => Self::meshes(workspace, palette, style.realistic).0,
+        };
         let ppp = ui.ctx().pixels_per_point();
         let scene = Scene {
             camera: self.camera,
@@ -858,7 +879,9 @@ impl ViewportPanel {
             content,
             plane: self.grid_plane,
         };
-        match render.and_then(|r| self.texture(r, &scene, &meshes)) {
+        let texture = render.and_then(|r| self.texture(r, &scene, &meshes));
+        self.drawn = Some((content, meshes));
+        match texture {
             Some(id) => {
                 egui::Image::new((id, rect.size())).paint_at(ui, rect);
             }

@@ -8705,3 +8705,32 @@ fn several_bodies_are_copied_together() {
     settle(&mut h);
     assert_eq!(h.state().workspace.built.meshes.len(), 2);
 }
+
+#[test]
+fn turning_the_view_does_not_make_the_meshes_anew() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::AddBox);
+    h.state_mut().place(None);
+    settle(&mut h);
+    let made = |h: &Harness<'_, ShapeItApp>| {
+        let (key, meshes) = h.state().viewport.drawn.as_ref().unwrap();
+        (*key, meshes.as_ptr())
+    };
+    h.run_steps(1);
+    let first = made(&h);
+    h.state_mut().viewport.camera.orbit([40.0, 10.0].into());
+    h.run_steps(1);
+    assert_eq!(made(&h), first);
+    // What looks different is made again.
+    let body = *h.state().workspace.built.meshes.keys().next().unwrap();
+    let selection = &mut h.state_mut().workspace.selection;
+    if selection.is_empty() {
+        selection.push(body);
+    } else {
+        selection.clear();
+    }
+    h.run_steps(1);
+    assert_ne!(made(&h).0, first.0);
+}
