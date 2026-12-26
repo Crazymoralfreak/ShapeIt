@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use std::collections::{BTreeSet, HashMap};
 
-use crate::measure::{Cylinder, fit_cylinder};
+use crate::measure::{Cylinder, fit_cylinder, one_wall};
 use crate::mesh::Mesh;
 
 /// Group of an edge that separates nothing: a seam inside one face.
@@ -138,7 +138,9 @@ impl Mesh {
                 (Surface::Plane(n, d), Surface::Plane(m, e)) => {
                     dot(*n, *m) > 1.0 - 1e-6 && (d - e).abs() < size * 1e-4
                 }
-                (Surface::Cylinder(c), Surface::Cylinder(d)) => c.same(d),
+                (Surface::Cylinder(c), Surface::Cylinder(d)) => {
+                    c.same(d) || (smooth && one_wall(self, c, d, [a, b]))
+                }
                 (Surface::Cylinder(c), Surface::Other) => c.holds(self, b),
                 (Surface::Other, Surface::Cylinder(c)) => c.holds(self, a),
                 (Surface::Other, Surface::Other) => smooth,

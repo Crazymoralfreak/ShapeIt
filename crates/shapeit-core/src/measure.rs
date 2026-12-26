@@ -660,6 +660,40 @@ pub(crate) fn fit_cylinder(mesh: &Mesh, faces: &[usize]) -> Option<Cylinder> {
     )
 }
 
+/// The one cylinder two neighbouring pieces of a wall lie on. The needles a
+/// cut leaves lean every way and tilt the axis found for a short piece, so
+/// that two quarters of a hole pass for two cylinders: here the axis is
+/// weighed by area.
+pub(crate) fn one_wall(mesh: &Mesh, a: &Cylinder, b: &Cylinder, faces: [usize; 2]) -> bool {
+    let slack = a.slack().max(b.slack());
+    if (a.radius - b.radius).abs() > slack || a.axis.dot(b.axis).abs() < 1.0 - 1e-4 {
+        return false;
+    }
+    let runs = faces.iter().filter_map(|&f| <[_]>::get(&mesh.faces, f));
+    let triangles = runs.flat_map(|&(start, end)| start as usize..end as usize);
+    let mut weighed = Vec::new();
+    for t in triangles.clone() {
+        let Some(corners) = <[u32]>::get(&mesh.indices, t * 3..t * 3 + 3) else {
+            return false;
+        };
+        let p = [0, 1, 2].map(|k| {
+            let at = corners[k] as usize;
+            let p = <[[f32; 3]]>::get(&mesh.positions, at);
+            pt(p.map_or([0.0; 3], |p| p.map(f64::from)))
+        });
+        let n = (p[1] - p[0]).cross(p[2] - p[0]);
+        let l = n.magnitude();
+        if l > 1e-6 {
+            weighed.push(n / l.sqrt());
+        }
+    }
+    if weighed.len() < 2 {
+        return false;
+    }
+    fit_triangles(mesh, triangles, Some(least_direction(&weighed)))
+        .is_some_and(|whole| (whole.radius - a.radius).abs() < slack)
+}
+
 /// The cylinder the triangles numbered `triangles` lie on, if they do.
 /// `along`, when the axis is already known, is not estimated again.
 pub(crate) fn fit_triangles(
@@ -688,16 +722,7 @@ pub(crate) fn fit_triangles(
     if normals.len() < 2 || corners.len() < 6 {
         return None;
     }
-    // Weighed by area: the needles a cut leaves lean every way and would
-    // tilt the axis of a short piece of wall.
-    let axis = along.unwrap_or_else(|| {
-        let weighed: Vec<Vector3> = normals
-            .iter()
-            .zip(&areas)
-            .map(|(n, a)| n * a.sqrt())
-            .collect();
-        least_direction(&weighed)
-    });
+    let axis = along.unwrap_or_else(|| least_direction(&normals));
     // A cut leaves needles whose corners are on the wall but which lean
     // across it; only a real share of the area speaks against the fit.
     let leaning: f64 = normals
@@ -1130,7 +1155,7 @@ mod axis_tests {
     use super::*;
 
     #[test]
-    fn needles_do_not_tilt_a_short_wall() {
+    fn needles_do_not_part_a_wall() {
         // A quarter of a ⌀6.8 wall in six flats, and the needles a cut
         // leaves on it: corners on the wall, leaning across it.
         let at = |angle: f64, z: f64| {
@@ -1157,11 +1182,23 @@ mod axis_tests {
             let a = step * 0.5 + 0.02 * f64::from(k);
             add([at(a, 0.0), at(a + 0.02, 10.0), at(a + 0.0403, 20.0)]);
         }
-        let count = mesh.indices.len() / 3;
-        let Some(wall) = fit_triangles(&mesh, 0..count, None) else {
-            panic!("no cylinder found");
+        // Two pieces: the six flats below the middle of the arc and above.
+        let count = (mesh.indices.len() / 3) as u32;
+        mesh.faces = vec![(0, 6), (6, count)];
+        let piece = |axis: Vector3| Cylinder {
+            base: Point3::new(0.0, 0.0, 0.0),
+            axis,
+            radius: 3.4,
+            height: 20.0,
         };
-        assert!(wall.axis.z.abs() > 1.0 - 1e-6, "{:?}", wall.axis);
-        assert!((wall.radius - 3.4).abs() < 0.01, "{}", wall.radius);
+        let up = piece(Vector3::new(0.0, 0.0, 1.0));
+        let tilted = piece(Vector3::new(0.006, 0.0, 1.0).normalize());
+        assert!(!up.same(&tilted));
+        assert!(one_wall(&mesh, &up, &tilted, [0, 1]));
+        let wider = Cylinder {
+            radius: 4.0,
+            ..piece(Vector3::new(0.0, 0.0, 1.0))
+        };
+        assert!(!one_wall(&mesh, &up, &wider, [0, 1]));
     }
 }
