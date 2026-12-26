@@ -52,6 +52,8 @@ struct VertexIn {
     @location(2) colour: vec4<f32>,
     // Metallic, roughness, texture, texture scale (mm).
     @location(3) material: vec4<f32>,
+    // One per draw: a colour in place of the vertex's, or none (alpha < 0).
+    @location(4) tint: vec4<f32>,
 };
 
 struct VertexOut {
@@ -68,6 +70,9 @@ fn vs_body(in: VertexIn) -> VertexOut {
     out.clip = u.view_proj * vec4<f32>(in.position - u.eye.xyz, 1.0);
     out.normal = in.normal;
     out.colour = in.colour;
+    if in.tint.a >= 0.0 {
+        out.colour = in.tint;
+    }
     out.world = in.position;
     out.material = in.material;
     return out;

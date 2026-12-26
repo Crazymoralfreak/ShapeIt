@@ -1,6 +1,9 @@
 //! The viewport drawn into a texture: the window shows it as an image, and
 //! without a window the same texture is read back into pixels.
 
+use std::collections::HashMap;
+use std::ops::Range;
+
 use egui::Color32;
 use egui_wgpu::wgpu;
 use glam::{DVec3, Mat4};
@@ -112,6 +115,22 @@ pub struct MeshData {
     pub ghost: bool,
 }
 
+/// How one body is drawn: which stretches of its triangles and edge
+/// vertices, and in what colour. The vertices stay on the graphics card as
+/// they were uploaded; a pick or a theme changes only this.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Paint {
+    /// The number the body was uploaded under.
+    pub body: u64,
+    /// Seen through, like [`MeshData::ghost`].
+    pub ghost: bool,
+    /// Stretches of indices; a colour given takes the place of the
+    /// vertices' own.
+    pub faces: Vec<(Range<u32>, Option<[f32; 4]>)>,
+    /// Stretches of edge vertices, coloured the same way.
+    pub edges: Vec<(Range<u32>, Option<[f32; 4]>)>,
+}
+
 /// How a face is filled besides its colour: comparisons tell new from
 /// changed and removed by pattern too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,15 +158,32 @@ pub fn linear_colour(c: Color32) -> [f32; 4] {
     [r, g, b, f32::from(c.a()) / 255.0]
 }
 
-struct GpuMeshes {
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    index_count: u32,
-    /// Indices past this are of ghost meshes.
-    solid_count: u32,
-    edges: wgpu::Buffer,
-    edge_count: u32,
+struct GpuBody {
+    /// The vertices, the indices and how many indices; none for a body of
+    /// edges only.
+    faces: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
+    edges: Option<(wgpu::Buffer, u32)>,
 }
+
+/// One stretch of one body in one colour.
+struct Draw {
+    body: u64,
+    range: Range<u32>,
+    /// Its colour among the tints.
+    tint: u32,
+}
+
+/// What the last paint asks to draw.
+struct Plan {
+    solid: Vec<Draw>,
+    edges: Vec<Draw>,
+    ghosts: Vec<Draw>,
+    /// The colours, read once per draw.
+    tints: wgpu::Buffer,
+}
+
+/// The tint that leaves the vertices' own colour.
+const OWN: [f32; 4] = [0.0, 0.0, 0.0, -1.0];
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -330,7 +366,8 @@ pub struct Viewport {
     faces: wgpu::RenderPipeline,
     ghosts: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
-    meshes: Option<GpuMeshes>,
+    bodies: HashMap<u64, GpuBody>,
+    plan: Option<Plan>,
     uniforms: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -475,6 +512,11 @@ impl Viewport {
                 3 => Float32x4
             ],
         };
+        let tint_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<[f32; 4]>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![4 => Float32x4],
+        };
         let body_pipeline = |entry: &str,
                              topology: wgpu::PrimitiveTopology,
                              bias: wgpu::DepthBiasState,
@@ -485,7 +527,7 @@ impl Viewport {
                 vertex: wgpu::VertexState {
                     module: &body_module,
                     entry_point: Some("vs_body"),
-                    buffers: &[Some(vertex_layout.clone())],
+                    buffers: &[Some(vertex_layout.clone()), Some(tint_layout.clone())],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 primitive: wgpu::PrimitiveState {
@@ -544,7 +586,8 @@ impl Viewport {
             faces,
             ghosts,
             edges,
-            meshes: None,
+            bodies: HashMap::new(),
+            plan: None,
             uniforms,
             layout,
             sampler,
@@ -587,28 +630,31 @@ impl Viewport {
     /// Replaces the meshes drawn. Bump `Scene::content` with it so the next
     /// frame is drawn again.
     pub fn set_meshes(&mut self, device: &wgpu::Device, meshes: &[MeshData]) {
-        let mut vertices: Vec<Vertex> = Vec::new();
-        let mut indices: Vec<u32> = Vec::new();
-        let mut edges: Vec<Vertex> = Vec::new();
-        let mut solid_count = 0;
-        // Solid meshes first, ghosts after, so one buffer holds both.
-        for ghost in [false, true] {
-            for mesh in meshes.iter().filter(|m| m.ghost == ghost) {
-                let base = vertices.len() as u32;
-                vertices.extend_from_slice(&mesh.vertices);
-                indices.extend(mesh.indices.iter().map(|i| i + base));
-                // A glass body keeps its edges; one that wants none has
-                // none in its mesh.
-                edges.extend_from_slice(&mesh.edges);
-            }
-            if !ghost {
-                solid_count = indices.len() as u32;
-            }
+        self.bodies.clear();
+        let mut paints = Vec::new();
+        for (body, mesh) in (0u64..).zip(meshes) {
+            self.upload(device, body, &mesh.vertices, &mesh.indices, &mesh.edges);
+            paints.push(Paint {
+                body,
+                ghost: mesh.ghost,
+                faces: vec![(0..mesh.indices.len() as u32, None)],
+                edges: vec![(0..mesh.edges.len() as u32, None)],
+            });
         }
-        if indices.is_empty() && edges.is_empty() {
-            self.meshes = None;
-            return;
-        }
+        self.paint(device, &paints);
+    }
+
+    /// Puts the vertices of one body on the graphics card, in place of
+    /// what it had under the same number. [`Self::paint`] says what of it
+    /// is drawn.
+    pub fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        body: u64,
+        vertices: &[Vertex],
+        indices: &[u32],
+        edges: &[Vertex],
+    ) {
         let buffer = |label: &str, contents: &[u8], usage: wgpu::BufferUsages| {
             use wgpu::util::DeviceExt;
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -617,26 +663,97 @@ impl Viewport {
                 usage,
             })
         };
-        self.meshes = Some(GpuMeshes {
-            vertices: buffer(
-                "shapeit-vertices",
-                bytemuck::cast_slice(&vertices),
-                wgpu::BufferUsages::VERTEX,
-            ),
-            indices: buffer(
-                "shapeit-indices",
-                bytemuck::cast_slice(&indices),
-                wgpu::BufferUsages::INDEX,
-            ),
-            index_count: indices.len() as u32,
-            solid_count,
-            edges: buffer(
-                "shapeit-edges",
-                bytemuck::cast_slice(&edges),
-                wgpu::BufferUsages::VERTEX,
-            ),
-            edge_count: edges.len() as u32,
+        let faces = (!indices.is_empty()).then(|| {
+            (
+                buffer(
+                    "shapeit-vertices",
+                    bytemuck::cast_slice(vertices),
+                    wgpu::BufferUsages::VERTEX,
+                ),
+                buffer(
+                    "shapeit-indices",
+                    bytemuck::cast_slice(indices),
+                    wgpu::BufferUsages::INDEX,
+                ),
+                indices.len() as u32,
+            )
         });
+        let edges = (!edges.is_empty()).then(|| {
+            (
+                buffer(
+                    "shapeit-edges",
+                    bytemuck::cast_slice(edges),
+                    wgpu::BufferUsages::VERTEX,
+                ),
+                edges.len() as u32,
+            )
+        });
+        self.bodies.insert(body, GpuBody { faces, edges });
+        self.drawn = None;
+    }
+
+    /// Forgets the bodies `keep` says no to.
+    pub fn retain(&mut self, keep: impl Fn(u64) -> bool) {
+        self.bodies.retain(|&body, _| keep(body));
+    }
+
+    /// What to draw of the bodies uploaded, and in what colours.
+    pub fn paint(&mut self, device: &wgpu::Device, paints: &[Paint]) {
+        let mut tints = vec![OWN];
+        let mut tint = |colour: Option<[f32; 4]>| match colour {
+            None => 0,
+            Some(c) => {
+                // Few colours are in use at once.
+                let at = tints.iter().position(|t| *t == c).unwrap_or_else(|| {
+                    tints.push(c);
+                    tints.len() - 1
+                });
+                at as u32
+            }
+        };
+        let (mut solid, mut edges, mut ghosts) = (Vec::new(), Vec::new(), Vec::new());
+        for paint in paints {
+            let Some(body) = self.bodies.get(&paint.body) else {
+                continue;
+            };
+            let count = body.faces.as_ref().map_or(0, |f| f.2);
+            for (range, colour) in &paint.faces {
+                let range = range.start.min(count)..range.end.min(count);
+                if range.is_empty() {
+                    continue;
+                }
+                let into = if paint.ghost { &mut ghosts } else { &mut solid };
+                into.push(Draw {
+                    body: paint.body,
+                    range,
+                    tint: tint(*colour),
+                });
+            }
+            let count = body.edges.as_ref().map_or(0, |e| e.1);
+            for (range, colour) in &paint.edges {
+                let range = range.start.min(count)..range.end.min(count);
+                if !range.is_empty() {
+                    edges.push(Draw {
+                        body: paint.body,
+                        range,
+                        tint: tint(*colour),
+                    });
+                }
+            }
+        }
+        use wgpu::util::DeviceExt;
+        let tints = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("shapeit-tints"),
+            contents: bytemuck::cast_slice(&tints),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        self.plan = Some(Plan {
+            solid,
+            edges,
+            ghosts,
+            tints,
+        });
+        self.drawn = None;
     }
 
     fn ensure_target(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -760,35 +877,52 @@ impl Viewport {
                 pass.set_pipeline(&self.grid);
                 pass.draw(0..3, 0..1);
             }
-            if let Some(meshes) = &self.meshes {
-                if meshes.solid_count > 0 {
-                    pass.set_pipeline(&self.faces);
-                    pass.set_vertex_buffer(0, meshes.vertices.slice(..));
-                    pass.set_index_buffer(meshes.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..meshes.solid_count, 0, 0..1);
-                }
-                if meshes.edge_count > 0 {
-                    pass.set_pipeline(&self.edges);
-                    pass.set_vertex_buffer(0, meshes.edges.slice(..));
-                    pass.draw(0..meshes.edge_count, 0..1);
+            if let Some(plan) = &self.plan {
+                pass.set_vertex_buffer(1, plan.tints.slice(..));
+                pass.set_pipeline(&self.faces);
+                self.draw_faces(&mut pass, &plan.solid);
+                pass.set_pipeline(&self.edges);
+                for draw in &plan.edges {
+                    if let Some((buffer, _)) =
+                        self.bodies.get(&draw.body).and_then(|b| b.edges.as_ref())
+                    {
+                        pass.set_vertex_buffer(0, buffer.slice(..));
+                        pass.draw(draw.range.clone(), draw.tint..draw.tint + 1);
+                    }
                 }
             }
             if grid && !under {
                 pass.set_pipeline(&self.grid);
                 pass.draw(0..3, 0..1);
             }
-            if let Some(meshes) = &self.meshes
-                && meshes.index_count > meshes.solid_count
+            if let Some(plan) = &self.plan
+                && !plan.ghosts.is_empty()
             {
+                pass.set_vertex_buffer(1, plan.tints.slice(..));
                 pass.set_pipeline(&self.ghosts);
-                pass.set_vertex_buffer(0, meshes.vertices.slice(..));
-                pass.set_index_buffer(meshes.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(meshes.solid_count..meshes.index_count, 0, 0..1);
+                self.draw_faces(&mut pass, &plan.ghosts);
             }
         }
         queue.submit([encoder.finish()]);
         self.drawn = Some(*scene);
         true
+    }
+
+    fn draw_faces(&self, pass: &mut wgpu::RenderPass<'_>, draws: &[Draw]) {
+        let mut bound = None;
+        for draw in draws {
+            let Some((vertices, indices, _)) =
+                self.bodies.get(&draw.body).and_then(|b| b.faces.as_ref())
+            else {
+                continue;
+            };
+            if bound != Some(draw.body) {
+                pass.set_vertex_buffer(0, vertices.slice(..));
+                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                bound = Some(draw.body);
+            }
+            pass.draw_indexed(draw.range.clone(), 0, draw.tint..draw.tint + 1);
+        }
     }
 }
 
@@ -1108,6 +1242,61 @@ mod tests {
         // Outside it the axis still shows.
         let far = pixel(&image, w, w - 4, h / 2);
         assert!(far[1] < 200 || far[0] > 40, "{far:?}");
+    }
+
+    #[test]
+    fn a_body_is_repainted_without_being_uploaded_again() {
+        let Some((_one, mut gpu)) = headless() else {
+            return;
+        };
+        let camera = Camera::default();
+        let at = camera.target;
+        let (right, up) = camera.right_up();
+        let (right, up) = (right * 20.0, up * 20.0);
+        let corners = [
+            at - right - up,
+            at + right - up,
+            at + right + up,
+            at - right + up,
+        ];
+        let normal = camera.back().as_vec3().to_array();
+        let vertices: Vec<Vertex> = corners
+            .iter()
+            .map(|p| Vertex {
+                position: p.as_vec3().to_array(),
+                normal,
+                colour: [1.0, 0.0, 0.0, 1.0],
+                look: PLAIN_LOOK,
+            })
+            .collect();
+        let (w, h) = (64, 64);
+        let scene = Scene {
+            plane: None,
+            shadows: Default::default(),
+            camera,
+            style: style(),
+            width: w,
+            height: h,
+            pixels_per_point: 1.0,
+            content: 1,
+            section: None,
+        };
+        gpu.viewport
+            .upload(&gpu.device, 7, &vertices, &[0, 1, 2, 0, 2, 3], &[]);
+        let mut centre = |colour, content| {
+            let paint = Paint {
+                body: 7,
+                faces: vec![(0..6, colour)],
+                ..Paint::default()
+            };
+            gpu.viewport.paint(&gpu.device, &[paint]);
+            let image = gpu.image(&Scene { content, ..scene }).unwrap();
+            pixel(&image, w, w / 2, h / 2)
+        };
+        let [r, g, _] = centre(None, 1);
+        assert!(r > 100 && g < 40, "{r} {g}");
+        let [r, g, _] = centre(Some([0.0, 1.0, 0.0, 1.0]), 2);
+        assert!(g > 100 && r < 40, "{r} {g}");
     }
 
     #[test]

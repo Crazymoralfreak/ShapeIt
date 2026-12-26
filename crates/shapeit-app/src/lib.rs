@@ -14,6 +14,7 @@ mod assembly_ui;
 mod blanks_ui;
 mod bridge;
 mod building_ui;
+mod canvas;
 mod chat;
 mod clipboard;
 mod diagnostics;

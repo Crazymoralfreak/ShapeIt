@@ -8715,22 +8715,29 @@ fn turning_the_view_does_not_make_the_meshes_anew() {
     h.state_mut().place(None);
     settle(&mut h);
     let made = |h: &Harness<'_, ShapeItApp>| {
-        let (key, meshes) = h.state().viewport.drawn.as_ref().unwrap();
-        (*key, meshes.as_ptr())
+        let canvas = &h.state().viewport.canvas;
+        (canvas.shows, canvas.builds)
     };
     h.run_steps(1);
     let first = made(&h);
     h.state_mut().viewport.camera.orbit([40.0, 10.0].into());
     h.run_steps(1);
     assert_eq!(made(&h), first);
-    // What looks different is made again.
+    // A pick repaints the body; its vertices are not made again.
     let body = *h.state().workspace.built.meshes.keys().next().unwrap();
-    let selection = &mut h.state_mut().workspace.selection;
-    if selection.is_empty() {
-        selection.push(body);
-    } else {
-        selection.clear();
-    }
+    h.state_mut().workspace.select(None, false);
     h.run_steps(1);
-    assert_ne!(made(&h).0, first.0);
+    let plain = h.state().viewport.canvas.paints.clone();
+    let shown = made(&h);
+    h.state_mut().workspace.select(Some(body), false);
+    h.run_steps(1);
+    assert_ne!(made(&h).0, shown.0);
+    assert_eq!(made(&h).1, shown.1);
+    assert_ne!(h.state().viewport.canvas.paints, plain);
+    // A change of shape makes them anew, once.
+    h.state_mut().run_command(&ctx, CommandId::AddCylinder);
+    h.state_mut().place(None);
+    settle(&mut h);
+    h.run_steps(1);
+    assert_eq!(made(&h).1, shown.1 + 1);
 }

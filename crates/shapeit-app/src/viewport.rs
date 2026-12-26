@@ -12,11 +12,14 @@ use shapeit_document::commands::Part;
 use shapeit_i18n::Localizer;
 use shapeit_render::camera::{Camera, StandardView};
 use shapeit_render::glam::{DVec2, DVec3};
+#[cfg(test)]
+use shapeit_render::viewport::MeshData;
 use shapeit_render::viewport::{
-    MeshData, PLAIN_LOOK, Pattern, Scene, Style, Vertex, Viewport, linear_colour, patterned,
+    PLAIN_LOOK, Pattern, Scene, Style, Viewport, linear_colour, patterned,
 };
 use shapeit_ui_kit::Palette;
 
+use crate::canvas::{self, Canvas, Coat};
 use crate::document::Workspace;
 use crate::picking::{self, Filter, View};
 
@@ -37,8 +40,8 @@ const SCAN_DOTS: usize = 40_000;
 #[derive(Default)]
 pub struct ViewportPanel {
     pub camera: Camera,
-    /// The meshes last made for drawing, by their key.
-    pub(crate) drawn: Option<(u64, Vec<MeshData>)>,
+    /// The bodies as they are drawn.
+    pub(crate) canvas: Canvas,
     /// The user's saved scripts, offered in the context menu (plan Д-15).
     pub scripts: Vec<(String, std::path::PathBuf)>,
     /// A standard view was chosen since the app last looked.
@@ -279,16 +282,23 @@ impl ViewportPanel {
         key.finish()
     }
 
-    /// The meshes of `workspace` as the viewport draws them, and their key.
-    /// Every vertex of every body is made anew here: a frame asks only
-    /// when the key has changed.
+    /// The meshes of `workspace` as the viewport draws them, painted, and
+    /// their key.
+    #[cfg(test)]
     pub(crate) fn meshes(
         workspace: &Workspace,
         palette: &Palette,
         realistic: bool,
     ) -> (Vec<MeshData>, u64) {
+        let coats = Self::coats(workspace, palette, realistic);
+        let meshes = coats.iter().map(crate::canvas::painted).collect();
+        (meshes, Self::mesh_key(workspace, palette, realistic))
+    }
+
+    /// How every body in view is to look. A frame asks only when the key of
+    /// what is seen has changed.
+    fn coats<'a>(workspace: &'a Workspace, palette: &'a Palette, realistic: bool) -> Vec<Coat<'a>> {
         let document = workspace.document();
-        let key = Self::mesh_key(workspace, palette, realistic);
         let v = &palette.viewport;
         let (added, changed, removed) = (
             palette.diff_added,
@@ -332,19 +342,21 @@ impl ViewportPanel {
                     continue;
                 }
                 let diff = workspace.diff.get(id);
-                out.push(body_mesh(
+                out.push(Coat {
+                    key: canvas::key(*id, canvas::AFTER),
                     mesh,
-                    |face| match diff {
+                    material: PLAIN_LOOK,
+                    heat: None,
+                    ghost: false,
+                    face: Box::new(move |face| match diff {
                         Some(d) if d.added.contains(&face) => linear_colour(added),
                         Some(d) if d.changed.contains(&face) => {
                             patterned(linear_colour(changed), Pattern::Hatched)
                         }
                         _ => linear_colour(v.faces),
-                    },
-                    |_| linear_colour(v.edges),
-                    PLAIN_LOOK,
-                    false,
-                ));
+                    }),
+                    edge: Box::new(move |_| linear_colour(v.edges)),
+                });
             }
             for (id, mesh) in &workspace.built.meshes {
                 let Some(diff) = workspace.diff.get(id) else {
@@ -353,9 +365,13 @@ impl ViewportPanel {
                 if hidden(id) || diff.removed.is_empty() {
                     continue;
                 }
-                out.push(body_mesh(
+                out.push(Coat {
+                    key: canvas::key(*id, canvas::BEFORE),
                     mesh,
-                    |face| {
+                    material: PLAIN_LOOK,
+                    heat: None,
+                    ghost: true,
+                    face: Box::new(move |face| {
                         if diff.removed.contains(&face) {
                             let mut c = linear_colour(removed);
                             c[3] = 0.6;
@@ -365,13 +381,11 @@ impl ViewportPanel {
                             c[3] = 0.15;
                             c
                         }
-                    },
-                    |_| linear_colour(v.edges),
-                    PLAIN_LOOK,
-                    true,
-                ));
+                    }),
+                    edge: Box::new(move |_| linear_colour(v.edges)),
+                });
             }
-            return (out, key);
+            return out;
         }
 
         for (id, mesh) in &workspace.built.meshes {
@@ -393,25 +407,27 @@ impl ViewportPanel {
             };
             // In the realistic view only what is picked keeps its edges.
             let edges_shown = (!realistic || selected) && !left_out;
-            let picked = |part: Part| workspace.parts.contains(&(*id, part));
-            let body_edge = if selected && !workspace.parts.iter().any(|(b, _)| b == id) {
+            let id = *id;
+            let picked = move |part: Part| workspace.parts.contains(&(id, part));
+            let body_edge = if selected && !workspace.parts.iter().any(|(b, _)| *b == id) {
                 v.selection
             } else {
                 v.edges
             };
             // A modifier or a support body only tells the slicer something:
             // it is seen through (plan Д-18).
-            let helper = document.looks.get(id).is_some_and(|l| !l.print.is_part());
+            let helper = document.looks.get(&id).is_some_and(|l| !l.print.is_part());
             let opacity = if helper { opacity.min(0.35) } else { opacity };
             let opacity = if left_out { 0.14 } else { opacity };
             let glass = opacity < 0.999;
-            if let Some(heat) = workspace.heat.as_ref().filter(|h| h.body == *id) {
-                out.push(heat_mesh(mesh, heat, linear_colour(v.edges), look));
-                continue;
-            }
-            out.push(body_mesh(
+            let heat = workspace.heat.as_ref().filter(|h| h.body == id);
+            out.push(Coat {
+                key: canvas::key(id, canvas::BODY),
                 mesh,
-                |face| {
+                material: look,
+                heat,
+                ghost: glass && heat.is_none(),
+                face: Box::new(move |face| {
                     let mut c = linear_colour(if picked(Part::Face(mesh.face_root(face))) {
                         v.selection
                     } else {
@@ -419,21 +435,21 @@ impl ViewportPanel {
                     });
                     c[3] = opacity;
                     c
-                },
-                |edge| {
-                    if picked(Part::Edge(edge)) {
+                }),
+                edge: Box::new(move |edge| {
+                    if heat.is_some() {
+                        linear_colour(v.edges)
+                    } else if picked(Part::Edge(edge)) {
                         linear_colour(v.selection)
                     } else if edges_shown {
                         linear_colour(body_edge)
                     } else {
                         [0.0; 4]
                     }
-                },
-                look,
-                glass,
-            ));
+                }),
+            });
         }
-        (out, key)
+        out
     }
 
     pub fn toggle_projection(&mut self) {
@@ -858,10 +874,15 @@ impl ViewportPanel {
 
         let style = self.style(palette, &workspace.document().scene);
         let content = Self::mesh_key(workspace, palette, style.realistic);
-        let meshes = match self.drawn.take() {
-            Some((key, meshes)) if key == content => meshes,
-            _ => Self::meshes(workspace, palette, style.realistic).0,
-        };
+        if self.canvas.shows != Some(content) {
+            let coats = Self::coats(workspace, palette, style.realistic);
+            let built = &workspace.built.meshes;
+            let proposed = workspace.proposal_built.as_ref();
+            self.canvas
+                .update(workspace.content, content, &coats, |id| {
+                    built.contains_key(&id) || proposed.is_some_and(|p| p.meshes.contains_key(&id))
+                });
+        }
         let ppp = ui.ctx().pixels_per_point();
         let scene = Scene {
             camera: self.camera,
@@ -879,8 +900,7 @@ impl ViewportPanel {
             content,
             plane: self.grid_plane,
         };
-        let texture = render.and_then(|r| self.texture(r, &scene, &meshes));
-        self.drawn = Some((content, meshes));
+        let texture = render.and_then(|r| self.texture(r, &scene));
         match texture {
             Some(id) => {
                 egui::Image::new((id, rect.size())).paint_at(ui, rect);
@@ -1612,7 +1632,6 @@ impl ViewportPanel {
         &mut self,
         render: &egui_wgpu::RenderState,
         scene: &Scene,
-        meshes: &[MeshData],
     ) -> Option<egui::TextureId> {
         let gpu = self.gpu.get_or_insert_with(|| Gpu {
             viewport: Viewport::new(&render.device),
@@ -1622,7 +1641,17 @@ impl ViewportPanel {
             software: render.adapter.get_info().device_type == egui_wgpu::wgpu::DeviceType::Cpu,
         });
         if gpu.uploaded != scene.content {
-            gpu.viewport.set_meshes(&render.device, meshes);
+            for (key, made) in self.canvas.pending.drain() {
+                gpu.viewport.upload(
+                    &render.device,
+                    key,
+                    &made.vertices,
+                    &made.indices,
+                    &made.edges,
+                );
+            }
+            gpu.viewport.retain(|key| self.canvas.keeps(key));
+            gpu.viewport.paint(&render.device, &self.canvas.paints);
             gpu.uploaded = scene.content;
         }
         if let Some(env) = &self.environment
@@ -1858,119 +1887,6 @@ impl ViewportPanel {
             });
         help
     }
-}
-
-/// The mesh of one body as the renderer wants it, each face and edge in
-/// its colour.
-fn body_mesh(
-    mesh: &shapeit_core::Mesh,
-    face_colour: impl Fn(usize) -> [f32; 4],
-    edge_colour: impl Fn(usize) -> [f32; 4],
-    look: [f32; 4],
-    ghost: bool,
-) -> MeshData {
-    let mut data = MeshData {
-        ghost,
-        ..MeshData::default()
-    };
-    for (face, &(start, end)) in mesh.faces.iter().enumerate() {
-        let colour = face_colour(face);
-        for t in start..end {
-            for k in 0..3 {
-                let i = mesh.indices[t as usize * 3 + k] as usize;
-                data.indices.push(data.vertices.len() as u32);
-                data.vertices.push(Vertex {
-                    position: mesh.positions[i],
-                    normal: mesh.normals[i],
-                    colour,
-                    look,
-                });
-            }
-        }
-    }
-    for (k, line) in mesh.edges.iter().enumerate() {
-        // A seam inside one face is not a line of the body.
-        let Some(edge) = mesh.edge_root(k) else {
-            continue;
-        };
-        let colour = edge_colour(edge);
-        // A clear colour: the edge is not drawn.
-        if colour[3] <= 0.0 {
-            continue;
-        }
-        for pair in line.windows(2) {
-            for &position in pair {
-                data.edges.push(Vertex {
-                    position,
-                    normal: [0.0; 3],
-                    colour,
-                    look: PLAIN_LOOK,
-                });
-            }
-        }
-    }
-    data
-}
-
-/// A body coloured by its stress: the triangles cut fine enough to carry
-/// the map, each corner in the colour of the stress just under it.
-fn heat_mesh(
-    mesh: &shapeit_core::Mesh,
-    heat: &crate::document::Heat,
-    edge: [f32; 4],
-    look: [f32; 4],
-) -> MeshData {
-    let mut data = body_mesh(mesh, |_| [0.0; 4], |_| edge, look, false);
-    let fine = heat.field.cell.max(1e-3);
-    let coarse = std::mem::take(&mut data.vertices);
-    data.indices.clear();
-    let colour = |p: [f32; 3], n: [f32; 3]| {
-        let inside = std::array::from_fn(|i| f64::from(p[i]) - f64::from(n[i]) * fine * 0.25);
-        let value = heat.field.at(inside).unwrap_or(0.0);
-        let t = (value / heat.peak.max(1e-9)) as f32;
-        linear_colour(shapeit_ui_kit::heat_colour(t))
-    };
-    for corner in coarse.as_chunks::<3>().0 {
-        let longest = (0..3)
-            .map(|k| {
-                let (a, b) = (corner[k].position, corner[(k + 1) % 3].position);
-                (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2])
-            })
-            .fold(0.0, f32::max);
-        let n = ((f64::from(longest) / fine).ceil() as usize).clamp(1, 48);
-        let at = |i: usize, j: usize| {
-            let (u, v) = (i as f32 / n as f32, j as f32 / n as f32);
-            let blend = |f: fn(&Vertex) -> [f32; 3]| -> [f32; 3] {
-                std::array::from_fn(|k| {
-                    f(&corner[0])[k] * (1.0 - u - v) + f(&corner[1])[k] * u + f(&corner[2])[k] * v
-                })
-            };
-            let (position, normal) = (blend(|c| c.position), blend(|c| c.normal));
-            Vertex {
-                position,
-                normal,
-                colour: colour(position, normal),
-                look,
-            }
-        };
-        // Row by row: an upright triangle at every place, and a turned one
-        // between it and the next.
-        for i in 0..n {
-            for j in 0..n - i {
-                let mut triangle = |three: [Vertex; 3]| {
-                    for vertex in three {
-                        data.indices.push(data.vertices.len() as u32);
-                        data.vertices.push(vertex);
-                    }
-                };
-                triangle([at(i, j), at(i + 1, j), at(i, j + 1)]);
-                if i + j + 1 < n {
-                    triangle([at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
-                }
-            }
-        }
-    }
-    data
 }
 
 /// The horizontal width of the convex polygon `corners` on the line
