@@ -59,6 +59,14 @@ fn append(path: &Path, lines: &[String]) -> std::io::Result<()> {
 }
 
 impl ShapeItApp {
+    /// Writes down a frame or a rebuild that took too long.
+    pub(crate) fn note_slow(&self, line: &str) {
+        if let Some(paths) = &self.paths {
+            // A log that cannot be written is not worth stopping the work for.
+            let _ = append(&path(&paths.data), &[line.to_owned()]);
+        }
+    }
+
     /// Writes down what the last rebuild reported and was not yet written.
     pub(crate) fn note_diagnostics(&mut self) {
         let Some(paths) = &self.paths else {

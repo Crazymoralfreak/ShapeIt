@@ -158,6 +158,8 @@ pub struct Settings {
     /// What a union does with the history of the bodies joined: `""` asks,
     /// `remove` gives it up, `keep` leaves it.
     pub union_history: String,
+    /// Show how many frames a second the window draws.
+    pub show_frames: bool,
     /// A body whose steps take longer than this to build is offered to be
     /// fixed as it is; 0 never offers.
     pub fix_after_seconds: u32,
@@ -284,6 +286,7 @@ impl Default for Settings {
             timeline: true,
             history_steps: 20,
             union_history: String::new(),
+            show_frames: false,
             fix_after_seconds: 30,
             lessons: std::collections::BTreeMap::new(),
             preset: "shapeit".to_owned(),

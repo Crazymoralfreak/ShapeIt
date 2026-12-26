@@ -24,6 +24,7 @@ mod examples;
 mod exchange_ui;
 mod feature_card;
 mod fix_ui;
+mod frames;
 mod from_drawing_ui;
 mod handles;
 mod help_window;
@@ -228,6 +229,7 @@ struct ShapeItApp {
     /// The note with "Undo" after something was taken away.
     toast: Option<toast::Toast>,
     diagnostics: diagnostics::Diagnostics,
+    frames: frames::Frames,
     /// The interface size being dragged in the settings.
     scale_draft: Option<u32>,
     shortcuts_open: bool,
@@ -469,6 +471,7 @@ impl ShapeItApp {
             ruler: false,
             toast: None,
             diagnostics: diagnostics::Diagnostics::default(),
+            frames: frames::Frames::default(),
             scale_draft: None,
             shortcuts_open: false,
             capturing: None,
@@ -1536,6 +1539,13 @@ impl ShapeItApp {
                         });
                         ui.end_row();
 
+                        let label = ui.label(self.tr.tr("settings-frames")).id;
+                        changed_updates |= ui
+                            .checkbox(&mut self.settings.show_frames, "")
+                            .labelled_by(label)
+                            .changed();
+                        ui.end_row();
+
                         ui.label(self.tr.tr("settings-union-history"));
                         ui.horizontal(|ui| {
                             for (value, text) in [
@@ -1676,8 +1686,13 @@ impl ShapeItApp {
 }
 
 impl eframe::App for ShapeItApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if let Some(seconds) = frame.info().cpu_usage {
+            let now = ui.input(|i| i.time);
+            self.note_frame(now, seconds);
+        }
         self.draw(ui);
+        self.note_doing(ui.ctx());
     }
 }
 
@@ -1880,6 +1895,8 @@ impl ShapeItApp {
         self.unsaved_dialog(&ctx);
         self.fix_dialog(&ctx);
         self.joined_dialog(&ctx);
+        let palette = self.palette(&ctx);
+        self.frame_figures(&ctx, &palette);
         self.carry_panel(&ctx, &palette);
         self.settings_window(&ctx);
         self.path_dialog_window(&ctx);

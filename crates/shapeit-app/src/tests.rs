@@ -8804,3 +8804,26 @@ fn a_union_offers_to_give_up_the_history_of_what_was_joined() {
     assert!(h.query_by_label("Keep").is_none(), "no more questions");
     assert_eq!(h.state().workspace.document().steps.len(), 1);
 }
+
+#[test]
+fn a_slow_frame_is_written_to_the_log_with_what_was_being_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().settings.show_frames = true;
+    // The first look only learns what there is.
+    h.state_mut().note_doing(&ctx);
+    h.state_mut().note_doing(&ctx);
+    h.state_mut().note_frame(1.0, 0.004);
+    h.state_mut().note_frame(1.1, 0.050);
+    // The same again soon after is not written twice.
+    h.state_mut().note_frame(1.2, 0.055);
+    h.run_steps(2);
+    let log =
+        std::fs::read_to_string(dir.path().join("logs/diagnostic.log")).unwrap_or_else(|_| {
+            let data = h.state().paths.as_ref().map(|p| p.data.clone()).unwrap();
+            std::fs::read_to_string(data.join("logs/diagnostic.log")).unwrap()
+        });
+    assert_eq!(log.matches("slow frame").count(), 1, "{log}");
+    assert!(log.contains("slow frame 50 ms: view, still"), "{log}");
+}
