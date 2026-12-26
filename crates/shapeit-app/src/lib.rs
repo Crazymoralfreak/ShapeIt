@@ -1738,6 +1738,9 @@ impl ShapeItApp {
         self.workspace
             .keep_steps(self.settings.history_steps as usize);
         let built = self.workspace.poll(&ctx);
+        if let Some(e) = self.workspace.take_save_error() {
+            self.file_error(&e);
+        }
         // A union waits for its body, however the result was taken up.
         if !self.workspace.busy() {
             self.joined_built();

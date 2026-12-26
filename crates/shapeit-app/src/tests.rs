@@ -6604,6 +6604,7 @@ fn saving_with_a_card_open_writes_what_the_card_says() {
     // A sound one is confirmed, then saved.
     h.state_mut().feature.as_mut().unwrap().error = None;
     h.state_mut().run_command(&ctx, CommandId::Save);
+    h.state_mut().workspace.finish_saving();
     assert!(h.state().feature.is_none());
     assert_eq!(shapeit_document::file::load(&path).unwrap().steps.len(), 2);
 }
@@ -8930,4 +8931,34 @@ fn a_hidden_body_picked_in_the_list_has_no_size_over_the_view() {
     settle(&mut h);
     // The properties keep the size; the view no longer writes it.
     assert_eq!(written(&h), shown - 1);
+}
+
+#[test]
+fn a_save_is_written_behind_the_window_and_keeps_later_changes_unsaved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let add_box = |h: &mut Harness<'static, ShapeItApp>| {
+        h.state_mut().run_command(&ctx, CommandId::AddBox);
+        h.state_mut().place(None);
+        settle(h);
+    };
+    add_box(&mut h);
+    let path = dir.path().join("part.shapeit");
+    h.state_mut().workspace.save_behind(&path).unwrap();
+    // Changed while it is being written.
+    h.state_mut().run_command(&ctx, CommandId::AddBox);
+    h.state_mut().place(None);
+    h.state_mut().workspace.finish_saving();
+    assert!(h.state().workspace.editor.is_dirty());
+    assert_eq!(h.state().workspace.path.as_deref(), Some(path.as_path()));
+    assert_eq!(shapeit_document::file::load(&path).unwrap().steps.len(), 1);
+
+    // The Save command writes the second box and clears the mark.
+    settle(&mut h);
+    h.state_mut().run_command(&ctx, CommandId::Save);
+    settle(&mut h);
+    assert!(!h.state().workspace.editor.is_dirty());
+    assert_eq!(shapeit_document::file::load(&path).unwrap().steps.len(), 2);
+    assert!(h.state_mut().workspace.take_save_error().is_none());
 }

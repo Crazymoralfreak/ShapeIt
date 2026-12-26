@@ -114,6 +114,13 @@ impl Editor {
         self.saved = Some(self.document.clone());
     }
 
+    /// `written` is what the file now holds; the document may have gone on
+    /// while it was being written.
+    pub fn mark_saved_as(&mut self, written: Document) {
+        self.saved = Some(written);
+        self.dirty = self.differs();
+    }
+
     fn differs(&self) -> bool {
         self.saved.as_ref() != Some(&self.document)
     }

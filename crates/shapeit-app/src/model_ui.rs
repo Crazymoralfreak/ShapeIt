@@ -95,11 +95,11 @@ impl ShapeItApp {
                 }
             }
             CommandId::Save => {
-                self.save(false);
+                self.save(false, false);
             }
             CommandId::Recover => self.show_recovery(),
             CommandId::SaveAs => {
-                self.save(true);
+                self.save(true, false);
             }
             CommandId::Versions => {
                 self.versions_ui.open = true;
@@ -439,6 +439,7 @@ impl ShapeItApp {
 
     /// Does `pending` now, or asks first if there are unsaved changes.
     pub(crate) fn ask_or(&mut self, pending: Pending, ctx: &egui::Context) {
+        self.workspace.finish_saving();
         if self.workspace.editor.is_dirty() {
             self.unsaved = Some(pending);
         } else {
@@ -499,7 +500,7 @@ impl ShapeItApp {
         }
     }
 
-    fn file_error(&mut self, error: &FileError) {
+    pub(crate) fn file_error(&mut self, error: &FileError) {
         let message = match error {
             FileError::NewerSchema(schema) => self
                 .tr
@@ -510,7 +511,9 @@ impl ShapeItApp {
     }
 
     /// Saves; `ask` or a new document asks where. Returns whether it saved.
-    fn save(&mut self, ask: bool) -> bool {
+    /// Saves the document. With `wait` it returns only when the file is
+    /// written, for what comes after the save and would lose work.
+    fn save(&mut self, ask: bool, wait: bool) -> bool {
         // An open card has a step in the document only to show it. Saving
         // confirms it, as Enter does; with something wrong in the card the
         // file must not get what was never confirmed.
@@ -552,11 +555,26 @@ impl ShapeItApp {
                 }
             }
         };
-        self.save_at(&path)
+        if wait {
+            self.save_at(&path)
+        } else {
+            let started = self.workspace.save_behind(&path);
+            self.noted_save(&path, started)
+        }
     }
 
     pub(crate) fn save_at(&mut self, path: &std::path::Path) -> bool {
-        match self.workspace.save_to(path) {
+        let done = self.workspace.save_to(path);
+        self.noted_save(path, done)
+    }
+
+    /// Remembers a saved file, or says why it was not saved.
+    fn noted_save(
+        &mut self,
+        path: &std::path::Path,
+        done: Result<(), shapeit_document::FileError>,
+    ) -> bool {
+        match done {
             Ok(()) => {
                 self.settings.remember(path);
                 self.save_settings();
@@ -599,10 +617,11 @@ impl ShapeItApp {
 
     /// Catches closing the window with unsaved changes.
     pub(crate) fn guard_close(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested())
-            && !self.quitting
-            && self.workspace.editor.is_dirty()
-            && self.measuring.is_none()
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        if closing {
+            self.workspace.finish_saving();
+        }
+        if closing && !self.quitting && self.workspace.editor.is_dirty() && self.measuring.is_none()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.unsaved = Some(Pending::Quit);
@@ -635,7 +654,7 @@ impl ShapeItApp {
         match answer {
             Some(0) => {
                 self.unsaved = None;
-                if self.save(false) {
+                if self.save(false, true) {
                     self.carry_out(pending, ctx);
                 }
             }

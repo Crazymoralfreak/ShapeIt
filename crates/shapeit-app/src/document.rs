@@ -289,8 +289,37 @@ pub struct Heat {
 /// The meshes of the bodies and the parts picked in them.
 type Picked = (BTreeMap<StepId, Arc<Mesh>>, Vec<(StepId, Part)>);
 
+/// A save being written on a thread of its own.
+struct Saving {
+    /// What goes into the file.
+    document: Document,
+    path: PathBuf,
+    /// Taken for a file that was not the document's until now.
+    lock: Option<Lock>,
+    writer: std::thread::JoinHandle<Result<(), FileError>>,
+}
+
+/// What the rebuild thread answers with the built model.
+fn received(answer: mpsc::Receiver<Option<Vec<u8>>>) -> Option<Vec<u8>> {
+    answer
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .ok()
+        .flatten()
+}
+
+/// Closing the program must not lose a save half done.
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        self.finish_saving();
+    }
+}
+
 /// The document of the window.
 pub struct Workspace {
+    /// A save being written, if one is.
+    saving: Option<Saving>,
+    /// Why the last save in the background failed, until it is shown.
+    save_error: Option<FileError>,
     pub editor: Editor,
     /// The name of a document without a file yet.
     name: Option<String>,
@@ -386,6 +415,8 @@ impl Workspace {
             name: None,
             path: None,
             lock: None,
+            saving: None,
+            save_error: None,
             read_only: false,
             newer: None,
             selection: Vec::new(),
@@ -451,6 +482,13 @@ impl Workspace {
     /// Takes finished rebuilds. Returns whether the model on screen changed.
     pub fn poll(&mut self, ctx: &egui::Context) -> bool {
         let _ = self.ctx.set(ctx.clone());
+        if let Some(saving) = &self.saving {
+            if saving.writer.is_finished() {
+                self.finish_saving();
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+        }
         let mut changed = false;
         let mut proposal_changed = false;
         while let Ok((kind, serial, built)) = self.rebuilder.results.try_recv() {
@@ -712,6 +750,7 @@ impl Workspace {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
+        self.finish_saving();
     }
 
     /// Selects `body`, or adds it to the selection.
@@ -813,6 +852,7 @@ impl Workspace {
     }
 
     pub fn clear(&mut self) {
+        self.finish_saving();
         self.editor = Editor::new(Document::new());
         self.name = None;
         self.path = None;
@@ -830,6 +870,7 @@ impl Workspace {
     /// Opens `path`. A file another ShapeIt is editing, or one a newer
     /// ShapeIt wrote, opens read-only.
     pub fn open(&mut self, path: &Path) -> Result<(), FileError> {
+        self.finish_saving();
         let (document, newer) = match file::load(path) {
             Ok(document) => (document, None),
             Err(FileError::NewerSchema(_)) => {
@@ -870,6 +911,11 @@ impl Workspace {
     /// The built model as the file stores it; none while it is being built,
     /// when the file goes without.
     fn stored(&self) -> Option<Vec<u8>> {
+        received(self.stored_later()?)
+    }
+
+    /// Asks the rebuild thread for the built model, to be taken when ready.
+    fn stored_later(&self) -> Option<mpsc::Receiver<Option<Vec<u8>>>> {
         if self.busy() {
             return None;
         }
@@ -884,14 +930,11 @@ impl Workspace {
             stored: Some(reply),
         };
         self.rebuilder.requests.send(request).ok()?;
-        answer
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .ok()
-            .flatten()
+        Some(answer)
     }
 
-    /// Saves to `path` and keeps writing there.
-    pub fn save_to(&mut self, path: &Path) -> Result<(), FileError> {
+    /// Refuses a save that must not happen; takes the lock a new path needs.
+    fn ready_to_save(&self, path: &Path) -> Result<Option<Lock>, FileError> {
         if self.read_only && self.path.as_deref() == Some(path) {
             // Over a newer file it would lose what this version cannot
             // read; over one another ShapeIt edits, that one's work.
@@ -900,15 +943,80 @@ impl Workspace {
                 None => FileError::Locked,
             });
         }
-        if self.path.as_deref() != Some(path) {
-            self.lock = Some(Lock::take(path)?);
+        Ok(if self.path.as_deref() == Some(path) {
+            None
+        } else {
+            Some(Lock::take(path)?)
+        })
+    }
+
+    fn saved(&mut self, path: PathBuf, lock: Option<Lock>, written: Document) {
+        if lock.is_some() {
+            self.lock = lock;
             self.read_only = false;
             self.newer = None;
         }
-        file::save_with(self.editor.document(), self.stored().as_deref(), path)?;
-        self.path = Some(path.to_owned());
-        self.editor.mark_saved();
+        self.path = Some(path);
+        self.editor.mark_saved_as(written);
+    }
+
+    /// Saves to `path` and keeps writing there; returns when it is written.
+    pub fn save_to(&mut self, path: &Path) -> Result<(), FileError> {
+        self.finish_saving();
+        let lock = self.ready_to_save(path)?;
+        let document = self.editor.document().clone();
+        file::save_with(&document, self.stored().as_deref(), path)?;
+        self.saved(path.to_owned(), lock, document);
         Ok(())
+    }
+
+    /// The same without holding the window up: a big model takes half a
+    /// second to pack and write. `poll` or `finish_saving` takes the result.
+    pub fn save_behind(&mut self, path: &Path) -> Result<(), FileError> {
+        self.finish_saving();
+        let lock = self.ready_to_save(path)?;
+        let document = self.editor.document().clone();
+        let built = self.stored_later();
+        let (written, at, ctx) = (document.clone(), path.to_owned(), self.ctx.get().cloned());
+        let writer = std::thread::Builder::new()
+            .name("save".into())
+            .spawn(move || {
+                let cache = built.and_then(received);
+                let done = file::save_with(&written, cache.as_deref(), &at);
+                if let Some(ctx) = ctx {
+                    ctx.request_repaint();
+                }
+                done
+            })
+            .map_err(FileError::Io)?;
+        self.saving = Some(Saving {
+            document,
+            path: path.to_owned(),
+            lock,
+            writer,
+        });
+        Ok(())
+    }
+
+    /// Waits for a save under way and takes its result: before the document
+    /// is replaced, the window closed or another save begun.
+    pub fn finish_saving(&mut self) {
+        let Some(saving) = self.saving.take() else {
+            return;
+        };
+        match saving.writer.join() {
+            Ok(Ok(())) => self.saved(saving.path, saving.lock, saving.document),
+            Ok(Err(e)) => self.save_error = Some(e),
+            Err(_) => {
+                let stopped = std::io::Error::other("the save thread stopped");
+                self.save_error = Some(FileError::Io(stopped));
+            }
+        }
+    }
+
+    /// Why a save in the background failed, once.
+    pub fn take_save_error(&mut self) -> Option<FileError> {
+        self.save_error.take()
     }
 
     /// A new, unsaved document named `name`: an example, say.
