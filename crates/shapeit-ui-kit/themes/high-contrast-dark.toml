@@ -1,0 +1,31 @@
+id = "high-contrast-dark"
+name_en = "High contrast dark"
+name_ru = "Высокий контраст, тёмная"
+dark = true
+high_contrast = true
+
+[colors]
+surface = "#000000"
+surface_sunken = "#000000"
+surface_raised = "#000000"
+border = "#FFFFFF"
+text = "#FFFFFF"
+text_muted = "#E0E0E0"
+danger = "#FF9C9C"
+warning = "#FFD966"
+success = "#8CF0A8"
+diff_added = "#8CC4FF"
+diff_removed = "#FFB870"
+diff_changed = "#F06888"
+accent = "#FFFF00"
+
+[viewport]
+background_top = "#000000"
+background_bottom = "#000000"
+grid_minor = "#6B6B6B"
+grid_major = "#B0B0B0"
+axis_x = "#FF7070"
+axis_y = "#5CFF5C"
+axis_z = "#7AB0FF"
+edges = "#FFFFFF"
+faces = "#5E5E5E"

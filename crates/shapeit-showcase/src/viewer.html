@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="ShapeIt">
+<title>{{TITLE}}</title>
+<!--
+  Made with ShapeIt. The viewer below is part of ShapeIt and is licensed
+  under the Apache License 2.0; no other code is in this file. The file
+  needs no network: the model is inside it.
+-->
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #eef0f3; --bg2: #d9dde3; --panel: rgba(255,255,255,0.92); --text: #1b1e24;
+  --muted: #555c69; --accent: #2a64d6; --accent-text: #ffffff; --border: #c9ced6;
+  --edge: #2b3038; --pick: #e0571f; --cut: #d8a13a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #23262c; --bg2: #16181c; --panel: rgba(38,41,47,0.94); --text: #eceef2;
+    --muted: #aab1bd; --accent: #7aa6ff; --accent-text: #0d1220; --border: #3d424b;
+    --edge: #0e1013; --pick: #ff8a4c; --cut: #e8b450;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+#view:focus-visible { box-shadow: inset 0 0 0 3px var(--accent); }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 6px 24px rgba(0,0,0,0.14); backdrop-filter: blur(8px); }
+header { position: fixed; left: 12px; top: 12px; padding: 10px 14px; max-width: calc(100% - 24px); }
+header h1 { margin: 0; font-size: 16px; font-weight: 600; }
+header p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+#parts { position: fixed; right: 12px; top: 12px; width: 280px; max-height: calc(100% - 120px); overflow: auto; padding: 10px 12px; }
+#parts h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+#parts ul { list-style: none; margin: 0; padding: 0; }
+#parts li { display: flex; align-items: flex-start; gap: 8px; padding: 6px 4px; border-radius: 8px; }
+#parts li:hover { background: rgba(127,127,127,0.12); }
+#parts label { flex: 1; cursor: pointer; }
+#parts .meta { display: block; color: var(--muted); font-size: 12px; }
+#parts .swatch { width: 12px; height: 12px; border-radius: 4px; margin-top: 4px; border: 1px solid var(--border); flex: none; }
+nav { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 6px;
+  align-items: center; justify-content: center; padding: 8px 10px; max-width: calc(100% - 24px); }
+button, select, .ar { font: inherit; color: var(--text); background: transparent; border: 1px solid var(--border);
+  border-radius: 999px; padding: 6px 12px; cursor: pointer; min-height: 32px; }
+button:hover, select:hover { border-color: var(--accent); }
+button:focus-visible, select:focus-visible, input:focus-visible, .ar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 2px; }
+.slider { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+input[type=range] { width: 110px; accent-color: var(--accent); }
+#readout { position: fixed; left: 12px; bottom: 76px; padding: 8px 12px; font-variant-numeric: tabular-nums; }
+#readout:empty { display: none; }
+#hint { color: var(--muted); font-size: 12px; }
+.ar { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.ar img { width: 20px; height: 20px; }
+#message { position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted); }
+.hidden { display: none !important; }
+#notes span { position: fixed; transform: translate(8px, -100%); pointer-events: none; white-space: nowrap;
+  font-size: 13px; padding: 2px 8px; border-radius: 6px; background: var(--card, rgba(30, 32, 38, .85));
+  color: var(--text, #eee); border: 1px solid var(--pick, #4d9bff); }
+@media (max-width: 720px) {
+  #parts { top: auto; bottom: 120px; width: calc(100% - 24px); max-height: 30%; }
+  header { right: 12px; }
+}
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" role="img" aria-label="{{VIEW_LABEL}}"></canvas>
+<div id="message" role="status">{{LOADING}}</div>
+<div id="notes"></div>
+<header class="card"><h1 id="title"></h1><p id="subtitle"></p></header>
+<section id="parts" class="card" aria-labelledby="parts-title">
+  <h2><span id="parts-title"></span><button id="all" type="button"></button></h2>
+  <ul id="list"></ul>
+</section>
+<p id="readout" class="card" role="status" aria-live="polite"></p>
+<nav class="card" aria-label="{{TOOLS_LABEL}}">
+  <button id="fit" type="button"></button>
+  <select id="views"></select>
+  <span class="sep" aria-hidden="true"></span>
+  <button id="measure" type="button" aria-pressed="false"></button>
+  <span class="sep" aria-hidden="true"></span>
+  <button id="section" type="button" aria-pressed="false"></button>
+  <select id="axis" class="hidden"><option value="0">X</option><option value="1">Y</option><option value="2">Z</option></select>
+  <label class="slider hidden" id="cut-wrap"><span id="cut-label"></span><input id="cut" type="range" min="0" max="1000" value="500"></label>
+  <label class="slider hidden" id="explode-wrap"><span id="explode-label"></span><input id="explode" type="range" min="0" max="100" value="0"></label>
+  <span id="ar-slot"></span>
+</nav>
+<script>
+"use strict";
+const DATA = "{{DATA}}";
+const TEXT = {{TEXT}};
+const UNITS = {{UNITS}};
+const AR = {{AR}};
+
+const $ = (id) => document.getElementById(id);
+const canvas = $("view");
+
+function number(mm, digits) {
+  const v = (mm / UNITS.perUnit).toFixed(digits === undefined ? UNITS.decimals : digits);
+  return (UNITS.comma ? v.replace(".", ",") : v) + " " + UNITS.name;
+}
+function mass(g) {
+  if (!g) return "";
+  const kg = g >= 1000;
+  const v = (kg ? g / 1000 : g).toFixed(UNITS.decimals);
+  return (UNITS.comma ? v.replace(".", ",") : v) + " " + (kg ? TEXT.kg : TEXT.g);
+}
+
+async function inflate(b64) {
+  const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+function parseGlb(buf) {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (dv.getUint32(0, true) !== 0x46546c67) throw new Error("not glTF");
+  const jsonLen = dv.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(buf.subarray(20, 20 + jsonLen)));
+  const binLen = dv.getUint32(20 + jsonLen, true);
+  const bin = buf.slice(28 + jsonLen, 28 + jsonLen + binLen).buffer;
+  const acc = (i) => {
+    const a = json.accessors[i], v = json.bufferViews[a.bufferView];
+    const n = a.count * (a.type === "VEC3" ? 3 : 1);
+    const off = (v.byteOffset || 0) + (a.byteOffset || 0);
+    return a.componentType === 5126 ? new Float32Array(bin, off, n) : new Uint32Array(bin, off, n);
+  };
+  return (json.nodes || []).slice(1).map((node) => {
+    const mesh = json.meshes[node.mesh];
+    const tri = mesh.primitives[0];
+    const mat = json.materials[tri.material].pbrMetallicRoughness;
+    const lines = mesh.primitives.find((p) => p.mode === 1);
+    return {
+      name: node.name, extras: node.extras || {},
+      positions: acc(tri.attributes.POSITION), normals: acc(tri.attributes.NORMAL), indices: acc(tri.indices),
+      edges: lines ? acc(lines.attributes.POSITION) : new Float32Array(0),
+      colour: mat.baseColorFactor, metallic: mat.metallicFactor, roughness: mat.roughnessFactor,
+      visible: true, offset: [0, 0, 0],
+    };
+  });
+}
+
+// ---- small vector maths, Z up, millimetres ----
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len = (a) => Math.sqrt(dot(a, a));
+const unit = (a) => mul(a, 1 / (len(a) || 1));
+
+let gl, bodies = [], lo, hi, centre, radius;
+const cam = { target: [0, 0, 0], distance: 100, yaw: -Math.PI / 4, pitch: 0.6, fov: 35 * Math.PI / 180 };
+const state = { measure: false, section: false, axis: 0, cut: 0.5, explode: 0, a: null, b: null, edge: null, pick: -1 };
+
+function eye() {
+  const c = Math.cos(cam.pitch);
+  return add(cam.target, mul([c * Math.cos(cam.yaw), c * Math.sin(cam.yaw), Math.sin(cam.pitch)], cam.distance));
+}
+function basis() {
+  const e = eye(), f = unit(sub(cam.target, e));
+  let r = cross(f, [0, 0, 1]);
+  if (len(r) < 1e-6) r = [1, 0, 0];
+  r = unit(r);
+  return { e, f, r, u: cross(r, f) };
+}
+function matrix() {
+  const { e, f, r, u } = basis();
+  const aspect = canvas.width / canvas.height, t = 1 / Math.tan(cam.fov / 2);
+  const near = cam.distance / 200, far = cam.distance * 50;
+  // Rows of view (relative to the eye) times projection, column-major.
+  const v = [r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, 0, 0, 0, 1];
+  const p = [t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0];
+  const out = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) {
+    let s = 0;
+    for (let k = 0; k < 4; k++) s += p[k * 4 + rr] * v[c * 4 + k];
+    out[c * 4 + rr] = s;
+  }
+  return { m: out, e };
+}
+function project(p, mvp, e) {
+  const q = sub(p, e), m = mvp;
+  const x = m[0] * q[0] + m[4] * q[1] + m[8] * q[2] + m[12];
+  const y = m[1] * q[0] + m[5] * q[1] + m[9] * q[2] + m[13];
+  const w = m[3] * q[0] + m[7] * q[1] + m[11] * q[2] + m[15];
+  if (w <= 0) return null;
+  return [(x / w * 0.5 + 0.5) * canvas.clientWidth, (0.5 - y / w * 0.5) * canvas.clientHeight];
+}
+
+const FACE_VS = `#version 300 es
+in vec3 position; in vec3 normal;
+uniform mat4 mvp; uniform vec3 eyePos; uniform vec3 offset;
+out vec3 vN; out vec3 vW;
+void main() { vec3 w = position + offset; vW = w; vN = normal; gl_Position = mvp * vec4(w - eyePos, 1.0); }`;
+const FACE_FS = `#version 300 es
+precision highp float;
+in vec3 vN; in vec3 vW; out vec4 o;
+uniform vec4 colour; uniform float metallic; uniform float roughness; uniform vec3 eyePos;
+uniform vec4 clip; uniform float clipD; uniform vec3 cutColour; uniform float picked;
+void main() {
+  if (clip.w > 0.5 && dot(vW, clip.xyz) > clipD) discard;
+  vec3 n = normalize(vN);
+  if (!gl_FrontFacing) { o = vec4(cutColour, 1.0); return; }
+  vec3 v = normalize(eyePos - vW);
+  vec3 l1 = normalize(v + vec3(0.3, 0.2, 0.9));
+  vec3 base = colour.rgb;
+  float diff = 0.35 + 0.45 * max(dot(n, l1), 0.0) + 0.2 * (0.5 + 0.5 * n.z);
+  vec3 h = normalize(l1 + v);
+  float shin = mix(8.0, 160.0, 1.0 - roughness);
+  vec3 spec = mix(vec3(0.04), base, metallic) * pow(max(dot(n, h), 0.0), shin) * (1.0 - roughness * 0.6);
+  vec3 c = base * diff * (1.0 - 0.6 * metallic) + spec + base * metallic * 0.35 * (0.6 + 0.4 * n.z);
+  c = mix(c, vec3(1.0, 0.45, 0.15), picked * 0.25);
+  o = vec4(pow(c, vec3(1.0 / 2.2)), colour.a);
+}`;
+const LINE_VS = `#version 300 es
+in vec3 position; uniform mat4 mvp; uniform vec3 eyePos; uniform vec3 offset; uniform float size;
+out vec3 vW;
+void main() { vec3 w = position + offset; vW = w; gl_Position = mvp * vec4(w - eyePos, 1.0); gl_PointSize = size; }`;
+const LINE_FS = `#version 300 es
+precision highp float; in vec3 vW; out vec4 o; uniform vec4 colour; uniform vec4 clip; uniform float clipD;
+void main() { if (clip.w > 0.5 && dot(vW, clip.xyz) > clipD) discard; o = colour; }`;
+
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+  return { p, u, position: gl.getAttribLocation(p, "position"), normal: gl.getAttribLocation(p, "normal") };
+}
+function buffer(data, target) {
+  const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW); return b;
+}
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function rgb(hex) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex) || [0, "80", "80", "80"];
+  return [1, 2, 3].map((i) => parseInt(m[i], 16) / 255);
+}
+
+let faceProg, lineProg, scratch;
+function upload() {
+  faceProg = program(FACE_VS, FACE_FS);
+  lineProg = program(LINE_VS, LINE_FS);
+  scratch = gl.createBuffer();
+  for (const b of bodies) {
+    b.gpu = {
+      pos: buffer(b.positions, gl.ARRAY_BUFFER), nrm: buffer(b.normals, gl.ARRAY_BUFFER),
+      idx: buffer(b.indices, gl.ELEMENT_ARRAY_BUFFER), edges: b.edges.length ? buffer(b.edges, gl.ARRAY_BUFFER) : null,
+    };
+  }
+}
+
+function clipPlane() {
+  if (!state.section) return { v: [0, 0, 0, 0], d: 0 };
+  const n = [0, 0, 0]; n[state.axis] = 1;
+  const d = lo[state.axis] + (hi[state.axis] - lo[state.axis]) * state.cut;
+  return { v: [n[0], n[1], n[2], 1], d };
+}
+
+function draw() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  const bg = rgb(css("--bg"));
+  gl.clearColor(bg[0], bg[1], bg[2], 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  const { m, e } = matrix();
+  const clip = clipPlane();
+  const cut = rgb(css("--cut")).map((c) => Math.pow(c, 2.2));
+  // Glass last, over what is behind it.
+  const order = bodies.map((b, i) => i);
+  order.sort((a, b) => (bodies[a].colour[3] < 1 ? 1 : 0) - (bodies[b].colour[3] < 1 ? 1 : 0));
+  gl.useProgram(faceProg.p);
+  gl.uniformMatrix4fv(faceProg.u.mvp, false, m);
+  gl.uniform3fv(faceProg.u.eyePos, e);
+  gl.uniform4fv(faceProg.u.clip, clip.v);
+  gl.uniform1f(faceProg.u.clipD, clip.d);
+  gl.uniform3fv(faceProg.u.cutColour, cut);
+  for (const i of order) {
+    const b = bodies[i];
+    if (!b.visible) continue;
+    const glass = b.colour[3] < 1;
+    if (glass) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
+    gl.uniform3fv(faceProg.u.offset, b.offset);
+    gl.uniform4fv(faceProg.u.colour, b.colour);
+    gl.uniform1f(faceProg.u.metallic, b.metallic);
+    gl.uniform1f(faceProg.u.roughness, b.roughness);
+    gl.uniform1f(faceProg.u.picked, state.pick === i ? 1 : 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, b.gpu.pos);
+    gl.enableVertexAttribArray(faceProg.position);
+    gl.vertexAttribPointer(faceProg.position, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, b.gpu.nrm);
+    gl.enableVertexAttribArray(faceProg.normal);
+    gl.vertexAttribPointer(faceProg.normal, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b.gpu.idx);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
+    gl.drawElements(gl.TRIANGLES, b.indices.length, gl.UNSIGNED_INT, 0);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    if (glass) { gl.disable(gl.BLEND); gl.depthMask(true); }
+  }
+  gl.useProgram(lineProg.p);
+  gl.uniformMatrix4fv(lineProg.u.mvp, false, m);
+  gl.uniform3fv(lineProg.u.eyePos, e);
+  gl.uniform4fv(lineProg.u.clip, clip.v);
+  gl.uniform1f(lineProg.u.clipD, clip.d);
+  gl.uniform1f(lineProg.u.size, 1);
+  const edge = rgb(css("--edge"));
+  gl.uniform4f(lineProg.u.colour, edge[0], edge[1], edge[2], 1);
+  for (const b of bodies) {
+    if (!b.visible || !b.gpu.edges) continue;
+    gl.uniform3fv(lineProg.u.offset, b.offset);
+    gl.bindBuffer(gl.ARRAY_BUFFER, b.gpu.edges);
+    gl.enableVertexAttribArray(lineProg.position);
+    gl.vertexAttribPointer(lineProg.position, 3, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.LINES, 0, b.edges.length / 3);
+  }
+  placeNotes(m, e);
+  // What is measured, over everything.
+  const marks = [];
+  if (state.edge) marks.push([gl.LINES, state.edge.points]);
+  if (state.a) marks.push([gl.POINTS, state.a]);
+  if (state.b) marks.push([gl.POINTS, state.b]);
+  if (state.a && state.b) marks.push([gl.LINES, [...state.a, ...state.b]]);
+  if (marks.length) {
+    gl.disable(gl.DEPTH_TEST);
+    const pick = rgb(css("--pick"));
+    gl.uniform4f(lineProg.u.colour, pick[0], pick[1], pick[2], 1);
+    gl.uniform4fv(lineProg.u.clip, [0, 0, 0, 0]);
+    gl.uniform3fv(lineProg.u.offset, [0, 0, 0]);
+    gl.uniform1f(lineProg.u.size, 9 * dpr);
+    for (const [mode, pts] of marks) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, scratch);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pts), gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(lineProg.position);
+      gl.vertexAttribPointer(lineProg.position, 3, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(mode, 0, pts.length / 3);
+    }
+  }
+}
+// Annotations follow their points; none when the parts are pulled apart,
+// as they no longer stand on them.
+function placeNotes(m, e) {
+  const box = $("notes");
+  if (box.childElementCount !== TEXT.notes.length) {
+    box.replaceChildren(...TEXT.notes.map((n) => {
+      const s = document.createElement("span"); s.textContent = n.text; return s;
+    }));
+  }
+  TEXT.notes.forEach((n, i) => {
+    const at = state.explode ? null : project(n.at, m, e);
+    const s = box.children[i];
+    s.style.display = at ? "" : "none";
+    if (at) { s.style.left = at[0] + "px"; s.style.top = at[1] + "px"; }
+  });
+}
+let queued = false;
+function redraw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } }
+
+function fit() {
+  cam.target = centre.slice();
+  cam.distance = radius / Math.sin(cam.fov / 2) * 1.1;
+  redraw();
+}
+const VIEWS = { iso: [-Math.PI / 4, 0.6], top: [-Math.PI / 2, 1.5607], front: [-Math.PI / 2, 0], right: [0, 0] };
+
+// ---- picking ----
+function ray(x, y) {
+  const { e, f, r, u } = basis();
+  const t = Math.tan(cam.fov / 2), aspect = canvas.clientWidth / canvas.clientHeight;
+  const nx = (x / canvas.clientWidth) * 2 - 1, ny = 1 - (y / canvas.clientHeight) * 2;
+  return { o: e, d: unit(add(f, add(mul(r, nx * t * aspect), mul(u, ny * t)))) };
+}
+function clipped(p) {
+  if (!state.section) return false;
+  return p[state.axis] > lo[state.axis] + (hi[state.axis] - lo[state.axis]) * state.cut;
+}
+function hitFace(x, y) {
+  const { o, d } = ray(x, y);
+  let best = null;
+  bodies.forEach((b, bi) => {
+    if (!b.visible) return;
+    const P = b.positions, I = b.indices, off = b.offset;
+    for (let k = 0; k < I.length; k += 3) {
+      const a = [P[I[k] * 3] + off[0], P[I[k] * 3 + 1] + off[1], P[I[k] * 3 + 2] + off[2]];
+      const e1 = [P[I[k + 1] * 3] + off[0] - a[0], P[I[k + 1] * 3 + 1] + off[1] - a[1], P[I[k + 1] * 3 + 2] + off[2] - a[2]];
+      const e2 = [P[I[k + 2] * 3] + off[0] - a[0], P[I[k + 2] * 3 + 1] + off[1] - a[1], P[I[k + 2] * 3 + 2] + off[2] - a[2]];
+      const pv = cross(d, e2), det = dot(e1, pv);
+      if (Math.abs(det) < 1e-12) continue;
+      const tv = sub(o, a), uu = dot(tv, pv) / det;
+      if (uu < 0 || uu > 1) continue;
+      const qv = cross(tv, e1), vv = dot(d, qv) / det;
+      if (vv < 0 || uu + vv > 1) continue;
+      const t = dot(e2, qv) / det;
+      if (t <= 0 || (best && t >= best.t)) continue;
+      const p = add(o, mul(d, t));
+      if (clipped(p)) continue;
+      best = { t, p, body: bi };
+    }
+  });
+  return best;
+}
+function hitEdge(x, y) {
+  const { m, e } = matrix();
+  let best = null;
+  bodies.forEach((b, bi) => {
+    if (!b.visible || !b.edges.length) return;
+    const E = b.edges, ranges = b.extras.edges || [];
+    ranges.forEach(([start, count], ei) => {
+      for (let s = start; s < start + count; s++) {
+        const p = [E[s * 6] + b.offset[0], E[s * 6 + 1] + b.offset[1], E[s * 6 + 2] + b.offset[2]];
+        const q = [E[s * 6 + 3] + b.offset[0], E[s * 6 + 4] + b.offset[1], E[s * 6 + 5] + b.offset[2]];
+        if (clipped(p) && clipped(q)) continue;
+        const sp = project(p, m, e), sq = project(q, m, e);
+        if (!sp || !sq) continue;
+        const dx = sq[0] - sp[0], dy = sq[1] - sp[1], l2 = dx * dx + dy * dy;
+        const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - sp[0]) * dx + (y - sp[1]) * dy) / l2)) : 0;
+        const dist = Math.hypot(sp[0] + t * dx - x, sp[1] + t * dy - y);
+        if (dist < 8 && (!best || dist < best.dist)) best = { dist, body: bi, edge: ei };
+      }
+    });
+  });
+  if (!best) return null;
+  const b = bodies[best.body], [start, count] = b.extras.edges[best.edge], E = b.edges;
+  let length = 0;
+  const points = [];
+  for (let s = start; s < start + count; s++) {
+    const p = [E[s * 6], E[s * 6 + 1], E[s * 6 + 2]], q = [E[s * 6 + 3], E[s * 6 + 4], E[s * 6 + 5]];
+    length += len(sub(q, p));
+    points.push(...add(p, b.offset), ...add(q, b.offset));
+  }
+  return { length, points, body: best.body };
+}
+
+function measureAt(x, y) {
+  const edge = hitEdge(x, y);
+  if (edge) {
+    state.edge = edge; state.a = state.b = null; state.pick = edge.body;
+    $("readout").textContent = TEXT.edgeLength + ": " + number(edge.length);
+    redraw();
+    return;
+  }
+  const face = hitFace(x, y);
+  if (!face) return;
+  state.edge = null; state.pick = face.body;
+  if (!state.a || state.b) { state.a = face.p; state.b = null; $("readout").textContent = TEXT.pickSecond; }
+  else {
+    state.b = face.p;
+    const d = sub(state.b, state.a);
+    $("readout").textContent = TEXT.distance + ": " + number(len(d)) +
+      "  (ΔX " + number(Math.abs(d[0])) + ", ΔY " + number(Math.abs(d[1])) + ", ΔZ " + number(Math.abs(d[2])) + ")";
+  }
+  redraw();
+}
+function clearMeasure() { state.a = state.b = state.edge = null; state.pick = -1; $("readout").textContent = ""; redraw(); }
+
+// ---- explode ----
+function explode() {
+  const k = state.explode / 100 * 1.2;
+  for (const b of bodies) b.offset = mul(sub(b.centre, centre), k);
+  redraw();
+}
+
+// ---- interface ----
+function interfaceText() {
+  document.title = TEXT.title;
+  $("title").textContent = TEXT.title;
+  $("subtitle").textContent = TEXT.subtitle;
+  $("parts-title").textContent = TEXT.parts;
+  $("all").textContent = TEXT.showAll;
+  $("fit").textContent = TEXT.fit;
+  $("measure").textContent = TEXT.measure;
+  $("section").textContent = TEXT.section;
+  $("cut-label").textContent = TEXT.cut;
+  $("explode-label").textContent = TEXT.explode;
+  $("axis").setAttribute("aria-label", TEXT.axis);
+  $("views").setAttribute("aria-label", TEXT.views);
+  for (const [id, key] of [["iso", "iso"], ["top", "top"], ["front", "front"], ["right", "right"]]) {
+    const o = document.createElement("option"); o.value = id; o.textContent = TEXT[key]; $("views").append(o);
+  }
+}
+function partsList() {
+  const list = $("list");
+  bodies.forEach((b, i) => {
+    const li = document.createElement("li");
+    const box = document.createElement("input");
+    box.type = "checkbox"; box.checked = true; box.id = "part" + i;
+    box.addEventListener("change", () => { b.visible = box.checked; redraw(); });
+    const sw = document.createElement("span");
+    sw.className = "swatch"; sw.setAttribute("aria-hidden", "true");
+    sw.style.background = "rgb(" + b.colour.slice(0, 3).map((c) => Math.round(Math.pow(c, 1 / 2.2) * 255)).join(",") + ")";
+    const label = document.createElement("label");
+    label.htmlFor = box.id; label.textContent = b.name;
+    const meta = document.createElement("span");
+    meta.className = "meta";
+    meta.textContent = [b.extras.material, mass(b.extras.mass)].filter(Boolean).join(" · ");
+    label.append(meta);
+    li.append(box, sw, label);
+    list.append(li);
+  });
+  $("all").addEventListener("click", () => {
+    bodies.forEach((b, i) => { b.visible = true; $("part" + i).checked = true; });
+    redraw();
+  });
+}
+function arButton() {
+  if (!AR) return;
+  const slot = $("ar-slot");
+  const a = document.createElement("a");
+  const ios = a.relList && a.relList.supports && a.relList.supports("ar");
+  const android = /Android/i.test(navigator.userAgent) && location.protocol === "https:";
+  if (!ios && !android) return;
+  a.className = "ar";
+  a.setAttribute("aria-label", TEXT.ar);
+  a.title = TEXT.ar;
+  const img = document.createElement("img");
+  img.alt = TEXT.ar;
+  img.src = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#2a64d6" stroke-width="2"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 22V12M3 7l9 5 9-5"/></svg>');
+  a.append(img);
+  if (ios) { a.rel = "ar"; a.href = AR.usdz; }
+  else {
+    const file = new URL(AR.glb, location.href).href;
+    a.href = "intent://arvr.google.com/scene-viewer/1.0?file=" + encodeURIComponent(file) +
+      "&mode=ar_preferred#Intent;scheme=https;package=com.google.android.googlequicksearchbox;action=android.intent.action.VIEW;end;";
+  }
+  slot.append(document.createElement("span"), a);
+  slot.firstChild.className = "sep";
+}
+
+function controls() {
+  let drag = null;
+  const pointers = new Map();
+  canvas.addEventListener("pointerdown", (ev) => {
+    canvas.setPointerCapture(ev.pointerId);
+    pointers.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
+    drag = { x: ev.offsetX, y: ev.offsetY, moved: false, pan: ev.button === 2 || ev.button === 1 || ev.shiftKey };
+  });
+  canvas.addEventListener("pointermove", (ev) => {
+    if (!drag) return;
+    const prev = pointers.get(ev.pointerId);
+    pointers.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
+    if (pointers.size === 2 && prev) {
+      const [p1, p2] = [...pointers.values()];
+      const other = [...pointers.entries()].find(([id]) => id !== ev.pointerId)[1];
+      const before = Math.hypot(prev[0] - other[0], prev[1] - other[1]);
+      const after = Math.hypot(p1[0] - p2[0], p1[1] - p2[1]);
+      if (before > 0) cam.distance *= before / after;
+      drag.moved = true; redraw(); return;
+    }
+    const dx = ev.offsetX - drag.x, dy = ev.offsetY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
+    drag.x = ev.offsetX; drag.y = ev.offsetY;
+    if (drag.pan) {
+      const { r, u } = basis();
+      const k = cam.distance * Math.tan(cam.fov / 2) * 2 / canvas.clientHeight;
+      cam.target = add(cam.target, add(mul(r, -dx * k), mul(u, dy * k)));
+    } else {
+      cam.yaw -= dx * 0.008;
+      cam.pitch = Math.max(-1.5607, Math.min(1.5607, cam.pitch + dy * 0.008));
+    }
+    redraw();
+  });
+  const up = (ev) => {
+    pointers.delete(ev.pointerId);
+    if (drag && !drag.moved && state.measure && ev.button === 0) measureAt(ev.offsetX, ev.offsetY);
+    if (pointers.size === 0) drag = null;
+  };
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", up);
+  canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
+  canvas.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    cam.distance *= Math.exp(ev.deltaY * 0.0012);
+    redraw();
+  }, { passive: false });
+  canvas.addEventListener("keydown", (ev) => {
+    const step = 5 * Math.PI / 180;
+    const keys = {
+      ArrowLeft: () => (cam.yaw += step), ArrowRight: () => (cam.yaw -= step),
+      ArrowUp: () => (cam.pitch = Math.min(1.5607, cam.pitch + step)), ArrowDown: () => (cam.pitch = Math.max(-1.5607, cam.pitch - step)),
+      "+": () => (cam.distance /= 1.15), "=": () => (cam.distance /= 1.15), "-": () => (cam.distance *= 1.15),
+      f: fit, Escape: clearMeasure,
+    };
+    if (keys[ev.key]) { ev.preventDefault(); keys[ev.key](); redraw(); }
+  });
+  $("fit").addEventListener("click", fit);
+  $("views").addEventListener("change", () => { [cam.yaw, cam.pitch] = VIEWS[$("views").value]; fit(); });
+  $("measure").addEventListener("click", () => {
+    state.measure = !state.measure;
+    $("measure").setAttribute("aria-pressed", String(state.measure));
+    if (state.measure) $("readout").textContent = TEXT.measureHint; else clearMeasure();
+    canvas.style.cursor = state.measure ? "crosshair" : "";
+  });
+  $("section").addEventListener("click", () => {
+    state.section = !state.section;
+    $("section").setAttribute("aria-pressed", String(state.section));
+    for (const id of ["axis", "cut-wrap"]) $(id).classList.toggle("hidden", !state.section);
+    redraw();
+  });
+  $("axis").addEventListener("change", () => { state.axis = Number($("axis").value); redraw(); });
+  $("cut").addEventListener("input", () => { state.cut = Number($("cut").value) / 1000; redraw(); });
+  $("explode").addEventListener("input", () => { state.explode = Number($("explode").value); explode(); });
+  window.addEventListener("resize", redraw);
+  if (window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
+}
+
+async function start() {
+  interfaceText();
+  try {
+    gl = canvas.getContext("webgl2", { antialias: true });
+    if (!gl || typeof DecompressionStream === "undefined") throw new Error("unsupported");
+    bodies = parseGlb(await inflate(DATA));
+  } catch (e) {
+    $("message").textContent = TEXT.unsupported;
+    return;
+  }
+  lo = [Infinity, Infinity, Infinity]; hi = [-Infinity, -Infinity, -Infinity];
+  for (const b of bodies) {
+    const blo = [Infinity, Infinity, Infinity], bhi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < b.positions.length; i += 3) for (let k = 0; k < 3; k++) {
+      blo[k] = Math.min(blo[k], b.positions[i + k]); bhi[k] = Math.max(bhi[k], b.positions[i + k]);
+    }
+    b.centre = mul(add(blo, bhi), 0.5);
+    for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], blo[k]); hi[k] = Math.max(hi[k], bhi[k]); }
+  }
+  if (!bodies.length) { lo = [-50, -50, -50]; hi = [50, 50, 50]; }
+  centre = mul(add(lo, hi), 0.5);
+  radius = Math.max(len(sub(hi, lo)) / 2, 1);
+  $("message").classList.add("hidden");
+  if (bodies.length > 1) $("explode-wrap").classList.remove("hidden");
+  partsList();
+  arButton();
+  upload();
+  controls();
+  fit();
+  window.shapeit = { bodies, measureAt, project: (p) => { const { m, e } = matrix(); return project(p, m, e); }, cam, redraw };
+}
+start();
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{"t":"size","w":800,"h":600,"dpr":2}
+{"t":"move","x":5,"y":6}
+{"t":"button","x":5,"y":6,"b":0,"down":true,"m":{"c":true}}
+{"t":"key","key":",","code":"Comma","down":true,"m":{"c":true}}
+{"t":"text","s":"ab"}
+{"t":"set","id":"1","s":"hello"}
+{"t":"wheel","dx":0,"dy":-120}
+{"t":"paste","s":"x"}
+{"t":"leave"}
+{"t":"blur"}

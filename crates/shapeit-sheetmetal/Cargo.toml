@@ -1,0 +1,18 @@
+[package]
+name = "shapeit-sheetmetal"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "Sheet metal of ShapeIt: walls joined by bends, the body they make and the flat pattern with its bend table"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+shapeit-core.workspace = true
+shapeit-io.workspace = true

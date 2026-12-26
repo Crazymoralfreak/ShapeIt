@@ -1,0 +1,16 @@
+[package]
+name = "shapeit-topopt"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "Linear elasticity on cubic cells, topology optimisation and CalculiX decks."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

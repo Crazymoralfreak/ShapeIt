@@ -1,0 +1,30 @@
+id = "warm"
+name_en = "Warm"
+name_ru = "Тёплая"
+dark = false
+high_contrast = false
+
+[colors]
+surface = "#F3EEE6"
+surface_sunken = "#FAF6EF"
+surface_raised = "#FAF6EF"
+border = "#857A6B"
+text = "#2B2620"
+text_muted = "#5C5348"
+danger = "#A8281C"
+warning = "#7F4700"
+success = "#2A6331"
+diff_added = "#2459B8"
+diff_removed = "#A64D00"
+diff_changed = "#602858"
+
+[viewport]
+background_top = "#F6EEE4"
+background_bottom = "#E3D6C5"
+grid_minor = "#D7C8B4"
+grid_major = "#A8957D"
+axis_x = "#B23A22"
+axis_y = "#3F7A2E"
+axis_z = "#2F5F96"
+edges = "#3A2E24"
+faces = "#CDBCA6"

@@ -12,28 +12,28 @@ regression_pct = 10
 description = "From process start to the first frame of the start screen"
 limit_ms = 1000
 job = "bench"
-enforced = false
+enforced = true
 
 [budget.idle_wakeups]
 description = "Wake-ups of the process per minute with a window open and no input"
 limit = 0
 job = "idle-profile"
-enforced = false
+enforced = true
 
 [budget.idle_memory]
-description = "Resident memory with an empty document, after start"
-limit_mb = 200
+description = "Resident memory with an empty document, after start; the graphics driver included (DX12 or WARP: 210-230 MB measured)"
+limit_mb = 256
 job = "bench"
-enforced = false
+enforced = true
 
 [budget.binary_size]
 description = "Size of the release executable, without assets"
 limit_mb = 60
 job = "budget"
-enforced = false
+enforced = true
 
 [budget.installer_size]
 description = "Size of the Windows x64 installer, assets included (ADR-001)"
 limit_mb = 400
 job = "budget"
-enforced = false
+enforced = true

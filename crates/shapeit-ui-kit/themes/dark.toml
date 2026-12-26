@@ -1,0 +1,30 @@
+id = "dark"
+name_en = "Dark"
+name_ru = "Тёмная"
+dark = true
+high_contrast = false
+
+[colors]
+surface = "#1E2024"
+surface_sunken = "#15171A"
+surface_raised = "#2A2D33"
+border = "#7A828E"
+text = "#E8EAED"
+text_muted = "#AEB4BD"
+danger = "#FF8A80"
+warning = "#F5C26B"
+success = "#7DD69B"
+diff_added = "#6EA8FF"
+diff_removed = "#FFA04D"
+diff_changed = "#E81070"
+
+[viewport]
+background_top = "#2C3037"
+background_bottom = "#17191C"
+grid_minor = "#383C44"
+grid_major = "#5A616B"
+axis_x = "#F2665F"
+axis_y = "#6FCF62"
+axis_z = "#6AA6FF"
+edges = "#0B0C0E"
+faces = "#8F9AA7"

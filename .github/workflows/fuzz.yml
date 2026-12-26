@@ -1,0 +1,119 @@
+name: Fuzz
+
+# Plan §4.3 and MY-82 rule 21: every parser under fuzz, at least a million
+# runs before a release. Nightly and by hand; a pull request that touches a
+# parser gets a short run, so the targets keep building.
+on:
+  pull_request:
+    paths:
+      - "fuzz/**"
+      - "crates/shapeit-document/**"
+      - "crates/shapeit-core/**"
+      - "tests/corpus/**"
+      - "kernel/monstertruck-io/**"
+      - "crates/shapeit-mcp/**"
+      - "crates/shapeit-serve-protocol/**"
+      - ".github/workflows/fuzz.yml"
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Runs of each parser target
+        default: "1000000"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  parsers:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # A parser: the full count of runs.
+          - target: shapeit_file
+            corpus: tests/corpus/shapeit
+            limit: runs
+          - target: step
+            corpus: tests/corpus/step
+            limit: runs
+          # The protocols: what an MCP client and a browser send.
+          - target: mcp
+            corpus: tests/corpus/mcp
+            limit: runs
+          - target: serve
+            corpus: tests/corpus/serve
+            limit: runs
+          # The rebuild behind it: slow per run, so bounded by time.
+          - target: shapeit_rebuild
+            corpus: tests/corpus/shapeit-json
+            limit: time
+          # Expressions of variables and design tables (plan phase 5).
+          - target: expressions
+            corpus: tests/corpus/expressions
+            limit: runs
+          - target: table
+            corpus: tests/corpus/table
+            limit: runs
+          # Batches of commands with wrong input (plan phase 4).
+          - target: commands
+            corpus: tests/corpus/commands
+            limit: time
+          # Rhai scripts (plan Д-15).
+          - target: scripts
+            corpus: tests/corpus/scripts
+            limit: time
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install nightly Rust and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --locked
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+
+      - name: Seeds
+        # The JSON target reads document.json alone: take it out of the
+        # .shapeit files of the corpus.
+        run: |
+          mkdir -p tests/corpus/shapeit-json
+          for f in tests/corpus/shapeit/ok-*.shapeit; do
+            unzip -p "$f" document.json > "tests/corpus/shapeit-json/$(basename "$f" .shapeit).json"
+          done
+          mkdir -p "fuzz/work/${{ matrix.target }}"
+
+      - name: Fuzz
+        env:
+          RUNS: ${{ inputs.runs || '1000000' }}
+          SHORT: ${{ github.event_name == 'pull_request' }}
+        run: |
+          if [ "$SHORT" = true ]; then
+            limit="-max_total_time=120"
+          elif [ "${{ matrix.limit }}" = runs ]; then
+            limit="-runs=$RUNS"
+          else
+            limit="-max_total_time=3600"
+          fi
+          cargo +nightly fuzz run "${{ matrix.target }}" "fuzz/work/${{ matrix.target }}" "${{ matrix.corpus }}" -- $limit -max_len=1048576 -timeout=60
+
+      - name: Keep what failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts
+          retention-days: 30

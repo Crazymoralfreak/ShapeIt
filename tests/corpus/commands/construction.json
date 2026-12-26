@@ -1,0 +1,16 @@
+{
+  "about": "Construction planes and axes from input that sets no plane or line.",
+  "steps": [
+    { "command": "model.plane", "args": { "how": "three_points", "points": [[0, 0, 0], [1, 0, 0], [2, 0, 0]] }, "expect": "refused" },
+    { "command": "model.plane", "args": { "how": "point_normal", "normal": [0, 0, 0] }, "expect": "refused" },
+    { "command": "model.plane", "args": { "how": "midplane", "base": "xy", "other": "yz" }, "expect": "refused" },
+    { "command": "model.plane", "args": { "how": "sideways" }, "expect": "refused" },
+    { "command": "model.plane", "args": { "base": "d77" }, "expect": "refused" },
+    { "command": "model.axis", "args": { "how": "two_points", "points": [[1, 1, 1], [1, 1, 1]] }, "expect": "refused" },
+    { "command": "model.axis", "args": { "how": "planes", "base": "xz", "other": "xz" }, "expect": "refused" },
+    { "command": "model.axis", "args": { "how": "world", "axis": "w" }, "expect": "refused" },
+    { "command": "model.plane", "args": { "distance": 15 }, "expect": "ok" },
+    { "command": "sketch.new", "args": { "plane": "d1" }, "expect": "ok" },
+    { "command": "edit.delete", "args": { "bodies": ["b9"] }, "expect": "refused" }
+  ]
+}

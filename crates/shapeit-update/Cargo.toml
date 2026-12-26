@@ -1,0 +1,26 @@
+[package]
+name = "shapeit-update"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+flate2 = "1.1.11"
+minisign-verify = "0.3.2"
+semver = "1.0.28"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tar = "0.4.47"
+ureq = "3.6.0"
+
+[dev-dependencies]
+minisign = "0.11.0"
+tempfile = "3.27.0"

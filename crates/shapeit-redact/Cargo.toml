@@ -1,0 +1,15 @@
+[package]
+name = "shapeit-redact"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+regex = "1.13.2"

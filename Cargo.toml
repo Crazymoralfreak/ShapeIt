@@ -1,0 +1,118 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/shapeit",
+  "crates/shapeit-app",
+  "crates/shapeit-assets",
+  "crates/shapeit-chat",
+  "crates/shapeit-commands",
+  "crates/shapeit-core",
+  "crates/shapeit-document",
+  "crates/shapeit-drawing",
+  "crates/shapeit-help",
+  "crates/shapeit-i18n",
+  "crates/shapeit-io",
+  "crates/shapeit-materials",
+  "crates/shapeit-showcase",
+  "crates/shapeit-sheetmetal",
+  "crates/shapeit-kernel-probe",
+  "crates/shapeit-learn",
+  "crates/shapeit-mcp",
+  "crates/shapeit-analysis",
+  "crates/shapeit-mesh",
+  "crates/shapeit-printers",
+  "crates/shapeit-reconstruct",
+  "crates/shapeit-numbers",
+  "crates/shapeit-redact",
+  "crates/shapeit-render",
+  "crates/shapeit-secrets",
+  "crates/shapeit-serve-protocol",
+  "crates/shapeit-settings",
+  "crates/shapeit-sketch",
+  "crates/shapeit-table",
+  "crates/shapeit-cam",
+  "crates/shapeit-subd",
+  "crates/shapeit-topopt",
+  "crates/shapeit-library",
+  "crates/shapeit-solver",
+  "crates/shapeit-system",
+  "crates/shapeit-testkit",
+  "crates/shapeit-ui-kit",
+  "crates/shapeit-update",
+  "xtask",
+]
+# The kernel is a workspace of its own (kernel/Cargo.toml).
+exclude = ["kernel", "fuzz"]
+
+[workspace.package]
+version = "0.0.1"
+authors = ["Mityy"]
+license = "Apache-2.0"
+edition = "2024"
+rust-version = "1.100"
+repository = "https://github.com/Crazymoralfreak/ShapeIt"
+
+[workspace.dependencies]
+# The clock on the wall, for when a copy or a version was kept.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+skrifa = "0.50"
+epaint_default_fonts = "0.38.1"
+shapeit-app = { path = "crates/shapeit-app" }
+shapeit-chat = { path = "crates/shapeit-chat" }
+shapeit-commands = { path = "crates/shapeit-commands" }
+shapeit-core = { path = "crates/shapeit-core" }
+shapeit-document = { path = "crates/shapeit-document" }
+shapeit-drawing = { path = "crates/shapeit-drawing" }
+shapeit-i18n = { path = "crates/shapeit-i18n" }
+shapeit-io = { path = "crates/shapeit-io" }
+shapeit-materials = { path = "crates/shapeit-materials" }
+shapeit-showcase = { path = "crates/shapeit-showcase" }
+shapeit-sheetmetal = { path = "crates/shapeit-sheetmetal" }
+shapeit-mcp = { path = "crates/shapeit-mcp" }
+shapeit-analysis = { path = "crates/shapeit-analysis" }
+shapeit-mesh = { path = "crates/shapeit-mesh" }
+shapeit-printers = { path = "crates/shapeit-printers" }
+shapeit-reconstruct = { path = "crates/shapeit-reconstruct" }
+shapeit-numbers = { path = "crates/shapeit-numbers" }
+shapeit-serve-protocol = { path = "crates/shapeit-serve-protocol" }
+shapeit-settings = { path = "crates/shapeit-settings" }
+shapeit-sketch = { path = "crates/shapeit-sketch" }
+shapeit-table = { path = "crates/shapeit-table" }
+shapeit-cam = { path = "crates/shapeit-cam" }
+shapeit-subd = { path = "crates/shapeit-subd" }
+shapeit-topopt = { path = "crates/shapeit-topopt" }
+shapeit-library = { path = "crates/shapeit-library" }
+shapeit-solver = { path = "crates/shapeit-solver" }
+shapeit-ui-kit = { path = "crates/shapeit-ui-kit" }
+shapeit-update = { path = "crates/shapeit-update" }
+
+# MY-82 rule 27: library code returns errors instead of panicking. The binary
+# and tests opt out where a panic is the right answer.
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+# Debug builds keep line numbers for backtraces and nothing more: full debug
+# information made each test binary's .pdb hundreds of megabytes and the
+# target folder grow past 150 GB. Dependencies carry none.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+# Kernel operations are isolated with catch_unwind (plan, Д-33); that needs
+# unwinding, so this must never become "abort".
+panic = "unwind"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+# The solver is arithmetic over thousands of cells: unusably slow unoptimised.
+[profile.dev.package.shapeit-topopt]
+opt-level = 3

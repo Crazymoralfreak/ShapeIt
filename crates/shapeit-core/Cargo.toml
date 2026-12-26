@@ -1,0 +1,23 @@
+[package]
+name = "shapeit-core"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "Facade over the geometry kernel: bodies, operations and meshes, every kernel call isolated"
+
+[lints]
+workspace = true
+
+[dependencies]
+boolmesh = "0.2.3"
+monstertruck-io = { path = "../../kernel/monstertruck-io", default-features = false, features = ["step"] }
+monstertruck-meshing = { path = "../../kernel/monstertruck-meshing" }
+monstertruck-modeling = { path = "../../kernel/monstertruck-modeling", features = ["fillet"] }
+monstertruck-solid = { path = "../../kernel/monstertruck-solid" }
+monstertruck-topology = { path = "../../kernel/monstertruck-topology" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }

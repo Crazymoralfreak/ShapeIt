@@ -5,6 +5,7 @@
 # Fuzzing: build output, generated inputs and findings
 /fuzz/target/
 /fuzz/corpus/
+/fuzz/work/
 /fuzz/artifacts/
 /fuzz/coverage/
 
@@ -21,3 +22,10 @@
 *.swp
 Thumbs.db
 .DS_Store
+
+dist/
+
+# Test models of resources4truck: no licence to redistribute them; CI and
+# kernel/README.md fetch them for the kernel tests only.
+/kernel/resources/
+/kernel/target/

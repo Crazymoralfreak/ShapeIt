@@ -1,0 +1,20 @@
+[package]
+name = "shapeit-drawing"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "Drawings of a model: views with hidden lines, sections, ESKD sheets and their export."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+shapeit-core.workspace = true
+shapeit-io.workspace = true

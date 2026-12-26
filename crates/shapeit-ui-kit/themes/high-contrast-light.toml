@@ -1,0 +1,31 @@
+id = "high-contrast-light"
+name_en = "High contrast light"
+name_ru = "Высокий контраст, светлая"
+dark = false
+high_contrast = true
+
+[colors]
+surface = "#FFFFFF"
+surface_sunken = "#FFFFFF"
+surface_raised = "#FFFFFF"
+border = "#000000"
+text = "#000000"
+text_muted = "#2B2B2B"
+danger = "#8B0000"
+warning = "#5C3200"
+success = "#0B4A1E"
+diff_added = "#0033A0"
+diff_removed = "#8A3B00"
+diff_changed = "#582860"
+accent = "#0033A0"
+
+[viewport]
+background_top = "#FFFFFF"
+background_bottom = "#FFFFFF"
+grid_minor = "#9A9A9A"
+grid_major = "#4D4D4D"
+axis_x = "#A30000"
+axis_y = "#005A00"
+axis_z = "#0000B3"
+edges = "#000000"
+faces = "#C8C8C8"

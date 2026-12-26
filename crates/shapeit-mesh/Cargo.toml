@@ -1,0 +1,16 @@
+[package]
+name = "shapeit-mesh"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "Triangle meshes and point clouds: repair, simplify, smooth, recognise faces, fit primitives, measure deviations."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
