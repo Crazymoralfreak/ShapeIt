@@ -1125,6 +1125,8 @@ pub fn between(a: &Measured, b: &Measured) -> Between {
 
 #[cfg(test)]
 mod axis_tests {
+    #![allow(clippy::panic)]
+
     use super::*;
 
     #[test]
