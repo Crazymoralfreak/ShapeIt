@@ -271,6 +271,17 @@ impl Mesh {
         }
     }
 
+    /// Works out now what is else worked out when first asked for, so that
+    /// asking later costs nothing: for a thread the window does not wait on.
+    pub fn prepare(&self) {
+        self.face_members(0);
+        if let Some(first) = self.edge_roots().next() {
+            self.edge_members(first);
+        }
+        self.corners();
+        self.along_ray([0.0; 3], [0.0, 0.0, 1.0]);
+    }
+
     /// The face that piece `k` belongs to.
     pub fn face_root(&self, k: usize) -> usize {
         self.face_group.get(k).map_or(k, |&g| g as usize)

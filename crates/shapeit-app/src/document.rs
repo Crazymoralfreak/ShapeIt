@@ -15,6 +15,8 @@ use shapeit_document::proposal::{AcceptError, Author, Proposal, ReplayError};
 use shapeit_document::{Document, Editor, FileError, Lock, Model, StepId, file};
 use shapeit_render::glam::DVec3;
 
+use crate::sketch_places::{self, Offered};
+
 /// What a rebuild produced: one mesh per body, the steps that failed, and
 /// the mass properties shown for a selected body.
 #[derive(Clone, Debug, Default)]
@@ -24,6 +26,8 @@ pub struct Built {
     pub meshes: BTreeMap<StepId, Mesh>,
     /// Which version of itself each body is: see `Model::versions`.
     pub versions: BTreeMap<StepId, u64>,
+    /// What each body offers a sketch to snap to.
+    pub(crate) offered: BTreeMap<StepId, Arc<Offered>>,
     /// Sketches whose face has moved since they were drawn, by where
     /// their plane lies now.
     pub planes: BTreeMap<StepId, shapeit_sketch::SketchPlane>,
@@ -153,13 +157,16 @@ fn tolerance_for(bodies: usize) -> f64 {
     DISPLAY_TOLERANCE * coarser
 }
 
+/// What was made of one body for the window.
+type Look = (Mesh, MassProperties, Arc<Offered>);
+
 /// The mesh and mass of each body, by its version and how fine the mesh
 /// is, for the last two builds: a change to one body leaves the others as
 /// they are, and going back one finds them.
 #[derive(Default)]
 struct Looks {
-    now: HashMap<(u64, u64), (Mesh, MassProperties)>,
-    before: HashMap<(u64, u64), (Mesh, MassProperties)>,
+    now: HashMap<(u64, u64), Look>,
+    before: HashMap<(u64, u64), Look>,
     threads: shapeit_document::threads::Found,
 }
 
@@ -188,17 +195,20 @@ fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Can
         let mesh = match made {
             Some(made) => Ok(made),
             None => isolate::run(isolate::DEFAULT_LIMIT, cancel, move || {
-                Ok((
-                    meshed.mesh(tolerance),
-                    meshed.mass_properties(DISPLAY_TOLERANCE),
-                ))
+                let mesh = meshed.mesh(tolerance);
+                // What the window would else work out on first use.
+                mesh.prepare();
+                let offered = Arc::new(sketch_places::offered(&mesh));
+                let mass = meshed.mass_properties(DISPLAY_TOLERANCE);
+                Ok((mesh, mass, offered))
             }),
         };
         match mesh {
-            Ok((mesh, mass)) => {
+            Ok((mesh, mass, offered)) => {
                 if let Some(key) = key {
-                    shown.insert(key, (mesh.clone(), mass));
+                    shown.insert(key, (mesh.clone(), mass, offered.clone()));
                 }
+                built.offered.insert(id, offered);
                 built.meshes.insert(id, mesh);
                 built.mass.insert(id, mass);
                 built.bodies.insert(id, body);
@@ -253,6 +263,9 @@ fn take_up(old: &Built, mut new: Built, superseded: bool) -> Option<Built> {
             new.bodies.insert(*id, body.clone());
             new.meshes.insert(*id, mesh.clone());
             new.mass.insert(*id, *mass);
+            if let Some(offered) = old.offered.get(id) {
+                new.offered.insert(*id, offered.clone());
+            }
             if let Some(&version) = old.versions.get(id) {
                 new.versions.insert(*id, version);
             }

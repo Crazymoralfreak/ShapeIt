@@ -2,7 +2,8 @@
 //! middles of edges, the centres of circles and faces that lie on its
 //! plane.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 use shapeit_core::Mesh;
 use shapeit_document::StepId;
@@ -80,9 +81,10 @@ fn circle_of(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> Option<([f64; 2], f64)> {
     Some(([x, y], (a[0] - x).hypot(a[1] - y)))
 }
 
-/// What one body offers a sketch, whatever its plane: gathered once for
-/// each version of the body, as going through a big one takes a while.
-struct Offered {
+/// What one body offers a sketch, whatever its plane: gathered where the
+/// body is meshed, as going through a big one takes a while.
+#[derive(Debug)]
+pub(crate) struct Offered {
     points: Vec<(Reference, DVec3)>,
     /// Straight edges, by their ends.
     lines: Vec<[DVec3; 2]>,
@@ -90,7 +92,7 @@ struct Offered {
     round: Vec<(Vec<DVec3>, bool)>,
 }
 
-fn offered(mesh: &Mesh) -> Offered {
+pub(crate) fn offered(mesh: &Mesh) -> Offered {
     let wide = |p: [f32; 3]| DVec3::from(p.map(f64::from));
     let mut out = Offered {
         points: mesh
@@ -142,8 +144,7 @@ fn offered(mesh: &Mesh) -> Offered {
 /// The places and edges of the bodies for the sketch being drawn.
 #[derive(Default)]
 pub struct Places {
-    /// By body, with the version and size of the mesh they were taken from.
-    bodies: HashMap<StepId, (Option<u64>, usize, Offered)>,
+    bodies: BTreeMap<StepId, Arc<Offered>>,
     /// What the figures below are of.
     made: Option<(u64, u64, SketchPlane)>,
     on: Vec<(Reference, [f64; 2])>,
@@ -184,38 +185,23 @@ impl Places {
     /// Brings the bodies up to what is shown.
     fn take(&mut self, workspace: &Workspace) {
         let document = workspace.document();
-        let shown = |id: &StepId| !document.looks.get(id).is_some_and(|l| l.hidden);
-        let meshes = &workspace.built.meshes;
-        self.bodies
-            .retain(|id, _| meshes.contains_key(id) && shown(id));
-        for (id, mesh) in meshes.iter().filter(|(id, _)| shown(id)) {
-            let version = workspace.built.versions.get(id).copied();
-            let size = mesh.indices.len();
-            let same = version.is_some()
-                && self
-                    .bodies
-                    .get(id)
-                    .is_some_and(|b| b.0 == version && b.1 == size);
-            if !same {
-                self.bodies.insert(*id, (version, size, offered(mesh)));
-            }
-        }
-    }
-
-    /// The bodies in the order of their numbers, so that the same model
-    /// gives the same list.
-    fn ordered(&self) -> impl Iterator<Item = &Offered> {
-        let mut ids: Vec<_> = self.bodies.keys().copied().collect();
-        ids.sort();
-        ids.into_iter()
-            .filter_map(|id| Some(&self.bodies.get(&id)?.2))
+        let built = &workspace.built;
+        self.bodies = built
+            .meshes
+            .iter()
+            .filter(|(id, _)| !document.looks.get(id).is_some_and(|l| l.hidden))
+            .map(|(id, mesh)| {
+                let body = built.offered.get(id).cloned();
+                (*id, body.unwrap_or_else(|| Arc::new(offered(mesh))))
+            })
+            .collect();
     }
 
     fn on_plane(&self, plane: &SketchPlane) -> Vec<(Reference, [f64; 2])> {
         let origin = DVec3::from(plane.origin);
         let normal = DVec3::from(plane.normal());
         let mut out = vec![(Reference::Origin, [0.0, 0.0])];
-        for body in self.ordered() {
+        for body in self.bodies.values() {
             out.extend(
                 body.points
                     .iter()
@@ -245,7 +231,7 @@ impl Places {
                 out.push(found);
             }
         };
-        for body in self.ordered() {
+        for body in self.bodies.values() {
             for [first, last] in &body.lines {
                 let (a, b) = (flat(*first), flat(*last));
                 // An edge seen end on is a point, not a line.

@@ -1737,6 +1737,10 @@ impl ShapeItApp {
             edges,
         };
         let actions = mode.show(ui, &response, frame, palette, &self.tr);
+        // The edges of a tool just picked show at once.
+        if project != (mode.tool == crate::sketch_mode::Tool::Project) {
+            ui.ctx().request_repaint();
+        }
         if mode.snapping != self.settings.snap {
             self.settings.snap = mode.snapping.clone();
             self.save_settings();
