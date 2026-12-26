@@ -195,6 +195,51 @@ pub fn title(
     }
 }
 
+/// Which part's history is shown in place of the whole.
+#[derive(Default)]
+pub(crate) struct PartHistory {
+    bodies: Vec<StepId>,
+    /// The whole history was asked for, though a part is picked.
+    whole: bool,
+    /// The steps of the bodies, and the revision they were worked out at.
+    steps: Option<(u64, std::collections::BTreeSet<StepId>)>,
+    /// What a click on a step in the panel left picked: the part stays
+    /// shown, though the step was a sketch or made another body.
+    clicked: Option<Vec<StepId>>,
+}
+
+impl PartHistory {
+    /// Follows the selection.
+    fn follow(
+        &mut self,
+        selected: &[StepId],
+        is_body: impl Fn(StepId) -> bool,
+        document: &shapeit_document::Document,
+        revision: u64,
+    ) {
+        if self.clicked.as_deref() != Some(selected) {
+            self.clicked = None;
+            let bodies: Vec<StepId> = selected.iter().copied().filter(|&s| is_body(s)).collect();
+            if bodies != self.bodies {
+                *self = Self {
+                    bodies,
+                    ..Self::default()
+                };
+            }
+        }
+        if !self.bodies.is_empty() && self.steps.as_ref().is_none_or(|s| s.0 != revision) {
+            let steps = shapeit_document::history_of(document, &self.bodies);
+            self.steps = Some((revision, steps));
+        }
+    }
+
+    /// The steps to show; none: all of them.
+    fn shown(&self) -> Option<&std::collections::BTreeSet<StepId>> {
+        let steps = &self.steps.as_ref()?.1;
+        (!self.whole && !steps.is_empty()).then_some(steps)
+    }
+}
+
 /// What the user asked of the timeline this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TimelineAction {
@@ -256,6 +301,25 @@ impl ShapeItApp {
             .map(|s| (s.step, s.time))
             .collect();
         let selected: Vec<StepId> = self.workspace.selection.to_vec();
+        let meshes = &self.workspace.built.meshes;
+        self.part_history.follow(
+            &selected,
+            |s| meshes.contains_key(&s),
+            self.workspace.editor.document(),
+            self.workspace.editor.revision(),
+        );
+        let part = self.part_history.shown().cloned();
+        let shown = |id: StepId| part.as_ref().is_none_or(|p| p.contains(&id));
+        // What the chip that goes between the part and the whole says.
+        let scope = self.part_history.steps.is_some().then(|| {
+            let bodies = &self.part_history.bodies;
+            let name = match bodies.as_slice() {
+                [body] => self.object_name(*body),
+                _ => bodies.len().to_string(),
+            };
+            (part.is_some(), name)
+        });
+        let document = self.workspace.document();
         let others: Vec<(u32, String)> = document
             .variants
             .iter()
@@ -274,6 +338,17 @@ impl ShapeItApp {
                     .color(palette.text_muted),
             );
             ui.add_space(4.0);
+            if let Some((own, name)) = &scope {
+                let text = format!("{}: {name}", self.tr.tr("timeline-part"));
+                if ui
+                    .selectable_label(*own, RichText::new(text).small())
+                    .on_hover_text(self.tr.tr("timeline-part-hint"))
+                    .clicked()
+                {
+                    self.part_history.whole = *own;
+                }
+                ui.add_space(4.0);
+            }
             if steps.is_empty() {
                 ui.label(
                     RichText::new(self.tr.tr("timeline-empty"))
@@ -300,9 +375,14 @@ impl ShapeItApp {
                                 !s.suppressed && i < built_until && !errors.contains_key(&s.id)
                             })
                             .collect();
-                        let older = steps
-                            .len()
-                            .saturating_sub(self.settings.history_steps.max(1) as usize);
+                        // A part's history is short: all of it is there.
+                        let older = if part.is_some() {
+                            0
+                        } else {
+                            steps
+                                .len()
+                                .saturating_sub(self.settings.history_steps.max(1) as usize)
+                        };
                         let mut at = 0;
                         if older > 0 {
                             let text = format!("{}: {older}", self.tr.tr("timeline-older"));
@@ -321,12 +401,15 @@ impl ShapeItApp {
                             let i = at;
                             at += 1;
                             let step = &steps[i];
+                            if !shown(step.id) {
+                                continue;
+                            }
                             let id = command_of(&step.operation);
                             let name = names[i].clone();
                             // Steps alike in a row are one chip until it
                             // is opened.
                             let run = (i..steps.len())
-                                .take_while(|&k| plain[k] && names[k] == name)
+                                .take_while(|&k| plain[k] && names[k] == name && shown(steps[k].id))
                                 .count();
                             if run >= ALIKE && self.timeline_group != Some(step.id) {
                                 at = i + run;
@@ -535,6 +618,9 @@ impl ShapeItApp {
                     self.workspace.select(Some(id), false);
                 } else {
                     self.workspace.select(None, false);
+                }
+                if !self.part_history.bodies.is_empty() {
+                    self.part_history.clicked = Some(self.workspace.selection.clone());
                 }
             }
             TimelineAction::Edit(id) => {
@@ -805,5 +891,39 @@ impl ShapeItApp {
         if let Some(step) = pick {
             self.timeline_action(TimelineAction::Select(step));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shapeit_document::{Document, Operation};
+
+    #[test]
+    fn the_history_is_of_the_part_picked() {
+        let mut d = Document::new();
+        let cube = Operation::Primitive {
+            primitive: shapeit_core::Primitive::Box { size: [1.0; 3] },
+            at: [0.0; 3],
+        };
+        let (a, b) = (d.push(cube.clone()), d.push(cube));
+        let mut history = PartHistory::default();
+        let is_body = |s| s == a || s == b;
+        history.follow(&[], is_body, &d, 1);
+        assert!(history.shown().is_none(), "nothing picked: all of it");
+        history.follow(&[a], is_body, &d, 1);
+        assert_eq!(history.shown().map(|s| s.contains(&b)), Some(false));
+        // Asked for the whole, it stays so while the part stays picked.
+        history.whole = true;
+        history.follow(&[a], is_body, &d, 2);
+        assert!(history.shown().is_none());
+        history.follow(&[b], is_body, &d, 2);
+        assert_eq!(history.shown().map(|s| s.contains(&a)), Some(false));
+        // A step clicked in the panel does not change whose history it is.
+        history.clicked = Some(vec![a]);
+        history.follow(&[a], is_body, &d, 2);
+        assert_eq!(history.shown().map(|s| s.contains(&b)), Some(true));
+        history.follow(&[], is_body, &d, 2);
+        assert!(history.shown().is_none());
     }
 }

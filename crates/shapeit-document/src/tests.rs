@@ -2355,6 +2355,37 @@ mod built_only_when_touched {
     }
 
     #[test]
+    fn a_part_has_its_own_history() {
+        let mut d = Document::new();
+        let block = cube(&mut d, 10.0, 0.0);
+        let other = cube(&mut d, 4.0, 200.0);
+        let boss = cube(&mut d, 2.0, 10.0);
+        let raised = shift(&mut d, boss, -1.0);
+        let moved = shift(&mut d, other, 1.0);
+        let union = run(
+            &mut d,
+            "model.union",
+            json!({"target": format!("b{}", block.0), "tools": [format!("b{}", boss.0)]}),
+        );
+        let copy = run(
+            &mut d,
+            "model.copy",
+            json!({"body": format!("b{}", block.0), "offset": [50, 0, 0], "linked": true}),
+        );
+        let later = shift(&mut d, block, 0.5);
+        let of = |body| {
+            crate::history_of(&d, &[body])
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        // What was joined into the block is part of its history.
+        assert_eq!(of(block), [block, boss, raised, union, later]);
+        assert_eq!(of(other), [other, moved]);
+        // The linked copy: how its original was made, and follows.
+        assert_eq!(of(copy), [block, boss, raised, union, copy, later]);
+    }
+
+    #[test]
     fn a_body_from_the_file_is_changed_without_building_the_rest() {
         let mut d = Document::new();
         let first = cube(&mut d, 10.0, 0.0);

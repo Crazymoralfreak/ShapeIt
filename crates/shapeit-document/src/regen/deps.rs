@@ -208,3 +208,77 @@ pub(super) fn linked_after(step: &Step, state: &State, id: StepId) -> Option<Ste
         _ => was.filter(|source| !changed.contains(&id) && !gone(source)),
     }
 }
+
+/// The steps that made `bodies` what they are: what a part's own history
+/// shows. With them the sketches and planes they are built from, the steps
+/// of bodies copied or joined into them, and sketches on their faces that
+/// nothing is built from yet.
+pub fn history_of(document: &Document, bodies: &[StepId]) -> BTreeSet<StepId> {
+    let mut of: BTreeMap<StepId, BTreeSet<StepId>> = BTreeMap::new();
+    let mut linked: BTreeMap<StepId, StepId> = BTreeMap::new();
+    let mut used = BTreeSet::new();
+    let mut on_face: Vec<(StepId, StepId)> = Vec::new();
+    for step in &document.steps {
+        let (made, changed, removed) = crate::commands::effect(&step.operation, step.id);
+        let mut with = BTreeSet::from([step.id]);
+        let mut next = refs(document, step);
+        while let Some(s) = next.pop() {
+            used.insert(s.id);
+            if with.insert(s.id) {
+                next.extend(refs(document, &s));
+            }
+        }
+        // The shape taken from other bodies.
+        let from = match &step.operation {
+            Operation::Copy { body, .. }
+            | Operation::Mirror { body, .. }
+            | Operation::Split { body, .. } => std::slice::from_ref(body),
+            Operation::Boolean { tools, .. } => tools.as_slice(),
+            _ => &[],
+        };
+        for body in from {
+            with.extend(of.get(body).into_iter().flatten());
+        }
+        match &step.operation {
+            Operation::Sketch { sketch } => {
+                if let PlaneSource::Face { face, .. } = &sketch.plane.source {
+                    on_face.extend(face_body(face).map(|b| (b, step.id)));
+                }
+            }
+            Operation::Copy {
+                body, linked: true, ..
+            } => {
+                linked.insert(step.id, *body);
+            }
+            Operation::Move { .. }
+            | Operation::Rotate { .. }
+            | Operation::Scale { .. }
+            | Operation::Mate { .. } => {}
+            _ => {
+                for id in changed.iter().chain(&removed) {
+                    linked.remove(id);
+                }
+            }
+        }
+        for id in made.iter().chain(&changed).chain(&removed) {
+            of.entry(*id).or_default().extend(&with);
+        }
+        // A linked copy changes with its original.
+        for (copy, source) in &linked {
+            if changed.contains(source) {
+                of.entry(*copy).or_default().extend(&with);
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    for body in bodies {
+        out.extend(of.get(body).into_iter().flatten());
+        out.extend(
+            on_face
+                .iter()
+                .filter(|(b, sketch)| b == body && !used.contains(sketch))
+                .map(|(_, sketch)| *sketch),
+        );
+    }
+    out
+}

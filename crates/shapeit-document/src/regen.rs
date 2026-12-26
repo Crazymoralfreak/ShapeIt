@@ -25,6 +25,7 @@ mod deps;
 mod links;
 mod store;
 
+pub use deps::history_of;
 use deps::{Out, State};
 
 /// How many of the last steps stay quick to change, unless told otherwise.

@@ -39,7 +39,7 @@ pub use model::{
     BodyLook, Document, Operation, PartKind, Pin, PinPart, PrintRole, Reference, SCHEMA, Scene,
     Step, StepId, Units,
 };
-pub use regen::{Bodies, Model, StepState};
+pub use regen::{Bodies, Model, StepState, history_of};
 
 #[cfg(test)]
 mod tests;

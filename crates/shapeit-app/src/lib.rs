@@ -302,6 +302,8 @@ struct ShapeItApp {
     timeline_older: bool,
     /// The run of like steps shown one by one, by its first.
     timeline_group: Option<shapeit_document::StepId>,
+    /// The history of the part picked, shown instead of the whole.
+    part_history: timeline::PartHistory,
     side_tab: sidebar::SideTab,
     /// The "why is it slow" window (plan Д-35).
     slow_open: bool,
@@ -507,6 +509,7 @@ impl ShapeItApp {
             feature: None,
             timeline_older: false,
             timeline_group: None,
+            part_history: timeline::PartHistory::default(),
             edited: None,
             side_tab: sidebar::SideTab::default(),
             slow_open: false,
