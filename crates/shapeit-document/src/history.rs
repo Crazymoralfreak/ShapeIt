@@ -11,6 +11,8 @@ pub struct Editor {
     redo: Vec<(String, Document)>,
     /// Changes since the last save.
     dirty: bool,
+    /// The document as it is in the file: undoing back to it is no change.
+    saved: Option<Document>,
     /// Counts every change, so an autosave can tell it is behind.
     revision: u64,
 }
@@ -18,6 +20,7 @@ pub struct Editor {
 impl Editor {
     pub fn new(document: Document) -> Self {
         Self {
+            saved: Some(document.clone()),
             document,
             ..Self::default()
         }
@@ -56,7 +59,7 @@ impl Editor {
         let (label, before) = self.undo.pop()?;
         let now = std::mem::replace(&mut self.document, before);
         self.redo.push((label.clone(), now));
-        self.dirty = true;
+        self.dirty = self.differs();
         self.revision += 1;
         Some(label)
     }
@@ -66,7 +69,7 @@ impl Editor {
         let (label, after) = self.redo.pop()?;
         let now = std::mem::replace(&mut self.document, after);
         self.undo.push((label.clone(), now));
-        self.dirty = true;
+        self.dirty = self.differs();
         self.revision += 1;
         Some(label)
     }
@@ -108,10 +111,16 @@ impl Editor {
 
     pub fn mark_saved(&mut self) {
         self.dirty = false;
+        self.saved = Some(self.document.clone());
+    }
+
+    fn differs(&self) -> bool {
+        self.saved.as_ref() != Some(&self.document)
     }
 
     /// Has changes to save, though none were made here: a recovered copy.
     pub fn mark_unsaved(&mut self) {
+        self.saved = None;
         self.dirty = true;
         self.revision += 1;
     }
@@ -119,5 +128,35 @@ impl Editor {
     /// Grows with every change.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn undoing_back_to_the_saved_document_is_no_change() {
+        let mut editor = Editor::new(Document::default());
+        let rename = |editor: &mut Editor, name: &str| {
+            editor.change("name", |d| {
+                d.step_names.insert(crate::StepId(1), name.to_owned())
+            });
+        };
+        rename(&mut editor, "a");
+        editor.mark_saved();
+        rename(&mut editor, "b");
+        assert!(editor.is_dirty());
+        editor.undo();
+        assert!(!editor.is_dirty(), "as saved");
+        editor.undo();
+        assert!(editor.is_dirty(), "before the save");
+        editor.redo();
+        assert!(!editor.is_dirty());
+        // A recovered copy is in no file, wherever undo leads.
+        editor.mark_unsaved();
+        editor.undo();
+        editor.redo();
+        assert!(editor.is_dirty());
     }
 }
