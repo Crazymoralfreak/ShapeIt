@@ -345,7 +345,9 @@ fn face_shape(face: &Face, polygon: &PolygonMesh, size: f64) -> (FaceShape, f64)
             area,
         );
     }
-    // A sphere: the normals' lines meet at one centre.
+    // A sphere: every normal is along the line to one centre. That the points
+    // are one distance from it is not enough: the two rims of a short
+    // cylinder lie on a sphere too.
     let mut m = [[0.0; 3]; 3];
     let mut r = [0.0; 3];
     for (p, n) in &points {
@@ -363,9 +365,10 @@ fn face_shape(face: &Face, polygon: &PolygonMesh, size: f64) -> (FaceShape, f64)
         let radius = c.distance(p0);
         if radius > tolerance
             && radius < size * 1e6
-            && points
-                .iter()
-                .all(|(p, _)| (c.distance(*p) - radius).abs() <= tolerance.max(radius * FIT))
+            && points.iter().all(|(p, n)| {
+                (c.distance(*p) - radius).abs() <= tolerance.max(radius * FIT)
+                    && (*p - c).normalize().dot(*n).abs() > 1.0 - 1e-4
+            })
         {
             return (
                 FaceShape::Sphere {

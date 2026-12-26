@@ -970,6 +970,41 @@ mod measures {
     }
 
     #[test]
+    fn a_short_round_wall_is_a_cylinder_and_no_sphere() {
+        // Both rims of a short hole lie on one sphere.
+        let pin = Primitive::Cylinder {
+            radius: 3.4,
+            height: 8.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let wall = find(
+            &pin,
+            |m| {
+                !matches!(
+                    m,
+                    Measure::Face {
+                        shape: FaceShape::Plane { .. },
+                        ..
+                    }
+                )
+            },
+            true,
+        );
+        let Measure::Face {
+            shape: FaceShape::Cylinder { radius, height, .. },
+            ..
+        } = &wall.measure
+        else {
+            panic!("{wall:?}")
+        };
+        assert!(
+            close(*radius, 3.4) && close(*height, 8.0),
+            "{radius} {height}"
+        );
+    }
+
+    #[test]
     fn a_sphere_and_a_vertex() {
         let ball = Primitive::Sphere { radius: 7.0 }
             .build([1.0, 2.0, 3.0])

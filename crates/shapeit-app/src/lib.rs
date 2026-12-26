@@ -1355,17 +1355,19 @@ impl ShapeItApp {
                 }
             });
         }
+        // The same complaint again is shown once.
+        let mut said = std::collections::HashSet::new();
         let mut dismissed = None;
-        for (i, text) in self.notices.iter().enumerate() {
+        for text in self.notices.iter().filter(|text| said.insert(*text)) {
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(ui.visuals().warn_fg_color, text);
                 if ui.button(self.tr.tr("notice-dismiss")).clicked() {
-                    dismissed = Some(i);
+                    dismissed = Some(text.clone());
                 }
             });
         }
-        if let Some(i) = dismissed {
-            self.notices.remove(i);
+        if let Some(gone) = dismissed {
+            self.notices.retain(|text| *text != gone);
         }
     }
 
