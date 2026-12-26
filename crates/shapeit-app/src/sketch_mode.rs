@@ -201,6 +201,9 @@ fn plane_key(name: &str) -> &'static str {
     }
 }
 
+/// Edges offered for projection are dashed up to this many.
+const DASHED_EDGES: usize = 400;
+
 /// Sketch mode while it is on.
 pub struct SketchMode {
     pub step: StepId,
@@ -1712,12 +1715,14 @@ impl SketchMode {
                 .filter_map(|p| frame.to_screen(p))
                 .collect();
             let width = if hot == Some(*edge) { 4.0 } else { 1.5 };
-            painter.extend(egui::Shape::dashed_line(
-                &line,
-                egui::Stroke::new(width, palette.accent),
-                7.0,
-                4.0,
-            ));
+            let stroke = egui::Stroke::new(width, palette.accent);
+            // Dashes are a shape each: with many edges they are drawn whole,
+            // and those outside the view not at all.
+            if frame.edges.len() <= DASHED_EDGES {
+                painter.extend(egui::Shape::dashed_line(&line, stroke, 7.0, 4.0));
+            } else if frame.rect.intersects(egui::Rect::from_points(&line)) {
+                painter.add(egui::Shape::line(line, stroke));
+            }
         }
         let edge = hot.filter(|_| response.clicked_by(egui::PointerButton::Primary))?;
         // An end that is a point of the sketch already joins it.

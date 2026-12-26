@@ -22,6 +22,8 @@ pub struct Built {
     /// The bodies themselves, for exact sizes of their parts.
     pub bodies: BTreeMap<StepId, shapeit_core::Body>,
     pub meshes: BTreeMap<StepId, Mesh>,
+    /// Which version of itself each body is: see `Model::versions`.
+    pub versions: BTreeMap<StepId, u64>,
     /// Sketches whose face has moved since they were drawn, by where
     /// their plane lies now.
     pub planes: BTreeMap<StepId, shapeit_sketch::SketchPlane>,
@@ -199,6 +201,9 @@ fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Can
                 built.meshes.insert(id, mesh);
                 built.mass.insert(id, mass);
                 built.bodies.insert(id, body);
+                if let Some(&version) = versions.get(&id) {
+                    built.versions.insert(id, version);
+                }
             }
             Err(e) => built.errors.push((id, e)),
         }
@@ -243,6 +248,9 @@ fn take_up(old: &Built, mut new: Built, superseded: bool) -> Option<Built> {
             new.bodies.insert(*id, body.clone());
             new.meshes.insert(*id, mesh.clone());
             new.mass.insert(*id, *mass);
+            if let Some(&version) = old.versions.get(id) {
+                new.versions.insert(*id, version);
+            }
         }
     }
     Some(new)

@@ -230,6 +230,7 @@ struct ShapeItApp {
     toast: Option<toast::Toast>,
     diagnostics: diagnostics::Diagnostics,
     frames: frames::Frames,
+    sketch_places: sketch_places::Places,
     /// The interface size being dragged in the settings.
     scale_draft: Option<u32>,
     shortcuts_open: bool,
@@ -472,6 +473,7 @@ impl ShapeItApp {
             toast: None,
             diagnostics: diagnostics::Diagnostics::default(),
             frames: frames::Frames::default(),
+            sketch_places: sketch_places::Places::default(),
             scale_draft: None,
             shortcuts_open: false,
             capturing: None,
