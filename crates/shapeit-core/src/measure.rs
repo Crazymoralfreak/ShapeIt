@@ -1151,12 +1151,14 @@ mod axis_tests {
             add([at(a, 0.0), at(b, 0.0), at(b, 20.0)]);
             add([at(a, 0.0), at(b, 20.0), at(a, 20.0)]);
         }
-        for k in 0..8 {
+        for k in 0..48 {
             let a = step * 0.5 + 0.02 * f64::from(k);
-            add([at(a, 0.0), at(a + 0.004, 7.0), at(a + 0.012, 14.0)]);
+            add([at(a, 0.0), at(a + 0.02, 10.0), at(a + 0.0403, 20.0)]);
         }
         let count = mesh.indices.len() / 3;
-        let wall = fit_triangles(&mesh, 0..count, None).unwrap();
+        let Some(wall) = fit_triangles(&mesh, 0..count, None) else {
+            panic!("no cylinder found");
+        };
         assert!(wall.axis.z.abs() > 1.0 - 1e-6, "{:?}", wall.axis);
         assert!((wall.radius - 3.4).abs() < 0.01, "{}", wall.radius);
     }
