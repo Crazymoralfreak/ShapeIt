@@ -134,7 +134,8 @@ pub fn under(workspace: &Workspace, view: View<'_>, at: DVec2) -> Vec<(StepId, P
     let (origin, direction) = view.ray(at);
     let mut found: Vec<(f64, StepId, Part)> = Vec::new();
     for (id, mesh) in shown(workspace) {
-        for t in 0..mesh.triangle_count() {
+        for t in mesh.along_ray(origin.to_array(), direction.to_array()) {
+            let t = t as usize;
             let corner = |k: usize| point(mesh.positions[mesh.indices[t * 3 + k] as usize]);
             let corners = [corner(0), corner(1), corner(2)];
             if let Some(distance) = crate::document::hit(origin, direction, corners)
@@ -179,6 +180,7 @@ pub fn at(
     filter: Filter,
 ) -> Option<(StepId, Part)> {
     let (origin, direction) = view.ray(at);
+    let project = view.camera.projector(view.width, view.height);
     let surface = workspace.hit(origin, direction);
     // A point is in view if no face lies in front of it along the ray, give
     // or take a little: an edge lies on the faces it bounds.
@@ -197,7 +199,7 @@ pub fn at(
         for (id, mesh) in shown(workspace) {
             for (k, corner) in mesh.corners().into_iter().enumerate() {
                 let p = point(corner);
-                let Some(on_screen) = view.project(p) else {
+                let Some(on_screen) = project(p) else {
                     continue;
                 };
                 let d = on_screen.distance(at);
@@ -220,7 +222,7 @@ pub fn at(
                 };
                 for pair in line.windows(2) {
                     let (a, b) = (point(pair[0]), point(pair[1]));
-                    let (Some(sa), Some(sb)) = (view.project(a), view.project(b)) else {
+                    let (Some(sa), Some(sb)) = (project(a), project(b)) else {
                         continue;
                     };
                     let s = nearest_on_segment(sa, sb, at);

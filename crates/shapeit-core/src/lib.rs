@@ -24,6 +24,7 @@ pub mod mold;
 mod patches;
 pub mod profile;
 pub mod push_pull;
+mod rays;
 pub mod shell;
 pub mod split;
 mod store;

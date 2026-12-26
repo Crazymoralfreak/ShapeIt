@@ -275,12 +275,20 @@ impl Camera {
     /// Where `point` lands in the viewport, relative to its centre in
     /// points (y down), or `None` behind the eye.
     pub fn project(&self, point: DVec3, width: f64, height: f64) -> Option<DVec2> {
-        let clip = self.view_projection(width / height.max(1.0)) * point.extend(1.0);
-        if clip.w <= 0.0 {
-            return None;
+        self.projector(width, height)(point)
+    }
+
+    /// [`Self::project`] for many points: the camera's matrix is made once.
+    pub fn projector(&self, width: f64, height: f64) -> impl Fn(DVec3) -> Option<DVec2> + use<> {
+        let matrix = self.view_projection(width / height.max(1.0));
+        move |point: DVec3| {
+            let clip = matrix * point.extend(1.0);
+            if clip.w <= 0.0 {
+                return None;
+            }
+            let ndc = clip.truncate() / clip.w;
+            Some(DVec2::new(ndc.x * width / 2.0, -ndc.y * height / 2.0))
         }
-        let ndc = clip.truncate() / clip.w;
-        Some(DVec2::new(ndc.x * width / 2.0, -ndc.y * height / 2.0))
     }
 
     /// The ray under a viewport position (centre-relative points, y down):

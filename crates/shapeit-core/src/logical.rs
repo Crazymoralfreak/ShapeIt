@@ -343,6 +343,7 @@ pub(crate) struct Members {
     faces: OnceLock<Vec<Vec<usize>>>,
     edges: OnceLock<Vec<Vec<usize>>>,
     pub(crate) corners: OnceLock<Vec<[f32; 3]>>,
+    pub(crate) boxes: OnceLock<crate::rays::Boxes>,
 }
 
 /// What was looked up is no part of what a mesh is.

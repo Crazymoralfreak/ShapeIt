@@ -968,7 +968,8 @@ impl Workspace {
             if document.looks.get(id).is_some_and(|l| l.hidden) || self.left_out(*id) {
                 continue;
             }
-            for t in 0..mesh.triangle_count() {
+            for t in mesh.along_ray(origin.to_array(), direction.to_array()) {
+                let t = t as usize;
                 let corner = |k: usize| {
                     let p = mesh.positions[mesh.indices[t * 3 + k] as usize];
                     DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))
