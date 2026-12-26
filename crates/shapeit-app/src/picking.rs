@@ -125,7 +125,7 @@ fn shown(workspace: &Workspace) -> impl Iterator<Item = (StepId, &Mesh)> {
             !document.looks.get(id).is_some_and(|l| l.hidden || l.frozen)
                 && !workspace.left_out(**id)
         })
-        .map(|(id, mesh)| (*id, mesh))
+        .map(|(id, mesh)| (*id, &**mesh))
 }
 
 /// Everything under `at`, the nearest first: the faces the ray goes

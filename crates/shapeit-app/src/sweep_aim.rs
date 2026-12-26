@@ -2,6 +2,8 @@
 //! any plane and pull through), and the arrow and outline that show it
 //! while the card is open.
 
+use std::sync::{Arc, OnceLock};
+
 use eframe::egui;
 use shapeit_core::Mesh;
 use shapeit_document::StepId;
@@ -23,9 +25,47 @@ pub struct Aim {
     loops: Vec<Vec<[f64; 2]>>,
     /// Where the arrow starts, in the sketch.
     pub middle: [f64; 2],
-    bodies: Vec<(StepId, Mesh, Inside)>,
+    bodies: Vec<Target>,
     /// The sketch's origin before any offset.
     base: [f64; 3],
+}
+
+/// A body the sweep may go into.
+struct Target {
+    id: StepId,
+    mesh: Arc<Mesh>,
+    /// The corners of its bounding box.
+    low: DVec3,
+    high: DVec3,
+    /// Built when first asked: only a free sketch asks about points.
+    inside: OnceLock<Inside>,
+}
+
+impl Target {
+    fn new(id: StepId, mesh: Arc<Mesh>) -> Self {
+        let none = (DVec3::INFINITY, DVec3::NEG_INFINITY);
+        let (low, high) = mesh.positions.iter().fold(none, |(low, high), p| {
+            (low.min(wide(*p)), high.max(wide(*p)))
+        });
+        Self {
+            id,
+            mesh,
+            low,
+            high,
+            inside: OnceLock::new(),
+        }
+    }
+
+    fn corners(&self) -> impl Iterator<Item = DVec3> {
+        let (low, high) = (self.low, self.high);
+        (0..8).map(move |k| {
+            DVec3::new(
+                if k & 1 == 0 { low.x } else { high.x },
+                if k & 2 == 0 { low.y } else { high.y },
+                if k & 4 == 0 { low.z } else { high.z },
+            )
+        })
+    }
 }
 
 /// How far an extrusion goes along the sketch's normal.
@@ -41,7 +81,7 @@ pub enum Reach {
 
 impl Aim {
     /// `chosen` are points inside the regions picked; none means all.
-    pub fn new(sketch: Sketch, chosen: &[[f64; 2]], bodies: Vec<(StepId, Mesh)>) -> Self {
+    pub fn new(sketch: Sketch, chosen: &[[f64; 2]], bodies: Vec<(StepId, Arc<Mesh>)>) -> Self {
         let mut inside = Vec::new();
         let mut loops = Vec::new();
         for region in regions::regions(&sketch) {
@@ -82,10 +122,7 @@ impl Aim {
             middle,
             bodies: bodies
                 .into_iter()
-                .map(|(id, mesh)| {
-                    let index = Inside::new(&mesh);
-                    (id, mesh, index)
-                })
+                .map(|(id, mesh)| Target::new(id, mesh))
                 .collect(),
         }
     }
@@ -141,43 +178,65 @@ impl Aim {
                 if forward { (0.0, far) } else { (-far, 0.0) }
             }
         };
+        // Moved a hair, so that no line runs along an edge of a mesh, and
+        // in order, so that a triangle finds the few it can cover.
+        let mut points: Vec<[f64; 2]> = self
+            .inside
+            .iter()
+            .map(|p| [p[0] + 1.3e-4, p[1] + 0.7e-4])
+            .collect();
+        points.sort_by(|a, b| a[0].total_cmp(&b[0]));
         self.bodies
             .iter()
-            .map(|(id, mesh, _)| (self.length_inside(mesh, from, to), *id))
+            .filter(|body| self.may_reach(body, &points, from, to))
+            .map(|body| (self.length_inside(&body.mesh, &points, from, to), body.id))
             .filter(|(length, _)| *length > 1e-6)
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, id)| id)
     }
 
+    /// Whether the box of `body` meets the box of the lines at all.
+    fn may_reach(&self, body: &Target, points: &[[f64; 2]], from: f64, to: f64) -> bool {
+        let plane = &self.sketch.plane;
+        let origin = DVec3::from(plane.origin);
+        let axes = [
+            DVec3::from(plane.x_axis),
+            DVec3::from(plane.y_axis),
+            self.normal(),
+        ];
+        let mut low = [f64::INFINITY; 3];
+        let mut high = [f64::NEG_INFINITY; 3];
+        for corner in body.corners() {
+            for k in 0..3 {
+                let at = (corner - origin).dot(axes[k]);
+                low[k] = low[k].min(at);
+                high[k] = high[k].max(at);
+            }
+        }
+        high[2] >= from
+            && low[2] <= to
+            && points
+                .iter()
+                .any(|p| (0..2).all(|k| p[k] >= low[k] && p[k] <= high[k]))
+    }
+
     /// How much of the lines through the samples, along the normal from
     /// `from` to `to`, lies inside `mesh`. Every wall counts, however thin:
     /// samples at set depths would step over a web.
-    fn length_inside(&self, mesh: &Mesh, from: f64, to: f64) -> f64 {
+    fn length_inside(&self, mesh: &Mesh, points: &[[f64; 2]], from: f64, to: f64) -> f64 {
         let plane = &self.sketch.plane;
         let origin = DVec3::from(plane.origin);
         let (x, y) = (DVec3::from(plane.x_axis), DVec3::from(plane.y_axis));
         let normal = self.normal();
-        // Moved a hair, so that no line runs along an edge of the mesh.
-        let points: Vec<[f64; 2]> = self
-            .inside
-            .iter()
-            .map(|p| [p[0] + 1.3e-4, p[1] + 0.7e-4])
-            .collect();
-        let low = points
-            .iter()
-            .fold([f64::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
-        let high = points.iter().fold([f64::NEG_INFINITY; 2], |a, p| {
-            [a[0].max(p[0]), a[1].max(p[1])]
-        });
         let mut crossings = vec![Vec::new(); points.len()];
         for triangle in mesh.indices.as_chunks::<3>().0 {
             let [a, b, c] = triangle.map(|i| {
                 let r = wide(mesh.positions[i as usize]) - origin;
                 [r.dot(x), r.dot(y), r.dot(normal)]
             });
-            if (0..2)
-                .any(|k| a[k].min(b[k]).min(c[k]) > high[k] || a[k].max(b[k]).max(c[k]) < low[k])
-            {
+            let (left, right) = (a[0].min(b[0]).min(c[0]), a[0].max(b[0]).max(c[0]));
+            let first = points.partition_point(|p| p[0] < left);
+            if points.get(first).is_none_or(|p| p[0] > right) {
                 continue;
             }
             let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]);
@@ -185,7 +244,10 @@ impl Aim {
             if det.abs() < 1e-12 {
                 continue;
             }
-            for (p, met) in points.iter().zip(&mut crossings) {
+            for (p, met) in points.iter().zip(&mut crossings).skip(first) {
+                if p[0] > right {
+                    break;
+                }
                 let w = [p[0] - a[0], p[1] - a[1]];
                 let s = (w[0] * v[1] - v[0] * w[1]) / det;
                 let t = (u[0] * w[1] - w[0] * u[1]) / det;
@@ -211,20 +273,28 @@ impl Aim {
 
     /// The body holding most of the samples at `depths`.
     fn most_at(&self, depths: &[f64]) -> Option<StepId> {
+        let points: Vec<DVec3> = depths
+            .iter()
+            .flat_map(|d| self.inside.iter().map(|p| self.at(*p, *d)))
+            .collect();
         self.bodies
             .iter()
-            .map(|(id, mesh, index)| {
-                let hits = self
-                    .inside
+            .map(|body| {
+                // A body whose box holds none of them is not indexed.
+                let near: Vec<DVec3> = points
                     .iter()
-                    .map(|p| {
-                        depths
-                            .iter()
-                            .filter(|d| index.contains(mesh, self.at(*p, **d)))
-                            .count()
-                    })
-                    .sum::<usize>();
-                (hits, *id)
+                    .copied()
+                    .filter(|p| p.cmpge(body.low).all() && p.cmple(body.high).all())
+                    .collect();
+                if near.is_empty() {
+                    return (0, body.id);
+                }
+                let index = body.inside.get_or_init(|| Inside::new(&body.mesh));
+                let hits = near
+                    .into_iter()
+                    .filter(|p| index.contains(&body.mesh, *p))
+                    .count();
+                (hits, body.id)
             })
             .filter(|(hits, _)| *hits > 0)
             .max_by_key(|(hits, _)| *hits)
@@ -236,8 +306,8 @@ impl Aim {
         let origin = DVec3::from(self.sketch.plane.origin);
         self.bodies
             .iter()
-            .flat_map(|(_, mesh, _)| mesh.positions.iter())
-            .map(|p| (wide(*p) - origin).dot(self.normal()).abs())
+            .flat_map(Target::corners)
+            .map(|p| (p - origin).dot(self.normal()).abs())
             .fold(0.0, f64::max)
     }
 
@@ -427,6 +497,35 @@ mod tests {
     }
 
     #[test]
+    fn regions_far_apart_each_find_what_stands_before_them() {
+        // Holes at y = 0 and y = 300; a plate before the second only, and
+        // one beside the sweep.
+        let plate = |x: f64, y: f64| {
+            shapeit_core::Primitive::Box {
+                size: [2.0, 40.0, 40.0],
+            }
+            .build([x, y, -20.0])
+            .unwrap()
+            .mesh(0.1)
+        };
+        let mut sketch = Sketch::new(shapeit_sketch::SketchPlane::yz());
+        sketch.add_circle([300.0, 0.0], 5.0).unwrap();
+        sketch.add_circle([0.0, 0.0], 5.0).unwrap();
+        let ids = [StepId(1), StepId(2)];
+        let aim = Aim::new(
+            sketch,
+            &[],
+            vec![
+                (ids[0], Arc::new(plate(50.0, 120.0))),
+                (ids[1], Arc::new(plate(100.0, 280.0))),
+            ],
+        );
+        assert_eq!(aim.target(Reach::One(200.0)), Some(ids[1]));
+        assert_eq!(aim.target(Reach::One(80.0)), None);
+        assert_eq!(aim.neighbour(Reach::One(101.0), false), Some(ids[1]));
+    }
+
+    #[test]
     fn a_thin_wall_far_along_the_way_is_found() {
         // Two webs 2 thick, 500 and 600 along a sweep of 1300 both ways.
         let wall = |x: f64| {
@@ -443,7 +542,10 @@ mod tests {
         let aim = Aim::new(
             sketch,
             &[],
-            vec![(ids[0], wall(500.0)), (ids[1], wall(600.0))],
+            vec![
+                (ids[0], Arc::new(wall(500.0))),
+                (ids[1], Arc::new(wall(600.0))),
+            ],
         );
         assert!(aim.target(Reach::Symmetric(650.0)).is_some());
         assert_eq!(aim.target(Reach::One(550.0)), Some(ids[0]));

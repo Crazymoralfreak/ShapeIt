@@ -222,8 +222,9 @@ impl ShapeItApp {
             }
             CommandId::SelectSimilar => {
                 let meshes = &self.workspace.built.meshes;
-                self.workspace.parts =
-                    crate::similar::grown(&self.workspace.parts, |body| meshes.get(&body));
+                self.workspace.parts = crate::similar::grown(&self.workspace.parts, |body| {
+                    meshes.get(&body).map(|m| &**m)
+                });
             }
             CommandId::NextFace | CommandId::PreviousFace => {
                 self.step_face(id == CommandId::PreviousFace)

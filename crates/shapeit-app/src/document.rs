@@ -23,7 +23,8 @@ use crate::sketch_places::{self, Offered};
 pub struct Built {
     /// The bodies themselves, for exact sizes of their parts.
     pub bodies: BTreeMap<StepId, shapeit_core::Body>,
-    pub meshes: BTreeMap<StepId, Mesh>,
+    /// Shared: what keeps a mesh past a rebuild does not copy it.
+    pub meshes: BTreeMap<StepId, Arc<Mesh>>,
     /// Which version of itself each body is: see `Model::versions`.
     pub versions: BTreeMap<StepId, u64>,
     /// What each body offers a sketch to snap to.
@@ -209,7 +210,7 @@ fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Can
                     shown.insert(key, (mesh.clone(), mass, offered.clone()));
                 }
                 built.offered.insert(id, offered);
-                built.meshes.insert(id, mesh);
+                built.meshes.insert(id, Arc::new(mesh));
                 built.mass.insert(id, mass);
                 built.bodies.insert(id, body);
                 if let Some(&version) = versions.get(&id) {
@@ -286,7 +287,7 @@ pub struct Heat {
 }
 
 /// The meshes of the bodies and the parts picked in them.
-type Picked = (BTreeMap<StepId, Mesh>, Vec<(StepId, Part)>);
+type Picked = (BTreeMap<StepId, Arc<Mesh>>, Vec<(StepId, Part)>);
 
 /// The document of the window.
 pub struct Workspace {
@@ -306,7 +307,7 @@ pub struct Workspace {
     /// picked. Their bodies are in `selection` too.
     pub parts: Vec<(StepId, Part)>,
     /// What the meshes were before the rebuild under way.
-    picked_in: Option<BTreeMap<StepId, Mesh>>,
+    picked_in: Option<BTreeMap<StepId, Arc<Mesh>>>,
     /// What was picked before a rebuild let some of it go, and the meshes
     /// then: going back to that shape, as a cancel does, picks it again.
     let_go: Option<Picked>,

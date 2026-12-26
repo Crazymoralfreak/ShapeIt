@@ -498,7 +498,7 @@ impl ShapeItApp {
         let list: Vec<_> = built
             .meshes
             .iter()
-            .map(|(id, mesh)| (*id, mesh, built.mass.get(id).map_or(0.0, |m| m.volume)))
+            .map(|(id, mesh)| (*id, &**mesh, built.mass.get(id).map_or(0.0, |m| m.volume)))
             .collect();
         shapeit_showcase::shown(self.workspace.document(), list)
     }

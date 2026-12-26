@@ -21,7 +21,7 @@ pub struct Noted {
 /// The threads of `document` whose turns are not cut, on `bodies`. A body
 /// moved or turned after its thread was made takes the thread with it.
 pub fn noted(document: &Document, bodies: &BTreeMap<StepId, Body>) -> Vec<Noted> {
-    noted_on(document, bodies, &BTreeMap::new(), &mut Found::default())
+    noted_on::<Mesh>(document, bodies, &BTreeMap::new(), &mut Found::default())
 }
 
 /// Where threads were found before: by the version of the body and all that
@@ -48,10 +48,10 @@ impl Found {
 
 /// [`noted`], with the meshes at [`DISPLAY_TOLERANCE`] that there already
 /// are (what is not among them is made here) and what was found before.
-pub fn noted_on(
+pub fn noted_on<M: std::borrow::Borrow<Mesh>>(
     document: &Document,
     bodies: &BTreeMap<StepId, Body>,
-    made: &BTreeMap<StepId, Mesh>,
+    made: &BTreeMap<StepId, M>,
     found: &mut Found,
 ) -> Vec<Noted> {
     let steps = &document.steps;
@@ -117,11 +117,12 @@ pub fn noted_on(
         let before = key.and_then(|k| found.places.get(&k).copied());
         let place = before.unwrap_or_else(|| {
             let place = bodies.get(&body).and_then(|solid| {
-                let mesh = made.get(&body).unwrap_or_else(|| {
-                    meshes
+                let mesh = match made.get(&body) {
+                    Some(mesh) => mesh.borrow(),
+                    None => meshes
                         .entry(body)
-                        .or_insert_with(|| solid.mesh(DISPLAY_TOLERANCE))
-                });
+                        .or_insert_with(|| solid.mesh(DISPLAY_TOLERANCE)),
+                };
                 solid
                     .thread_place_on(mesh, at.to_array(), &thread, 0.5)
                     .ok()
