@@ -8962,3 +8962,38 @@ fn a_save_is_written_behind_the_window_and_keeps_later_changes_unsaved() {
     assert_eq!(shapeit_document::file::load(&path).unwrap().steps.len(), 2);
     assert!(h.state_mut().workspace.take_save_error().is_none());
 }
+
+#[test]
+fn a_double_click_on_a_sketch_opens_it_without_renaming() {
+    let dir = tempfile::tempdir().unwrap();
+    // Short frames: two clicks then fall within a double click.
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(0.02)
+        .build_ui_state(|ui, app: &mut ShapeItApp| app.draw(ui), app_in(dir.path()));
+    h.ctx
+        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+    settle(&mut h);
+    add_step(&mut h, "sketch.new", serde_json::json!({"plane": "xy"}));
+    let sketch = h.state().workspace.document().steps[0].id;
+    let name = h.state().object_name(sketch);
+    let at = h.get_by_label(&name).rect().center();
+    h.event(egui::Event::PointerMoved(at));
+    h.step();
+    // Two clicks a frame apart: egui counts them as a double click.
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            });
+        }
+        h.step();
+    }
+    h.step();
+    let field = h.state().tr.tr("body-rename");
+    assert_eq!(h.state().sketch.as_ref().map(|s| s.step), Some(sketch));
+    assert!(h.query_by_label(&field).is_none());
+}

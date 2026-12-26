@@ -594,7 +594,11 @@ impl ShapeItApp {
                 self.objects_ui.listed.push(id);
             }
             if response.double_clicked() {
-                wanted.push(Do::Rename(Renamed::Object(id), name.clone()));
+                // A sketch was opened by the first click of the two; it is
+                // renamed from its menu.
+                if kind != Kind::Sketch {
+                    wanted.push(Do::Rename(Renamed::Object(id), name.clone()));
+                }
             } else if response.clicked() {
                 let held = crate::keys::clicked_with(ui);
                 wanted.push(if held.shift && kind == Kind::Body {
