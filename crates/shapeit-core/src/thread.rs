@@ -69,8 +69,7 @@ impl Body {
     /// Where `thread` would run on the round face at `at`; an error when
     /// the face cannot take it.
     pub fn thread_place(&self, at: [f64; 3], thread: &Thread, reach: f64) -> Result<ThreadPlace> {
-        let mesh = self.mesh(crate::mesh::DISPLAY_TOLERANCE);
-        self.thread_place_on(&mesh, at, thread, reach)
+        self.thread_place_on(self.shown(), at, thread, reach)
     }
 
     /// The same with the mesh at the display tolerance at hand, for asking

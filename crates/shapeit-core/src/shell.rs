@@ -222,12 +222,14 @@ impl Body {
             }
         }
         let cavity = Body {
+            shown: Default::default(),
             shape: Shape::Faceted(Facets {
                 positions: moved,
                 ..facets.clone()
             }),
         };
         let shelled = Body {
+            shown: Default::default(),
             shape: Shape::Faceted(facets),
         }
         .boolean(Boolean::Difference, &cavity)?;
@@ -285,7 +287,10 @@ impl Body {
                 Shape::Faceted(out)
             }
         };
-        Ok(Body { shape })
+        Ok(Body {
+            shape,
+            shown: Default::default(),
+        })
     }
 }
 

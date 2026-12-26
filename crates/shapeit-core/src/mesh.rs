@@ -207,6 +207,12 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f64 {
 }
 
 impl Body {
+    /// The mesh at the display tolerance, kept with the body: for asking
+    /// about its faces many times over.
+    pub(crate) fn shown(&self) -> &Mesh {
+        self.shown.get_or_init(|| self.mesh(DISPLAY_TOLERANCE))
+    }
+
     /// The display mesh at `tolerance` millimetres.
     pub fn mesh(&self, tolerance: f64) -> Mesh {
         let solid = match &self.shape {

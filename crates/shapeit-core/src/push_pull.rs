@@ -81,6 +81,7 @@ impl Body {
             let members = self.mesh(DISPLAY_TOLERANCE).face_members(k);
             if let Some(shifted) = facets.shifted(&members, normal, distance) {
                 return Ok(Body {
+                    shown: Default::default(),
                     shape: Shape::Faceted(shifted),
                 });
             }
@@ -143,6 +144,7 @@ impl Body {
                 all.ok_or_else(|| CoreError::new(ErrorKind::InvalidResult, "the face is gone"))?
             }
             Shape::Faceted(facets) => Body {
+                shown: Default::default(),
                 shape: Shape::Faceted(facets.prism(
                     &members,
                     normal.map(|v| v * start),
@@ -210,6 +212,7 @@ mod tests {
         .unwrap();
         let exact = block.boolean(Boolean::Difference, &pin).unwrap();
         let mesh = Body {
+            shown: Default::default(),
             shape: Shape::Faceted(exact.facets(0.05).unwrap()),
         };
         let before = mesh.triangles(0.05).unwrap().1.len();
@@ -237,6 +240,7 @@ mod tests {
             Primitive::Cylinder { radius, height }.build(at).unwrap()
         };
         let mesh = |b: Body| Body {
+            shown: Default::default(),
             shape: Shape::Faceted(b.facets(0.02).unwrap()),
         };
         let block = Primitive::Box {
@@ -297,6 +301,7 @@ mod tests {
         .build([0.0; 3])
         .unwrap();
         let block = Body {
+            shown: Default::default(),
             shape: Shape::Faceted(block.facets(0.02).unwrap()),
         };
         let ring = cylinder(36.0, 20.0, [50.0, 50.0, 60.0])
@@ -324,6 +329,7 @@ mod tests {
         .build([0.0; 3])
         .unwrap();
         let block = Body {
+            shown: Default::default(),
             shape: Shape::Faceted(block.facets(0.13).unwrap()),
         };
         let bit = Primitive::Cylinder {

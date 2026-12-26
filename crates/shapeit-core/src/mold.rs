@@ -113,6 +113,7 @@ impl Body {
             .build([outer_lo[0], outer_lo[1], z0])
         };
         let cavity = Body {
+            shown: Default::default(),
             shape: Shape::Faceted(part.clone()),
         };
         let mut lower = slab(outer_lo[2], parting)?.boolean(Boolean::Difference, &cavity)?;

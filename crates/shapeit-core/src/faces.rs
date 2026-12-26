@@ -116,6 +116,7 @@ impl Body {
                 let (facets, open) = facets.unholed(&wall, base, axis, height)?;
                 return Some(Unholed {
                     body: Body {
+                        shown: Default::default(),
                         shape: Shape::Faceted(facets),
                     },
                     open,

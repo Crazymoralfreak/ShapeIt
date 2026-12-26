@@ -3,11 +3,13 @@
 //! manifold solid (NFR 5.2.2) before handing it back.
 
 use std::f64::consts::PI;
+use std::sync::{Arc, OnceLock};
 
 use monstertruck_modeling::topology::shell::ShellCondition;
 use monstertruck_modeling::*;
 use serde::{Deserialize, Serialize};
 
+use crate::Mesh;
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::facets::{CLEARANCE, Facets, MIN_TOLERANCE, RELATIVE_TOLERANCE};
 
@@ -47,6 +49,9 @@ type Around = ([f64; 3], [f64; 3]);
 #[derive(Clone, Debug)]
 pub struct Body {
     pub(crate) shape: Shape,
+    /// The mesh the body is shown with, made when first asked for. A body
+    /// never changes in place, so its clones share it.
+    pub(crate) shown: Arc<OnceLock<Mesh>>,
 }
 
 /// What a body is made of.
@@ -155,6 +160,7 @@ impl Body {
             ));
         }
         Ok(Self {
+            shown: Default::default(),
             shape: Shape::Exact(solid),
         })
     }
@@ -194,6 +200,7 @@ impl Body {
             ));
         }
         Ok(Self {
+            shown: Default::default(),
             shape: Shape::Faceted(facets),
         })
     }
@@ -217,6 +224,7 @@ impl Body {
             .sqrt();
         let tolerance = (size * RELATIVE_TOLERANCE).max(MIN_TOLERANCE);
         Ok(Body {
+            shown: Default::default(),
             shape: Shape::Faceted(self.facets(tolerance)?),
         })
     }
@@ -242,6 +250,7 @@ impl Body {
             }
         }
         all.map(|facets| Body {
+            shown: Default::default(),
             shape: Shape::Faceted(facets),
         })
         .ok_or_else(|| CoreError::new(ErrorKind::InvalidInput, "no tools to combine"))
@@ -310,6 +319,7 @@ impl Body {
             });
         let meshed = result.map(|facets| {
             let body = Body {
+                shown: Default::default(),
                 shape: Shape::Faceted(facets),
             };
             if flat { body.sharpened() } else { body }
@@ -348,6 +358,7 @@ impl Body {
             return vec![self.clone()];
         }
         let of = |shells: Vec<_>| Body {
+            shown: Default::default(),
             shape: Shape::Exact(Solid::new(shells)),
         };
         let mut groups: Vec<(Vec<_>, Around)> = Vec::new();
@@ -373,12 +384,17 @@ impl Body {
     fn cut_apart(&self, tool: &Body) -> Option<Body> {
         let mut pieces = self.lumps();
         let tools = tool.lumps();
-        // Only holes being drilled, where the result has few faces: elsewhere
-        // a cut that fails part way, or a large exact body that a later step
-        // turns into a mesh anyway, costs more than the whole cut.
-        if self.face_count() + tool.face_count() > SIMPLE
-            || !tools.iter().all(Body::is_drill)
+        // Only holes being drilled, into small pieces: elsewhere a cut that
+        // fails part way, or a large exact body that a later step turns into
+        // a mesh anyway, costs more than the whole cut. Pieces the holes miss
+        // pass through, however many there are.
+        let hit = |piece: &Body| {
+            let around = piece.bounding_box();
+            tools.iter().any(|t| overlap(around, t.bounding_box()))
+        };
+        if !tools.iter().all(Body::is_drill)
             || pieces.len() < 2 && tools.len() < 2
+            || pieces.iter().any(|p| !p.is_simple() && hit(p))
         {
             return None;
         }
@@ -463,6 +479,7 @@ impl Body {
             Vector3::new(factor, factor, factor),
         );
         Body {
+            shown: Default::default(),
             shape: Shape::Exact(builder::translated(&scaled, middle)),
         }
     }
@@ -553,6 +570,7 @@ fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean) -> Result<Body> {
             {
                 Ok(Body {
                     shape: Shape::Exact(solid),
+                    ..
                 }) => {
                     let back =
                         builder::scaled(&solid, Point3::origin(), Vector3::new(size, size, size));
@@ -642,7 +660,10 @@ impl Body {
                 [0.0, 0.0, 1.0, offset[2]],
             ])),
         };
-        Body { shape }
+        Body {
+            shape,
+            shown: Default::default(),
+        }
     }
 
     /// Several bodies held as one, each its own solid: nothing is fused, so
@@ -721,17 +742,20 @@ impl Body {
                 Shape::Faceted(f.transformed(m))
             }
         };
-        Ok(Body { shape })
+        Ok(Body {
+            shape,
+            shown: Default::default(),
+        })
     }
 }
 
-/// Whether two boxes share any volume.
 /// The faces a body may have for a second try at the kernel to be quick.
 const SIMPLE: usize = 120;
 
 /// How far a tool that only touches is made to reach in, mm.
 const TOUCH: f64 = 1e-3;
 
+/// Whether two boxes share any volume.
 fn overlap((a_min, a_max): ([f64; 3], [f64; 3]), (b_min, b_max): ([f64; 3], [f64; 3])) -> bool {
     (0..3).all(|i| a_min[i] < b_max[i] && b_min[i] < a_max[i])
 }

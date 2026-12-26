@@ -32,7 +32,10 @@ impl Body {
                 ]))
             }
         };
-        let body = Body { shape };
+        let body = Body {
+            shape,
+            shown: Default::default(),
+        };
         body.check_extent()?;
         Ok(body)
     }

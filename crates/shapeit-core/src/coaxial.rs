@@ -466,6 +466,7 @@ fn revolved(loops: &[Outline], axis: &Axis) -> Option<Result<Body>> {
         match profile.revolve([0.0, 0.0], [0.0, 1.0], 360.0) {
             Ok(Body {
                 shape: Shape::Exact(solid),
+                ..
             }) => shells.extend(solid.boundaries().iter().cloned()),
             Ok(_) => return None,
             Err(e) => return Some(Err(e)),

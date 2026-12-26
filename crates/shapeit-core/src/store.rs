@@ -58,7 +58,10 @@ impl Body {
             FACETED => Shape::Faceted(facets(rest)?),
             _ => return Err(damaged("unknown kind")),
         };
-        Ok(Body { shape })
+        Ok(Body {
+            shape,
+            shown: Default::default(),
+        })
     }
 }
 

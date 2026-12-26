@@ -511,6 +511,40 @@ mod profiles {
     }
 
     #[test]
+    fn a_hole_into_one_of_many_pieces_is_cut_exactly() {
+        // More faces in all than the kernel is asked to cut at once, and
+        // holes through the wall of two of the pieces only.
+        let tube = |y: f64| {
+            Profile {
+                origin: [0.0; 3],
+                x_axis: [0.0, 1.0, 0.0],
+                y_axis: [0.0, 0.0, 1.0],
+                outer: circle([y, 0.0], 6.0, false),
+                holes: vec![circle([y, 0.0], 3.5, true)],
+            }
+            .extrude(Extent::Distance { distance: 40.0 })
+            .unwrap()
+        };
+        let hole = |y: f64| {
+            Profile {
+                origin: [0.0, 0.0, -8.0],
+                ..on_xy(circle([20.0, y], 1.5, false), vec![])
+            }
+            .extrude(Extent::Distance { distance: 6.0 })
+            .unwrap()
+        };
+        let pieces: Vec<Body> = (0..24).map(|k| tube(20.0 * f64::from(k))).collect();
+        let all = Body::gathered(&pieces).unwrap();
+        assert!(all.face_count() > 120, "{}", all.face_count());
+        let tool = Body::gathered(&[hole(0.0), hole(100.0)]).unwrap();
+        let cut = all.boolean(Boolean::Difference, &tool).unwrap();
+        assert!(cut.is_exact());
+        assert!(cut.face_count() > all.face_count());
+        let lost = all.mass_properties(FINE).volume - cut.mass_properties(FINE).volume;
+        assert!((25.0..45.0).contains(&lost), "{lost}");
+    }
+
+    #[test]
     fn a_profile_on_a_tilted_plane_extrudes_along_its_normal() {
         // The front plane: its normal is -y.
         let profile = Profile {
