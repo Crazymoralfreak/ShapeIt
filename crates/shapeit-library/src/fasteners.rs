@@ -1,6 +1,7 @@
 //! Fasteners: screws, bolts, nuts, washers and parallel keys. A screw
 //! stands with the face under its head on the xy plane, its shank down
-//! along −z; a nut and a washer lie on the plane.
+//! along −z; a set screw, which has no head, with its socket end there; a
+//! nut and a washer lie on the plane.
 
 use std::f64::consts::PI;
 
@@ -117,6 +118,49 @@ fn build_socket(v: &Values) -> Result<Body> {
         ])?
     };
     let socket = prism(outer(hexagon(s)), vec![], k - t, t + 1.0)?;
+    cut(&body, &socket)
+}
+
+/// Set screws with a hexagon socket and a flat point by thread size: socket
+/// across flats, point diameter and socket depth in mm (ISO 4026, ГОСТ 8878).
+const SET_SCREWS: &[(&str, [f64; 3])] = &[
+    ("M2", [0.9, 1.0, 1.2]),
+    ("M2.5", [1.3, 1.5, 1.5]),
+    ("M3", [1.5, 2.0, 2.0]),
+    ("M4", [2.0, 2.5, 2.5]),
+    ("M5", [2.5, 3.5, 3.0]),
+    ("M6", [3.0, 4.0, 3.5]),
+    ("M8", [4.0, 5.5, 5.0]),
+    ("M10", [5.0, 7.0, 6.0]),
+    ("M12", [6.0, 8.5, 8.0]),
+    ("M16", [8.0, 12.0, 10.0]),
+    ("M20", [10.0, 15.0, 12.0]),
+    ("M24", [12.0, 18.0, 15.0]),
+];
+
+fn build_set_screw(v: &Values) -> Result<Body> {
+    let m = size(v)?;
+    let l = v.number("length")?;
+    check_length(m, l)?;
+    let [s, point, t] = SET_SCREWS
+        .iter()
+        .find(|(size, _)| *size == m.size)
+        .map(|(_, sizes)| *sizes)
+        .ok_or_else(|| impossible(format!("there is no set screw {}", m.size)))?;
+    let (r, rp) = (m.d / 2.0, point / 2.0);
+    let body = if v.text("thread")? == "yes" {
+        // The thread runs out into the flat point by itself.
+        threaded(m, -l, 0.0, 0.0)?
+    } else {
+        turned(vec![
+            [0.0, -l],
+            [rp, -l],
+            [r, -l + (r - rp)],
+            [r, 0.0],
+            [0.0, 0.0],
+        ])?
+    };
+    let socket = prism(outer(hexagon(s)), vec![], -t, t + 1.0)?;
     cut(&body, &socket)
 }
 
@@ -395,6 +439,21 @@ pub(crate) const BOLT_HEX: Generator = Generator {
     ],
     build: build_hex_bolt,
     calculate: Some(bolt_calc),
+};
+
+pub(crate) const SET_SCREW: Generator = Generator {
+    id: "screw_set",
+    label_key: "part-screw-set",
+    category: Category::Fasteners,
+    standard: "ISO 4026 / ГОСТ 8878",
+    summary: "Hexagon socket set screw with a flat point, socket end on the xy plane, down along -z.",
+    params: &[
+        choice("size", "part-size", "M6", METRIC_SIZES),
+        length("length", "part-length", "10", 2.0, 500.0),
+        REAL_THREAD,
+    ],
+    build: build_set_screw,
+    calculate: None,
 };
 
 pub(crate) const NUT_HEX: Generator = Generator {

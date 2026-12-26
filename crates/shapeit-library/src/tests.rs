@@ -85,6 +85,13 @@ fn standard_parts_have_the_volume_of_their_sizes() {
         screw,
         0.01
     ));
+    // A rod with a 45° point to the flat end, less its socket.
+    let set = PI * 9.0 * 10.0 - PI * (9.0 - 19.0 / 3.0) - 3.0_f64.sqrt() / 2.0 * 9.0 * 3.5;
+    assert!(close(
+        volume("screw_set", &[("size", json!("M6"))]),
+        set,
+        0.01
+    ));
     let bar = 40.0 * 40.0 - 36.0 * 36.0;
     assert!(close(
         volume(
@@ -235,6 +242,11 @@ fn a_real_thread_takes_away_what_the_turns_leave_out() {
         "{plain} {real} {ring}"
     );
     assert!(volume("nut_hex", &thread) > 0.0);
+    let set = volume("screw_set", &thread);
+    assert!(
+        set > 0.0 && set < volume("screw_set", &[("size", json!("M8"))]),
+        "{set}"
+    );
     assert!(
         volume(
             "bolt_socket",

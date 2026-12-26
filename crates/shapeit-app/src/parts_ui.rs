@@ -58,6 +58,7 @@ fn about_key(id: &str) -> &'static str {
     match id {
         "bolt_socket" => "part-about-bolt-socket",
         "bolt_hex" => "part-about-bolt-hex",
+        "screw_set" => "part-about-screw-set",
         "nut_hex" => "part-about-nut-hex",
         "washer" => "part-about-washer",
         "washer_spring" => "part-about-washer-spring",
@@ -1292,6 +1293,21 @@ pub fn part_icon(p: &egui::Painter, rect: Rect, id: &str, palette: &Palette) {
                 let y = 0.44 + 0.1 * k as f32;
                 path(&[(0.4, y), (0.6, y + 0.05)], thin);
             }
+        }
+        "screw_set" => {
+            rect_at(0.36, 0.08, 0.64, 0.84, fill);
+            poly(
+                &[(0.36, 0.84), (0.64, 0.84), (0.58, 0.92), (0.42, 0.92)],
+                fill,
+            );
+            for k in 0..6 {
+                let y = 0.3 + 0.09 * k as f32;
+                path(&[(0.36, y), (0.64, y + 0.05)], thin);
+            }
+            path(
+                &[(0.44, 0.08), (0.44, 0.24), (0.56, 0.24), (0.56, 0.08)],
+                thin,
+            );
         }
         "nut_hex" => {
             poly(&ring(6, 0.5, 0.5, 0.42, 0.0), fill);

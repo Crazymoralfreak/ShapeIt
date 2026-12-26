@@ -368,6 +368,7 @@ impl Generator {
 pub static GENERATORS: &[Generator] = &[
     fasteners::BOLT_SOCKET,
     fasteners::BOLT_HEX,
+    fasteners::SET_SCREW,
     fasteners::NUT_HEX,
     fasteners::WASHER,
     fasteners::SPRING_WASHER,
