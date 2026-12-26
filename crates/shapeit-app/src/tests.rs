@@ -8643,3 +8643,46 @@ fn shift_takes_a_run_of_the_list() {
     // One label for them all, not one each.
     assert!(h.query_by_label_contains("10 ×").is_some());
 }
+
+#[test]
+fn several_bodies_are_copied_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    for id in [CommandId::AddBox, CommandId::AddCylinder] {
+        h.state_mut().run_command(&ctx, id);
+        h.state_mut().place(None);
+        settle(&mut h);
+    }
+    let ids: Vec<_> = h.state().workspace.built.meshes.keys().copied().collect();
+    assert_eq!(ids.len(), 2);
+    h.state_mut().workspace.selection = ids.clone();
+    h.state_mut().run_command(&ctx, CommandId::Copy);
+    {
+        let card = h.state_mut().feature.as_mut().unwrap();
+        card.world_axis = 0;
+        card.distance = "100".into();
+        card.copies = "3".into();
+    }
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Changed);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    let built = &h.state().workspace.built;
+    assert_eq!(built.meshes.len(), 8);
+    for id in &ids {
+        let start = built.mass[id].min[0];
+        for k in 1..=3 {
+            let at = start + 100.0 * f64::from(k);
+            assert!(
+                built.mass.values().any(|m| (m.min[0] - at).abs() < 1e-6),
+                "no copy of {id:?} at {at}"
+            );
+        }
+    }
+    // The whole of it is one change to undo.
+    h.state_mut().workspace.undo();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 2);
+}

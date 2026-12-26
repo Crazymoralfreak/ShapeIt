@@ -1995,7 +1995,18 @@ impl ShapeItApp {
                 }
                 // The further copies, in the same change.
                 if card.step.is_some() {
-                    let copies = card.more_copies();
+                    let mut copies = card.more_copies();
+                    let others: Vec<_> = copies
+                        .iter()
+                        .flat_map(|args| {
+                            card.also.iter().map(move |(body, _)| {
+                                let mut args = args.clone();
+                                args["body"] = serde_json::json!(format!("b{}", body.0));
+                                args
+                            })
+                        })
+                        .collect();
+                    copies.extend(others);
                     if !copies.is_empty() {
                         self.workspace.amend(|d| {
                             for args in copies {
@@ -3049,21 +3060,34 @@ impl ShapeItApp {
         }
     }
 
-    /// Scale, copy or split of the one body selected.
+    /// Scale or split of the one body selected, or a copy of those selected.
     pub(crate) fn start_body_tool(&mut self, id: CommandId) {
         use crate::feature_card::Kind;
         if self.refuse_read_only() || self.feature.is_some() {
             return;
         }
-        let Some(body) = self.one_body() else {
-            return;
+        let picked = self.workspace.selection.to_vec();
+        let (body, also) = match picked.split_first() {
+            Some((&first, rest)) if id == CommandId::Copy => (first, rest.to_vec()),
+            _ => match self.one_body() {
+                Some(one) => (one, Vec::new()),
+                None => return,
+            },
         };
-        let (min, max) = self
-            .workspace
-            .built
-            .mass
-            .get(&body)
-            .map_or(([0.0; 3], [0.0; 3]), |m| (m.min, m.max));
+        // The box round everything taken.
+        let (mut min, mut max) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for mass in std::iter::once(&body)
+            .chain(&also)
+            .filter_map(|b| self.workspace.built.mass.get(b))
+        {
+            for i in 0..3 {
+                min[i] = min[i].min(mass.min[i]);
+                max[i] = max[i].max(mass.max[i]);
+            }
+        }
+        if min[0] > max[0] {
+            (min, max) = ([0.0; 3], [0.0; 3]);
+        }
         let centre = [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0);
         let units = self.workspace.document().units;
         let mut card = crate::feature_card::FeatureCard::new(
@@ -3096,6 +3120,7 @@ impl ShapeItApp {
             }
             _ => {}
         }
+        card.also = also.into_iter().map(|b| (b, None)).collect();
         self.feature = Some(card);
         self.feature_action(crate::feature_card::CardAction::Changed);
     }

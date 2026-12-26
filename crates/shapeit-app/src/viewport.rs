@@ -1459,6 +1459,7 @@ impl ViewportPanel {
             ui.separator();
         }
         if bodies >= 2 {
+            command(ui, CommandId::Copy, true);
             command(ui, CommandId::Union, true);
             command(ui, CommandId::Subtract, true);
             command(ui, CommandId::Intersect, true);
