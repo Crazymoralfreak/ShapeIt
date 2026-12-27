@@ -8650,6 +8650,97 @@ fn shift_takes_a_run_of_the_list() {
 }
 
 #[test]
+fn several_bodies_are_moved_turned_and_mirrored_together() {
+    use crate::feature_card::CardAction;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    for id in [CommandId::AddBox, CommandId::AddCylinder] {
+        h.state_mut().run_command(&ctx, id);
+        h.state_mut().place(None);
+        settle(&mut h);
+    }
+    let ids: Vec<_> = h.state().workspace.built.meshes.keys().copied().collect();
+    h.state_mut().workspace.selection = ids.clone();
+    let offered = h.state().context_commands();
+    for id in [
+        CommandId::MoveBody,
+        CommandId::RotateBody,
+        CommandId::Mirror,
+    ] {
+        assert!(offered.contains(&id), "{id:?} is not offered");
+    }
+    let mins = |h: &Harness<'static, ShapeItApp>| -> Vec<[f64; 3]> {
+        let mass = &h.state().workspace.built.mass;
+        ids.iter().map(|id| mass[id].min).collect()
+    };
+    let run = |h: &mut Harness<'static, ShapeItApp>,
+               command: CommandId,
+               set: &dyn Fn(&mut crate::feature_card::FeatureCard)| {
+        h.state_mut().workspace.selection = ids.clone();
+        h.state_mut().run_command(&ctx, command);
+        set(h.state_mut().feature.as_mut().unwrap());
+        h.state_mut().feature_action(CardAction::Changed);
+        h.state_mut().feature_action(CardAction::Apply);
+        settle(h);
+    };
+
+    let before = mins(&h);
+    run(&mut h, CommandId::MoveBody, &|card| {
+        card.world_axis = 2;
+        card.distance = "50".into();
+    });
+    for (was, now) in before.iter().zip(mins(&h)) {
+        assert!((now[2] - was[2] - 50.0).abs() < 1e-6, "{was:?} {now:?}");
+    }
+
+    // Half a turn about the middle of them both swaps their places over.
+    let before = mins(&h);
+    run(&mut h, CommandId::RotateBody, &|card| {
+        card.degrees = "180".into();
+    });
+    let steps = &h.state().workspace.document().steps;
+    let turned = match &steps.last().unwrap().operation {
+        shapeit_document::Operation::Rotate { bodies, .. } => bodies.len(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(turned, 2);
+    assert!(
+        before
+            .iter()
+            .zip(mins(&h))
+            .all(|(was, now)| (now[0] - was[0]).abs() > 1.0),
+        "{before:?} {:?}",
+        mins(&h)
+    );
+
+    run(&mut h, CommandId::Mirror, &|card| {
+        card.world_axis = 2;
+        card.separate = true;
+    });
+    assert_eq!(h.state().workspace.built.meshes.len(), 4);
+}
+
+#[test]
+fn the_finder_puts_a_library_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::FindCommand);
+    h.run();
+    // The name of the set screw, as a user types it.
+    let name = h.state().tr.tr("part-screw-set");
+    h.event(egui::Event::Text(name.clone()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.built.meshes.len(), 1);
+    let card = h.state().parts.card.as_ref().unwrap();
+    assert_eq!(card.generator.id, "screw_set");
+}
+
+#[test]
 fn several_bodies_are_copied_together() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(app_in(dir.path()));

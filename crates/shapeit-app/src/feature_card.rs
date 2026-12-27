@@ -726,7 +726,10 @@ impl FeatureCard {
                 return (
                     "model.rotate",
                     json!({
-                        "bodies": [format!("b{}", body.0)],
+                        "bodies": std::iter::once(body)
+                            .chain(self.also.iter().map(|(b, _)| b))
+                            .map(|b| format!("b{}", b.0))
+                            .collect::<Vec<_>>(),
                         "degrees": self.degrees.trim(),
                         "axis": unit,
                         "about": self.pivot.unwrap_or(*centre),

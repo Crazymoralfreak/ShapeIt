@@ -925,7 +925,7 @@ fn cut_table(
 }
 
 /// Whether a part matches the search: its name, group, standard, sizes.
-fn matches(tr: &Localizer, g: &Generator, query: &str) -> bool {
+pub(crate) fn matches(tr: &Localizer, g: &Generator, query: &str) -> bool {
     let mut text = format!(
         "{} {} {} {} {}",
         tr.tr(g.label_key),

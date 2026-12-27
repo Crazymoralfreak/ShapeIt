@@ -399,7 +399,10 @@ impl ShapeItApp {
             }
             [] if self.workspace.selection.is_empty() => Vec::new(),
             [] if self.workspace.selection.len() > 1 => vec![
+                CommandId::MoveBody,
+                CommandId::RotateBody,
                 CommandId::Copy,
+                CommandId::Mirror,
                 CommandId::Union,
                 CommandId::Subtract,
                 CommandId::Intersect,

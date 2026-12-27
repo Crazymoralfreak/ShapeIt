@@ -2117,8 +2117,12 @@ impl ShapeItApp {
                     shapeit_document::commands::command(document, name, args)
                 };
                 // The same for each of the other bodies picked.
-                // A move is one step for all of them.
-                let moved = matches!(card.kind, crate::feature_card::Kind::Move { .. });
+                // A move or a turn is one step for all of them.
+                let moved = matches!(
+                    card.kind,
+                    crate::feature_card::Kind::Move { .. }
+                        | crate::feature_card::Kind::Rotate { .. }
+                );
                 let others = card
                     .also
                     .iter()
@@ -3103,7 +3107,9 @@ impl ShapeItApp {
         }
         let picked = self.workspace.selection.to_vec();
         let (body, also) = match picked.split_first() {
-            Some((&first, rest)) if id == CommandId::Copy => (first, rest.to_vec()),
+            Some((&first, rest)) if matches!(id, CommandId::Copy | CommandId::RotateBody) => {
+                (first, rest.to_vec())
+            }
             _ => match self.one_body() {
                 Some(one) => (one, Vec::new()),
                 None => return,

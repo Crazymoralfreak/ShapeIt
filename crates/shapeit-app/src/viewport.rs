@@ -1502,7 +1502,10 @@ impl ViewportPanel {
             ui.separator();
         }
         if bodies >= 2 {
+            command(ui, CommandId::MoveBody, true);
+            command(ui, CommandId::RotateBody, true);
             command(ui, CommandId::Copy, true);
+            command(ui, CommandId::Mirror, true);
             command(ui, CommandId::Union, true);
             command(ui, CommandId::Subtract, true);
             command(ui, CommandId::Intersect, true);

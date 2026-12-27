@@ -122,6 +122,8 @@ pub enum Found {
     Command(CommandId),
     Script(PathBuf),
     Example(&'static str),
+    /// A part of the library, by its generator's id.
+    Part(&'static str),
 }
 
 fn number_text(value: f64) -> String {
@@ -328,6 +330,17 @@ fn found(tr: &Localizer, saved: &[Saved], query: &str) -> Vec<(String, String, F
         let label = tr.tr(example_key(key));
         if matches(query, &format!("{label} {example}")) {
             out.push((label, example.clone(), Found::Example(code)));
+        }
+    }
+    // The parts of the library, once something is typed: unasked they would
+    // only lengthen the list.
+    let words = query.trim().to_lowercase();
+    if !words.is_empty() {
+        let library = tr.tr("cmd-parts");
+        for part in shapeit_library::GENERATORS {
+            if crate::parts_ui::matches(tr, part, &words) {
+                out.push((tr.tr(part.label_key), library.clone(), Found::Part(part.id)));
+            }
         }
     }
     out
@@ -961,6 +974,7 @@ impl ShapeItApp {
         self.scripts.find = None;
         match found {
             Found::Command(id) => self.run_command(ctx, id),
+            Found::Part(id) => self.insert_part(id),
             Found::Example(code) => {
                 self.open_script_editor(None);
                 if let Some(editor) = &mut self.scripts.editor {
