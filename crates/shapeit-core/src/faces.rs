@@ -104,15 +104,23 @@ impl Body {
     /// `None` when the hole is not a plain one: the wall does not meet
     /// whole openings across its axis, as when another hole crosses it.
     fn unholed(&self, k: usize, base: [f64; 3], axis: [f64; 3], height: f64) -> Option<Unholed> {
+        let mesh = self.mesh(DISPLAY_TOLERANCE);
+        self.unholed_wall(&mesh, k, base, axis, height)
+    }
+
+    /// The same with the mesh whose face `k` is the hole's wall at hand.
+    fn unholed_wall(
+        &self,
+        mesh: &crate::Mesh,
+        k: usize,
+        base: [f64; 3],
+        axis: [f64; 3],
+        height: f64,
+    ) -> Option<Unholed> {
         let solid = match &self.shape {
             Shape::Exact(solid) => solid,
             Shape::Faceted(facets) => {
-                let wall: Vec<u32> = self
-                    .mesh(DISPLAY_TOLERANCE)
-                    .face_members(k)
-                    .into_iter()
-                    .map(|i| i as u32)
-                    .collect();
+                let wall: Vec<u32> = mesh.face_members(k).into_iter().map(|i| i as u32).collect();
                 let (facets, open) = facets.unholed(&wall, base, axis, height)?;
                 return Some(Unholed {
                     body: Body {
@@ -126,7 +134,7 @@ impl Body {
         let [shell] = solid.boundaries().as_slice() else {
             return None;
         };
-        let mut wall = self.mesh(DISPLAY_TOLERANCE).face_members(k);
+        let mut wall = mesh.face_members(k);
         let faces: Vec<&Face> = shell.face_iter().collect();
         let edges_of = |i: usize| {
             faces[i]
@@ -288,8 +296,11 @@ impl Body {
         // one boolean.
         let mut slabs: Option<(Body, Boolean)> = None;
         let mut round = Vec::new();
+        // One mesh for all the faces: making it is the long part.
+        let mesh = self.mesh(DISPLAY_TOLERANCE);
         for &at in points {
-            match self.face_kind(at, reach)?.1 {
+            let (k, kind) = self.face_kind_on(&mesh, at, reach)?;
+            match kind {
                 Kind::Flat => {
                     let (slab, operation) = self.slab(at, distance, reach)?;
                     slabs = Some(match slabs {
@@ -297,9 +308,12 @@ impl Body {
                         Some((all, _)) => (all.boolean(Boolean::Union, &slab)?, operation),
                     });
                 }
-                kind => round.push(kind),
+                kind => round.push((k, kind)),
             }
         }
+        // Filling a hole of a mesh leaves the numbers of the other faces,
+        // until a boolean gives them out anew.
+        let mut numbered = !self.is_exact() && slabs.is_none();
         let mut body = match slabs {
             Some((slab, operation)) => self.boolean(operation, &slab)?,
             None => self.clone(),
@@ -307,7 +321,7 @@ impl Body {
         // Holes of a mesh are filled one by one, which is cheap, and cut
         // again together: each boolean goes over the whole body.
         let mut tools: Vec<Body> = Vec::new();
-        for kind in round {
+        for (k, kind) in round {
             if let Kind::Round {
                 base,
                 axis,
@@ -319,6 +333,7 @@ impl Body {
                 let wide = Self::tube(*base, *axis, *height, 0.0, radius + distance.abs())?;
                 let near = |t: &Body| crate::body::overlap(t.bounding_box(), wide.bounding_box());
                 if *convex || tools.iter().any(near) {
+                    numbered &= tools.is_empty() && !*convex;
                     body = body.cut_all(&mut tools)?;
                 }
             }
@@ -351,12 +366,15 @@ impl Body {
                             let ring = Self::tube(base, axis, height, new, radius * 1.02 + 0.01)?;
                             body.boolean(Boolean::Difference, &ring)?
                         }
-                    } else if let Some(solid) = body
-                        .face_near(at_of(base, axis, radius, height))
-                        .and_then(|(k, _)| body.unholed(k, base, axis, height))
-                    {
+                    } else if let Some(solid) = if numbered {
+                        body.unholed_wall(&mesh, k, base, axis, height)
+                    } else {
+                        body.face_near(at_of(base, axis, radius, height))
+                            .and_then(|(k, _)| body.unholed(k, base, axis, height))
+                    } {
                         let tool = solid.tool(base, axis, height, new)?;
                         if solid.body.is_exact() {
+                            numbered = false;
                             solid.body.boolean(Boolean::Difference, &tool)?
                         } else {
                             tools.push(tool);
@@ -364,6 +382,7 @@ impl Body {
                         }
                     } else {
                         // A hole: filled, then cut again at the new radius.
+                        numbered = false;
                         body = body.cut_all(&mut tools)?;
                         let plug = Self::tube(base, axis, height, 0.0, radius * 1.02 + 0.01)?;
                         let filled = body.boolean(Boolean::Union, &plug)?;
