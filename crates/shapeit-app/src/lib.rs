@@ -1346,6 +1346,25 @@ impl ShapeItApp {
         }
     }
 
+    /// The notices lie over the view, so that one coming or going does not
+    /// move the picture.
+    fn notices_over(&mut self, ctx: &egui::Context, view: egui::Rect) {
+        if self.notices.is_empty() && self.fixing.offer.is_none() {
+            return;
+        }
+        // Below the bar of a sketch and the «show all» button.
+        let at = egui::pos2(view.center().x, view.top() + 56.0);
+        egui::Area::new(egui::Id::unique("notices"))
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(at)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width((view.width() - 48.0).clamp(240.0, 640.0));
+                    self.notices(ui);
+                });
+            });
+    }
+
     fn notices(&mut self, ui: &mut egui::Ui) {
         if let Some(body) = self.fixing.offer {
             let name = self.object_name(body);
@@ -1810,7 +1829,6 @@ impl ShapeItApp {
         egui::Panel::top("menu").show(ui, |ui| {
             self.top_bar(ui);
             self.newer_file_bar(ui);
-            self.notices(ui);
             self.proposal_bar(ui, &palette);
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_line(ui));
@@ -1873,6 +1891,7 @@ impl ShapeItApp {
             self.hint_overlay(&ctx, viewport_rect, &palette);
             self.toast_overlay(&ctx, viewport_rect);
         }
+        self.notices_over(&ctx, viewport_rect);
         self.shortcuts_window(&ctx);
         self.parts_window(&ctx, viewport_rect);
         self.export_card(&ctx, viewport_rect);
