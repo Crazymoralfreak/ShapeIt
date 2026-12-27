@@ -503,7 +503,7 @@ impl FeatureCard {
             symmetric: false,
             through: false,
             flip: false,
-            factor: "1.5".into(),
+            factor: "1".into(),
             scale_axes: [true; 3],
             combine: Combine::Auto,
             axis: axis.unwrap_or_else(|| "y".into()),

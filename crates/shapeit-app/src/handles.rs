@@ -333,7 +333,9 @@ fn by_axes(list: &mut Vec<Handle>) {
 }
 
 /// How far out, in arrow lengths, the grip of a pair of axes stands.
-const PAIR: f32 = 0.6;
+const PAIR: f32 = 0.9;
+/// And that of one axis, past the grips of the pairs.
+const SINGLE: f32 = 1.6;
 
 /// Whether the grip measures a drag up and to the right on the screen
 /// rather than along its own line: the scale grips of more than one axis.
@@ -834,7 +836,7 @@ pub fn on_screen(
         Grip::Scale { axes, .. } => match axes.iter().filter(|&&on| on).count() {
             3 => return Some((base, base)),
             2 => PAIR,
-            _ => 1.0,
+            _ => SINGLE,
         },
         _ => 1.0,
     };
