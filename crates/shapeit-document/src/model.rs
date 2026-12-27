@@ -419,6 +419,10 @@ pub struct BodyLook {
     /// Empty: the default name, "Body N".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// The number of a copy in its family, kept so that deleting another
+    /// copy does not rename this one; 0: not a copy.
+    #[serde(default, skip_serializing_if = "no_copy")]
+    pub copy: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
     /// Not picked in the view and not changed, until thawed.
@@ -445,6 +449,10 @@ pub struct BodyLook {
     /// What the body does in a print (plan Д-18).
     #[serde(default, skip_serializing_if = "PrintRole::is_part")]
     pub print: PrintRole,
+}
+
+fn no_copy(copy: &u32) -> bool {
+    *copy == 0
 }
 
 fn no_extruder(extruder: &u8) -> bool {
@@ -666,6 +674,19 @@ impl Default for Document {
     }
 }
 
+/// What a step that made a new body was copied from.
+fn copied_from(operation: &Operation) -> Option<StepId> {
+    match operation {
+        Operation::Copy { body, .. }
+        | Operation::Mirror {
+            body,
+            separate: true,
+            ..
+        } => Some(*body),
+        _ => None,
+    }
+}
+
 impl Document {
     pub fn new() -> Self {
         Self::default()
@@ -700,7 +721,50 @@ impl Document {
                 self.rollback = None;
             }
         }
+        self.number_copies();
         id
+    }
+
+    /// The body that the copy `id` is named after: what it was copied from,
+    /// back to the first one that is no copy or has a name of its own.
+    pub fn copy_root(&self, mut id: StepId) -> StepId {
+        let named = |id: StepId| self.looks.get(&id).is_some_and(|l| !l.name.is_empty());
+        let mut first = true;
+        while (first || !named(id))
+            && let Some(body) = self.step(id).and_then(|s| copied_from(&s.operation))
+        {
+            if body == id {
+                break;
+            }
+            id = body;
+            first = false;
+        }
+        id
+    }
+
+    /// Gives each copy that has none the next number of its family.
+    pub fn number_copies(&mut self) {
+        let copies: Vec<StepId> = self
+            .steps
+            .iter()
+            .filter(|s| copied_from(&s.operation).is_some())
+            .map(|s| s.id)
+            .collect();
+        let mut last: BTreeMap<StepId, u32> = BTreeMap::new();
+        for &id in &copies {
+            let number = self.looks.get(&id).map_or(0, |l| l.copy);
+            let most = last.entry(self.copy_root(id)).or_insert(1);
+            *most = (*most).max(number);
+        }
+        for id in copies {
+            if self.looks.get(&id).is_some_and(|l| l.copy != 0) {
+                continue;
+            }
+            let most = last.entry(self.copy_root(id)).or_insert(1);
+            *most += 1;
+            let number = *most;
+            self.look_mut(id).copy = number;
+        }
     }
 
     /// A step id not used yet.

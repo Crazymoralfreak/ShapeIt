@@ -169,9 +169,11 @@ fn read(reader: impl Read + Seek, newer_ok: bool) -> Result<(Document, Option<Ne
     };
     let document: Document = serde_json::from_value(value)
         .map_err(|e| FileError::Corrupt(format!("document.json: {e}")))?;
-    let document = document
+    let mut document = document
         .checked()
         .map_err(|e| FileError::Corrupt(format!("document.json: {e}")))?;
+    // Files from before copies kept their numbers.
+    document.number_copies();
     Ok((document, newer))
 }
 

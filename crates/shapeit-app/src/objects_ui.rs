@@ -111,45 +111,12 @@ pub fn name(tr: &Localizer, document: &Document, id: StepId) -> String {
     }
 }
 
-/// A copy, mirrored or not, goes by the name of what it was copied from,
-/// numbered on from the copies made of it before. A copy that was given a
-/// name of its own starts a family of its own.
+/// A copy, mirrored or not, goes by the name of what it was copied from and
+/// its own number. A copy that was given a name of its own starts a family
+/// of its own.
 fn copy_name(tr: &Localizer, document: &Document, id: StepId) -> String {
-    // What a step that made a new body was copied from.
-    let source = |operation: &Operation| match operation {
-        Operation::Copy { body, .. }
-        | Operation::Mirror {
-            body,
-            separate: true,
-            ..
-        } => Some(*body),
-        _ => None,
-    };
-    let named = |id: StepId| {
-        document
-            .looks
-            .get(&id)
-            .is_some_and(|look| !look.name.is_empty())
-    };
-    let original = |mut id: StepId| {
-        while !named(id)
-            && let Some(body) = document.step(id).and_then(|s| source(&s.operation))
-        {
-            if body == id {
-                break;
-            }
-            id = body;
-        }
-        id
-    };
-    let root = original(id);
-    let number = 2 + document
-        .steps
-        .iter()
-        .take_while(|s| s.id != id)
-        .filter(|s| s.id != root && source(&s.operation).is_some() && original(s.id) == root)
-        .count();
-    let base = name(tr, document, root);
+    let number = document.looks.get(&id).map_or(0, |look| look.copy).max(2);
+    let base = name(tr, document, document.copy_root(id));
     // «Bolt (2)» copied is «Bolt (3)», not «Bolt (2) (2)».
     let base = base
         .strip_suffix(')')
@@ -903,6 +870,20 @@ mod tests {
         assert_eq!(name(&tr, &d, copy), format!("{base} (3)"));
         // A copy given its own name starts a family of its own.
         d.looks.entry(mirrored).or_default().name = "Left".into();
-        assert_eq!(name(&tr, &d, copy), "Left (2)");
+        let left = step(
+            &mut d,
+            "model.copy",
+            json!({"body": shapeit_document::commands::body_id(mirrored), "offset": [160, 0, 0]}),
+        );
+        assert_eq!(name(&tr, &d, copy), "Left (3)");
+        assert_eq!(name(&tr, &d, left), "Left (4)");
+        // Deleting another copy leaves the numbers alone.
+        d.steps.retain(|s| s.id != mirrored && s.id != copy);
+        let another = step(
+            &mut d,
+            "model.copy",
+            json!({"body": body, "offset": [240, 0, 0]}),
+        );
+        assert_eq!(name(&tr, &d, another), format!("{base} (2)"));
     }
 }
