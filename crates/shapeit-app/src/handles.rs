@@ -161,10 +161,15 @@ impl Grip {
         }
     }
 
-    /// The scale a drag of `moved` gives, for a scale grip.
+    /// The scale a drag of `moved` gives, for a scale grip: out by the
+    /// reach doubles the body, back by it halves, so a pull the wrong way
+    /// never crushes a body to nothing.
     pub fn factor(&self, moved: f64) -> Option<f64> {
         match self {
-            Grip::Scale { reach, .. } if *reach > 0.0 => Some(((reach + moved) / reach).max(0.05)),
+            Grip::Scale { reach, .. } if *reach > 0.0 => {
+                let by = 1.0 + moved.abs() / reach;
+                Some(if moved < 0.0 { by.recip() } else { by }.max(0.05))
+            }
             _ => None,
         }
     }

@@ -2473,12 +2473,16 @@ fn a_scale_grip_and_a_hole_radius_grip_drive_their_cards() {
         unreachable!()
     };
     let before = volume(&h);
+    let grip = scale.grip.clone();
     drag(&mut h, scale.grip, reach);
     assert!(
         (volume(&h) - before * 8.0).abs() < before * 0.01,
         "{}",
         volume(&h)
     );
+    // Back by the reach halves, however far the pointer goes on.
+    assert_eq!(grip.factor(-reach), Some(0.5));
+    assert!(grip.factor(-3.0 * reach).unwrap() > 0.2);
 }
 
 #[test]
