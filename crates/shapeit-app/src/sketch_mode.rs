@@ -1997,7 +1997,11 @@ impl SketchMode {
                     ui.horizontal(|ui| {
                         let label = ui.label(tr.tr("sketch-text"));
                         let words = ui
-                            .add(egui::TextEdit::singleline(text).desired_width(160.0))
+                            .add(
+                                egui::TextEdit::singleline(text)
+                                    .desired_width(160.0)
+                                    .align(egui::Align2::LEFT_CENTER),
+                            )
                             .labelled_by(label.id);
                         if ui.memory(|m| m.focused().is_none()) {
                             words.request_focus();
@@ -2005,8 +2009,12 @@ impl SketchMode {
                     });
                     ui.horizontal(|ui| {
                         let label = ui.label(tr.tr("sketch-text-height"));
-                        ui.add(egui::TextEdit::singleline(height).desired_width(60.0))
-                            .labelled_by(label.id);
+                        ui.add(
+                            egui::TextEdit::singleline(height)
+                                .desired_width(60.0)
+                                .align(egui::Align2::LEFT_CENTER),
+                        )
+                        .labelled_by(label.id);
                     });
                     ui.horizontal(|ui| {
                         if ui.button(tr.tr("sketch-text-add")).clicked() {
@@ -2102,7 +2110,11 @@ impl SketchMode {
                         egui::Frame::popup(ui.style()).show(ui, |ui| {
                             let label = ui.label(tr.tr("sketch-dimension-value"));
                             let edit = ui
-                                .add(egui::TextEdit::singleline(text).desired_width(80.0))
+                                .add(
+                                    egui::TextEdit::singleline(text)
+                                        .desired_width(80.0)
+                                        .align(egui::Align2::LEFT_CENTER),
+                                )
                                 .labelled_by(label.id);
                             edit.request_focus();
                             if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -2316,8 +2328,12 @@ impl SketchMode {
                 let field = |ui: &mut egui::Ui, name: String, unit: &str, text: &mut String| {
                     ui.horizontal(|ui| {
                         let label = ui.label(name);
-                        ui.add(egui::TextEdit::singleline(text).desired_width(70.0))
-                            .labelled_by(label.id);
+                        ui.add(
+                            egui::TextEdit::singleline(text)
+                                .desired_width(70.0)
+                                .align(egui::Align2::LEFT_CENTER),
+                        )
+                        .labelled_by(label.id);
                         ui.label(unit);
                     });
                 };
