@@ -1569,6 +1569,25 @@ mod face_tools {
         assert!((volume(&grown) - want).abs() < 8.0, "{}", volume(&grown));
     }
 
+    /// Meshes that do not touch are put together without a boolean.
+    #[test]
+    fn a_mesh_takes_a_body_apart_from_it() {
+        let mesh = ok(plate().meshed_beside(&plate()));
+        let far = plate().translated([100.0, 0.0, 0.0]);
+        let both = ok(mesh.boolean(Boolean::Union, &far));
+        assert_eq!(both.face_count(), 12);
+        assert!((volume(&both) - 32_000.0).abs() < 1.0, "{}", volume(&both));
+        // And the result still combines.
+        let cut = ok(both.boolean(Boolean::Difference, &far));
+        assert!((volume(&cut) - 16_000.0).abs() < 1.0, "{}", volume(&cut));
+        let same = ok(mesh.boolean(Boolean::Difference, &far));
+        assert!((volume(&same) - 16_000.0).abs() < 1.0);
+        // One that touches is merged: the wall between them goes.
+        let beside = plate().translated([40.0, 0.0, 0.0]);
+        let joined = ok(mesh.boolean(Boolean::Union, &beside));
+        assert!(joined.face_count() < 12, "{}", joined.face_count());
+    }
+
     #[test]
     fn a_hole_is_deleted() {
         let filled = ok(holed().delete_faces(&[[25.0, 20.0, 5.0]], 0.5));

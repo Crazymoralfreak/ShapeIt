@@ -292,6 +292,18 @@ impl Body {
                 Err(e) => exact_error = Some(e),
             }
         }
+        // Meshes that are apart are simply put together, or one is left as
+        // it is: a boolean would go over every triangle of both.
+        // Bodies that touch are not apart: a union must merge them.
+        if (!self.is_exact() || !other.is_exact())
+            && clear(self.bounding_box(), other.bounding_box())
+        {
+            match operation {
+                Boolean::Union => return Body::together(&[self, other], self),
+                Boolean::Difference => return Ok(self.clone()),
+                Boolean::Intersection => {}
+            }
+        }
         let (a_min, a_max) = self.bounding_box();
         let (b_min, b_max) = other.bounding_box();
         let size = (0..3)
@@ -756,6 +768,11 @@ const SIMPLE: usize = 120;
 const TOUCH: f64 = 1e-3;
 
 /// Whether two boxes share any volume.
+/// Whether there is room between two boxes.
+fn clear((a_min, a_max): ([f64; 3], [f64; 3]), (b_min, b_max): ([f64; 3], [f64; 3])) -> bool {
+    (0..3).any(|i| a_min[i] > b_max[i] + 1e-3 || b_min[i] > a_max[i] + 1e-3)
+}
+
 pub(crate) fn overlap(
     (a_min, a_max): ([f64; 3], [f64; 3]),
     (b_min, b_max): ([f64; 3], [f64; 3]),
