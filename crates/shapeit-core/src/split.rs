@@ -13,22 +13,28 @@ fn bad(message: impl Into<String>) -> CoreError {
 impl Body {
     /// The body made `factor` times larger about the point `about`.
     pub fn scaled(&self, about: [f64; 3], factor: f64) -> Result<Body> {
+        self.scaled_along(about, factor, [true; 3])
+    }
+
+    /// The same along the `axes` marked alone: the others stay as they are.
+    pub fn scaled_along(&self, about: [f64; 3], factor: f64, axes: [bool; 3]) -> Result<Body> {
         if !factor.is_finite() || factor <= 1e-6 || factor > 1e6 {
             return Err(bad("the scale must be a number above zero"));
         }
         crate::body::check_position(about)?;
+        let by = axes.map(|on| if on { factor } else { 1.0 });
         let shape = match &self.shape {
             Shape::Exact(solid) => Shape::Exact(builder::scaled(
                 solid,
                 Point3::new(about[0], about[1], about[2]),
-                Vector3::new(factor, factor, factor),
+                Vector3::new(by[0], by[1], by[2]),
             )),
             Shape::Faceted(f) => {
-                let t = |i: usize| about[i] * (1.0 - factor);
+                let t = |i: usize| about[i] * (1.0 - by[i]);
                 Shape::Faceted(f.transformed([
-                    [factor, 0.0, 0.0, t(0)],
-                    [0.0, factor, 0.0, t(1)],
-                    [0.0, 0.0, factor, t(2)],
+                    [by[0], 0.0, 0.0, t(0)],
+                    [0.0, by[1], 0.0, t(1)],
+                    [0.0, 0.0, by[2], t(2)],
                 ]))
             }
         };
@@ -78,5 +84,28 @@ impl Body {
         let above = side(self.boolean(Boolean::Intersection, &half))?;
         let below = side(self.boolean(Boolean::Difference, &half))?;
         Ok((above, below))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod along_tests {
+    use super::*;
+
+    #[test]
+    fn a_body_is_stretched_along_the_marked_axes_alone() {
+        let cube = Primitive::Box {
+            size: [10.0, 10.0, 10.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let long = cube
+            .scaled_along([0.0; 3], 3.0, [true, false, false])
+            .unwrap();
+        let mass = long.mass_properties(0.01);
+        let (lo, hi) = (mass.min, mass.max);
+        for (i, want) in [30.0, 10.0, 10.0].into_iter().enumerate() {
+            assert!((hi[i] - lo[i] - want).abs() < 1e-6, "{lo:?} {hi:?}");
+        }
     }
 }

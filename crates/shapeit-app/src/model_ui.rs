@@ -2830,12 +2830,12 @@ impl ShapeItApp {
                 let turn = DMat4::from_axis_angle(DVec3::AXES[(*axis).min(2)], value.to_radians());
                 (*body, about(*centre, turn))
             }
-            Grip::Scale { body, centre, .. } => {
+            Grip::Scale {
+                body, centre, axes, ..
+            } => {
                 let factor = grip.factor(value)?;
-                (
-                    *body,
-                    about(*centre, DMat4::from_scale(DVec3::splat(factor))),
-                )
+                let by = axes.map(|on| if on { factor } else { 1.0 });
+                (*body, about(*centre, DMat4::from_scale(DVec3::from(by))))
             }
             _ => return None,
         };
@@ -3379,8 +3379,12 @@ impl ShapeItApp {
                 } else {
                     &mut card.distance
                 };
-                let changed = *field != text;
+                let mut changed = *field != text;
                 *field = text;
+                if let crate::handles::Grip::Scale { axes, .. } = grip {
+                    changed |= card.scale_axes != axes;
+                    card.scale_axes = axes;
+                }
                 if !matches!(card.kind, crate::feature_card::Kind::Copy { .. })
                     && let Some(live) = live
                 {

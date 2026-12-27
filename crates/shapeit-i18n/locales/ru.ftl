@@ -1024,6 +1024,7 @@ feature-rotate-axis = Вокруг оси
 cmd-copy = Копия
 cmd-scale = Масштаб
 cmd-split = Разрезать объект
+feature-scale-axes = По осям
 feature-factor = Во сколько раз
 feature-copy-direction = Куда сдвинуть
 feature-split-plane = Поперёк оси

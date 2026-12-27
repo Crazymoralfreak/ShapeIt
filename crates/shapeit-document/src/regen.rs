@@ -847,10 +847,11 @@ fn apply(
             bodies,
             about,
             factor,
+            axes,
         } => {
             for id in bodies {
                 let body = before.get(id).ok_or_else(|| missing(*id))?;
-                after.insert(*id, body.scaled(*about, *factor)?);
+                after.insert(*id, body.scaled_along(*about, *factor, *axes)?);
             }
         }
         Operation::Copy { body, offset, .. } => {

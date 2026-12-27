@@ -24,6 +24,8 @@ pub(crate) enum Place {
     Scale {
         about: [f64; 3],
         factor: f64,
+        #[serde(default = "crate::model::every_axis")]
+        axes: [bool; 3],
     },
 }
 
@@ -40,9 +42,14 @@ impl Place {
                 axis,
                 degrees: -degrees,
             },
-            Place::Scale { about, factor } => Place::Scale {
+            Place::Scale {
+                about,
+                factor,
+                axes,
+            } => Place::Scale {
                 about,
                 factor: 1.0 / factor,
+                axes,
             },
         }
     }
@@ -55,7 +62,11 @@ impl Place {
                 axis,
                 degrees,
             } => body.rotated(about, axis, degrees),
-            Place::Scale { about, factor } => body.scaled(about, factor),
+            Place::Scale {
+                about,
+                factor,
+                axes,
+            } => body.scaled_along(about, factor, axes),
         }
     }
 }
@@ -103,11 +114,13 @@ fn placed(step: &Step, before: &Bodies) -> Option<(Vec<StepId>, Vec<Place>)> {
             bodies,
             about,
             factor,
+            axes,
         } => Some((
             bodies.clone(),
             vec![Place::Scale {
                 about: *about,
                 factor: *factor,
+                axes: *axes,
             }],
         )),
         Operation::Mate { bodies, mates } => {

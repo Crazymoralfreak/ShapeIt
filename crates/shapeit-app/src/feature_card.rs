@@ -284,6 +284,8 @@ pub struct FeatureCard {
     pub flip: bool,
     /// How many times larger a scale makes the body.
     pub factor: String,
+    /// The axes the factor of scaling applies to.
+    pub scale_axes: [bool; 3],
     pub combine: Combine,
     /// `x`, `y` or the id of a sketch line.
     pub axis: String,
@@ -496,6 +498,7 @@ impl FeatureCard {
             through: false,
             flip: false,
             factor: "1.5".into(),
+            scale_axes: [true; 3],
             combine: Combine::Auto,
             axis: axis.unwrap_or_else(|| "y".into()),
             anchor: None,
@@ -719,6 +722,7 @@ impl FeatureCard {
                         "bodies": [format!("b{}", body.0)],
                         "factor": self.factor.trim(),
                         "about": centre,
+                        "axes": self.scale_axes.map(u8::from),
                     }),
                 );
             }
@@ -974,7 +978,25 @@ impl FeatureCard {
                     ),
                     Kind::Mirror { .. } => self.mirror_fields(ui, tr),
                     Kind::Scale { .. } => {
-                        Self::number_field(ui, &tr.tr("feature-factor"), &mut self.factor)
+                        let typed =
+                            Self::number_field(ui, &tr.tr("feature-factor"), &mut self.factor);
+                        ui.horizontal(|ui| {
+                            ui.label(tr.tr("feature-scale-axes"));
+                            let mut ticked = false;
+                            for (i, name) in ["X", "Y", "Z"].into_iter().enumerate() {
+                                let on = self.scale_axes[i];
+                                // The last axis cannot be taken away.
+                                let last =
+                                    on && self.scale_axes.iter().filter(|&&a| a).count() == 1;
+                                if ui.selectable_label(on, name).clicked() && !last {
+                                    self.scale_axes[i] = !on;
+                                    ticked = true;
+                                }
+                            }
+                            ticked
+                        })
+                        .inner
+                            || typed
                     }
                     Kind::Rotate { centre, .. } => {
                         let label = tr.tr("feature-rotate-axis");

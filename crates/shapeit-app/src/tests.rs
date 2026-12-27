@@ -2483,6 +2483,37 @@ fn a_scale_grip_and_a_hole_radius_grip_drive_their_cards() {
     // Back by the reach halves, however far the pointer goes on.
     assert_eq!(grip.factor(-reach), Some(0.5));
     assert!(grip.factor(-3.0 * reach).unwrap() > 0.2);
+
+    // Scaling alone brings a grip for each axis and pair of them: the one of
+    // X doubles the width and leaves the rest.
+    h.state_mut().workspace.select(Some(block), false);
+    let shown = crate::handles::shown(
+        &h.state().workspace,
+        true,
+        Some(shapeit_commands::CommandId::Scale),
+    );
+    assert_eq!(shown.len(), 7);
+    let (x, reach) = shown
+        .iter()
+        .find_map(|g| match g.grip {
+            Grip::Scale {
+                axes: [true, false, false],
+                reach,
+                ..
+            } => Some((g.grip.clone(), reach)),
+            _ => None,
+        })
+        .unwrap();
+    let size = |h: &Harness<'static, ShapeItApp>| {
+        let m = h.state().workspace.built.mass[&block];
+        [0, 1, 2].map(|i| m.max[i] - m.min[i])
+    };
+    let before = size(&h);
+    drag(&mut h, x, reach);
+    let after = size(&h);
+    assert!((after[0] - before[0] * 2.0).abs() < 0.1, "{after:?}");
+    assert!((after[1] - before[1]).abs() < 0.1, "{after:?}");
+    assert!((after[2] - before[2]).abs() < 0.1, "{after:?}");
 }
 
 #[test]

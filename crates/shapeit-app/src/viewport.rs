@@ -743,6 +743,7 @@ impl ViewportPanel {
         {
             let (o, d) = view.ray_of(local(at));
             if let Some(handle) = handles.get(i)
+                && let handle = &Self::measuring(handle, &view)
                 && let Some(t) = if handle.ring {
                     crate::handles::turn(handle, o, d)
                 } else {
@@ -1136,6 +1137,23 @@ impl ViewportPanel {
             actions.push(ViewportAction::Help);
         }
         actions
+    }
+
+    /// The handle as its drag is measured: a scale grip of several axes
+    /// grows up and to the right, wherever the body is seen from.
+    fn measuring(handle: &crate::handles::Handle, view: &View<'_>) -> crate::handles::Handle {
+        let mut handle = handle.clone();
+        if crate::handles::measured_upright(&handle.grip) {
+            let (from, ahead) = view.ray_of(DVec2::ZERO);
+            let (to, other) = view.ray_of(DVec2::new(1.0, -1.0));
+            // Where both rays are as deep as the grip.
+            let depth = (handle.origin - from).dot(ahead);
+            let way = (to + other * depth) - (from + ahead * depth);
+            if let Some(way) = way.try_normalize() {
+                handle.direction = way;
+            }
+        }
+        handle
     }
 
     /// A value by the pointer during a drag.

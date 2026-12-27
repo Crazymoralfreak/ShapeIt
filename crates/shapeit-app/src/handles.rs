@@ -116,6 +116,8 @@ pub enum Grip {
         body: StepId,
         centre: [f64; 3],
         reach: f64,
+        /// The axes the grip scales along: one, two, or all three.
+        axes: [bool; 3],
     },
 }
 
@@ -267,7 +269,62 @@ pub fn shown(workspace: &Workspace, manipulator: bool, tool: Option<CommandId>) 
         Some(_) => for_tool(whole, tool),
         None => whole,
     });
+    if tool == Some(CommandId::Scale) {
+        by_axes(&mut list);
+    }
     list
+}
+
+/// Scaling taken in hand on its own: beside the grip in the middle, one for
+/// each axis and one for each pair of them.
+fn by_axes(list: &mut Vec<Handle>) {
+    let Some(all) = list
+        .iter()
+        .find(|h| matches!(h.grip, Grip::Scale { .. }))
+        .cloned()
+    else {
+        return;
+    };
+    let Grip::Scale {
+        body,
+        centre,
+        reach,
+        ..
+    } = all.grip
+    else {
+        return;
+    };
+    for (axes, tint) in [
+        ([true, false, false], 0),
+        ([false, true, false], 1),
+        ([false, false, true], 2),
+        // A pair takes the colour of the axis it leaves alone.
+        ([false, true, true], 0),
+        ([true, false, true], 1),
+        ([true, true, false], 2),
+    ] {
+        let way: DVec3 = (0..3).filter(|&i| axes[i]).map(|i| DVec3::AXES[i]).sum();
+        list.push(Handle {
+            grip: Grip::Scale {
+                body,
+                centre,
+                reach,
+                axes,
+            },
+            direction: way.normalize(),
+            tint,
+            ..all.clone()
+        });
+    }
+}
+
+/// How far out, in arrow lengths, the grip of a pair of axes stands.
+const PAIR: f32 = 0.6;
+
+/// Whether the grip measures a drag up and to the right on the screen
+/// rather than along its own line: the scale grips of more than one axis.
+pub fn measured_upright(grip: &Grip) -> bool {
+    matches!(grip, Grip::Scale { axes, .. } if axes.iter().filter(|&&on| on).count() > 1)
 }
 
 /// The handles of what is selected.
@@ -551,6 +608,7 @@ fn body_handles(workspace: &Workspace, body: StepId) -> Vec<Handle> {
                 body,
                 centre: origin.to_array(),
                 reach: out.length(),
+                axes: [true; 3],
             },
             // By the middle like the arrows, a fixed way out on the
             // screen: a far corner of a long part is not to be hunted for.
@@ -705,11 +763,16 @@ pub fn on_screen(
     if towards < 0.05 {
         return None;
     }
-    // The scale grip sits in the middle, where no arrow or ring crosses it.
-    if matches!(handle.grip, Grip::Scale { .. }) {
-        return Some((base, base));
-    }
-    Some((base, base + along * ARROW * look.size))
+    let out = match handle.grip {
+        // Even scaling sits in the middle, where no arrow or ring crosses it.
+        Grip::Scale { axes, .. } => match axes.iter().filter(|&&on| on).count() {
+            3 => return Some((base, base)),
+            2 => PAIR,
+            _ => 1.0,
+        },
+        _ => 1.0,
+    };
+    Some((base, base + along * ARROW * out * look.size))
 }
 
 /// The room the chips of the handles take on screen.

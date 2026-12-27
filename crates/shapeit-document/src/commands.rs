@@ -132,6 +132,7 @@ const BODY_SPECS: &[Spec] = &[
             arg("bodies", "bodies", ""),
             arg("factor", "number", ""),
             optional("about", "vector", "mm", "[0,0,0]"),
+            optional("axes", "vector", "", "[1,1,1]"),
         ],
     },
     Spec {
@@ -576,11 +577,18 @@ pub fn operation(document: &Document, name: &str, args: &Value) -> Result<Operat
             axis: vector(spec, args, "axis", [0.0, 0.0, 1.0])?,
             about: vector(spec, args, "about", [0.0; 3])?,
         }),
-        "model.scale" => Ok(Operation::Scale {
-            bodies: bodies(document, spec, args, "bodies")?,
-            factor: n("factor")?,
-            about: vector(spec, args, "about", [0.0; 3])?,
-        }),
+        "model.scale" => {
+            let axes = vector(spec, args, "axes", [1.0; 3])?.map(|v| v != 0.0);
+            if axes == [false; 3] {
+                return Err(CommandError::new("bad_argument", "no axis to scale along"));
+            }
+            Ok(Operation::Scale {
+                bodies: bodies(document, spec, args, "bodies")?,
+                factor: n("factor")?,
+                about: vector(spec, args, "about", [0.0; 3])?,
+                axes,
+            })
+        }
         "model.copy" => Ok(Operation::Copy {
             body: body(document, args.get("body").unwrap_or(&Value::Null), "body")?,
             offset: vector(spec, args, "offset", [0.0; 3])?,

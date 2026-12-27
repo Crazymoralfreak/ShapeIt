@@ -20,6 +20,15 @@ pub(crate) fn none(value: &f64) -> bool {
     *value == 0.0
 }
 
+/// Scaling is even unless told otherwise.
+pub(crate) fn every_axis() -> [bool; 3] {
+    [true; 3]
+}
+
+fn is_every_axis(axes: &[bool; 3]) -> bool {
+    *axes == every_axis()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct StepId(pub u64);
@@ -55,6 +64,9 @@ pub enum Operation {
         bodies: Vec<StepId>,
         about: [f64; 3],
         factor: f64,
+        /// The axes scaled; the others stay as they are.
+        #[serde(default = "every_axis", skip_serializing_if = "is_every_axis")]
+        axes: [bool; 3],
     },
     /// A copy of `body` moved by `offset`: a new body.
     Copy {

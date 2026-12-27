@@ -1018,6 +1018,7 @@ feature-rotate-axis = Round axis
 cmd-copy = Copy
 cmd-scale = Scale
 cmd-split = Split body
+feature-scale-axes = Along
 feature-factor = Times larger
 feature-copy-direction = Move it along
 feature-split-plane = Across axis
