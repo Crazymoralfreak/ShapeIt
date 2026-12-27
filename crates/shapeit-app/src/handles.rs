@@ -700,6 +700,10 @@ pub fn on_screen(
     if towards < 0.05 {
         return None;
     }
+    // The scale grip sits in the middle, where no arrow or ring crosses it.
+    if matches!(handle.grip, Grip::Scale { .. }) {
+        return Some((base, base));
+    }
     Some((base, base + along * ARROW * look.size))
 }
 

@@ -21,6 +21,8 @@ use crate::mesh::Mesh;
 /// Points of a fitted circle, sphere or cylinder this far from it, relative
 /// to its size, still lie on it.
 const FIT: f64 = 1e-6;
+/// The largest radius of a round face, in sizes of the face itself.
+const FLATTEST: f64 = 1e3;
 
 /// Gauss–Legendre nodes and weights on [-1, 1], 8 points.
 const GAUSS: [(f64, f64); 8] = [
@@ -402,7 +404,7 @@ fn face_shape(face: &Face, polygon: &PolygonMesh, size: f64) -> (FaceShape, f64)
             let on = points.iter().all(|(p, _)| {
                 (flat(p - centre).magnitude() - radius).abs() <= tolerance.max(radius * FIT)
             });
-            if on && radius > tolerance {
+            if on && radius > tolerance && radius < size * FLATTEST {
                 let along: Vec<f64> = points.iter().map(|(p, _)| (p - centre).dot(axis)).collect();
                 let lo = along.iter().copied().fold(f64::INFINITY, f64::min);
                 let hi = along.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -780,6 +782,19 @@ pub(crate) fn fit_triangles(
         d > slack || d < -slack.max(radius * 4e-2)
     };
     if radius < 1e-3 || flat.iter().any(strays) {
+        return None;
+    }
+    // A wall a thousand times wider round than it is large is flat for all
+    // purposes: a face a hair off its plane is not a cylinder kilometres
+    // across, for all that every corner is on one.
+    let mut extent = 0.0_f64;
+    for axis_of in 0..3 {
+        let values = corners.iter().map(|p| [p.x, p.y, p.z][axis_of]);
+        let lo = values.clone().fold(f64::INFINITY, f64::min);
+        let hi = values.fold(f64::NEG_INFINITY, f64::max);
+        extent = extent.max(hi - lo);
+    }
+    if radius > extent * FLATTEST {
         return None;
     }
     let along: Vec<f64> = corners.iter().map(|p| (p - origin).dot(axis)).collect();
@@ -1210,5 +1225,23 @@ mod axis_tests {
             ..piece(Vector3::new(0.0, 0.0, 1.0))
         };
         assert!(!one_wall(&mesh, &up, &wider, [0, 1]));
+    }
+}
+
+#[cfg(test)]
+mod flat_tests {
+    use super::*;
+
+    #[test]
+    fn a_face_a_hair_off_its_plane_is_not_a_vast_cylinder() {
+        // A strip 20 by 20 whose middle stands a ten thousandth up.
+        let mut mesh = Mesh::default();
+        for x in [0.0_f32, 10.0, 20.0] {
+            let z = if x == 10.0 { 1e-4 } else { 0.0 };
+            mesh.positions.push([x, 0.0, z]);
+            mesh.positions.push([x, 20.0, z]);
+        }
+        mesh.indices = vec![0, 2, 3, 0, 3, 1, 2, 4, 5, 2, 5, 3];
+        assert!(fit_triangles(&mesh, 0..4, None).is_none());
     }
 }

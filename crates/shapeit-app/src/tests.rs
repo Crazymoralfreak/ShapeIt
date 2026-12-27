@@ -9237,7 +9237,10 @@ fn the_manipulator_of_a_picked_edge_moves_turns_and_scales_by_the_mouse() {
         } else {
             let (base, tip) =
                 crate::handles::on_screen(&handle, Default::default(), &screen).unwrap();
-            (tip, tip + (tip - base).normalized() * 40.0)
+            // The scale grip is in the middle: it is pulled the way it
+            // scales, not along an arrow drawn.
+            let way = screen(handle.origin + handle.direction).unwrap() - base;
+            (tip, tip + way.normalized() * 40.0)
         };
         let press = |h: &mut Harness<'static, ShapeItApp>, at: egui::Pos2, pressed: bool| {
             h.event(egui::Event::PointerButton {
