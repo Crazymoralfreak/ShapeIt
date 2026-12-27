@@ -1548,6 +1548,27 @@ mod face_tools {
         );
     }
 
+    /// The holes of a mesh are filled one by one and cut again together.
+    #[test]
+    fn several_holes_of_a_mesh_grow_at_once() {
+        let hole = Hole {
+            diameter: 6.0,
+            depth: None,
+            flat: false,
+            head: None,
+        };
+        let two = ok(ok(plate().hole([10.0, 20.0, 10.0], &hole, 0.5)).hole(
+            [30.0, 20.0, 10.0],
+            &hole,
+            0.5,
+        ));
+        let mesh = ok(two.meshed_beside(&two));
+        assert!(!mesh.is_exact());
+        let grown = ok(mesh.offset_faces(&[[13.0, 20.0, 5.0], [33.0, 20.0, 5.0]], -1.0, 0.5));
+        let want = 16_000.0 - 2.0 * PI * 16.0 * 10.0;
+        assert!((volume(&grown) - want).abs() < 8.0, "{}", volume(&grown));
+    }
+
     #[test]
     fn a_hole_is_deleted() {
         let filled = ok(holed().delete_faces(&[[25.0, 20.0, 5.0]], 0.5));

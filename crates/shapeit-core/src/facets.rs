@@ -266,13 +266,14 @@ impl Facets {
         let within = |a: u32, b: u32| rim.contains(&(a, b)) || rim.contains(&(b, a));
         // The bottom of a blind hole: a face whose every outer side is the
         // wall's.
-        for face in 0..self.face_count {
+        let mut of_face: std::collections::BTreeMap<u32, Vec<usize>> = Default::default();
+        for (i, &face) in self.faces.iter().enumerate() {
+            of_face.entry(face).or_default().push(i);
+        }
+        for (face, own) in of_face {
             if wall.contains(&face) {
                 continue;
             }
-            let own: Vec<usize> = (0..self.triangles.len())
-                .filter(|&i| self.faces[i] == face)
-                .collect();
             let edges: std::collections::HashSet<(u32, u32)> = own
                 .iter()
                 .flat_map(|&i| sides(&self.triangles[i]))

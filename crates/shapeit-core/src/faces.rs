@@ -304,7 +304,24 @@ impl Body {
             Some((slab, operation)) => self.boolean(operation, &slab)?,
             None => self.clone(),
         };
+        // Holes of a mesh are filled one by one, which is cheap, and cut
+        // again together: each boolean goes over the whole body.
+        let mut tools: Vec<Body> = Vec::new();
         for kind in round {
+            if let Kind::Round {
+                base,
+                axis,
+                radius,
+                height,
+                convex,
+            } = &kind
+            {
+                let wide = Self::tube(*base, *axis, *height, 0.0, radius + distance.abs())?;
+                let near = |t: &Body| crate::body::overlap(t.bounding_box(), wide.bounding_box());
+                if *convex || tools.iter().any(near) {
+                    body = body.cut_all(&mut tools)?;
+                }
+            }
             body = match kind {
                 Kind::Flat => body,
                 Kind::Round {
@@ -338,11 +355,16 @@ impl Body {
                         .face_near(at_of(base, axis, radius, height))
                         .and_then(|(k, _)| body.unholed(k, base, axis, height))
                     {
-                        solid
-                            .body
-                            .boolean(Boolean::Difference, &solid.tool(base, axis, height, new)?)?
+                        let tool = solid.tool(base, axis, height, new)?;
+                        if solid.body.is_exact() {
+                            solid.body.boolean(Boolean::Difference, &tool)?
+                        } else {
+                            tools.push(tool);
+                            solid.body
+                        }
                     } else {
                         // A hole: filled, then cut again at the new radius.
+                        body = body.cut_all(&mut tools)?;
                         let plug = Self::tube(base, axis, height, 0.0, radius * 1.02 + 0.01)?;
                         let filled = body.boolean(Boolean::Union, &plug)?;
                         filled.boolean(
@@ -353,7 +375,21 @@ impl Body {
                 }
             };
         }
-        Ok(body)
+        body.cut_all(&mut tools)
+    }
+
+    /// Cuts all the `tools`, clear of each other, and empties the list.
+    fn cut_all(&self, tools: &mut Vec<Body>) -> Result<Body> {
+        let done = match tools.as_slice() {
+            [] => self.clone(),
+            [one] => self.boolean(Boolean::Difference, one)?,
+            many => {
+                let all = Body::together(&many.iter().collect::<Vec<_>>(), self)?;
+                self.boolean(Boolean::Difference, &all)?
+            }
+        };
+        tools.clear();
+        Ok(done)
     }
 
     /// Moves the round hole whose face is at `at`, keeping its size: the

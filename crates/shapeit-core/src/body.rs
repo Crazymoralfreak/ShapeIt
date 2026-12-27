@@ -756,7 +756,10 @@ const SIMPLE: usize = 120;
 const TOUCH: f64 = 1e-3;
 
 /// Whether two boxes share any volume.
-fn overlap((a_min, a_max): ([f64; 3], [f64; 3]), (b_min, b_max): ([f64; 3], [f64; 3])) -> bool {
+pub(crate) fn overlap(
+    (a_min, a_max): ([f64; 3], [f64; 3]),
+    (b_min, b_max): ([f64; 3], [f64; 3]),
+) -> bool {
     (0..3).all(|i| a_min[i] < b_max[i] && b_min[i] < a_max[i])
 }
 
