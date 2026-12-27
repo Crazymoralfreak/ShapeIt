@@ -206,7 +206,7 @@ impl Body {
             .face_near_on(mesh, at)
             .ok_or_else(|| bad("the body has no faces"))?;
         if gap > reach {
-            return Err(bad("no face of the body is at the point given"));
+            return Err(lost());
         }
         match self.measure_on(Element::Face(k), mesh)?.measure {
             Measure::Face {
@@ -510,4 +510,12 @@ impl Body {
         }
         Ok(body)
     }
+}
+
+/// What is said when the point a step was made at has no face any more.
+pub(crate) fn lost() -> CoreError {
+    CoreError::new(
+        ErrorKind::MissingFace,
+        "no face of the body is at the point given",
+    )
 }

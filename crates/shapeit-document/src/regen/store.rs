@@ -53,7 +53,7 @@ struct Done {
     plane: Option<SketchPlane>,
 }
 
-const KINDS: [ErrorKind; 7] = [
+const KINDS: [ErrorKind; 8] = [
     ErrorKind::InvalidInput,
     ErrorKind::Unsupported,
     ErrorKind::InvalidResult,
@@ -61,6 +61,7 @@ const KINDS: [ErrorKind; 7] = [
     ErrorKind::TimedOut,
     ErrorKind::Cancelled,
     ErrorKind::MissingBody,
+    ErrorKind::MissingFace,
 ];
 
 fn application() -> String {

@@ -24,6 +24,9 @@ pub enum ErrorKind {
     /// The step names a body that is not there at that point of the
     /// history: deleted, used up by a boolean, or never made.
     MissingBody,
+    /// The face a step was made on is not where the step says: a change
+    /// further back has moved or removed it.
+    MissingFace,
 }
 
 impl ErrorKind {
@@ -37,6 +40,7 @@ impl ErrorKind {
             Self::TimedOut => "core-error-timed-out",
             Self::Cancelled => "core-error-cancelled",
             Self::MissingBody => "core-error-missing-body",
+            Self::MissingFace => "core-error-missing-face",
         }
     }
 
@@ -50,6 +54,7 @@ impl ErrorKind {
             Self::TimedOut => "core-hint-timed-out",
             Self::Cancelled => "core-hint-cancelled",
             Self::MissingBody => "core-hint-missing-body",
+            Self::MissingFace => "core-hint-missing-face",
         }
     }
 }

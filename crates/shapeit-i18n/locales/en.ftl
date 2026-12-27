@@ -302,7 +302,9 @@ diff-changed = ~ { $name }: volume { $before } → { $after } mm³; faces new { 
 diff-added = + { $name }: a new body
 diff-removed = − { $name }: the body is gone
 diff-none = No differences.
+core-error-missing-face = The face this step was made on was not found.
 core-error-missing-body = The step names a body that is not there at that point.
+core-hint-missing-face = Edit the step and pick the face again.
 core-hint-missing-body = Undo the delete or boolean that used the body up, or pick another body.
 
 ## Picking in the viewport

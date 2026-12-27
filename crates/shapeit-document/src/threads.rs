@@ -133,7 +133,7 @@ pub fn noted_on<M: std::borrow::Borrow<Mesh>>(
                         .or_insert_with(|| solid.mesh(DISPLAY_TOLERANCE)),
                 };
                 solid
-                    .thread_place_on(mesh, at.to_array(), &thread, 0.5)
+                    .thread_place_followed(mesh, at.to_array(), &thread, 0.5)
                     .ok()
             });
             if let Some(key) = key {

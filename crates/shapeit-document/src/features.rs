@@ -1141,7 +1141,7 @@ pub(crate) fn apply_body(
                     solid.threaded_with_gap(*face, &thread, *gap, reach)
                 } else {
                     // Only a note: the face must still be able to take it.
-                    solid.thread_place(*face, &thread, reach)?;
+                    solid.thread_place_kept(*face, &thread, reach)?;
                     Ok(solid.clone())
                 }
             }

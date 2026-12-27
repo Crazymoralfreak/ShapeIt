@@ -224,21 +224,7 @@ impl Body {
         if length.is_some_and(|l| !(l.is_finite() && l >= pitch)) {
             return Err(bad("a thread is at least one pitch long"));
         }
-        let fits = |radius: f64, convex: bool| {
-            let across = 2.0 * radius;
-            if convex && (across > diameter + 0.2 * pitch || across < diameter - 1.2 * pitch) {
-                return Err(bad(format!(
-                    "the rod is ⌀{across:.2}: this thread needs about ⌀{diameter}"
-                )));
-            }
-            if !convex && (across > diameter - 0.1 * pitch || across < diameter - 1.6 * pitch) {
-                return Err(bad(format!(
-                    "the hole is ⌀{across:.2}: this thread needs about ⌀{:.2}",
-                    diameter - pitch
-                )));
-            }
-            Ok(())
-        };
+        let fits = |radius, convex| wall_fits(radius, convex, thread);
         let at_point = self.face_kind_on(mesh, at, reach).and_then(|found| {
             let Kind::Round {
                 base,
@@ -285,6 +271,84 @@ impl Body {
         })
     }
 
+    /// [`Self::thread_place`] for a step being built again: when the point
+    /// has no fitting wall any more, the hole or rod may have been moved a
+    /// little. The only round wall of the right size within a diameter of
+    /// the point is then the one meant; two are a question to ask, not to
+    /// guess.
+    pub fn thread_place_kept(
+        &self,
+        at: [f64; 3],
+        thread: &Thread,
+        reach: f64,
+    ) -> Result<ThreadPlace> {
+        self.thread_place_followed(self.shown(), at, thread, reach)
+    }
+
+    /// The same with the mesh at [`DISPLAY_TOLERANCE`] at hand.
+    pub fn thread_place_followed(
+        &self,
+        mesh: &crate::Mesh,
+        at: [f64; 3],
+        thread: &Thread,
+        reach: f64,
+    ) -> Result<ThreadPlace> {
+        self.thread_place_on(mesh, at, thread, reach)
+            .or_else(|error| {
+                self.moved_wall(mesh, at, thread)
+                    .and_then(|near| self.thread_place_on(mesh, near, thread, reach).ok())
+                    .ok_or(error)
+            })
+    }
+
+    /// A point on the one round wall near `at` that takes `thread`.
+    fn moved_wall(&self, mesh: &crate::Mesh, at: [f64; 3], thread: &Thread) -> Option<[f64; 3]> {
+        if !(thread.diameter.is_finite() && thread.diameter > 0.0) {
+            return None;
+        }
+        let point = Point3::new(at[0], at[1], at[2]);
+        let mut found: Option<(Point3, Vector3, Point3)> = None;
+        for k in 0..mesh.faces.len() {
+            let Some(wall) = fit_cylinder(mesh, &[k]) else {
+                continue;
+            };
+            let to = point - wall.base;
+            let along = to.dot(wall.axis);
+            let radial = to - wall.axis * along;
+            let held = along.clamp(0.0, wall.height);
+            let gap = (radial.magnitude() - wall.radius).hypot(along - held);
+            if gap > thread.diameter {
+                continue;
+            }
+            let base = [wall.base.x, wall.base.y, wall.base.z];
+            let axis = [wall.axis.x, wall.axis.y, wall.axis.z];
+            let Ok(convex) = bulges(mesh, k, base, axis) else {
+                continue;
+            };
+            if wall_fits(wall.radius, convex, thread).is_err() {
+                continue;
+            }
+            // Pieces of one wall share the axis; another axis is another
+            // wall.
+            if let Some((other, direction, _)) = found {
+                let apart = wall.base - other;
+                let off = (apart - direction * apart.dot(direction)).magnitude();
+                if off > 0.05 || wall.axis.dot(direction).abs() < 0.999 {
+                    return None;
+                }
+                continue;
+            }
+            let out = if radial.magnitude() > 1e-9 {
+                radial.normalize()
+            } else {
+                any_across(wall.axis)
+            };
+            let near = wall.base + wall.axis * held + out * wall.radius;
+            found = Some((wall.base, wall.axis, near));
+        }
+        found.map(|(_, _, p)| [p.x, p.y, p.z])
+    }
+
     /// The body with the turns of `thread` cut into the round face at `at`.
     pub fn threaded(&self, at: [f64; 3], thread: &Thread, reach: f64) -> Result<Body> {
         self.threaded_with_gap(at, thread, 0.0, reach)
@@ -302,12 +366,42 @@ impl Body {
         if !(gap.is_finite() && gap >= 0.0 && gap <= thread.pitch / 2.0) {
             return Err(bad("the gap must be from 0 to half the pitch"));
         }
-        let place = self.thread_place(at, thread, reach)?;
+        let place = self.thread_place_kept(at, thread, reach)?;
         let cutter = cutter(&place, thread, gap)?;
         let axis = Vector3::new(place.axis[0], place.axis[1], place.axis[2]).normalize();
         let cutter = cutter.z_onto(axis)?.translated(place.base);
         self.boolean(Boolean::Difference, &cutter)
     }
+}
+
+/// Whether a round wall of `radius` can take `thread`.
+fn wall_fits(radius: f64, convex: bool, thread: &Thread) -> Result<()> {
+    let Thread {
+        diameter, pitch, ..
+    } = *thread;
+    let across = 2.0 * radius;
+    if convex && (across > diameter + 0.2 * pitch || across < diameter - 1.2 * pitch) {
+        return Err(bad(format!(
+            "the rod is ⌀{across:.2}: this thread needs about ⌀{diameter}"
+        )));
+    }
+    if !convex && (across > diameter - 0.1 * pitch || across < diameter - 1.6 * pitch) {
+        return Err(bad(format!(
+            "the hole is ⌀{across:.2}: this thread needs about ⌀{:.2}",
+            diameter - pitch
+        )));
+    }
+    Ok(())
+}
+
+/// A direction square to `axis`, any of them.
+fn any_across(axis: Vector3) -> Vector3 {
+    let other = if axis.x.abs() < 0.9 {
+        Vector3::unit_x()
+    } else {
+        Vector3::unit_y()
+    };
+    axis.cross(other).normalize()
 }
 
 /// What is taken away, along +Z from the origin: for a hole a threaded
@@ -564,6 +658,35 @@ mod tests {
         // Along the gallery still, from its far end.
         assert!(place.axis[0] < -0.99, "{:?}", place.axis);
         assert!((place.base[0] - 60.0).abs() < 0.5, "{:?}", place.base);
+    }
+
+    #[test]
+    fn a_thread_follows_a_hole_moved_a_little() {
+        let block = Primitive::Box {
+            size: [40.0, 20.0, 10.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let (min, max) = block.bounding_box();
+        let (x, y, top) = ((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, max[2]);
+        let hole = Hole {
+            diameter: 6.8,
+            depth: None,
+            flat: false,
+            head: None,
+        };
+        // Noted on the wall of a hole that has since moved 1 mm along X.
+        let drilled = block.hole([x + 1.0, y, top], &hole, 0.5).unwrap();
+        let noted = [x + 3.4, y, top - 5.0];
+        let place = drilled.thread_place_kept(noted, &m8(), 0.5).unwrap();
+        assert!((place.base[0] - (x + 1.0)).abs() < 0.05, "{:?}", place.base);
+        // Asked about by hand it is still the point that counts.
+        assert!(drilled.thread_place(noted, &m8(), 0.5).is_err());
+        // Far from every hole there is nothing to follow.
+        let lost = drilled
+            .thread_place_kept([x + 15.0, y, top - 5.0], &m8(), 0.5)
+            .unwrap_err();
+        assert_eq!(lost.kind, crate::ErrorKind::MissingFace);
     }
 
     #[test]

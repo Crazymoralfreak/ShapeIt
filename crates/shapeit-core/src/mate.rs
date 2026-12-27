@@ -453,7 +453,7 @@ impl Body {
         let (min, max) = self.bounding_box();
         let size = (0..3).map(|i| max[i] - min[i]).fold(0.0, f64::max);
         if gap > (size * 0.01).max(0.05) {
-            return Err(bad("no face of the body is at the point given"));
+            return Err(crate::faces::lost());
         }
         match self.measure(Element::Face(k))?.measure {
             Measure::Face {

@@ -48,10 +48,7 @@ impl Body {
             .face_near(at)
             .ok_or_else(|| CoreError::new(ErrorKind::InvalidInput, "the body has no faces"))?;
         if gap > reach {
-            return Err(CoreError::new(
-                ErrorKind::InvalidInput,
-                "no face of the body is at the point given",
-            ));
+            return Err(crate::faces::lost());
         }
         match self.measure(Element::Face(k))?.measure {
             Measure::Face {
