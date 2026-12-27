@@ -112,7 +112,8 @@ pub fn name(tr: &Localizer, document: &Document, id: StepId) -> String {
 }
 
 /// A copy, mirrored or not, goes by the name of what it was copied from,
-/// numbered on from the copies made of it before.
+/// numbered on from the copies made of it before. A copy that was given a
+/// name of its own starts a family of its own.
 fn copy_name(tr: &Localizer, document: &Document, id: StepId) -> String {
     // What a step that made a new body was copied from.
     let source = |operation: &Operation| match operation {
@@ -124,8 +125,16 @@ fn copy_name(tr: &Localizer, document: &Document, id: StepId) -> String {
         } => Some(*body),
         _ => None,
     };
+    let named = |id: StepId| {
+        document
+            .looks
+            .get(&id)
+            .is_some_and(|look| !look.name.is_empty())
+    };
     let original = |mut id: StepId| {
-        while let Some(body) = document.step(id).and_then(|s| source(&s.operation)) {
+        while !named(id)
+            && let Some(body) = document.step(id).and_then(|s| source(&s.operation))
+        {
             if body == id {
                 break;
             }
@@ -138,7 +147,7 @@ fn copy_name(tr: &Localizer, document: &Document, id: StepId) -> String {
         .steps
         .iter()
         .take_while(|s| s.id != id)
-        .filter(|s| source(&s.operation).is_some() && original(s.id) == root)
+        .filter(|s| s.id != root && source(&s.operation).is_some() && original(s.id) == root)
         .count();
     let base = name(tr, document, root);
     // «Bolt (2)» copied is «Bolt (3)», not «Bolt (2) (2)».
@@ -892,5 +901,8 @@ mod tests {
         let base = name(&tr, &d, bolt);
         assert_eq!(name(&tr, &d, mirrored), format!("{base} (2)"));
         assert_eq!(name(&tr, &d, copy), format!("{base} (3)"));
+        // A copy given its own name starts a family of its own.
+        d.looks.entry(mirrored).or_default().name = "Left".into();
+        assert_eq!(name(&tr, &d, copy), "Left (2)");
     }
 }
