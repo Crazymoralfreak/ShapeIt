@@ -58,12 +58,9 @@ pub const RAIL: &[&[Entry]] = &[
     ],
     &[
         One(CommandId::MoveBody),
-        Many {
-            icon: CommandId::RotateBody,
-            name_key: "tools-turn",
-            short_key: "tb-turn",
-            commands: &[CommandId::RotateBody, CommandId::Scale],
-        },
+        One(CommandId::ViewElements),
+        One(CommandId::RotateBody),
+        One(CommandId::Scale),
         Many {
             icon: CommandId::Union,
             name_key: "tools-boolean",
@@ -159,6 +156,7 @@ pub fn short_key(id: CommandId) -> &'static str {
         CommandId::Material => "tb-material",
         CommandId::ViewRealistic => "tb-realistic",
         CommandId::ViewXray => "tb-xray",
+        CommandId::ViewElements => "tb-elements",
         CommandId::Environment => "tb-scene",
         CommandId::PrintOrientation => "tb-orient",
         CommandId::PrintEstimate => "tb-estimate",
@@ -588,6 +586,36 @@ pub fn paint(p: &Painter, id: CommandId, r: Rect, ink: Color32, fill: Color32, g
                     egui::StrokeKind::Middle,
                 );
             }
+        }
+        CommandId::ViewManipulator => {
+            // Three axes from a knob.
+            let knob = (0.38, 0.62);
+            arrow(p, r, knob, (0.38, 0.06), s);
+            arrow(p, r, knob, (0.94, 0.62), s);
+            arrow(p, r, knob, (0.08, 0.92), s);
+            p.rect(
+                Rect::from_center_size(at(r, knob.0, knob.1), Vec2::splat(r.width() * 0.22)),
+                1.0,
+                ink,
+                s,
+                egui::StrokeKind::Middle,
+            );
+        }
+        CommandId::ViewElements => {
+            // A cube with one corner taken hold of.
+            cube(clear);
+            circle(0.5, 0.52, 0.14, ink, Stroke::NONE);
+        }
+        CommandId::ViewSizes => {
+            line(p, vec![at(r, 0.08, 0.2), at(r, 0.08, 0.8)], s);
+            line(p, vec![at(r, 0.92, 0.2), at(r, 0.92, 0.8)], s);
+            arrow(p, r, (0.5, 0.5), (0.12, 0.5), s);
+            arrow(p, r, (0.5, 0.5), (0.88, 0.5), s);
+        }
+        CommandId::ViewSection => {
+            // A cube with the cutting plane through it.
+            cube(clear);
+            line(p, vec![at(r, 0.0, 0.72), at(r, 1.0, 0.24)], s);
         }
         CommandId::ViewIsolate => {
             // An eye.

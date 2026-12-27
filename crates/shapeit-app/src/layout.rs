@@ -500,7 +500,10 @@ impl ShapeItApp {
         let mut top = filter.map_or(view.bottom() - 12.0 - size.y, |f| f.top());
         if left + width > view.right() - 12.0 {
             left = (view.center().x - width / 2.0).max(view.left() + 12.0);
-            top -= size.y + 8.0;
+            // Above the island too, which stands over the filter.
+            let island: Option<egui::Rect> =
+                ui.ctx().data(|d| d.get_temp(egui::Id::unique(ISLAND)));
+            top = island.map_or(top, |i| i.top().min(top)) - size.y - 8.0;
         }
         let area = egui::Area::new(egui::Id::unique("context-bar"))
             // By its top, as the filter is, so the two stand level.
@@ -553,6 +556,8 @@ pub(crate) const BAR_BUTTON: f32 = BAR_HEIGHT - 6.0;
 
 /// Where the selection filter stands, for the actions to stand beside it.
 pub(crate) const FILTER_BAR: &str = "filter-bar";
+/// Where the island of view switches stands.
+pub(crate) const ISLAND: &str = "view-island";
 
 /// The look the bars along the bottom of the view share.
 pub(crate) fn bar_frame(palette: &Palette) -> egui::Frame {

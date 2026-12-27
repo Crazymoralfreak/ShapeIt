@@ -100,6 +100,8 @@ pub struct ViewportPanel {
     pub body_held: bool,
     /// The manipulator is on: the button by the cube.
     pub manipulator: bool,
+    /// Faces, edges and corners are taken hold of and moved by themselves.
+    pub elements: bool,
     /// No card is open that the manipulator would cut across.
     pub manipulator_free: bool,
     /// The picture of a body dragged and where it is drawn meanwhile.
@@ -168,8 +170,6 @@ pub enum ViewportAction {
     PathPoint([f64; 3]),
     /// The curve of this sketch was clicked for an open card.
     PickCurve(CurvePick),
-    /// The button of the manipulator was clicked.
-    Manipulator,
 }
 
 /// What a drag of a handle does, in order: one start, drags, one end or
@@ -1121,9 +1121,14 @@ impl ViewportPanel {
             }
         }
         self.orientation_cube(ui, rect, palette, tr);
-        if Self::manipulator_button(ui, rect, palette, tr, self.manipulator) {
-            actions.push(ViewportAction::Manipulator);
-        }
+        let switches = [
+            (CommandId::ViewManipulator, self.manipulator),
+            (CommandId::ViewElements, self.elements),
+            (CommandId::ViewSizes, sizes.is_some()),
+            (CommandId::ViewIsolate, workspace.isolation.is_some()),
+            (CommandId::ViewSection, workspace.section.is_some()),
+        ];
+        Self::island(ui, rect, palette, tr, &switches, &mut actions);
         if self.gpu.as_ref().is_some_and(|g| g.software)
             && !self.software_note_closed
             && self.software_note(ui, rect, palette, tr)
@@ -1752,56 +1757,71 @@ impl ViewportPanel {
         }
     }
 
-    /// The button left of the cube that shows and hides the manipulator;
-    /// true when it was clicked.
-    fn manipulator_button(
+    /// The island in the corner, above the pick filter: clear of the bar of
+    /// actions in the middle of the bottom: what is switched over the view.
+    fn island(
         ui: &mut egui::Ui,
         rect: egui::Rect,
         palette: &Palette,
         tr: &Localizer,
-        on: bool,
-    ) -> bool {
-        const SIDE: f32 = 34.0;
-        // Left of the cube, level with its top.
-        let area = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - 128.0 - 12.0 - SIDE - 8.0, rect.top() + 12.0),
-            egui::vec2(SIDE, SIDE),
+        switches: &[(CommandId, bool)],
+        actions: &mut Vec<ViewportAction>,
+    ) {
+        let bar = egui::Rect::from_min_size(
+            rect.left_bottom() + egui::vec2(12.0, -84.0),
+            egui::vec2((rect.width() - 24.0).max(0.0), 32.0),
         );
-        if !rect.contains_rect(area) {
-            return false;
+        if !rect.contains_rect(bar) {
+            return;
         }
-        let label = tr.tr("manipulator-button");
-        let response = ui
-            .interact(
-                area,
-                ui.make_persistent_id("manipulator-button"),
-                egui::Sense::click(),
-            )
-            .on_hover_text(tr.tr("manipulator-hint"));
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Button, true, on, label.clone())
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+        let shown = crate::layout::bar_frame(palette).show(&mut child, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_min_height(crate::layout::BAR_BUTTON);
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for &(id, on) in switches {
+                    let Some(found) = shapeit_commands::find(id) else {
+                        continue;
+                    };
+                    let name = tr.tr(found.label_key);
+                    let (area, response) = ui.allocate_exact_size(
+                        egui::Vec2::splat(crate::layout::BAR_BUTTON),
+                        egui::Sense::click(),
+                    );
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::Button, true, on, name.clone())
+                    });
+                    let (fill, ink) = if on {
+                        (palette.accent, palette.on_accent)
+                    } else if response.hovered() {
+                        (palette.surface_raised, palette.text)
+                    } else {
+                        (egui::Color32::TRANSPARENT, palette.text)
+                    };
+                    let painter = ui.painter();
+                    painter.rect_filled(area, 6.0, fill);
+                    crate::toolbar::paint(
+                        painter,
+                        id,
+                        area.shrink(5.0),
+                        ink,
+                        fill,
+                        palette.surface_raised,
+                    );
+                    let hint = if id == CommandId::ViewManipulator {
+                        tr.tr("manipulator-hint")
+                    } else {
+                        name.clone()
+                    };
+                    if response.on_hover_text(hint).clicked() {
+                        actions.push(ViewportAction::Command(id));
+                    }
+                }
+            });
         });
-        let (fill, ink) = if on {
-            (palette.accent, palette.on_accent)
-        } else {
-            (palette.surface_raised, palette.text)
-        };
-        let edge = if response.hovered() {
-            egui::Stroke::new(2.0, palette.accent)
-        } else {
-            egui::Stroke::new(1.0, palette.border)
-        };
-        let painter = ui.painter();
-        painter.rect(area, 8.0, fill, edge, egui::StrokeKind::Inside);
-        crate::toolbar::paint(
-            painter,
-            CommandId::MoveBody,
-            area.shrink(7.0),
-            ink,
-            ink,
-            fill,
-        );
-        response.clicked()
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::unique(crate::layout::ISLAND), shown.response.rect);
+        });
     }
 
     /// The cube in the top right corner; a click on a face turns the view

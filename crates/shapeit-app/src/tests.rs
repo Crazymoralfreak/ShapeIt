@@ -8162,13 +8162,20 @@ fn a_picked_body_can_be_seen_alone_and_a_copy_lands_beside_it() {
     let long = h.state().workspace.document().steps[0].id;
     h.state_mut().workspace.select(Some(long), false);
     h.run_steps(3);
-    h.get_by_label("Show only the selection").click();
+    // On the island and on the body's bar alike.
+    h.get_all_by_label("Show only the selection")
+        .next()
+        .unwrap()
+        .click();
     h.run_steps(3);
     assert!(h.state().workspace.isolation.is_some());
     // With nothing picked the way back is still there.
     h.state_mut().workspace.select(None, false);
     h.run_steps(3);
-    h.get_by_label("Show only the selection").click();
+    h.get_all_by_label("Show only the selection")
+        .next()
+        .unwrap()
+        .click();
     h.run_steps(3);
     assert!(h.state().workspace.isolation.is_none());
 
@@ -9170,8 +9177,10 @@ fn w_e_and_r_take_the_handles_of_a_body_and_put_them_away() {
         assert_eq!(h.state().viewport.body_tool, None);
     }
     // The button by the cube hides it, and a key brings it back.
-    h.state_mut()
-        .viewport_action(&egui::Context::default(), ViewportAction::Manipulator);
+    h.state_mut().viewport_action(
+        &egui::Context::default(),
+        ViewportAction::Command(shapeit_commands::CommandId::ViewManipulator),
+    );
     settle(&mut h);
     assert!(!h.state().settings.manipulator);
     h.key_press(egui::Key::W);

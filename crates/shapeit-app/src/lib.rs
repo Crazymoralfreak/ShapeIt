@@ -891,12 +891,6 @@ impl ShapeItApp {
     pub(crate) fn viewport_action(&mut self, ctx: &egui::Context, action: ViewportAction) {
         match action {
             ViewportAction::Help => self.open_help("viewport"),
-            ViewportAction::Manipulator => {
-                self.settings.manipulator = !self.settings.manipulator;
-                // Turned on again it is the whole of it.
-                self.viewport.body_tool = None;
-                self.save_settings();
-            }
             ViewportAction::Pick { hit, add } => self.pick(hit, add),
             ViewportAction::ListUnder { at, hits } => self.list_under(at, hits),
             ViewportAction::PickMany { hits, add } => self.workspace.pick_many(&hits, add),
@@ -991,6 +985,17 @@ impl ShapeItApp {
             CommandId::ViewSeeThrough => self.isolate(true),
             CommandId::FixBody => self.ask_to_fix(None),
             CommandId::ViewXray => self.workspace.xray = !self.workspace.xray,
+            CommandId::ViewManipulator => {
+                self.settings.manipulator = !self.settings.manipulator;
+                // Turned on again it is the whole of it.
+                self.viewport.body_tool = None;
+                self.save_settings();
+            }
+            CommandId::ViewElements => self.viewport.elements = !self.viewport.elements,
+            CommandId::ViewSizes => {
+                self.settings.show_sizes = !self.settings.show_sizes;
+                self.save_settings();
+            }
             CommandId::ViewNormalTo => self.look_at_face(),
             CommandId::ReportProblem => self.open_report(),
             CommandId::ExportSettings => self.export_settings(),
