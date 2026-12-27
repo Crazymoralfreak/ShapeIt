@@ -98,6 +98,10 @@ pub struct ViewportPanel {
     pub path_picks: Vec<(CurvePick, Vec<[f64; 3]>, bool)>,
     /// An open card keeps the body's own handles away.
     pub body_held: bool,
+    /// The manipulator is on: the button by the cube.
+    pub manipulator: bool,
+    /// No card is open that the manipulator would cut across.
+    pub manipulator_free: bool,
     /// The view's area and its response in the last frame, for sketch
     /// mode, which draws over it.
     pub last: Option<(egui::Rect, egui::Response)>,
@@ -162,6 +166,8 @@ pub enum ViewportAction {
     PathPoint([f64; 3]),
     /// The curve of this sketch was clicked for an open card.
     PickCurve(CurvePick),
+    /// The button of the manipulator was clicked.
+    Manipulator,
 }
 
 /// What a drag of a handle does, in order: one start, drags, one end or
@@ -710,12 +716,12 @@ impl ViewportPanel {
         } else if !self.card_handles.is_empty() {
             self.card_handles.clone()
         } else {
-            // A tool stays in hand while its body alone is selected.
-            self.body_tool = self.body_tool.filter(|(_, body)| {
-                workspace.selection.len() == 1 && workspace.selection.contains(body)
-            });
-            crate::handles::for_tool(
-                crate::handles::of_selection(workspace),
+            // A tool stays in hand while its body is what is selected.
+            let picked = crate::handles::body_of_selection(workspace);
+            self.body_tool = self.body_tool.filter(|(_, body)| picked == Some(*body));
+            crate::handles::shown(
+                workspace,
+                self.manipulator && self.manipulator_free,
                 self.body_tool.map(|(tool, _)| tool),
             )
         };
@@ -1113,6 +1119,9 @@ impl ViewportPanel {
             }
         }
         self.orientation_cube(ui, rect, palette, tr);
+        if Self::manipulator_button(ui, rect, palette, tr, self.manipulator) {
+            actions.push(ViewportAction::Manipulator);
+        }
         if self.gpu.as_ref().is_some_and(|g| g.software)
             && !self.software_note_closed
             && self.software_note(ui, rect, palette, tr)
@@ -1738,6 +1747,58 @@ impl ViewportPanel {
             self.camera
                 .zoom(factor, DVec2::new(f64::from(at.x), f64::from(at.y)), height);
         }
+    }
+
+    /// The button left of the cube that shows and hides the manipulator;
+    /// true when it was clicked.
+    fn manipulator_button(
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        palette: &Palette,
+        tr: &Localizer,
+        on: bool,
+    ) -> bool {
+        const SIDE: f32 = 34.0;
+        // Left of the cube, level with its top.
+        let area = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 128.0 - 12.0 - SIDE - 8.0, rect.top() + 12.0),
+            egui::vec2(SIDE, SIDE),
+        );
+        if !rect.contains_rect(area) {
+            return false;
+        }
+        let label = tr.tr("manipulator-button");
+        let response = ui
+            .interact(
+                area,
+                ui.make_persistent_id("manipulator-button"),
+                egui::Sense::click(),
+            )
+            .on_hover_text(tr.tr("manipulator-hint"));
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, true, on, label.clone())
+        });
+        let (fill, ink) = if on {
+            (palette.accent, palette.on_accent)
+        } else {
+            (palette.surface_raised, palette.text)
+        };
+        let edge = if response.hovered() {
+            egui::Stroke::new(2.0, palette.accent)
+        } else {
+            egui::Stroke::new(1.0, palette.border)
+        };
+        let painter = ui.painter();
+        painter.rect(area, 8.0, fill, edge, egui::StrokeKind::Inside);
+        crate::toolbar::paint(
+            painter,
+            CommandId::MoveBody,
+            area.shrink(7.0),
+            ink,
+            ink,
+            fill,
+        );
+        response.clicked()
     }
 
     /// The cube in the top right corner; a click on a face turns the view

@@ -162,6 +162,8 @@ pub struct Settings {
     pub show_frames: bool,
     /// The arrows and rings of the view: their size and the thickness of
     /// their lines, per cent.
+    /// The manipulator of what is selected is shown in the view.
+    pub manipulator: bool,
     pub handle_size: u32,
     pub handle_width: u32,
     /// A body whose steps take longer than this to build is offered to be
@@ -291,6 +293,7 @@ impl Default for Settings {
             history_steps: 20,
             union_history: String::new(),
             show_frames: false,
+            manipulator: true,
             handle_size: 100,
             handle_width: 100,
             fix_after_seconds: 30,

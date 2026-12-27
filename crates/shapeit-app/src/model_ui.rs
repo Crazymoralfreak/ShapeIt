@@ -2777,10 +2777,9 @@ impl ShapeItApp {
     /// them away. False for what needs the card (several bodies).
     pub(crate) fn manipulator_key(&mut self, id: CommandId) -> bool {
         use crate::feature_card::Kind;
-        let [body] = self.workspace.selection.iter().collect::<Vec<_>>()[..] else {
+        let Some(body) = crate::handles::body_of_selection(&self.workspace) else {
             return false;
         };
-        let body = *body;
         if self.refuse_read_only() {
             return true;
         }
@@ -2798,7 +2797,14 @@ impl ShapeItApp {
             }
             Some(_) => return true,
         }
-        self.viewport.body_tool = (!held).then_some((id, body));
+        // Asking for a manipulator turns it on.
+        if !self.settings.manipulator {
+            self.settings.manipulator = true;
+            self.save_settings();
+            self.viewport.body_tool = Some((id, body));
+        } else {
+            self.viewport.body_tool = (!held).then_some((id, body));
+        }
         true
     }
 
@@ -2808,9 +2814,9 @@ impl ShapeItApp {
         if matches!(
             id,
             CommandId::MoveBody | CommandId::RotateBody | CommandId::Scale
-        ) && let [body] = self.workspace.selection.iter().collect::<Vec<_>>()[..]
+        ) && let Some(body) = crate::handles::body_of_selection(&self.workspace)
         {
-            self.viewport.body_tool = Some((id, *body));
+            self.viewport.body_tool = Some((id, body));
         }
     }
 

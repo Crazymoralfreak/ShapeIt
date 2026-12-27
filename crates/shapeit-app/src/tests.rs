@@ -9138,4 +9138,138 @@ fn w_e_and_r_take_the_handles_of_a_body_and_put_them_away() {
     settle(&mut h);
     assert_eq!(h.state().viewport.body_tool, None);
     assert_eq!(h.state().workspace.document().steps.len(), steps);
+
+    // A face picked is enough: all of the manipulator, or one by its key.
+    let grips = |h: &Harness<'static, ShapeItApp>| {
+        let shown = crate::handles::shown(&h.state().workspace, true, None);
+        use crate::handles::Grip;
+        [
+            shown.iter().any(|g| matches!(g.grip, Grip::Move { .. })),
+            shown.iter().any(|g| matches!(g.grip, Grip::Rotate { .. })),
+            shown.iter().any(|g| matches!(g.grip, Grip::Scale { .. })),
+        ]
+    };
+    use shapeit_document::commands::Part;
+    for part in [Part::Face(0), Part::Edge(0), Part::Vertex(0)] {
+        h.state_mut().workspace.pick_many(&[(block, part)], false);
+        settle(&mut h);
+        assert_eq!(grips(&h), [true; 3], "{part:?}");
+        h.key_press(egui::Key::W);
+        settle(&mut h);
+        assert_eq!(
+            h.state().viewport.body_tool,
+            Some((CommandId::MoveBody, block)),
+            "{part:?}"
+        );
+        h.key_press(egui::Key::W);
+        settle(&mut h);
+        assert_eq!(h.state().viewport.body_tool, None);
+    }
+    // The button by the cube hides it, and a key brings it back.
+    h.state_mut()
+        .viewport_action(&egui::Context::default(), ViewportAction::Manipulator);
+    settle(&mut h);
+    assert!(!h.state().settings.manipulator);
+    h.key_press(egui::Key::W);
+    settle(&mut h);
+    assert!(h.state().settings.manipulator);
+    assert!(h.state().feature.is_none());
+}
+
+#[test]
+fn the_manipulator_of_a_picked_edge_moves_turns_and_scales_by_the_mouse() {
+    use crate::handles::Grip;
+    use crate::picking::View;
+    use shapeit_document::commands::Part;
+    use shapeit_render::glam::DVec3;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [20, 20, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    h.state_mut()
+        .workspace
+        .pick_part(Some((block, Part::Edge(0))), false);
+    settle(&mut h);
+
+    type Wanted = fn(&Grip) -> bool;
+    let grips: [Wanted; 3] = [
+        |g| matches!(g, Grip::Move { axis: 0, .. }),
+        |g| matches!(g, Grip::Rotate { axis: 2, .. }),
+        |g| matches!(g, Grip::Scale { .. }),
+    ];
+    for wanted in grips {
+        let steps = h.state().workspace.document().steps.len();
+        let handle = crate::handles::shown(&h.state().workspace, true, None)
+            .into_iter()
+            .find(|g| wanted(&g.grip))
+            .unwrap();
+        let rect = h.state().viewport.last.as_ref().unwrap().0;
+        let camera = h.state().viewport.camera;
+        let view = View {
+            camera: &camera,
+            width: f64::from(rect.width()),
+            height: f64::from(rect.height()),
+        };
+        let screen = |p: DVec3| {
+            view.project(p)
+                .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
+        };
+        // Take it by its grip and pull it 40 points on: along the ring for
+        // a ring, along the arrow otherwise.
+        let (from, to) = if handle.ring {
+            let (points, grip) =
+                crate::handles::ring_on_screen(&handle, Default::default(), &screen).unwrap();
+            let next = points
+                .iter()
+                .copied()
+                .find(|p| (p.distance(grip) - 40.0).abs() < 12.0)
+                .unwrap();
+            (grip, next)
+        } else {
+            let (base, tip) =
+                crate::handles::on_screen(&handle, Default::default(), &screen).unwrap();
+            (tip, tip + (tip - base).normalized() * 40.0)
+        };
+        let press = |h: &mut Harness<'static, ShapeItApp>, at: egui::Pos2, pressed: bool| {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            });
+        };
+        h.event(egui::Event::PointerMoved(from));
+        h.step();
+        press(&mut h, from, true);
+        h.step();
+        for k in 1..=5 {
+            h.event(egui::Event::PointerMoved(
+                from + (to - from) * (k as f32 / 5.0),
+            ));
+            h.step();
+            let ctx = h.ctx.clone();
+            h.state_mut().workspace.wait(&ctx);
+        }
+        press(&mut h, to, false);
+        settle(&mut h);
+        let document = h.state().workspace.document();
+        assert_eq!(document.steps.len(), steps + 1, "{:?}", handle.grip);
+        assert!(h.state().workspace.built.errors.is_empty());
+        // Still picked, or picked anew: the same edge clicked twice would
+        // let it go.
+        h.state_mut().workspace.select(None, false);
+        h.state_mut()
+            .workspace
+            .pick_part(Some((block, Part::Edge(0))), false);
+        settle(&mut h);
+    }
 }

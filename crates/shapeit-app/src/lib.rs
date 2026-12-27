@@ -884,6 +884,12 @@ impl ShapeItApp {
     pub(crate) fn viewport_action(&mut self, ctx: &egui::Context, action: ViewportAction) {
         match action {
             ViewportAction::Help => self.open_help("viewport"),
+            ViewportAction::Manipulator => {
+                self.settings.manipulator = !self.settings.manipulator;
+                // Turned on again it is the whole of it.
+                self.viewport.body_tool = None;
+                self.save_settings();
+            }
             ViewportAction::Pick { hit, add } => self.pick(hit, add),
             ViewportAction::ListUnder { at, hits } => self.list_under(at, hits),
             ViewportAction::PickMany { hits, add } => self.workspace.pick_many(&hits, add),
@@ -1754,6 +1760,14 @@ impl ShapeItApp {
         let look =
             handles::Look::from_settings(self.settings.handle_size, self.settings.handle_width);
         self.viewport.handle_look = look;
+        self.viewport.manipulator = self.settings.manipulator;
+        self.viewport.manipulator_free = self.feature.as_ref().is_none_or(|card| {
+            use feature_card::Kind;
+            matches!(
+                card.kind,
+                Kind::Move { .. } | Kind::Rotate { .. } | Kind::Scale { .. }
+            )
+        });
         if let Some(sketch) = &mut self.sketch {
             sketch.handle_look = look;
         }
@@ -1817,11 +1831,18 @@ impl ShapeItApp {
         self.capture_keys(&ctx);
         let typing = typing || self.capturing.is_some();
         let hits = ctx.input(|i| shapeit_commands::triggered_by(i, typing, |id| self.shortcut(id)));
+        // With the manipulator on its keys serve whatever is picked of a
+        // body; with it off, only bodies taken whole.
         let bodies = self.sketch.is_none()
-            && self.workspace.parts.is_empty()
-            && !self.workspace.selection.is_empty();
+            && !self.workspace.selection.is_empty()
+            && (self.workspace.parts.is_empty()
+                || (self.settings.manipulator
+                    && handles::body_of_selection(&self.workspace).is_some()));
         for id in shapeit_commands::chosen(hits, bodies) {
-            if !(bodies && id.for_whole_bodies() && self.manipulator_key(id)) {
+            // W means nothing else, so it brings the manipulator even for a
+            // part picked while the manipulator is off.
+            let asked = bodies || (id == CommandId::MoveBody && self.sketch.is_none());
+            if !(asked && id.for_whole_bodies() && self.manipulator_key(id)) {
                 self.run_command(&ctx, id);
             }
         }

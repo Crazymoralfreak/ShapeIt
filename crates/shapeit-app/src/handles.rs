@@ -219,6 +219,52 @@ pub fn for_tool(handles: Vec<Handle>, tool: Option<CommandId>) -> Vec<Handle> {
         .collect()
 }
 
+/// The one body the selection is of: taken whole, or by its faces, edges
+/// and corners.
+pub fn body_of_selection(workspace: &Workspace) -> Option<StepId> {
+    match workspace.parts.first() {
+        Some((body, _)) => workspace
+            .parts
+            .iter()
+            .all(|(b, _)| b == body)
+            .then_some(*body),
+        None => match workspace.selection.iter().collect::<Vec<_>>().as_slice() {
+            [body] => Some(**body),
+            _ => None,
+        },
+    }
+}
+
+/// The handles to show. With the manipulator on, anything selected of one
+/// body brings arrows, rings and the scale grip together, or those of the
+/// `tool` alone, beside what the part picked can do itself; with it off,
+/// only the tool in hand.
+pub fn shown(workspace: &Workspace, manipulator: bool, tool: Option<CommandId>) -> Vec<Handle> {
+    let picked = of_selection(workspace);
+    if !manipulator {
+        return for_tool(picked, tool);
+    }
+    let Some(body) = body_of_selection(workspace) else {
+        return picked;
+    };
+    // The part's own grips first: they win where the two cross.
+    let mut list: Vec<Handle> = picked
+        .into_iter()
+        .filter(|h| {
+            !matches!(
+                h.grip,
+                Grip::Move { .. } | Grip::Rotate { .. } | Grip::Scale { .. }
+            )
+        })
+        .collect();
+    let whole = body_handles(workspace, body);
+    list.extend(match tool {
+        Some(_) => for_tool(whole, tool),
+        None => whole,
+    });
+    list
+}
+
 /// The handles of what is selected.
 pub fn of_selection(workspace: &Workspace) -> Vec<Handle> {
     let parts = &workspace.parts;
