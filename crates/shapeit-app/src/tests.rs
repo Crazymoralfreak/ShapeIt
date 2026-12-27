@@ -9262,8 +9262,39 @@ fn the_manipulator_of_a_picked_edge_moves_turns_and_scales_by_the_mouse() {
             let ctx = h.ctx.clone();
             h.state_mut().workspace.wait(&ctx);
         }
+        // While the button is down the body is only drawn moved: the
+        // model is not touched.
+        assert_eq!(h.state().workspace.document().steps.len(), steps);
+        let (body, mesh, matrix) = h.state().live.clone().unwrap();
+        assert_eq!(body, block);
+        let expected: Vec<DVec3> = mesh
+            .positions
+            .iter()
+            .map(|p| matrix.transform_point3(DVec3::from(p.map(f64::from))))
+            .collect();
         press(&mut h, to, false);
         settle(&mut h);
+        h.step();
+        assert!(h.state().live.is_none(), "{:?}", handle.grip);
+        // What was drawn is what was built.
+        let built = &h.state().workspace.built.meshes[&block];
+        let bounds = |points: &[DVec3]| {
+            points.iter().fold(
+                (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
+                |(lo, hi), &p| (lo.min(p), hi.max(p)),
+            )
+        };
+        let now: Vec<DVec3> = built
+            .positions
+            .iter()
+            .map(|p| DVec3::from(p.map(f64::from)))
+            .collect();
+        let (a, b) = (bounds(&expected), bounds(&now));
+        assert!(
+            a.0.abs_diff_eq(b.0, 0.05) && a.1.abs_diff_eq(b.1, 0.05),
+            "{:?}: drawn {a:?}, built {b:?}",
+            handle.grip
+        );
         let document = h.state().workspace.document();
         assert_eq!(document.steps.len(), steps + 1, "{:?}", handle.grip);
         assert!(h.state().workspace.built.errors.is_empty());

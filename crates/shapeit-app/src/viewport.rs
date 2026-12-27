@@ -102,6 +102,8 @@ pub struct ViewportPanel {
     pub manipulator: bool,
     /// No card is open that the manipulator would cut across.
     pub manipulator_free: bool,
+    /// The picture of a body dragged and where it is drawn meanwhile.
+    pub moved: Option<(u64, [[f32; 4]; 4])>,
     /// The view's area and its response in the last frame, for sketch
     /// mode, which draws over it.
     pub last: Option<(egui::Rect, egui::Response)>,
@@ -1677,6 +1679,7 @@ impl ViewportPanel {
                 .set_environment(&render.device, &render.queue, &env.1);
             gpu.environment = env.0;
         }
+        gpu.viewport.set_moved(&render.queue, self.moved);
         gpu.viewport.render(&render.device, &render.queue, scene);
         let generation = gpu.viewport.generation();
         let view = gpu.viewport.view()?;

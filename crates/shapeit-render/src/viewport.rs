@@ -182,6 +182,14 @@ struct Plan {
     tints: wgpu::Buffer,
 }
 
+/// The matrix of a body that stays where it was built.
+const IDENTITY: [[f32; 4]; 4] = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
 /// The tint that leaves the vertices' own colour.
 const OWN: [f32; 4] = [0.0, 0.0, 0.0, -1.0];
 
@@ -368,6 +376,10 @@ pub struct Viewport {
     edges: wgpu::RenderPipeline,
     bodies: HashMap<u64, GpuBody>,
     plan: Option<Plan>,
+    /// The body shown elsewhere than it was built, and where.
+    moved: Option<(u64, [[f32; 4]; 4])>,
+    stay: wgpu::Buffer,
+    go: wgpu::Buffer,
     uniforms: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -517,6 +529,27 @@ impl Viewport {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &wgpu::vertex_attr_array![4 => Float32x4],
         };
+        // One matrix for a whole draw: stride 0 reads the same for every
+        // instance, whatever tint its number picks.
+        let place_layout = wgpu::VertexBufferLayout {
+            array_stride: 0,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![
+                5 => Float32x4,
+                6 => Float32x4,
+                7 => Float32x4,
+                8 => Float32x4
+            ],
+        };
+        let place = |matrix: &[[f32; 4]; 4]| {
+            use wgpu::util::DeviceExt;
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("shapeit-place"),
+                contents: bytemuck::cast_slice(matrix),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            })
+        };
+        let (stay, go) = (place(&IDENTITY), place(&IDENTITY));
         let body_pipeline = |entry: &str,
                              topology: wgpu::PrimitiveTopology,
                              bias: wgpu::DepthBiasState,
@@ -527,7 +560,11 @@ impl Viewport {
                 vertex: wgpu::VertexState {
                     module: &body_module,
                     entry_point: Some("vs_body"),
-                    buffers: &[Some(vertex_layout.clone()), Some(tint_layout.clone())],
+                    buffers: &[
+                        Some(vertex_layout.clone()),
+                        Some(tint_layout.clone()),
+                        Some(place_layout.clone()),
+                    ],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 primitive: wgpu::PrimitiveState {
@@ -588,6 +625,9 @@ impl Viewport {
             edges,
             bodies: HashMap::new(),
             plan: None,
+            moved: None,
+            stay,
+            go,
             uniforms,
             layout,
             sampler,
@@ -690,6 +730,28 @@ impl Viewport {
         });
         self.bodies.insert(body, GpuBody { faces, edges });
         self.drawn = None;
+    }
+
+    /// Shows the body uploaded as `body` moved by `matrix` (columns), for a
+    /// drag to be seen before the model is made anew; `None` puts every
+    /// body where it was built.
+    pub fn set_moved(&mut self, queue: &wgpu::Queue, moved: Option<(u64, [[f32; 4]; 4])>) {
+        if self.moved == moved {
+            return;
+        }
+        if let Some((_, matrix)) = &moved {
+            queue.write_buffer(&self.go, 0, bytemuck::cast_slice(matrix));
+        }
+        self.moved = moved;
+        self.drawn = None;
+    }
+
+    /// The matrix `body` is drawn with.
+    fn place(&self, body: u64) -> wgpu::BufferSlice<'_> {
+        match self.moved {
+            Some((moved, _)) if moved == body => self.go.slice(..),
+            _ => self.stay.slice(..),
+        }
     }
 
     /// Forgets the bodies `keep` says no to.
@@ -887,6 +949,7 @@ impl Viewport {
                         self.bodies.get(&draw.body).and_then(|b| b.edges.as_ref())
                     {
                         pass.set_vertex_buffer(0, buffer.slice(..));
+                        pass.set_vertex_buffer(2, self.place(draw.body));
                         pass.draw(draw.range.clone(), draw.tint..draw.tint + 1);
                     }
                 }
@@ -919,6 +982,7 @@ impl Viewport {
             if bound != Some(draw.body) {
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_vertex_buffer(2, self.place(draw.body));
                 bound = Some(draw.body);
             }
             pass.draw_indexed(draw.range.clone(), 0, draw.tint..draw.tint + 1);

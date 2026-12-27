@@ -10,6 +10,7 @@ use shapeit_core::{Boolean, Primitive};
 use shapeit_document::commands::Part;
 use shapeit_document::proposal::Author;
 use shapeit_document::{Document, FileError, Operation, StepId};
+use shapeit_render::glam::{DMat4, DVec3};
 
 use crate::ShapeItApp;
 use crate::timeline::TimelineAction;
@@ -2808,6 +2809,42 @@ impl ShapeItApp {
         true
     }
 
+    /// Where the body of a manipulator's grip is drawn after a drag of
+    /// `value`: millimetres, or degrees for a ring. `None` for other grips.
+    fn drawn_move(
+        &self,
+        grip: &crate::handles::Grip,
+        value: f64,
+    ) -> Option<(StepId, std::sync::Arc<shapeit_core::Mesh>, DMat4)> {
+        use crate::handles::Grip;
+        let about = |centre: [f64; 3], change: DMat4| {
+            let c = DVec3::from(centre);
+            DMat4::from_translation(c) * change * DMat4::from_translation(-c)
+        };
+        let (body, matrix) = match grip {
+            Grip::Move { body, axis } => {
+                let by = DVec3::AXES[(*axis).min(2)] * value;
+                (*body, DMat4::from_translation(by))
+            }
+            Grip::Rotate { body, axis, centre } => {
+                let turn = DMat4::from_axis_angle(DVec3::AXES[(*axis).min(2)], value.to_radians());
+                (*body, about(*centre, turn))
+            }
+            Grip::Scale { body, centre, .. } => {
+                let factor = grip.factor(value)?;
+                (
+                    *body,
+                    about(*centre, DMat4::from_scale(DVec3::splat(factor))),
+                )
+            }
+            _ => return None,
+        };
+        // Copies kept as their original are not drawn along: they follow
+        // when the model is made.
+        let mesh = self.workspace.built.meshes.get(&body)?.clone();
+        Some((body, mesh, matrix))
+    }
+
     /// Takes the handles of moving, turning or scaling in hand for the
     /// body selected.
     fn hold_tool(&mut self, id: CommandId) {
@@ -3329,6 +3366,9 @@ impl ShapeItApp {
                 } else {
                     crate::units::length_text(value, units)
                 };
+                // Moving, turning and scaling are drawn, not built, while
+                // dragged: the model is made once, at the end.
+                let live = self.drawn_move(&grip, value);
                 let Some(card) = &mut self.feature else {
                     return;
                 };
@@ -3341,6 +3381,13 @@ impl ShapeItApp {
                 };
                 let changed = *field != text;
                 *field = text;
+                if !matches!(card.kind, crate::feature_card::Kind::Copy { .. })
+                    && let Some(live) = live
+                {
+                    self.live = Some(live);
+                    self.grip_pending = value != 0.0;
+                    return;
+                }
                 // One rebuild at a time: the next asks once the last is in.
                 if (changed || self.grip_pending) && value != 0.0 {
                     if self.workspace.busy() {
@@ -3380,6 +3427,7 @@ impl ShapeItApp {
                 self.grip = None;
             }
             HandleEvent::Cancel => {
+                self.live = None;
                 self.grip_pending = false;
                 self.grip_closing = false;
                 if let Some(crate::handles::Grip::Depth { start }) = self.grip {

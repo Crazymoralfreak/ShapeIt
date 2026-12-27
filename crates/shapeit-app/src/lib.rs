@@ -3,10 +3,13 @@
 //! eframe draws with wgpu and repaints only on input or animation, so an
 //! idle window does not wake the processor (MY-82, rule 24).
 
+use std::sync::Arc;
+
 use eframe::egui;
 use shapeit_commands::{COMMANDS, CommandId, LayoutMap, Menu};
 use shapeit_i18n::{Language, Localizer};
 use shapeit_render::camera::StandardView;
+use shapeit_render::glam::DMat4;
 use shapeit_settings::{LoadNotice, Paths, Settings};
 use shapeit_ui_kit::{SYSTEM_ACCENT, SYSTEM_THEME, SystemLook, ThemeSpec};
 
@@ -328,6 +331,9 @@ struct ShapeItApp {
     grip_pending: bool,
     /// A drag ended: apply its card once the rebuild shows no error.
     grip_closing: bool,
+    /// A body dragged by the manipulator, shown where it will be until the
+    /// model is made with it: the body, the mesh it had and the matrix.
+    live: Option<(shapeit_document::StepId, Arc<shapeit_core::Mesh>, DMat4)>,
     thread_seen: model_ui::ThreadSeen,
     /// The body whose name is being typed, and what is typed so far.
     naming: Option<(shapeit_document::StepId, String)>,
@@ -534,6 +540,7 @@ impl ShapeItApp {
             grip: None,
             grip_pending: false,
             grip_closing: false,
+            live: None,
             thread_seen: Default::default(),
             naming: None,
             moving_panel: None,
@@ -1761,6 +1768,25 @@ impl ShapeItApp {
             handles::Look::from_settings(self.settings.handle_size, self.settings.handle_width);
         self.viewport.handle_look = look;
         self.viewport.manipulator = self.settings.manipulator;
+        // The drag is shown on the old picture only: the frame the new mesh
+        // is in, it stands there by itself.
+        if let Some((body, mesh, _)) = &self.live {
+            let same = self
+                .workspace
+                .built
+                .meshes
+                .get(body)
+                .is_some_and(|m| Arc::ptr_eq(m, mesh));
+            if !same || (self.grip.is_none() && !self.workspace.busy()) {
+                self.live = None;
+            }
+        }
+        self.viewport.moved = self.live.as_ref().map(|(body, _, matrix)| {
+            (
+                canvas::key(*body, canvas::BODY),
+                matrix.as_mat4().to_cols_array_2d(),
+            )
+        });
         self.viewport.manipulator_free = self.feature.as_ref().is_none_or(|card| {
             use feature_card::Kind;
             matches!(

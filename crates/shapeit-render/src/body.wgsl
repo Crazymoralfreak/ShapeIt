@@ -54,6 +54,12 @@ struct VertexIn {
     @location(3) material: vec4<f32>,
     // One per draw: a colour in place of the vertex's, or none (alpha < 0).
     @location(4) tint: vec4<f32>,
+    // Where the body stands while it is dragged: its columns, the identity
+    // for the others.
+    @location(5) place_x: vec4<f32>,
+    @location(6) place_y: vec4<f32>,
+    @location(7) place_z: vec4<f32>,
+    @location(8) place_w: vec4<f32>,
 };
 
 struct VertexOut {
@@ -67,13 +73,16 @@ struct VertexOut {
 @vertex
 fn vs_body(in: VertexIn) -> VertexOut {
     var out: VertexOut;
-    out.clip = u.view_proj * vec4<f32>(in.position - u.eye.xyz, 1.0);
-    out.normal = in.normal;
+    let place = mat4x4<f32>(in.place_x, in.place_y, in.place_z, in.place_w);
+    let position = (place * vec4<f32>(in.position, 1.0)).xyz;
+    out.clip = u.view_proj * vec4<f32>(position - u.eye.xyz, 1.0);
+    // Moved, turned or grown alike all ways: the normals only turn.
+    out.normal = (place * vec4<f32>(in.normal, 0.0)).xyz;
     out.colour = in.colour;
     if in.tint.a >= 0.0 {
         out.colour = in.tint;
     }
-    out.world = in.position;
+    out.world = position;
     out.material = in.material;
     return out;
 }
