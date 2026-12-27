@@ -23,6 +23,10 @@ use crate::mesh::Mesh;
 const FIT: f64 = 1e-6;
 /// The largest radius of a round face, in sizes of the face itself.
 const FLATTEST: f64 = 1e3;
+/// A face the kernel holds in more pieces than this is measured on its
+/// mesh: a swept tube is thousands of strips, and fitting each of them
+/// held up the window whenever the pointer came over it.
+const MOST_PIECES: usize = 256;
 
 /// Gauss–Legendre nodes and weights on [-1, 1], 8 points.
 const GAUSS: [(f64, f64); 8] = [
@@ -483,19 +487,32 @@ impl Body {
             Element::Face(k) => {
                 let size = self.size();
                 let members = mesh.face_members(k);
+                if members.len() > MOST_PIECES {
+                    return Ok(Measured {
+                        measure: measure_mesh(mesh, element).ok_or_else(missing)?,
+                        exact: false,
+                    });
+                }
                 let faces: Vec<&Face> = solid.face_iter().collect();
-                let meshed = solid.robust_triangulation((size * 2e-3).max(1e-3));
+                // Only the faces asked about are meshed: meshing the whole
+                // solid for one of them held up the window on a big body.
+                let asked: Option<Vec<Face>> = members
+                    .iter()
+                    .map(|&i| faces.get(i).map(|f| (*f).clone()))
+                    .collect();
+                let asked: Shell = asked.ok_or_else(missing)?.into_iter().collect();
+                let meshed = asked.robust_triangulation((size * 2e-3).max(1e-3));
                 let polygons: Vec<Option<PolygonMesh>> =
                     meshed.face_iter().map(|f| f.surface()).collect();
                 let mut pieces = Vec::new();
                 // A line between two pieces of one face is not its border.
                 let mut border: HashMap<_, (usize, f64)> = HashMap::new();
-                for i in members {
+                for (n, i) in members.into_iter().enumerate() {
                     let face = faces.get(i).ok_or_else(missing)?;
                     // The kernel now and then fails to mesh one face of
                     // a cut body a second time: the sizes then come from
                     // the mesh already shown.
-                    let Some(polygon) = polygons.get(i).and_then(Option::as_ref) else {
+                    let Some(polygon) = polygons.get(n).and_then(Option::as_ref) else {
                         return Ok(Measured {
                             measure: measure_mesh(mesh, element).ok_or_else(missing)?,
                             exact: false,
@@ -1229,6 +1246,7 @@ mod axis_tests {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod flat_tests {
     use super::*;
 
@@ -1243,5 +1261,44 @@ mod flat_tests {
         }
         mesh.indices = vec![0, 2, 3, 0, 3, 1, 2, 4, 5, 2, 5, 3];
         assert!(fit_triangles(&mesh, 0..4, None).is_none());
+    }
+
+    #[test]
+    fn a_face_of_thousands_of_strips_is_measured_on_its_mesh() {
+        // A round wire bent along a quarter of a big circle.
+        let circle = |r: f64| {
+            (0..32)
+                .map(|i| {
+                    let at = |k: f64| {
+                        let a = k / 32.0 * std::f64::consts::TAU;
+                        [r * a.cos(), r * a.sin()]
+                    };
+                    crate::profile::Segment::Line {
+                        a: at(f64::from(i)),
+                        b: at(f64::from((i + 1) % 32)),
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let section = crate::profile::Profile {
+            origin: [0.0; 3],
+            x_axis: [1.0, 0.0, 0.0],
+            y_axis: [0.0, 1.0, 0.0],
+            outer: circle(5.0),
+            holes: Vec::new(),
+        };
+        let path: Vec<[f64; 3]> = (0..=40)
+            .map(|i| {
+                let a = f64::from(i) / 40.0 * std::f64::consts::FRAC_PI_2;
+                [100.0 * (1.0 - a.cos()), 0.0, 100.0 * a.sin()]
+            })
+            .collect();
+        let body = section.sweep(&path).unwrap();
+        let mesh = body.mesh(crate::mesh::DISPLAY_TOLERANCE);
+        let many = (0..mesh.faces.len())
+            .find(|&k| mesh.face_members(k).len() > MOST_PIECES)
+            .unwrap();
+        let measured = body.measure_on(Element::Face(many), &mesh).unwrap();
+        assert!(!measured.exact);
     }
 }
