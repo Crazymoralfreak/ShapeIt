@@ -2062,6 +2062,20 @@ impl ShapeItApp {
                 self.feature = None;
             }
             CardAction::Changed => {
+                // A scale by one changes nothing: no step is kept for it.
+                let factor = card.factor.trim().replace(',', ".").parse::<f64>();
+                if matches!(card.kind, crate::feature_card::Kind::Scale { .. }) && factor == Ok(1.0)
+                {
+                    card.error = None;
+                    let made = card.step.take().is_some();
+                    for (_, step) in &mut card.also {
+                        *step = None;
+                    }
+                    if made {
+                        self.workspace.undo();
+                    }
+                    return;
+                }
                 let (name, mut args) = card.command();
                 // Auto cuts the body the extrusion goes into, whatever
                 // plane the sketch is on.

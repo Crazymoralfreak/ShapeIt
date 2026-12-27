@@ -2509,7 +2509,18 @@ fn a_scale_grip_and_a_hole_radius_grip_drive_their_cards() {
         [0, 1, 2].map(|i| m.max[i] - m.min[i])
     };
     let before = size(&h);
+    // The card of the scale tool starts at one, which is no step, and the
+    // grip taken then makes one step, not two.
+    let steps = |h: &Harness<'static, ShapeItApp>| h.state().workspace.document().steps.len();
+    let had = steps(&h);
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(&ctx, shapeit_commands::CommandId::Scale);
+    settle(&mut h);
+    assert!(h.state().feature.is_some());
+    assert_eq!(steps(&h), had);
     drag(&mut h, x, reach);
+    assert_eq!(steps(&h), had + 1);
     let after = size(&h);
     assert!((after[0] - before[0] * 2.0).abs() < 0.1, "{after:?}");
     assert!((after[1] - before[1]).abs() < 0.1, "{after:?}");
