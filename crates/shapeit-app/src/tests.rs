@@ -2013,6 +2013,22 @@ fn a_body_is_copied_scaled_split_and_cut_through_from_the_model_menu() {
         (m.min, m.max)
     };
     assert!(min[0] > 20.0, "{min:?}");
+    // Copying again goes on along the same row: the block the next place
+    // past its copy, the copy one step further.
+    let card = h.state().feature.as_ref();
+    assert!(card.is_none());
+    for (body, times) in [(block, 2.0), (copy, 1.0)] {
+        h.state_mut().workspace.select(Some(body), false);
+        h.state_mut().run_command(&ctx, CommandId::Copy);
+        settle(&mut h);
+        let card = h.state().feature.as_ref().unwrap();
+        assert_eq!(card.world_axis, 0);
+        let step = card.distance.parse::<f64>().unwrap() / times;
+        assert!((step - min[0]).abs() < 1e-6, "{body:?} {step} {min:?}");
+        h.state_mut()
+            .feature_action(crate::feature_card::CardAction::Cancel);
+        settle(&mut h);
+    }
 
     // The copy twice as large.
     h.state_mut().workspace.select(Some(copy), false);

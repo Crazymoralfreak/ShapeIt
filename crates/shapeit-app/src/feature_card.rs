@@ -1213,22 +1213,17 @@ impl FeatureCard {
 
     /// A choice of the world axis, labelled `label`.
     fn axis_field(&mut self, ui: &mut egui::Ui, label: &str, tr: &Localizer) -> bool {
-        let label = ui.label(label);
+        ui.label(label);
         let before = self.world_axis;
-        let name = |i: usize| match i {
-            0 => tr.tr("feature-world-x"),
-            1 => tr.tr("feature-world-y"),
-            _ => tr.tr("feature-world-z"),
-        };
-        egui::ComboBox::from_id_salt("feature-world-axis")
-            .selected_text(name(self.world_axis))
-            .show_ui(ui, |ui| {
-                for i in 0..3 {
-                    ui.selectable_value(&mut self.world_axis, i, name(i));
-                }
-            })
-            .response
-            .labelled_by(label.id);
+        // All three in sight: the axis chosen is read at a glance.
+        ui.horizontal(|ui| {
+            for (i, key) in ["feature-world-x", "feature-world-y", "feature-world-z"]
+                .into_iter()
+                .enumerate()
+            {
+                ui.selectable_value(&mut self.world_axis, i, tr.tr(key));
+            }
+        });
         self.world_axis != before
     }
 

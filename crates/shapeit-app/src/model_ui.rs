@@ -9,7 +9,7 @@ use shapeit_commands::CommandId;
 use shapeit_core::{Boolean, Primitive};
 use shapeit_document::commands::Part;
 use shapeit_document::proposal::Author;
-use shapeit_document::{FileError, Operation, StepId};
+use shapeit_document::{Document, FileError, Operation, StepId};
 
 use crate::ShapeItApp;
 use crate::timeline::TimelineAction;
@@ -3152,6 +3152,11 @@ impl ShapeItApp {
                 // A whole number of millimetres: nobody types 30.233208.
                 let beside = (width + (width * 0.2).max(2.0)).ceil();
                 card.distance = crate::units::length_text(beside, units);
+                // A body that already stands in a row is copied on along it.
+                if let Some((axis, next)) = row_of(self.workspace.document(), body) {
+                    card.world_axis = axis;
+                    card.distance = crate::units::length_text(next, units);
+                }
             }
             // Across the height; turned round the vertical.
             CommandId::Split => card.world_axis = 2,
@@ -3367,4 +3372,43 @@ fn zero_on(centre: [f64; 3], normal: [f64; 3]) -> [f64; 3] {
     }
     let height: f64 = (0..3).map(|i| centre[i] * normal[i]).sum::<f64>() / square;
     normal.map(|n| n * height + 0.0)
+}
+
+/// The axis of the row `body` stands in and how far from it the next copy
+/// goes: a copy is followed by one the same way on, a body that was copied
+/// gets the next past the farthest.
+fn row_of(document: &Document, body: StepId) -> Option<(usize, f64)> {
+    // A copy along one axis.
+    let along = |offset: &[f64; 3]| {
+        let mut moved = (0..3).filter(|&i| offset[i].abs() > 1e-6);
+        let axis = moved.next()?;
+        moved.next().is_none().then_some((axis, offset[axis]))
+    };
+    let copies: Vec<(usize, f64)> = document
+        .steps
+        .iter()
+        .filter_map(|step| match &step.operation {
+            Operation::Copy {
+                body: of, offset, ..
+            } if *of == body => along(offset),
+            _ => None,
+        })
+        .collect();
+    if let Some(&(axis, _)) = copies.last() {
+        let row: Vec<f64> = copies.iter().filter(|c| c.0 == axis).map(|c| c.1).collect();
+        let step = row
+            .iter()
+            .copied()
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()))?;
+        let farthest = row
+            .iter()
+            .copied()
+            .filter(|v| v * step > 0.0)
+            .max_by(|a, b| a.abs().total_cmp(&b.abs()))?;
+        return Some((axis, farthest + step));
+    }
+    match &document.step(body)?.operation {
+        Operation::Copy { offset, .. } => along(offset),
+        _ => None,
+    }
 }
