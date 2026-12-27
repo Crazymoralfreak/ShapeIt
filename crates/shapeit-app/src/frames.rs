@@ -86,7 +86,14 @@ impl ShapeItApp {
             (false, Some(since)) => {
                 self.frames.busy_since = None;
                 if now - since > SLOW_REBUILD {
-                    let line = format!("slow rebuild {:.1} s: {mode}", now - since);
+                    let spent = self.workspace.built.spent;
+                    let line = format!(
+                        "slow rebuild {:.1} s: {mode} (history {:.1}, shapes {:.1}, threads {:.1})",
+                        now - since,
+                        spent.history.as_secs_f64(),
+                        spent.shapes.as_secs_f64(),
+                        spent.threads.as_secs_f64(),
+                    );
                     self.note_slow(&line);
                 }
             }

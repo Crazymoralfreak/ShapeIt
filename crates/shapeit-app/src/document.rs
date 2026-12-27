@@ -45,6 +45,19 @@ pub struct Built {
     /// Threads only noted, for the view to mark: found once per rebuild,
     /// since looking for them in every frame froze a big model.
     pub threads: Vec<shapeit_document::threads::Noted>,
+    /// Where the time of this rebuild went.
+    pub spent: Spent,
+}
+
+/// The parts of a rebuild, for the diagnostic log: which of them to speed up.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Spent {
+    /// Building the steps of the history.
+    pub history: std::time::Duration,
+    /// Meshing and weighing the bodies that changed.
+    pub shapes: std::time::Duration,
+    /// Finding where the noted threads lie.
+    pub threads: std::time::Duration,
 }
 
 /// Which document a rebuild is of.
@@ -168,10 +181,13 @@ type Look = (Arc<Mesh>, MassProperties, Arc<Offered>);
 struct Looks {
     now: HashMap<(u64, u64), Look>,
     before: HashMap<(u64, u64), Look>,
-    threads: shapeit_document::threads::Found,
+    /// Shared with the thread that searches, so that a search given up on
+    /// does not take with it all that was found before.
+    threads: Arc<std::sync::Mutex<shapeit_document::threads::Found>>,
 }
 
 fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Cancel) -> Built {
+    let started = std::time::Instant::now();
     model.rebuild(document, isolate::DEFAULT_LIMIT, cancel);
     let mut built = Built {
         errors: model.errors(),
@@ -183,6 +199,7 @@ fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Can
     };
     let bodies = model.bodies();
     let versions = model.versions();
+    built.spent.history = started.elapsed();
     let tolerance = tolerance_for(bodies.len());
     let mut shown = HashMap::new();
     for (id, body) in bodies {
@@ -191,7 +208,7 @@ fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Can
             built.faceted.insert(id);
         }
         let key = versions.get(&id).map(|&v| (v, tolerance.to_bits()));
-        let made = key.and_then(|k| looks.now.remove(&k).or_else(|| looks.before.remove(&k)));
+        let made = key.and_then(|k| looks.now.get(&k).or_else(|| looks.before.get(&k)).cloned());
         let meshed = body.clone();
         let mesh = match made {
             Some(made) => Ok(made),
@@ -221,7 +238,14 @@ fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Can
         }
     }
     // What the last build showed and this one did not stays for going back.
-    looks.before = std::mem::replace(&mut looks.now, shown);
+    // A rebuild given up on has seen only some bodies: it adds to what is
+    // remembered and drops nothing.
+    if cancel.is_cancelled() {
+        looks.now.extend(shown);
+    } else {
+        looks.before = std::mem::replace(&mut looks.now, shown);
+    }
+    built.spent.shapes = started.elapsed() - built.spent.history;
     let (noted, solids) = (document.clone(), built.bodies.clone());
     // The marks of the threads are found on meshes as fine as sizes are.
     let meshes = if tolerance == DISPLAY_TOLERANCE {
@@ -229,18 +253,23 @@ fn build(model: &mut Model, looks: &mut Looks, document: &Document, cancel: &Can
     } else {
         BTreeMap::new()
     };
-    let mut found = std::mem::take(&mut looks.threads);
-    found.of(&built.versions);
+    let shared = Arc::clone(&looks.threads);
+    let versions = built.versions.clone();
     match isolate::run(isolate::DEFAULT_LIMIT, cancel, move || {
-        let threads = shapeit_document::threads::noted_on(&noted, &solids, &meshes, &mut found);
-        Ok((threads, found))
+        // Held by an abandoned search: go without what was remembered
+        // rather than wait for it.
+        let mut fresh = shapeit_document::threads::Found::default();
+        let mut held = shared.try_lock();
+        let found = held.as_deref_mut().unwrap_or(&mut fresh);
+        found.of(&versions);
+        Ok(shapeit_document::threads::noted_on(
+            &noted, &solids, &meshes, found,
+        ))
     }) {
-        Ok((threads, found)) => {
-            built.threads = threads;
-            looks.threads = found;
-        }
+        Ok(threads) => built.threads = threads,
         Err(e) => built.cancelled |= e.kind == shapeit_core::ErrorKind::Cancelled,
     }
+    built.spent.threads = started.elapsed() - built.spent.history - built.spent.shapes;
     built.cancelled |= cancel.is_cancelled();
     built
 }
@@ -1315,5 +1344,49 @@ mod take_up_tests {
         // A whole one without bodies means there are none.
         let empty = take_up(&old, Built::default(), false).unwrap();
         assert!(empty.meshes.is_empty());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod rebuild_tests {
+    use shapeit_document::model::Operation;
+
+    /// Every edit cancels the rebuild before it: what was found and meshed
+    /// must outlive that, or a big model is searched again each time.
+    #[test]
+    fn a_cancelled_rebuild_keeps_what_was_found() {
+        let mut document = shapeit_document::model::Document::default();
+        let mut model = shapeit_document::regen::Model::new();
+        let mut looks = super::Looks::default();
+        for (name, args) in [
+            (
+                "model.cylinder",
+                serde_json::json!({ "radius": 4, "height": 20 }),
+            ),
+            (
+                "model.thread",
+                serde_json::json!({ "body": "b1", "face": [4, 0, 10], "diameter": 8, "pitch": 1.25 }),
+            ),
+        ] {
+            let operation = shapeit_document::commands::operation(&document, name, &args).unwrap();
+            document.push(operation);
+        }
+        assert!(matches!(
+            document.steps.last().map(|s| &s.operation),
+            Some(Operation::Thread { .. })
+        ));
+
+        super::build(&mut model, &mut looks, &document, &super::Cancel::new());
+        let found = looks.threads.lock().unwrap().len();
+        assert!(found > 0 && !looks.now.is_empty());
+
+        let cancelled = super::Cancel::new();
+        cancelled.cancel();
+        for _ in 0..2 {
+            super::build(&mut model, &mut looks, &document, &cancelled);
+        }
+        assert_eq!(looks.threads.lock().unwrap().len(), found);
+        assert!(!looks.now.is_empty() || !looks.before.is_empty());
     }
 }

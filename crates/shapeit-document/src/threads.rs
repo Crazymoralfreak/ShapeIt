@@ -36,6 +36,15 @@ pub struct Found {
 const REMEMBERED: usize = 4000;
 
 impl Found {
+    /// How many places are remembered.
+    pub fn len(&self) -> usize {
+        self.places.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.places.is_empty()
+    }
+
     /// Says which version each body is now; a body without one is searched
     /// every time.
     pub fn of(&mut self, versions: &BTreeMap<StepId, u64>) {

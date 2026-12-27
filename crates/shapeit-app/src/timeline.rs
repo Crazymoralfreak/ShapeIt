@@ -256,6 +256,11 @@ pub enum TimelineAction {
     Rename(StepId),
 }
 
+/// From here a step is felt when it is edited.
+const NOTICEABLE_STEP: Duration = Duration::from_millis(300);
+/// From here a step is the first thing to speed up.
+const SLOW_STEP: Duration = Duration::from_secs(2);
+
 /// How long a step took, as people say it.
 pub fn duration_text(tr: &shapeit_i18n::Localizer, time: Duration) -> String {
     let ms = time.as_secs_f64() * 1000.0;
@@ -301,6 +306,8 @@ impl ShapeItApp {
             .map(|s| (s.step, s.time))
             .collect();
         let selected: Vec<StepId> = self.workspace.selection.to_vec();
+        // With the frame figures on, each step says what it cost.
+        let costs = self.settings.show_frames;
         let meshes = &self.workspace.built.meshes;
         self.part_history.follow(
             &selected,
@@ -416,7 +423,10 @@ impl ShapeItApp {
                                 let label = format!("{name} ×{run}");
                                 let lit = steps[i..at].iter().any(|s| selected.contains(&s.id));
                                 let tip = format!("#{}–#{at}", i + 1);
-                                if chip(ui, palette, id, i + 1, &label, lit, false, false)
+                                let sum: Duration =
+                                    steps[i..at].iter().filter_map(|s| times.get(&s.id)).sum();
+                                let cost = costs.then(|| cost_of(&self.tr, palette, sum));
+                                if chip(ui, palette, id, i + 1, &label, lit, false, false, cost)
                                     .on_hover_text(tip)
                                     .clicked()
                                 {
@@ -452,6 +462,10 @@ impl ShapeItApp {
                                 lit,
                                 step.suppressed || after,
                                 error.is_some(),
+                                times
+                                    .get(&step.id)
+                                    .filter(|_| costs)
+                                    .map(|t| cost_of(&self.tr, palette, *t)),
                             );
                             let picture = response
                                 .hovered()
@@ -672,6 +686,23 @@ impl ShapeItApp {
     }
 }
 
+/// A step's cost as its chip shows it: quiet when quick, coloured when the
+/// step is one to look at.
+fn cost_of(
+    tr: &shapeit_i18n::Localizer,
+    palette: &Palette,
+    time: Duration,
+) -> (String, egui::Color32) {
+    let colour = if time >= SLOW_STEP {
+        palette.danger
+    } else if time >= NOTICEABLE_STEP {
+        palette.warning
+    } else {
+        palette.text_muted
+    };
+    (duration_text(tr, time), colour)
+}
+
 /// One step: a rounded chip with the command's icon and its number.
 #[allow(clippy::too_many_arguments)]
 fn chip(
@@ -683,6 +714,7 @@ fn chip(
     lit: bool,
     faded: bool,
     failed: bool,
+    cost: Option<(String, egui::Color32)>,
 ) -> egui::Response {
     let ink = if faded {
         palette.text_muted.gamma_multiply(0.6)
@@ -696,7 +728,12 @@ fn chip(
     );
     words.wrap = egui::text::TextWrapping::truncate_at_width(130.0);
     let words = ui.painter().layout_job(words);
-    let size = egui::vec2(34.0 + words.size().x, 30.0);
+    let cost = cost.map(|(text, colour)| {
+        ui.painter()
+            .layout_no_wrap(text, egui::FontId::proportional(10.0), colour)
+    });
+    let extra = cost.as_ref().map_or(0.0, |c| c.size().x + 6.0);
+    let size = egui::vec2(34.0 + words.size().x + extra, 30.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, true, lit, format!("{number}. {name}"))
@@ -724,11 +761,16 @@ fn chip(
         palette.accent.gamma_multiply(0.6)
     };
     toolbar::paint(p, id, icon, ink, accent, fill);
+    let after_words = rect.left() + 28.0 + words.size().x;
     p.galley(
         egui::pos2(rect.left() + 28.0, rect.center().y - words.size().y / 2.0),
         words,
         ink,
     );
+    if let Some(cost) = cost {
+        let at = egui::pos2(after_words + 6.0, rect.center().y - cost.size().y / 2.0);
+        p.galley(at, cost, ink);
+    }
     if faded {
         // A slash across a suppressed or rolled-back step.
         p.line_segment(
