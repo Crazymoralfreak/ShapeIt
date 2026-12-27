@@ -25,6 +25,33 @@ pub const RING: f32 = 95.0;
 /// Where a ring's grip sits, in degrees round the ring.
 const RING_GRIP: f64 = 45.0;
 
+/// How large and how thick the handles are drawn, as the user set them:
+/// 1 is the usual.
+#[derive(Clone, Copy, Debug)]
+pub struct Look {
+    pub size: f32,
+    pub weight: f32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            size: 1.0,
+            weight: 1.0,
+        }
+    }
+}
+
+impl Look {
+    /// From the settings, both per cent.
+    pub fn from_settings(size: u32, weight: u32) -> Self {
+        Self {
+            size: size.clamp(60, 200) as f32 / 100.0,
+            weight: weight.clamp(50, 250) as f32 / 100.0,
+        }
+    }
+}
+
 /// What a handle does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Grip {
@@ -552,6 +579,7 @@ fn ring_basis(axis: DVec3) -> (DVec3, DVec3) {
 /// plane is seen edge on.
 pub fn ring_on_screen(
     handle: &Handle,
+    look: Look,
     screen: &impl Fn(DVec3) -> Option<Pos2>,
 ) -> Option<(Vec<Pos2>, Pos2)> {
     let (u, v) = ring_basis(handle.direction);
@@ -563,7 +591,8 @@ pub fn ring_on_screen(
     if scale < 1e-4 {
         return None;
     }
-    let radius = f64::from(RING / scale);
+    let ring = RING * look.size;
+    let radius = f64::from(ring / scale);
     let at = |degrees: f64| {
         let r = degrees.to_radians();
         screen(handle.origin + (u * r.cos() + v * r.sin()) * radius)
@@ -575,7 +604,7 @@ pub fn ring_on_screen(
         .map(|w| (w[0].x * w[1].y - w[1].x * w[0].y) / 2.0)
         .sum::<f32>()
         .abs();
-    if points.len() < 49 || area < RING * RING * 0.35 {
+    if points.len() < 49 || area < ring * ring * 0.35 {
         return None;
     }
     Some((points, at(RING_GRIP + handle.turned)?))
@@ -603,7 +632,11 @@ pub fn wrap(degrees: f64) -> f64 {
 
 /// Where a handle is on screen: its base and the grip at its end. `None`
 /// when it points at the viewer and could not be dragged along.
-pub fn on_screen(handle: &Handle, screen: &impl Fn(DVec3) -> Option<Pos2>) -> Option<(Pos2, Pos2)> {
+pub fn on_screen(
+    handle: &Handle,
+    look: Look,
+    screen: &impl Fn(DVec3) -> Option<Pos2>,
+) -> Option<(Pos2, Pos2)> {
     let base = screen(handle.origin)?;
     // A small step along the axis, so the arrow's length is in points
     // whatever the zoom.
@@ -621,21 +654,27 @@ pub fn on_screen(handle: &Handle, screen: &impl Fn(DVec3) -> Option<Pos2>) -> Op
     if towards < 0.05 {
         return None;
     }
-    Some((base, base + along * ARROW))
+    Some((base, base + along * ARROW * look.size))
 }
 
 /// The room the chips of the handles take on screen.
-pub fn chips(handles: &[Handle], screen: &impl Fn(DVec3) -> Option<Pos2>) -> Vec<egui::Rect> {
-    let chip = |at: Pos2| egui::Rect::from_center_size(at, egui::Vec2::splat(2.0 * GRIP + 4.0));
+pub fn chips(
+    handles: &[Handle],
+    look: Look,
+    screen: &impl Fn(DVec3) -> Option<Pos2>,
+) -> Vec<egui::Rect> {
+    let chip = |at: Pos2| {
+        egui::Rect::from_center_size(at, egui::Vec2::splat(2.0 * GRIP * look.size + 4.0))
+    };
     handles
         .iter()
         .flat_map(|h| {
             if h.ring {
-                return ring_on_screen(h, screen)
+                return ring_on_screen(h, look, screen)
                     .map(|(_, grip)| vec![chip(grip)])
                     .unwrap_or_default();
             }
-            let Some((base, tip)) = on_screen(h, screen) else {
+            let Some((base, tip)) = on_screen(h, look, screen) else {
                 return Vec::new();
             };
             let mut out = vec![chip(tip)];
@@ -651,28 +690,31 @@ pub fn chips(handles: &[Handle], screen: &impl Fn(DVec3) -> Option<Pos2>) -> Vec
 pub fn hit(
     handles: &[Handle],
     pointer: Pos2,
+    look: Look,
     screen: &impl Fn(DVec3) -> Option<Pos2>,
 ) -> Option<usize> {
+    // Smaller handles stay as easy to take.
+    let reach = REACH * look.size.max(1.0);
     handles
         .iter()
         .enumerate()
         .filter_map(|(i, h)| {
             if h.ring {
-                let (points, grip) = ring_on_screen(h, screen)?;
+                let (points, grip) = ring_on_screen(h, look, screen)?;
                 let d = points
                     .windows(2)
                     .map(|w| segment_distance(pointer, w[0], w[1]))
                     .fold((grip - pointer).length(), f32::min);
                 // A little behind the arrows, which cross the rings.
-                return (d <= REACH * 0.6).then_some((i, d + 2.0));
+                return (d <= reach * 0.6).then_some((i, d + 2.0));
             }
-            let (base, tip) = on_screen(h, screen)?;
+            let (base, tip) = on_screen(h, look, screen)?;
             // The grip, or the arrow's shaft.
             let mut d = segment_distance(pointer, base + (tip - base) * 0.3, tip);
             if matches!(h.grip, Grip::Fillet { .. }) {
                 d = d.min((pointer - chamfer_chip(base, tip)).length());
             }
-            (d <= REACH).then_some((i, d))
+            (d <= reach).then_some((i, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
@@ -841,13 +883,23 @@ pub fn draw(
     painter: &egui::Painter,
     handles: &[Handle],
     hot: Option<usize>,
+    look: Look,
     colours: [Color32; 4],
     // The picture on the chip, and the halo under the arrow.
     inks: (Color32, Color32),
     screen: &impl Fn(DVec3) -> Option<Pos2>,
 ) {
     for (i, h) in handles.iter().enumerate() {
-        paint(painter, h, hot == Some(i), true, colours, inks, screen);
+        paint(
+            painter,
+            h,
+            look,
+            hot == Some(i),
+            true,
+            colours,
+            inks,
+            screen,
+        );
     }
 }
 
@@ -855,16 +907,19 @@ pub fn draw(
 pub fn draw_dragged(
     painter: &egui::Painter,
     handle: &Handle,
+    look: Look,
     colours: [Color32; 4],
     inks: (Color32, Color32),
     screen: &impl Fn(DVec3) -> Option<Pos2>,
 ) {
-    paint(painter, handle, true, false, colours, inks, screen);
+    paint(painter, handle, look, true, false, colours, inks, screen);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint(
     painter: &egui::Painter,
     h: &Handle,
+    look: Look,
     hot: bool,
     idle: bool,
     colours: [Color32; 4],
@@ -873,12 +928,13 @@ fn paint(
 ) {
     let colour = colours[h.tint.min(3)];
     let (width, radius) = if hot { (3.0, GRIP + 1.5) } else { (2.0, GRIP) };
+    let (width, radius) = (width * look.weight, radius * look.size);
     let chip = |at: Pos2, radius: f32, grip: &Grip, d: egui::Vec2| {
         painter.circle(at, radius, colour, Stroke::new(1.5, halo));
         action(painter, grip, at, radius, d, ink);
     };
     if h.ring {
-        let Some((points, grip)) = ring_on_screen(h, screen) else {
+        let Some((points, grip)) = ring_on_screen(h, look, screen) else {
             return;
         };
         painter.add(egui::Shape::line(
@@ -889,7 +945,7 @@ fn paint(
         chip(grip, radius - 1.0, &h.grip, egui::vec2(0.0, -1.0));
         return;
     }
-    let Some((base, tip)) = on_screen(h, screen) else {
+    let Some((base, tip)) = on_screen(h, look, screen) else {
         return;
     };
     let d = (tip - base).normalized();
@@ -980,8 +1036,8 @@ mod tests {
         let handles = [h];
         let rounding = Pos2::new(200.0 + ARROW, 200.0);
         let bevel = Pos2::new(200.0 - ARROW * 0.6, 200.0);
-        assert_eq!(hit(&handles, rounding, &screen), Some(0));
-        assert_eq!(hit(&handles, bevel, &screen), Some(0));
-        assert_eq!(chips(&handles, &screen).len(), 2);
+        assert_eq!(hit(&handles, rounding, Look::default(), &screen), Some(0));
+        assert_eq!(hit(&handles, bevel, Look::default(), &screen), Some(0));
+        assert_eq!(chips(&handles, Look::default(), &screen).len(), 2);
     }
 }

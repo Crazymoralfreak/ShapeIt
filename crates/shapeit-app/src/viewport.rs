@@ -64,6 +64,8 @@ pub struct ViewportPanel {
     wheel_at: egui::Pos2,
     /// Views turn smoothly to where they are sent.
     pub animate: bool,
+    /// The size and thickness of the handles, from the settings.
+    pub handle_look: crate::handles::Look,
     /// The plane the grid is drawn on: that of the sketch being drawn.
     pub grid_plane: Option<shapeit_render::viewport::GridPlane>,
     /// The flight in progress: from, to, and when it began.
@@ -722,7 +724,7 @@ impl ViewportPanel {
             Some(_) => None,
             None => pointer
                 .filter(|p| rect.contains(*p))
-                .and_then(|p| crate::handles::hit(&handles, p, &screen)),
+                .and_then(|p| crate::handles::hit(&handles, p, self.handle_look, &screen)),
         };
         if hot.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
@@ -1001,7 +1003,7 @@ impl ViewportPanel {
                 palette,
                 sizes,
                 tr,
-                avoid: crate::handles::chips(&handles, &screen),
+                avoid: crate::handles::chips(&handles, self.handle_look, &screen),
             };
             match crate::size_labels::draw(ui, &scene, screen) {
                 Some(crate::size_labels::LabelEvent::Edit(editable, at)) => {
@@ -1037,7 +1039,8 @@ impl ViewportPanel {
                 if let Some((grip, _)) = handle.grip.edge(*value) {
                     moved.grip = grip;
                 }
-                crate::handles::draw_dragged(&painter, &moved, colours, ink, &screen);
+                let look = self.handle_look;
+                crate::handles::draw_dragged(&painter, &moved, look, colours, ink, &screen);
                 if let (Some(at), Some(sizes)) = (pointer, sizes) {
                     let text = if handle.ring {
                         sizes.angle(*value)
@@ -1058,7 +1061,8 @@ impl ViewportPanel {
                 }
             }
             None => {
-                crate::handles::draw(&painter, &handles, hot, colours, ink, &screen);
+                let look = self.handle_look;
+                crate::handles::draw(&painter, &handles, hot, look, colours, ink, &screen);
                 // What the edge's grip does both ways.
                 if let (Some(at), Some(handle)) = (pointer, hot.and_then(|i| handles.get(i)))
                     && handle.grip.edge(0.0).is_some()

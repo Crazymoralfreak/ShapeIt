@@ -19,7 +19,11 @@ impl ShapeItApp {
         let holders: Vec<CommandId> = COMMANDS
             .iter()
             .map(|c| c.id)
-            .filter(|&c| c != id && self.shortcut(c) == Some(keys))
+            .filter(|&c| {
+                c != id
+                    && c.for_whole_bodies() == id.for_whole_bodies()
+                    && self.shortcut(c) == Some(keys)
+            })
             .collect();
         for other in holders {
             self.settings

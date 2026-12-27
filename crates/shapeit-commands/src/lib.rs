@@ -940,13 +940,13 @@ pub const COMMANDS: &[Command] = &[
         id: CommandId::RotateBody,
         menu: Menu::Model,
         label_key: "cmd-rotate-body",
-        shortcut: None,
+        shortcut: Some(Shortcut::key(Key::E)),
     },
     Command {
         id: CommandId::Scale,
         menu: Menu::Model,
         label_key: "cmd-scale",
-        shortcut: None,
+        shortcut: Some(Shortcut::key(Key::R)),
     },
     Command {
         id: CommandId::Split,
@@ -964,7 +964,7 @@ pub const COMMANDS: &[Command] = &[
         id: CommandId::MoveBody,
         menu: Menu::Model,
         label_key: "cmd-move-along",
-        shortcut: None,
+        shortcut: Some(Shortcut::key(Key::W)),
     },
     Command {
         id: CommandId::OffsetFaces,
@@ -1395,6 +1395,24 @@ pub fn triggered_by(
     out
 }
 
+impl CommandId {
+    /// A command for bodies taken whole: its key may be one that means
+    /// something else when no whole body is selected (3ds Max's W, E, R
+    /// beside extrude and revolve).
+    pub fn for_whole_bodies(self) -> bool {
+        matches!(self, Self::MoveBody | Self::RotateBody | Self::Scale)
+    }
+}
+
+/// Which of the commands sharing a key it means now; `bodies` when whole
+/// bodies, and nothing else, are selected.
+pub fn chosen(mut hits: Vec<CommandId>, bodies: bool) -> Vec<CommandId> {
+    if hits.iter().any(|c| c.for_whole_bodies()) && hits.iter().any(|c| !c.for_whole_bodies()) {
+        hits.retain(|c| c.for_whole_bodies() == bodies);
+    }
+    hits
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1405,7 +1423,12 @@ mod tests {
             let mut seen = std::collections::HashSet::new();
             for c in COMMANDS {
                 if let Some(s) = preset.shortcut(c.id) {
-                    assert!(seen.insert(s), "{preset:?}: {} reuses {s:?}", c.id.name());
+                    // Keys for whole bodies are a set of their own.
+                    assert!(
+                        seen.insert((s, c.id.for_whole_bodies())),
+                        "{preset:?}: {} reuses {s:?}",
+                        c.id.name()
+                    );
                 }
             }
             let n = preset.navigation();
@@ -1420,7 +1443,12 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for c in COMMANDS {
             if let Some(s) = c.shortcut {
-                assert!(seen.insert(s), "{} reuses {:?}", c.id.name(), s);
+                assert!(
+                    seen.insert((s, c.id.for_whole_bodies())),
+                    "{} reuses {:?}",
+                    c.id.name(),
+                    s
+                );
             }
         }
     }
@@ -1433,6 +1461,14 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count);
+    }
+
+    #[test]
+    fn a_shared_key_means_the_manipulator_only_for_whole_bodies() {
+        let shared = vec![CommandId::Extrude, CommandId::RotateBody];
+        assert_eq!(chosen(shared.clone(), true), [CommandId::RotateBody]);
+        assert_eq!(chosen(shared, false), [CommandId::Extrude]);
+        assert_eq!(chosen(vec![CommandId::Scale], false), [CommandId::Scale]);
     }
 
     fn press(key: Key, physical: Option<Key>, modifiers: Modifiers) -> egui::InputState {

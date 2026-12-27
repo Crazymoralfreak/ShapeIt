@@ -1616,7 +1616,7 @@ fn a_face_arrow_dragged_10_mm_pulls_the_face_like_the_command() {
         view.project(p)
             .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
     };
-    let (_, tip) = crate::handles::on_screen(&handle, &screen).unwrap();
+    let (_, tip) = crate::handles::on_screen(&handle, Default::default(), &screen).unwrap();
     let local = |p: egui::Pos2| {
         let d = p - rect.center();
         DVec2::new(f64::from(d.x), f64::from(d.y))
@@ -2116,7 +2116,7 @@ fn a_ring_dragged_a_quarter_turn_rotates_the_body_like_the_command() {
         view.project(p)
             .map(|s| rect.center() + egui::vec2(s.x as f32, s.y as f32))
     };
-    let (_, grip) = crate::handles::ring_on_screen(&ring, &screen).unwrap();
+    let (_, grip) = crate::handles::ring_on_screen(&ring, Default::default(), &screen).unwrap();
     // Points round the ring from the grip on, a quarter turn further.
     let local = |p: egui::Pos2| {
         let d = p - rect.center();
@@ -2128,7 +2128,7 @@ fn a_ring_dragged_a_quarter_turn_rotates_the_body_like_the_command() {
     for k in 1..=9 {
         let mut turned = ring.clone();
         turned.turned = start - 45.0 + f64::from(k) * 10.0;
-        let (_, at) = crate::handles::ring_on_screen(&turned, &screen).unwrap();
+        let (_, at) = crate::handles::ring_on_screen(&turned, Default::default(), &screen).unwrap();
         path.push(at);
     }
     let press = |h: &mut Harness<'static, ShapeItApp>, at: egui::Pos2, pressed: bool| {
@@ -9103,4 +9103,39 @@ fn a_double_click_on_a_sketch_opens_it_without_renaming() {
     let field = h.state().tr.tr("body-rename");
     assert_eq!(h.state().sketch.as_ref().map(|s| s.step), Some(sketch));
     assert!(h.query_by_label(&field).is_none());
+}
+
+#[test]
+fn w_e_and_r_take_the_handles_of_a_body_and_put_them_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [20, 20, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.select(Some(block), false);
+    settle(&mut h);
+    let steps = h.state().workspace.document().steps.len();
+    for (key, id) in [
+        (egui::Key::W, CommandId::MoveBody),
+        (egui::Key::E, CommandId::RotateBody),
+        (egui::Key::R, CommandId::Scale),
+    ] {
+        h.key_press(key);
+        settle(&mut h);
+        assert_eq!(h.state().viewport.body_tool, Some((id, block)), "{key:?}");
+        // Nothing is changed and no card is opened by the key alone.
+        assert!(h.state().feature.is_none(), "{key:?}");
+    }
+    h.key_press(egui::Key::R);
+    settle(&mut h);
+    assert_eq!(h.state().viewport.body_tool, None);
+    assert_eq!(h.state().workspace.document().steps.len(), steps);
 }

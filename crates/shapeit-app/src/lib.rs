@@ -1573,6 +1573,29 @@ impl ShapeItApp {
                             .changed();
                         ui.end_row();
 
+                        for (key, value, range) in [
+                            (
+                                "settings-handle-size",
+                                &mut self.settings.handle_size,
+                                60..=200,
+                            ),
+                            (
+                                "settings-handle-width",
+                                &mut self.settings.handle_width,
+                                50..=250,
+                            ),
+                        ] {
+                            let label = ui
+                                .label(self.tr.tr(key))
+                                .on_hover_text(self.tr.tr("settings-handle-hint"))
+                                .id;
+                            changed_updates |= ui
+                                .add(egui::Slider::new(value, range).suffix(" %"))
+                                .labelled_by(label)
+                                .changed();
+                            ui.end_row();
+                        }
+
                         ui.label(self.tr.tr("settings-union-history"));
                         ui.horizontal(|ui| {
                             for (value, text) in [
@@ -1728,6 +1751,12 @@ impl ShapeItApp {
     /// can drive it without a real window.
     fn draw(&mut self, ui: &mut egui::Ui) {
         self.viewport.animate = self.animations_allowed && self.settings.animations;
+        let look =
+            handles::Look::from_settings(self.settings.handle_size, self.settings.handle_width);
+        self.viewport.handle_look = look;
+        if let Some(sketch) = &mut self.sketch {
+            sketch.handle_look = look;
+        }
         let zoom = self.settings.ui_scale.clamp(75, 200) as f32 / 100.0;
         if (ui.ctx().zoom_factor() - zoom).abs() > 1e-3 {
             ui.ctx().set_zoom_factor(zoom);
@@ -1787,8 +1816,14 @@ impl ShapeItApp {
         self.viewport.navigation = preset.navigation();
         self.capture_keys(&ctx);
         let typing = typing || self.capturing.is_some();
-        for id in ctx.input(|i| shapeit_commands::triggered_by(i, typing, |id| self.shortcut(id))) {
-            self.run_command(&ctx, id);
+        let hits = ctx.input(|i| shapeit_commands::triggered_by(i, typing, |id| self.shortcut(id)));
+        let bodies = self.sketch.is_none()
+            && self.workspace.parts.is_empty()
+            && !self.workspace.selection.is_empty();
+        for id in shapeit_commands::chosen(hits, bodies) {
+            if !(bodies && id.for_whole_bodies() && self.manipulator_key(id)) {
+                self.run_command(&ctx, id);
+            }
         }
         // The window hands Ctrl+C and Ctrl+V over as copy and paste, not as
         // keys.

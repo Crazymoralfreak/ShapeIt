@@ -160,6 +160,10 @@ pub struct Settings {
     pub union_history: String,
     /// Show how many frames a second the window draws.
     pub show_frames: bool,
+    /// The arrows and rings of the view: their size and the thickness of
+    /// their lines, per cent.
+    pub handle_size: u32,
+    pub handle_width: u32,
     /// A body whose steps take longer than this to build is offered to be
     /// fixed as it is; 0 never offers.
     pub fix_after_seconds: u32,
@@ -287,6 +291,8 @@ impl Default for Settings {
             history_steps: 20,
             union_history: String::new(),
             show_frames: false,
+            handle_size: 100,
+            handle_width: 100,
             fix_after_seconds: 30,
             lessons: std::collections::BTreeMap::new(),
             preset: "shapeit".to_owned(),

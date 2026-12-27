@@ -2772,6 +2772,36 @@ impl ShapeItApp {
     }
 
     /// The bodies selected moved along X, 10 mm to start.
+    /// The key of moving, turning or scaling for the one body selected:
+    /// its handles come up with nothing changed yet, and the same key puts
+    /// them away. False for what needs the card (several bodies).
+    pub(crate) fn manipulator_key(&mut self, id: CommandId) -> bool {
+        use crate::feature_card::Kind;
+        let [body] = self.workspace.selection.iter().collect::<Vec<_>>()[..] else {
+            return false;
+        };
+        let body = *body;
+        if self.refuse_read_only() {
+            return true;
+        }
+        if self.selection_is_fixed() {
+            let text = self.tr.tr("object-is-fixed");
+            self.notices.push(text);
+            return true;
+        }
+        let held = self.viewport.body_tool == Some((id, body));
+        // A card of one of the three is set aside; any other stays.
+        match self.feature.as_ref().map(|card| &card.kind) {
+            None => {}
+            Some(Kind::Move { .. } | Kind::Rotate { .. } | Kind::Scale { .. }) => {
+                self.feature_action(crate::feature_card::CardAction::Cancel);
+            }
+            Some(_) => return true,
+        }
+        self.viewport.body_tool = (!held).then_some((id, body));
+        true
+    }
+
     /// Takes the handles of moving, turning or scaling in hand for the
     /// body selected.
     fn hold_tool(&mut self, id: CommandId) {

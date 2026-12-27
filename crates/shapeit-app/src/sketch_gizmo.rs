@@ -163,6 +163,8 @@ pub struct Handles {
     pub centre: egui::Pos2,
     /// The arrows along the two axes and the ring, as a body has them.
     arrows: Vec<Handle>,
+    /// How the arrows and the ring are drawn and taken.
+    pub look: handles::Look,
 }
 
 const GRAB: f32 = 9.0;
@@ -217,6 +219,7 @@ pub fn handles(
     Some(Handles {
         corners,
         centre: frame.to_screen(mid)?,
+        look: handles::Look::default(),
         arrows: vec![
             handle(u, false, 0.0),
             handle(v, false, 0.0),
@@ -238,7 +241,7 @@ impl Handles {
         if let Some((_, anchor)) = self.corners.iter().find(|(c, _)| c.distance(at) <= GRAB) {
             return Some(Grip::Scale { anchor: *anchor });
         }
-        handles::hit(&self.arrows, at, screen).map(|i| match i {
+        handles::hit(&self.arrows, at, self.look, screen).map(|i| match i {
             0 => Grip::Slide { axis: 0 },
             1 => Grip::Slide { axis: 1 },
             _ => Grip::Turn,
@@ -271,6 +274,7 @@ impl Handles {
             painter,
             &self.arrows,
             None,
+            self.look,
             [v.axis_x, v.axis_y, v.axis_z, palette.accent],
             (palette.on_accent, v.background_bottom.gamma_multiply(0.6)),
             screen,

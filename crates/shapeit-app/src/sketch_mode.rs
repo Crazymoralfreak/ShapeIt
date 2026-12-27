@@ -241,6 +241,8 @@ pub struct SketchMode {
     shifting: Option<Drag>,
     /// What the array of chosen curves is asked for.
     pattern: PatternForm,
+    /// The size and thickness of the handles, from the settings.
+    pub handle_look: crate::handles::Look,
 }
 
 /// The fields of the array menu, as typed.
@@ -776,6 +778,7 @@ pub fn read_typed(text: &str) -> Option<Vec<f64>> {
 impl SketchMode {
     pub fn new(step: StepId) -> Self {
         Self {
+            handle_look: Default::default(),
             step,
             tool: Tool::Line,
             spots: Vec::new(),
@@ -1248,7 +1251,11 @@ impl SketchMode {
             Vec::new()
         };
         let handles = sketch_gizmo::bounds(sketch, &targets)
-            .and_then(|(min, max)| sketch_gizmo::handles(frame, min, max, upp));
+            .and_then(|(min, max)| sketch_gizmo::handles(frame, min, max, upp))
+            .map(|mut h| {
+                h.look = self.handle_look;
+                h
+            });
         let screen = |p: DVec3| frame.world_to_screen(p);
         let on_handle = handles
             .as_ref()
