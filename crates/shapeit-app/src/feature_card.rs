@@ -157,6 +157,11 @@ pub enum Kind {
         faces: Vec<[f64; 3]>,
     },
     /// A hole, named by a point on its wall, moved along a world axis.
+    MoveElement {
+        body: StepId,
+        element: shapeit_core::reshape::Element,
+        at: [f64; 3],
+    },
     MoveHole {
         body: StepId,
         face: [f64; 3],
@@ -255,6 +260,7 @@ impl Kind {
             Kind::OffsetFaces { .. } => "cmd-offset-faces",
             Kind::DeleteFaces { .. } => "cmd-delete-faces",
             Kind::MoveHole { .. } => "cmd-move-hole",
+            Kind::MoveElement { .. } => "cmd-view-elements",
             Kind::Draft { .. } => "cmd-draft",
             Kind::Axis { .. } => "cmd-axis",
             Kind::SheetBase => "cmd-sheet-base",
@@ -611,6 +617,19 @@ impl FeatureCard {
                 return (
                     "model.move_hole",
                     json!({ "body": format!("b{}", body.0), "face": face, "by": by }),
+                );
+            }
+            Kind::MoveElement { body, element, at } => {
+                let mut by = [json!(0), json!(0), json!(0)];
+                by[self.world_axis.min(2)] = json!(length);
+                return (
+                    "model.move_element",
+                    json!({
+                        "body": format!("b{}", body.0),
+                        "element": element,
+                        "at": at,
+                        "by": by,
+                    }),
                 );
             }
             Kind::DeleteFaces { body, faces } => {
@@ -1055,7 +1074,7 @@ impl FeatureCard {
                         &mut self.distance,
                         &crate::units::unit_name(tr, self.units),
                     ),
-                    Kind::MoveHole { .. } => {
+                    Kind::MoveHole { .. } | Kind::MoveElement { .. } => {
                         let label = tr.tr("feature-copy-direction");
                         self.axis_field(ui, &label, tr)
                             | Self::length_field(

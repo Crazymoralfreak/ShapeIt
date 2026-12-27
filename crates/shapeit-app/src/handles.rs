@@ -90,6 +90,13 @@ pub enum Grip {
         body: StepId,
         edges: Vec<[f64; 3]>,
     },
+    /// A face, edge or corner moved by itself along an axis.
+    Element {
+        body: StepId,
+        element: shapeit_core::reshape::Element,
+        at: [f64; 3],
+        axis: usize,
+    },
     Chamfer {
         body: StepId,
         edges: Vec<[f64; 3]>,
@@ -151,6 +158,13 @@ impl Grip {
             Grip::MoveHole { body, at, .. } => Kind::MoveHole {
                 body: *body,
                 face: *at,
+            },
+            Grip::Element {
+                body, element, at, ..
+            } => Kind::MoveElement {
+                body: *body,
+                element: *element,
+                at: *at,
             },
             Grip::Radius { body, at } => Kind::OffsetFaces {
                 body: *body,
@@ -325,6 +339,58 @@ const PAIR: f32 = 0.6;
 /// rather than along its own line: the scale grips of more than one axis.
 pub fn measured_upright(grip: &Grip) -> bool {
     matches!(grip, Grip::Scale { axes, .. } if axes.iter().filter(|&&on| on).count() > 1)
+}
+
+/// The arrows that move the one face, edge or corner picked, when parts are
+/// edited by themselves; empty for anything else picked.
+pub fn element_handles(workspace: &Workspace) -> Vec<Handle> {
+    use shapeit_core::reshape::Element;
+    let [(body, part)] = workspace.parts.as_slice() else {
+        return Vec::new();
+    };
+    let body = *body;
+    let look = workspace.document().looks.get(&body);
+    if look.is_some_and(|l| l.frozen || l.pinned) {
+        return Vec::new();
+    }
+    let Some(mesh) = workspace.built.meshes.get(&body) else {
+        return Vec::new();
+    };
+    let (element, at) = match *part {
+        Part::Face(k) => (Element::Face, crate::picking::face_point(mesh, k)),
+        Part::Edge(k) => {
+            // Half way along it.
+            let line = mesh.edge_line(k);
+            let middle = line.get(line.len() / 2).zip(line.get((line.len() - 1) / 2));
+            (
+                Element::Edge,
+                middle.map(|(a, b)| [0, 1, 2].map(|i| f64::from(a[i] + b[i]) / 2.0)),
+            )
+        }
+        Part::Vertex(k) => (
+            Element::Vertex,
+            mesh.corners().get(k).map(|p| p.map(f64::from)),
+        ),
+        Part::Body => return Vec::new(),
+    };
+    let Some(at) = at else {
+        return Vec::new();
+    };
+    (0..3)
+        .map(|axis| Handle {
+            grip: Grip::Element {
+                body,
+                element,
+                at,
+                axis,
+            },
+            origin: DVec3::from(at),
+            direction: DVec3::AXES[axis],
+            tint: axis,
+            ring: false,
+            turned: 0.0,
+        })
+        .collect()
 }
 
 /// The handles of what is selected.
@@ -914,7 +980,7 @@ fn action(painter: &egui::Painter, grip: &Grip, c: Pos2, radius: f32, d: egui::V
             head(along(0.0, 6.0), -d);
         }
         // A body, or a hole in it, carried along.
-        Grip::Move { .. } | Grip::MoveHole { .. } => both_ways(),
+        Grip::Move { .. } | Grip::MoveHole { .. } | Grip::Element { .. } => both_ways(),
         // A circle and the radius that grows it.
         Grip::Radius { .. } => {
             painter.circle_stroke(c, 6.5 * k, stroke);

@@ -259,6 +259,14 @@ pub enum Operation {
         face: [f64; 3],
         by: [f64; 3],
     },
+    /// A face, edge or corner of `body` found at `at`, moved by itself
+    /// with what touches it.
+    MoveElement {
+        body: StepId,
+        element: shapeit_core::reshape::Element,
+        at: [f64; 3],
+        by: [f64; 3],
+    },
     /// Flat faces of `body` standing along `pull`, tilted inwards by
     /// `degrees` about their lowest edge (or highest, with `top`).
     Draft {

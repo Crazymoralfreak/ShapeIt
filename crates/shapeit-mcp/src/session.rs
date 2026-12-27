@@ -462,6 +462,7 @@ impl Session {
             | Operation::DeleteFaces { body, .. }
             | Operation::Thread { body, .. }
             | Operation::MoveHole { body, .. }
+            | Operation::MoveElement { body, .. }
             | Operation::Draft { body, .. }
             | Operation::Hole { body, .. }
             | Operation::Mirror { body, .. }

@@ -3259,7 +3259,9 @@ impl ShapeItApp {
         )
         .with_units(units);
         card.distance = crate::units::length_text(0.0, units);
-        if let crate::handles::Grip::MoveHole { axis, .. } = grip {
+        if let crate::handles::Grip::MoveHole { axis, .. }
+        | crate::handles::Grip::Element { axis, .. } = grip
+        {
             card.world_axis = *axis;
         }
         if let crate::handles::Grip::Rotate { axis, .. } = grip {

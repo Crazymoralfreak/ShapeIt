@@ -896,6 +896,7 @@ fn apply(
         | Operation::DeleteFaces { .. }
         | Operation::Thread { .. }
         | Operation::MoveHole { .. }
+        | Operation::MoveElement { .. }
         | Operation::Draft { .. }
         | Operation::Hole { .. }
         | Operation::Mirror { .. }

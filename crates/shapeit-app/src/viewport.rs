@@ -721,11 +721,20 @@ impl ViewportPanel {
             // A tool stays in hand while its body is what is selected.
             let picked = crate::handles::body_of_selection(workspace);
             self.body_tool = self.body_tool.filter(|(_, body)| picked == Some(*body));
-            crate::handles::shown(
-                workspace,
-                self.manipulator && self.manipulator_free,
-                self.body_tool.map(|(tool, _)| tool),
-            )
+            let elements = if self.elements {
+                crate::handles::element_handles(workspace)
+            } else {
+                Vec::new()
+            };
+            if !elements.is_empty() {
+                elements
+            } else {
+                crate::handles::shown(
+                    workspace,
+                    self.manipulator && self.manipulator_free,
+                    self.body_tool.map(|(tool, _)| tool),
+                )
+            }
         };
         let pointer = ui.input(|i| i.pointer.latest_pos());
         let hot = match &self.grip {

@@ -66,6 +66,7 @@ pub fn command_of(operation: &Operation) -> CommandId {
         Operation::OffsetFaces { .. } => CommandId::OffsetFaces,
         Operation::DeleteFaces { .. } => CommandId::DeleteFaces,
         Operation::MoveHole { .. } => CommandId::MoveHole,
+        Operation::MoveElement { .. } => CommandId::ViewElements,
         Operation::Draft { .. } => CommandId::Draft,
         Operation::Hole { .. } => CommandId::Hole,
         Operation::Thread { .. } => CommandId::Thread,

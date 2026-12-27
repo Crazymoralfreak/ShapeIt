@@ -9351,3 +9351,69 @@ fn the_manipulator_of_a_picked_edge_moves_turns_and_scales_by_the_mouse() {
         settle(&mut h);
     }
 }
+
+#[test]
+fn a_face_an_edge_and_a_corner_are_moved_by_themselves() {
+    use crate::handles::Grip;
+    use crate::viewport::HandleEvent;
+    use shapeit_document::commands::Part;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [10, 10, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(&ctx, shapeit_commands::CommandId::ViewElements);
+    assert!(h.state().viewport.elements);
+
+    let volume = |h: &Harness<'static, ShapeItApp>| h.state().workspace.built.mass[&block].volume;
+    for part in [Part::Face(0), Part::Edge(0), Part::Vertex(0)] {
+        h.state_mut()
+            .workspace
+            .pick_part(Some((block, part)), false);
+        let handles = crate::handles::element_handles(&h.state().workspace);
+        assert_eq!(handles.len(), 3, "{part:?}");
+        // Pull it out along every axis in turn until the volume changes:
+        // some axes only slide a face within itself.
+        let before = volume(&h);
+        let mut changed = false;
+        for handle in handles {
+            let Grip::Element { .. } = handle.grip else {
+                panic!("{:?}", handle.grip);
+            };
+            h.state_mut().handle_event(HandleEvent::Start(handle.grip));
+            h.state_mut().handle_event(HandleEvent::Drag(4.0));
+            settle(&mut h);
+            h.state_mut().handle_event(HandleEvent::End);
+            settle(&mut h);
+            h.step();
+            settle(&mut h);
+            assert!(h.state().feature.is_none(), "the card closes on release");
+            assert!(h.state().workspace.built.errors.is_empty());
+            changed = (volume(&h) - before).abs() > 1.0;
+            h.state_mut()
+                .run_command(&ctx, shapeit_commands::CommandId::Undo);
+            settle(&mut h);
+            if changed {
+                break;
+            }
+            h.state_mut()
+                .workspace
+                .pick_part(Some((block, part)), false);
+        }
+        assert!(changed, "{part:?}");
+        h.state_mut().workspace.select(None, false);
+    }
+}

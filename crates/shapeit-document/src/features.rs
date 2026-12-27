@@ -235,6 +235,16 @@ pub(crate) const SPECS: &[Spec] = &[
         args: &[arg("body", "body", ""), arg("faces", "points3", "mm")],
     },
     Spec {
+        name: "model.move_element",
+        summary: "Moves a face, an edge or a corner of a body by itself; what touches it follows.",
+        args: &[
+            arg("body", "body", ""),
+            arg("element", "string", ""),
+            arg("at", "point3", "mm"),
+            arg("by", "point3", "mm"),
+        ],
+    },
+    Spec {
         name: "model.move_hole",
         summary: "Moves a round hole, named by a point on its wall, across its axis.",
         args: &[
@@ -562,6 +572,7 @@ pub(crate) fn operation(
             | "model.delete_faces"
             | "model.thread"
             | "model.move_hole"
+            | "model.move_element"
             | "model.draft"
             | "model.hole"
             | "model.mirror"
@@ -908,6 +919,26 @@ fn body_operation(
             face: crate::commands::vector(spec, args, "face", [f64::NAN; 3])?,
             by: crate::commands::vector(spec, args, "by", [0.0; 3])?,
         }),
+        "model.move_element" => {
+            use shapeit_core::reshape::Element;
+            let element = match text(args, "element")? {
+                Some("face") => Element::Face,
+                Some("edge") => Element::Edge,
+                Some("vertex") => Element::Vertex,
+                _ => {
+                    return Err(CommandError::new(
+                        "bad_argument",
+                        "`element` is face, edge or vertex",
+                    ));
+                }
+            };
+            Ok(Operation::MoveElement {
+                body,
+                element,
+                at: crate::commands::vector(spec, args, "at", [f64::NAN; 3])?,
+                by: crate::commands::vector(spec, args, "by", [0.0; 3])?,
+            })
+        }
         "model.draft" => {
             let degrees = number(spec, args, "degrees", None)?;
             if !(degrees != 0.0 && degrees.abs() <= 45.0) {
@@ -1087,6 +1118,7 @@ pub(crate) fn apply_body(
         | Operation::DeleteFaces { body, .. }
         | Operation::Thread { body, .. }
         | Operation::MoveHole { body, .. }
+        | Operation::MoveElement { body, .. }
         | Operation::Draft { body, .. }
         | Operation::Hole { body, .. }
         | Operation::Mirror { body, .. }
@@ -1146,6 +1178,9 @@ pub(crate) fn apply_body(
                 }
             }
             Operation::MoveHole { face, by, .. } => solid.move_hole(*face, *by, reach),
+            Operation::MoveElement {
+                element, at, by, ..
+            } => solid.move_element(*element, *at, *by, reach),
             Operation::Draft {
                 faces,
                 degrees,

@@ -108,6 +108,7 @@ fn uses(operation: &Operation) -> Vec<StepId> {
         | Operation::DeleteFaces { body, .. }
         | Operation::Thread { body, .. }
         | Operation::MoveHole { body, .. }
+        | Operation::MoveElement { body, .. }
         | Operation::Draft { body, .. }
         | Operation::Hole { body, .. }
         | Operation::Mirror { body, .. }
