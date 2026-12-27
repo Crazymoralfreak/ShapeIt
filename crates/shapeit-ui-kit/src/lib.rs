@@ -307,6 +307,10 @@ impl Palette {
             w.weak_bg_fill = self.surface_raised;
         }
         v.widgets.inactive.bg_stroke = Stroke::new(line, self.border);
+        // The rail of a slider and the box of a tick: on the surface's own
+        // colour neither could be seen.
+        v.widgets.inactive.bg_fill = self.border;
+        v.slider_trailing_fill = true;
         v.widgets.hovered.bg_stroke = Stroke::new(line + 1.0, self.accent);
         v.widgets.active.bg_stroke = Stroke::new(line + 1.0, self.accent);
         v.widgets.open.bg_stroke = Stroke::new(line, self.accent);

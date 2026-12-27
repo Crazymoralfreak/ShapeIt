@@ -235,6 +235,7 @@ steps: hiding a body is not part of its history.
 | `folder` | string | `""`: none |
 | `material` | string | `""`: the default material. Built-in ids are fixed ("aluminium"); a person's own start with "user:" |
 | `colour` | `[r, g, b]`, sRGB bytes | absent: the material's own |
+| `copy` | number | absent: not a copy. The number in the name of a copy, “Body (3)”: given once, so deleting another copy does not renumber it |
 | `extruder` | 0–16 | 0: the first |
 | `print` | `part`, `modifier`, `support_blocker`, `support_enforcer` | `part`: the others are told to the slicer and not printed |
 
