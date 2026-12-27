@@ -26,6 +26,7 @@ pub mod profile;
 pub mod push_pull;
 mod rays;
 pub mod reshape;
+mod seated;
 pub mod shell;
 pub mod split;
 mod store;

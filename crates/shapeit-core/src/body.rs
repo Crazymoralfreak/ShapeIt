@@ -282,6 +282,12 @@ impl Body {
             if let Some(Ok(body)) = crate::coaxial::boolean(self, other, operation) {
                 return Ok(body);
             }
+            // Touching face to face, they are glued.
+            if operation == Boolean::Union
+                && let Some(body) = self.seated(other)
+            {
+                return Ok(body);
+            }
             if operation == Boolean::Difference
                 && let Some(body) = self.cut_apart(other)
             {
