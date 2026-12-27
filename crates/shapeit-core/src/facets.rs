@@ -5,7 +5,7 @@
 //! face of the body it came from, so faces stay pickable and edges are drawn
 //! where faces meet, not along every triangle.
 
-use std::collections::HashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use boolmesh::prelude::{Manifold, OpType, compute_boolean};
 
@@ -71,7 +71,7 @@ impl Facets {
             .fold(0.0, f64::max);
         let eps = (size * WELD).max(f64::MIN_POSITIVE);
         let cell = |p: &[f64; 3]| p.map(|v| (v / eps).floor() as i64);
-        let mut grid: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
+        let mut grid: FxHashMap<[i64; 3], Vec<u32>> = FxHashMap::default();
         let mut map = Vec::with_capacity(points.len());
         let mut positions: Vec<[f64; 3]> = Vec::new();
         for p in points {
@@ -103,7 +103,7 @@ impl Facets {
             positions,
             ..Facets::default()
         };
-        let mut renumber = HashMap::new();
+        let mut renumber = FxHashMap::default();
         for (corners, face) in triangles {
             let t = corners.map(|c| map[c]);
             if t[0] == t[1] || t[1] == t[2] || t[2] == t[0] {
@@ -195,7 +195,7 @@ impl Facets {
             let first = t.iter().position(|&i| i == set[0]).unwrap_or(0);
             (set, t[(first + 1) % 3] == set[1])
         };
-        let mut net: HashMap<[u32; 3], i32> = HashMap::new();
+        let mut net: FxHashMap<[u32; 3], i32> = FxHashMap::default();
         for t in &welded.triangles {
             let (set, way) = turned(t);
             *net.entry(set).or_default() += if way { 1 } else { -1 };
@@ -227,7 +227,7 @@ impl Facets {
             positions,
             ..Facets::default()
         };
-        let mut renumber = HashMap::new();
+        let mut renumber = FxHashMap::default();
         for (corners, face) in triangles {
             let t = corners.map(|c| c as u32);
             if t[0] == t[1] || t[1] == t[2] || t[2] == t[0] {
@@ -256,7 +256,7 @@ impl Facets {
     ) -> Option<(Facets, [bool; 2])> {
         let sides = |t: &[u32; 3]| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
         let mut gone: Vec<bool> = self.faces.iter().map(|f| wall.contains(f)).collect();
-        let rim: std::collections::HashSet<(u32, u32)> = self
+        let rim: FxHashSet<(u32, u32)> = self
             .triangles
             .iter()
             .zip(&gone)
@@ -274,7 +274,7 @@ impl Facets {
             if wall.contains(&face) {
                 continue;
             }
-            let edges: std::collections::HashSet<(u32, u32)> = own
+            let edges: FxHashSet<(u32, u32)> = own
                 .iter()
                 .flat_map(|&i| sides(&self.triangles[i]))
                 .collect();
@@ -288,7 +288,7 @@ impl Facets {
                 }
             }
         }
-        let removed: HashMap<(u32, u32), ()> = self
+        let removed: FxHashMap<(u32, u32), ()> = self
             .triangles
             .iter()
             .zip(&gone)
@@ -297,7 +297,7 @@ impl Facets {
             .map(|e| (e, ()))
             .collect();
         // The face of the triangle left on the other side of each rim edge.
-        let mut beside = HashMap::new();
+        let mut beside = FxHashMap::default();
         for (i, t) in self.triangles.iter().enumerate() {
             if !gone[i] {
                 for (a, b) in sides(t) {
@@ -307,7 +307,7 @@ impl Facets {
                 }
             }
         }
-        let mut next: HashMap<u32, u32> = HashMap::new();
+        let mut next: FxHashMap<u32, u32> = FxHashMap::default();
         for &(a, b) in beside.keys() {
             if next.insert(a, b).is_some() {
                 return None;
@@ -384,7 +384,7 @@ impl Facets {
             .fold(0.0, f64::max);
         let near = size * T_JUNCTION;
         for _ in 0..4 {
-            let mut edges: HashMap<(u32, u32), usize> = HashMap::new();
+            let mut edges: FxHashMap<(u32, u32), usize> = FxHashMap::default();
             for (i, t) in self.triangles.iter().enumerate() {
                 for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                     edges.insert((a, b), i);
@@ -402,7 +402,7 @@ impl Facets {
             loose.sort_unstable();
             loose.dedup();
             // For each triangle, the points to put on each of its edges.
-            let mut splits: HashMap<usize, Vec<Split>> = HashMap::new();
+            let mut splits: FxHashMap<usize, Vec<Split>> = FxHashMap::default();
             for &((a, b), t) in &open {
                 let (pa, pb) = (self.positions[a as usize], self.positions[b as usize]);
                 let ab = sub(pb, pa);
@@ -547,7 +547,7 @@ impl Facets {
             }
         }
         // The edges from `v` and the pieces on either side of each.
-        let mut edges: HashMap<u32, Vec<usize>> = HashMap::new();
+        let mut edges: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
         for (&i, &piece) in own.iter().zip(&piece_of) {
             for &w in &self.triangles[i] {
                 if w != v {
@@ -585,7 +585,7 @@ impl Facets {
         candidates.into_iter().find(|&u| {
             // Merging must not pinch the surface.
             let mut shared = 0;
-            let others: std::collections::HashSet<u32> = around[u as usize]
+            let others: FxHashSet<u32> = around[u as usize]
                 .iter()
                 .flat_map(|&i| self.triangles[i])
                 .collect();
@@ -636,7 +636,7 @@ impl Facets {
 
     /// Every edge is shared by exactly two triangles running opposite ways.
     pub(crate) fn check(&self) -> Result<()> {
-        let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+        let mut edges: FxHashMap<(u32, u32), i32> = FxHashMap::default();
         for t in &self.triangles {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 *edges.entry((a, b)).or_default() += 1;
@@ -862,7 +862,7 @@ impl Facets {
             .filter(|(_, f)| members.contains(&(**f as usize)))
             .map(|(t, _)| *t)
             .collect();
-        let mut index: HashMap<u32, u32> = HashMap::new();
+        let mut index: FxHashMap<u32, u32> = FxHashMap::default();
         let mut used = Vec::new();
         for &p in top.iter().flatten() {
             index.entry(p).or_insert_with(|| {
@@ -883,7 +883,7 @@ impl Facets {
             low.iter()
                 .map(|q| [q[0] + by[0], q[1] + by[1], q[2] + by[2]]),
         );
-        let mut edges: HashMap<(u32, u32), ()> = HashMap::new();
+        let mut edges: FxHashMap<(u32, u32), ()> = FxHashMap::default();
         let mut triangles = Vec::new();
         for t in &top {
             let [a, b, c] = t.map(|p| index[&p]);
@@ -947,7 +947,8 @@ impl Facets {
             .map(|t| unit(self.normal(t)))
             .collect();
         // Area-weighted normal of each point within each face.
-        let mut smooth: HashMap<(u32, u32), [f64; 3]> = HashMap::new();
+        let mut smooth: FxHashMap<(u32, u32), [f64; 3]> =
+            FxHashMap::with_capacity_and_hasher(self.triangles.len(), Default::default());
         for (i, t) in self.triangles.iter().enumerate() {
             let n = self.normal(t);
             for &p in t {
@@ -1003,7 +1004,8 @@ impl Facets {
             mesh.faces.push((at, at));
         }
         // Edges: where the faces on the two sides differ.
-        let mut side: HashMap<(u32, u32), u32> = HashMap::new();
+        let mut side: FxHashMap<(u32, u32), u32> =
+            FxHashMap::with_capacity_and_hasher(3 * self.triangles.len(), Default::default());
         for (i, t) in self.triangles.iter().enumerate() {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 side.insert((a, b), self.faces[i]);
@@ -1019,10 +1021,8 @@ impl Facets {
         }
         // The order of a hash map differs from run to run; numbers of
         // edges must not.
-        mesh.edges.sort_by(|a, b| {
-            let key = |l: &[[f32; 3]]| l.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>();
-            key(a).cmp(&key(b))
-        });
+        mesh.edges
+            .sort_by_cached_key(|l| l.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>());
         mesh.group();
         mesh
     }

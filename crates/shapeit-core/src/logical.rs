@@ -7,6 +7,8 @@ use std::sync::OnceLock;
 
 use std::collections::{BTreeSet, HashMap};
 
+use rustc_hash::FxHashMap;
+
 use crate::measure::{Cylinder, fit_cylinder, one_wall};
 use crate::mesh::Mesh;
 
@@ -24,7 +26,7 @@ const STRIPS: usize = 4;
 
 type Key = [i64; 3];
 /// The faces either side of a triangle edge, each with that triangle's normal.
-type Sides = HashMap<(Key, Key), Vec<(usize, [f64; 3])>>;
+type Sides = FxHashMap<(Key, Key), Vec<(usize, [f64; 3])>>;
 
 struct Sets(Vec<u32>);
 
@@ -86,7 +88,8 @@ impl Mesh {
         let key = |p: [f32; 3]| -> Key { p.map(|v| (f64::from(v) / cell).round() as i64) };
 
         // The faces on each side of each triangle edge.
-        let mut sides = Sides::new();
+        // A closed mesh has three edges for every two triangles.
+        let mut sides = Sides::with_capacity_and_hasher(self.indices.len() / 2, Default::default());
         for (face, &(start, end)) in self.faces.iter().enumerate() {
             for t in start as usize..end as usize {
                 let p = [0, 1, 2].map(|k| self.positions[self.indices[t * 3 + k] as usize]);
@@ -229,7 +232,7 @@ impl Mesh {
     /// Smooth shading across the strips of a curved face, its creases
     /// kept.
     fn shade(&mut self, curved: &BTreeSet<usize>, key: impl Fn([f32; 3]) -> Key) {
-        let mut sums: HashMap<(Key, u32), [f64; 3]> = HashMap::new();
+        let mut sums: FxHashMap<(Key, u32), [f64; 3]> = FxHashMap::default();
         let mut corners = Vec::new();
         for &face in curved {
             let (start, end) = self.faces[face];
