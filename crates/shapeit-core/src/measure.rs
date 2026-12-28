@@ -938,12 +938,13 @@ fn drawn_circle(line: &[Point3]) -> Option<EdgeShape> {
         return None;
     }
     let closed = line[0].distance(line[n - 1]) < 1e-3;
-    let third = if closed { n / 3 } else { (n - 1) / 2 };
-    let (a, b, c) = (
-        line[0],
-        line[third],
-        line[if closed { 2 * third } else { n - 1 }],
-    );
+    // An open arc may end where another face cuts one of its chords, a
+    // little inside the circle: the circle is found by the points between.
+    let (a, b, c) = if closed {
+        (line[0], line[n / 3], line[2 * (n / 3)])
+    } else {
+        (line[1], line[n / 2], line[n - 2])
+    };
     let (ab, ac) = (b - a, c - a);
     let normal = ab.cross(ac);
     let n2 = normal.magnitude2();
@@ -955,8 +956,16 @@ fn drawn_circle(line: &[Point3]) -> Option<EdgeShape> {
     let radius = centre.distance(a);
     let axis = normal.normalize();
     let slack = radius * 3e-3 + 1e-3;
-    let on = line.iter().all(|p| {
-        (centre.distance(*p) - radius).abs() <= slack && (p - centre).dot(axis).abs() <= slack
+    // How far a chord between two of the points dips inside the circle.
+    let sag = line
+        .windows(2)
+        .map(|w| radius - centre.distance(w[0] + (w[1] - w[0]) / 2.0))
+        .fold(0.0, f64::max);
+    let on = line.iter().enumerate().all(|(i, p)| {
+        let inside = radius - centre.distance(*p);
+        let end = !closed && (i == 0 || i == n - 1);
+        let most = if end { sag + slack } else { slack };
+        (-slack..=most).contains(&inside) && (p - centre).dot(axis).abs() <= slack
     });
     if !on {
         return None;
@@ -1440,5 +1449,30 @@ mod arc_tests {
             })
             .count();
         assert_eq!(holes, 8);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::panic)]
+mod chord_end_tests {
+    use super::*;
+
+    #[test]
+    fn an_arc_ending_on_a_chord_is_still_an_arc() {
+        let at = |degrees: f64, r: f64| {
+            let t = degrees.to_radians();
+            Point3::new(r * t.cos(), r * t.sin(), 0.0)
+        };
+        // Corners of a 16-sided round, ending a little along the next chords.
+        let mut line: Vec<Point3> = (0..9).map(|i| at(f64::from(i) * 22.5, 6.0)).collect();
+        line.insert(0, at(-6.0, 5.95));
+        line.push(at(186.0, 5.95));
+        let Some(EdgeShape::Circle { radius, centre, .. }) = drawn_circle(&line) else {
+            panic!("not taken for an arc");
+        };
+        assert!((radius - 6.0).abs() < 1e-6 && centre[0].abs() < 1e-6 && centre[1].abs() < 1e-6);
+        // Further inside than a chord dips is another curve.
+        line[0] = at(-6.0, 5.6);
+        assert!(drawn_circle(&line).is_none());
     }
 }
