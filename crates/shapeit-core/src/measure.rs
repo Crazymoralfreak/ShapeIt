@@ -1407,4 +1407,38 @@ mod arc_tests {
             "{perimeter}"
         );
     }
+
+    #[test]
+    fn each_hole_of_a_drilled_flange_is_one_face() {
+        let mut flange = Primitive::Cylinder {
+            radius: 55.0,
+            height: 14.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        for i in 0..8 {
+            let angle = std::f64::consts::FRAC_PI_4 * f64::from(i);
+            let drill = Primitive::Cylinder {
+                radius: 4.25,
+                height: 44.0,
+            }
+            .build([42.0 * angle.cos(), 42.0 * angle.sin(), -20.0])
+            .unwrap();
+            flange = flange.boolean(Boolean::Difference, &drill).unwrap();
+        }
+        let mesh = flange.mesh(crate::mesh::DISPLAY_TOLERANCE);
+        let holes = mesh
+            .face_roots()
+            .filter(|&k| {
+                matches!(
+                    flange.measure_on(Element::Face(k), &mesh).unwrap().measure,
+                    Measure::Face {
+                        shape: FaceShape::Cylinder { radius, .. },
+                        ..
+                    } if (radius - 4.25).abs() < 0.05
+                )
+            })
+            .count();
+        assert_eq!(holes, 8);
+    }
 }

@@ -144,8 +144,14 @@ impl Mesh {
                 (Surface::Cylinder(c), Surface::Cylinder(d)) => {
                     c.same(d) || (smooth && one_wall(self, c, d, [a, b]))
                 }
-                (Surface::Cylinder(c), Surface::Other) => c.holds(self, b),
-                (Surface::Other, Surface::Cylinder(c)) => c.holds(self, a),
+                // A narrow sliver gives its cylinder too roughly to hold
+                // the rest of the wall: the two together give it well.
+                (Surface::Cylinder(c), Surface::Other) => {
+                    c.holds(self, b) || (smooth && fit_cylinder(self, &[a, b]).is_some())
+                }
+                (Surface::Other, Surface::Cylinder(c)) => {
+                    c.holds(self, a) || (smooth && fit_cylinder(self, &[a, b]).is_some())
+                }
                 (Surface::Other, Surface::Other) => smooth,
                 _ => false,
             };

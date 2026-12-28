@@ -9008,6 +9008,38 @@ fn the_search_button_opens_the_finder_for_a_real_click() {
 }
 
 #[test]
+fn the_finder_list_stays_where_the_wheel_put_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.state_mut().open_finder();
+    h.run_steps(3);
+    // A row near the top whose name is nowhere else in the window.
+    let list = crate::scripts_ui::found(&h.state().tr, &[], "");
+    let first = list
+        .iter()
+        .take(9)
+        .map(|f| f.0.clone())
+        .find(|name| h.query_all_by_label(name).count() == 1)
+        .unwrap();
+    let start = h.get_by_label(&first).rect();
+    h.event(egui::Event::PointerMoved(start.center()));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, -6.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(30);
+    let rolled = h.get_by_label(&first).rect();
+    assert!(rolled.top() < start.top() - 60.0, "{start:?} {rolled:?}");
+    // The arrows bring the chosen row back into sight.
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(30);
+    assert!(h.get_by_label(&first).rect().top() > rolled.top());
+}
+
+#[test]
 fn the_thread_tool_waits_for_a_round_face_to_be_clicked() {
     use shapeit_core::measure::{FaceShape, Measure};
     use shapeit_document::commands::Part;

@@ -48,7 +48,7 @@ impl ScriptsUi {
 
 /// A script saved by the user as a command.
 #[derive(Clone)]
-struct Saved {
+pub(crate) struct Saved {
     name: String,
     path: PathBuf,
 }
@@ -303,7 +303,7 @@ fn file_name(name: &str) -> String {
 }
 
 /// The finder's list for `query`: label, hint at the right, what it does.
-fn found(tr: &Localizer, saved: &[Saved], query: &str) -> Vec<(String, String, Found)> {
+pub(crate) fn found(tr: &Localizer, saved: &[Saved], query: &str) -> Vec<(String, String, Found)> {
     let mut out = Vec::new();
     for command in COMMANDS {
         if command.id == CommandId::FindCommand {
@@ -1071,6 +1071,10 @@ impl ShapeItApp {
                         if field.changed() {
                             finder.chosen = 0;
                         }
+                        // The list follows the choice only when the keys or
+                        // the words move it: followed on every frame, it could
+                        // not be scrolled away from.
+                        let follow = opening || down || up || field.changed();
                         ui.add_space(6.0);
                         if list.is_empty() {
                             ui.label(
@@ -1096,7 +1100,7 @@ impl ShapeItApp {
                                     response.widget_info(|| {
                                         egui::WidgetInfo::labeled(egui::Role::Button, true, label)
                                     });
-                                    if chosen {
+                                    if chosen && follow {
                                         ui.scroll_to_rect(rect, None);
                                     }
                                     let fill = if chosen {
