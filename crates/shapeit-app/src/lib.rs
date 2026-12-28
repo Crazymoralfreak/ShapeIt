@@ -341,6 +341,8 @@ struct ShapeItApp {
     thread_seen: model_ui::ThreadSeen,
     /// The body whose name is being typed, and what is typed so far.
     naming: Option<(shapeit_document::StepId, String)>,
+    /// The field it is typed into.
+    naming_field: Option<egui::Id>,
     /// The panel being carried to another side.
     moving_panel: Option<layout::PanelId>,
     /// Changed when the layout is reset, so that egui forgets the widths
@@ -548,6 +550,7 @@ impl ShapeItApp {
             live: None,
             thread_seen: Default::default(),
             naming: None,
+            naming_field: None,
             moving_panel: None,
             layout_epoch: 0,
             exchange: exchange_ui::ExchangeUi::default(),

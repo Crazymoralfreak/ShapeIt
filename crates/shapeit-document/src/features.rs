@@ -1540,13 +1540,14 @@ fn path_before(document: &Document, id: StepId, step: StepId) -> Result<Vec<[f64
     };
     chain(pieces).ok_or_else(|| {
         bad(format!(
-            "the curves of the path {} must make one open chain",
+            "the curves of the path {} must join end to end",
             step_id(id)
         ))
     })
 }
 
-/// Pieces joined end to end into one chain, each used once.
+/// Pieces joined end to end into one chain, each used once; a loop of
+/// them starts where the first one does.
 fn chain(mut pieces: Vec<Vec<[f64; 3]>>) -> Option<Vec<[f64; 3]>> {
     pieces.retain(|p| p.len() >= 2);
     if pieces.is_empty() {
@@ -1572,7 +1573,10 @@ fn chain(mut pieces: Vec<Vec<[f64; 3]>>) -> Option<Vec<[f64; 3]>> {
         } else {
             None
         }
-    })?;
+    });
+    // Pieces that close on themselves have no lonely end: the path starts
+    // where the first of them does.
+    let first = first.unwrap_or((0, false));
     let mut piece = pieces.remove(first.0);
     if first.1 {
         piece.reverse();

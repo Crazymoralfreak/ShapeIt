@@ -886,6 +886,7 @@ impl ShapeItApp {
             }
             if response.has_focus() {
                 self.naming = Some((body, name));
+                self.naming_field = Some(response.id);
             } else if response.lost_focus() {
                 self.naming = Some((body, name));
                 self.take_name();
@@ -2566,9 +2567,13 @@ impl ShapeItApp {
     }
 
     pub(crate) fn feature_frame(&mut self, ui: &mut egui::Ui, palette: &shapeit_ui_kit::Palette) {
-        // A click elsewhere can take the body away before its field is left.
+        // A click elsewhere can take the body away, or put a card where the
+        // panel was, before the field is seen to be left.
+        let typing_there = self
+            .naming_field
+            .is_some_and(|field| ui.ctx().memory(|m| m.has_focus(field)));
         if let Some((typing, _)) = &self.naming
-            && self.workspace.selection.as_slice() != [*typing]
+            && (!typing_there || self.workspace.selection.as_slice() != [*typing])
         {
             self.take_name();
         }

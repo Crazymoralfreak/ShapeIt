@@ -178,6 +178,12 @@ pub struct Model {
     at: Arc<AtomicUsize>,
     /// 0: [`KEPT_STEPS`].
     keep: usize,
+    /// The last rebuild was given up on: `state` holds only the bodies it
+    /// got to.
+    cut_short: bool,
+    /// A test's way of giving a rebuild up at a step.
+    #[cfg(test)]
+    pub(crate) stop_at: Option<usize>,
 }
 
 /// What a rebuild goes by besides the model.
@@ -228,8 +234,14 @@ impl Model {
             place: 0,
         };
         let mut state = State::new();
+        let mut cut_short = false;
         for (index, step) in document.steps[..built].iter().enumerate() {
+            #[cfg(test)]
+            if self.stop_at == Some(index) {
+                cancel.cancel();
+            }
             if cancel.is_cancelled() {
+                cut_short = true;
                 break;
             }
             self.at.store(index, Ordering::Relaxed);
@@ -267,7 +279,10 @@ impl Model {
                     pass.place = index;
                     match self.build(&mut pass, asked, &state) {
                         Some(made) => Arc::new(made),
-                        None => break,
+                        None => {
+                            cut_short = true;
+                            break;
+                        }
                     }
                 }
             };
@@ -300,13 +315,20 @@ impl Model {
             }
         }
         self.state = state;
-        let state = self.state.clone();
-        self.trim(&state);
+        self.cut_short = cut_short || cancel.is_cancelled();
+        // What a rebuild given up on did not get to is not gone: letting it
+        // go here would have the next one build the history over again.
+        if !self.cut_short {
+            let state = self.state.clone();
+            self.trim(&state);
+        }
     }
 
     fn remember_end(&mut self) {
         let end: Vec<u64> = self.state.values().map(|o| o.version).collect();
-        if !end.is_empty() && self.past.front() != Some(&end) {
+        // Half a model is not an end to come back to, and must not push the
+        // whole ones out.
+        if !self.cut_short && !end.is_empty() && self.past.front() != Some(&end) {
             self.past.push_front(end);
             self.past.truncate(REMEMBERED);
         }

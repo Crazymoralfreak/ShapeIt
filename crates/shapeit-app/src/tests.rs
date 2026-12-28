@@ -4726,6 +4726,38 @@ fn a_body_is_renamed_in_the_properties_panel() {
 }
 
 #[test]
+fn a_name_is_kept_when_a_card_takes_the_panel_away() {
+    use egui::accesskit::Role;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [30, 30, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let block = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.selection = vec![block];
+    settle(&mut h);
+    h.get_by_role_and_label(Role::TextInput, "Name").focus();
+    settle(&mut h);
+    h.get_by_role_and_label(Role::TextInput, "Name")
+        .type_text(" lid");
+    settle(&mut h);
+    // The card takes the panel's place while the field is still being typed in.
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(&ctx, shapeit_commands::CommandId::MoveBody);
+    settle(&mut h);
+    let name = h.state().object_name(block);
+    assert!(name.contains("lid"), "{name}");
+}
+
+#[test]
 fn a_join_from_the_ground_plane_takes_the_body_it_touches() {
     use crate::sketch_mode::SketchAction;
     let dir = tempfile::tempdir().unwrap();

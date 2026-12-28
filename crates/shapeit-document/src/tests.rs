@@ -903,6 +903,27 @@ mod fillets {
     }
 
     #[test]
+    fn a_loop_of_lines_serves_as_a_path() {
+        let mut d = Document::new();
+        run(&mut d, "sketch.new", json!({}));
+        for (from, to) in [
+            ([0, 0], [40, 0]),
+            ([40, 0], [40, 40]),
+            ([40, 40], [0, 40]),
+            ([0, 40], [0, 0]),
+        ] {
+            run(
+                &mut d,
+                "sketch.line",
+                json!({"sketch": "s1", "from": from, "to": to}),
+            );
+        }
+        let line = crate::features::path_of(&d.steps[0].operation).unwrap();
+        assert_eq!(line.first(), line.last());
+        assert_eq!(line.len(), 5);
+    }
+
+    #[test]
     fn an_edge_is_rounded_and_follows_the_box() {
         let mut d = Document::new();
         let b = run(&mut d, "model.box", json!({"size": [20, 20, 10]}));
@@ -2749,4 +2770,33 @@ fn parts_that_do_not_wait_for_one_another_are_built_alike() {
     for v in volumes {
         assert!((v - pierced).abs() < 1.0, "{v} against {pierced}");
     }
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_rebuild_cut_short_lets_no_body_go() {
+    use shapeit_core::isolate::{Cancel, DEFAULT_LIMIT};
+    let mut d = crate::Document::new();
+    for i in 0..30 {
+        let c = crate::commands::command(
+            &d,
+            "model.box",
+            &serde_json::json!({"size": [2, 2, 2], "at": [i * 3, 0, 0]}),
+        )
+        .unwrap();
+        crate::commands::apply(&mut d, c);
+    }
+    let mut model = crate::Model::new();
+    model.set_keep(4);
+    model.rebuild_all(&d);
+    let built = model.runs();
+    // As typing a number does: rebuild after rebuild, each given up on.
+    for at in 1..8 {
+        model.stop_at = Some(at);
+        model.rebuild(&d, DEFAULT_LIMIT, &Cancel::new());
+    }
+    model.stop_at = None;
+    model.rebuild_all(&d);
+    assert_eq!(model.runs(), built);
+    assert_eq!(model.bodies().len(), 30);
 }
