@@ -1319,7 +1319,7 @@ fn fills(hole: &regions::Loop, inner: &Region) -> bool {
 /// others merged into them.
 pub fn profiles(sketch: &Sketch, chosen: &[[f64; 2]]) -> Result<Vec<Profile>, CoreError> {
     let found = regions::regions(sketch);
-    let mut picked: Vec<usize> = if chosen.is_empty() && sketch.even_odd {
+    let picked: Vec<usize> = if chosen.is_empty() && sketch.even_odd {
         regions::at_even_depth(&found)
     } else if chosen.is_empty() {
         (0..found.len()).collect()
@@ -1347,6 +1347,7 @@ pub fn profiles(sketch: &Sketch, chosen: &[[f64; 2]]) -> Result<Vec<Profile>, Co
             "the sketch has no closed region",
         ));
     }
+    let (found, mut picked) = joined(found, picked);
     picked.sort_unstable();
     let mut used = vec![false; found.len()];
     let mut out = Vec::new();
@@ -1383,6 +1384,61 @@ pub fn profiles(sketch: &Sketch, chosen: &[[f64; 2]]) -> Result<Vec<Profile>, Co
         });
     }
     Ok(out)
+}
+
+/// Picked regions that lie side by side, as overlapping shapes leave them,
+/// made one in the plane: swept apart, the kernel could not join them.
+fn joined(found: Vec<regions::Region>, picked: Vec<usize>) -> (Vec<regions::Region>, Vec<usize>) {
+    // A piece of an outline, the same whichever way it is walked.
+    let key = |s: &regions::Segment| {
+        let mut points = Vec::new();
+        s.tessellate(&mut points);
+        let round = |p: [f64; 2]| p.map(|v| (v * 1e5).round() as i64);
+        let (a, b) = (round(s.start()), round(s.end()));
+        let along: [f64; 2] = match *s {
+            regions::Segment::Line { a, b, .. } => [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0],
+            regions::Segment::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+                ..
+            } => {
+                let t = start + sweep / 2.0;
+                [center[0] + radius * t.cos(), center[1] + radius * t.sin()]
+            }
+        };
+        (a.min(b), a.max(b), round(along))
+    };
+    let outline = |i: usize| {
+        let region = &found[i];
+        std::iter::once(&region.outer)
+            .chain(&region.holes)
+            .flat_map(|l| &l.segments)
+    };
+    let mut times = std::collections::BTreeMap::new();
+    for &i in &picked {
+        for s in outline(i) {
+            *times.entry(key(s)).or_insert(0) += 1;
+        }
+    }
+    if times.values().all(|&n| n < 2) {
+        return (found, picked);
+    }
+    let border: Vec<regions::Segment> = picked
+        .iter()
+        .flat_map(|&i| outline(i))
+        .filter(|s| times.get(&key(s)) == Some(&1))
+        .cloned()
+        .collect();
+    let merged = regions::regions_of(&border);
+    let inside: Vec<usize> = (0..merged.len())
+        .filter(|&i| {
+            let p = merged[i].interior_point();
+            picked.iter().any(|&j| found[j].contains(p))
+        })
+        .collect();
+    (merged, inside)
 }
 
 fn axis_line(sketch: &Sketch, axis: &Axis) -> Result<([f64; 2], [f64; 2]), CoreError> {

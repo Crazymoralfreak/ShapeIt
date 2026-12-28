@@ -2472,3 +2472,49 @@ fn a_fixed_body_takes_the_sketches_of_its_history_with_it() {
     // The fixed body stands where its last step did.
     assert_eq!(left, [spare, block]);
 }
+
+#[test]
+fn overlapping_shapes_of_one_sketch_are_swept_as_one() {
+    use serde_json::json;
+    let mut doc = crate::model::Document::new();
+    let run = |doc: &mut crate::model::Document, name: &str, args: serde_json::Value| {
+        let c = crate::commands::command(doc, name, &args).unwrap();
+        crate::commands::apply(doc, c);
+    };
+    run(&mut doc, "sketch.new", json!({"plane": "yz"}));
+    let s = format!("s{}", doc.steps[0].id.0);
+    for (name, args) in [
+        (
+            "sketch.circle",
+            json!({"sketch": s, "center": [0, 0], "radius": 36}),
+        ),
+        (
+            "sketch.circle",
+            json!({"sketch": s, "center": [0, 0], "radius": 28}),
+        ),
+        (
+            "sketch.rectangle",
+            json!({"sketch": s, "corner": [28.5, -16], "opposite": [46, 16]}),
+        ),
+        (
+            "sketch.rectangle",
+            json!({"sketch": s, "corner": [-46, -16], "opposite": [-28.5, 16]}),
+        ),
+        (
+            "model.extrude",
+            json!({"sketch": s, "distance": 29.6, "combine": "new"}),
+        ),
+    ] {
+        run(&mut doc, name, args);
+    }
+    let mut model = crate::regen::Model::new();
+    model.rebuild_all(&doc);
+    assert!(model.errors().is_empty(), "{:?}", model.errors());
+    let bodies = model.bodies();
+    assert_eq!(bodies.len(), 1);
+    let body = bodies.values().next().unwrap();
+    assert!(body.is_exact());
+    // The ring and the two ears standing out of it.
+    let volume = body.mass_properties(0.02).volume;
+    assert!((68_000.0..70_000.0).contains(&volume), "{volume}");
+}
