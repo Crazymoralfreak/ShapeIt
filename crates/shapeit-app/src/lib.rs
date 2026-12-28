@@ -33,6 +33,7 @@ mod handles;
 mod help_window;
 mod hints;
 mod icons;
+mod islands;
 mod keys;
 mod layout;
 mod lessons;
@@ -899,6 +900,7 @@ impl ShapeItApp {
                 self.run_found(ctx, scripts_ui::Found::Script(path));
             }
             ViewportAction::Filter(filter) => self.workspace.filter = filter,
+            ViewportAction::Island(isle, slot) => self.place_island(isle, slot),
             ViewportAction::SetSize(target, value) => self.set_size(target, value),
             ViewportAction::Handle(event) => self.handle_event(event),
             ViewportAction::Place(at, normal) => self.place(Some((at, normal))),
@@ -1773,6 +1775,8 @@ impl ShapeItApp {
             handles::Look::from_settings(self.settings.handle_size, self.settings.handle_width);
         self.viewport.handle_look = look;
         self.viewport.manipulator = self.settings.manipulator;
+        self.viewport.filter_slot = islands::Slot::of(&self.settings, islands::Isle::Filter);
+        self.viewport.switch_slot = islands::Slot::of(&self.settings, islands::Isle::Switches);
         // The drag is shown on the old picture only: the frame the new mesh
         // is in, it stands there by itself.
         if let Some((body, mesh, _)) = &self.live {

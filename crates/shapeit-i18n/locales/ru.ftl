@@ -1114,6 +1114,7 @@ union-history-keep = Оставить
 union-history-ask = Спрашивать
 union-history-always = Больше не спрашивать (изменить можно в настройках)
 settings-union-history = История при объединении
+island-move = Перетащите к любой стороне вида
 manipulator-hint = Манипулятор выбранного: стрелки переноса, кольца вращения и масштаб. W, E, R оставляют что-то одно, повторное нажатие возвращает всё.
 settings-handle-size = Размер манипуляторов
 settings-handle-width = Толщина линий манипуляторов

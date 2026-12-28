@@ -2503,7 +2503,11 @@ impl SketchMode {
         tr: &Localizer,
     ) {
         egui::Area::new(egui::Id::unique("sketch-status"))
-            .fixed_pos(rect.left_bottom() + egui::vec2(12.0, -64.0))
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(egui::pos2(
+                rect.left() + 12.0,
+                crate::islands::above(ui.ctx(), rect),
+            ))
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {

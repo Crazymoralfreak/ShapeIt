@@ -6,6 +6,8 @@ use crate::icons::{self, Icon};
 use eframe::egui;
 use shapeit_commands::CommandId;
 use shapeit_settings::PanelPlace;
+
+use crate::islands::{Isle, Slot};
 use shapeit_ui_kit::Palette;
 
 use crate::ShapeItApp;
@@ -485,66 +487,48 @@ impl ShapeItApp {
             return;
         }
         let mut chosen = None;
-        // In one row with the selection filter; above it only when the
-        // view is too narrow for both.
-        let size_id = egui::Id::unique("context-bar-size");
-        let size: egui::Vec2 = ui
-            .ctx()
-            .data(|d| d.get_temp(size_id))
-            .unwrap_or(egui::vec2(0.0, BAR_HEIGHT));
-        let width = size.x;
-        let filter: Option<egui::Rect> =
-            ui.ctx().data(|d| d.get_temp(egui::Id::unique(FILTER_BAR)));
-        let right = filter.map_or(view.left(), |f| f.right());
-        let mut left = (view.center().x - width / 2.0).max(right + 8.0);
-        let mut top = filter.map_or(view.bottom() - 12.0 - size.y, |f| f.top());
-        if left + width > view.right() - 12.0 {
-            left = (view.center().x - width / 2.0).max(view.left() + 12.0);
-            // Above the island too, which stands over the filter.
-            let island: Option<egui::Rect> =
-                ui.ctx().data(|d| d.get_temp(egui::Id::unique(ISLAND)));
-            top = island.map_or(top, |i| i.top().min(top)) - size.y - 8.0;
-        }
-        let area = egui::Area::new(egui::Id::unique("context-bar"))
-            // By its top, as the filter is, so the two stand level.
-            .fixed_pos(egui::pos2(left, top))
-            .constrain_to(view)
-            .order(egui::Order::Middle)
-            .show(ui.ctx(), |ui| {
-                bar_frame(palette).show(ui, |ui| {
-                    ui.set_max_width((view.width() - 32.0).max(160.0));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.set_min_height(BAR_BUTTON);
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        for (i, id) in commands.into_iter().enumerate() {
-                            let Some(command) = shapeit_commands::find(id) else {
-                                continue;
-                            };
-                            // Deleting stands apart from the rest.
-                            if i > 0 && id == CommandId::Delete {
-                                ui.separator();
-                            }
-                            let name = self.tr.tr(command.label_key);
-                            let ink = if id == CommandId::Delete {
-                                palette.danger
-                            } else {
-                                palette.text
-                            };
-                            if action(ui, palette, id, &name, ink).clicked() {
-                                chosen = Some(id);
-                            }
-                        }
-                    });
-                });
-            });
-        let shown = area.response.rect.size();
-        if (shown - size).length() > 0.5 {
-            ui.ctx().data_mut(|d| d.insert_temp(size_id, shown));
-            ui.ctx().request_repaint();
+        let slot = Slot::of(&self.settings, Isle::Actions);
+        let tr = &self.tr;
+        let moved = crate::islands::show(
+            ui.ctx(),
+            palette,
+            tr,
+            (Isle::Actions, slot),
+            view,
+            &mut self.viewport.taken,
+            |ui, _| {
+                for (i, id) in commands.into_iter().enumerate() {
+                    let Some(command) = shapeit_commands::find(id) else {
+                        continue;
+                    };
+                    // Deleting stands apart from the rest.
+                    if i > 0 && id == CommandId::Delete {
+                        ui.separator();
+                    }
+                    let name = tr.tr(command.label_key);
+                    let ink = if id == CommandId::Delete {
+                        palette.danger
+                    } else {
+                        palette.text
+                    };
+                    if action(ui, palette, id, &name, ink).clicked() {
+                        chosen = Some(id);
+                    }
+                }
+            },
+        );
+        if let Some(slot) = moved {
+            self.place_island(Isle::Actions, slot);
         }
         if let Some(id) = chosen {
             self.run_command(ui.ctx(), id);
         }
+    }
+
+    /// Keeps the place an island was carried to.
+    pub(crate) fn place_island(&mut self, isle: Isle, slot: Slot) {
+        slot.keep(&mut self.settings, isle);
+        self.save_settings();
     }
 }
 
@@ -553,11 +537,6 @@ pub(crate) const BAR_HEIGHT: f32 = 30.0;
 
 /// The side of a button in them: they show icons, the names on hover.
 pub(crate) const BAR_BUTTON: f32 = BAR_HEIGHT - 6.0;
-
-/// Where the selection filter stands, for the actions to stand beside it.
-pub(crate) const FILTER_BAR: &str = "filter-bar";
-/// Where the island of view switches stands.
-pub(crate) const ISLAND: &str = "view-island";
 
 /// The look the bars along the bottom of the view share.
 pub(crate) fn bar_frame(palette: &Palette) -> egui::Frame {

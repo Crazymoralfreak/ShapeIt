@@ -180,8 +180,19 @@ pub struct Settings {
     pub last: std::collections::BTreeMap<String, String>,
     /// Where the panels were put, by name; the rest are at home.
     pub layout: std::collections::BTreeMap<String, PanelPlace>,
+    /// Where the islands of buttons over the view were carried, by name.
+    pub islands: std::collections::BTreeMap<String, IslandPlace>,
     /// What the pointer lands on while drawing.
     pub snap: SnapSettings,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IslandPlace {
+    /// `left`, `right`, `top` or `bottom`.
+    pub side: String,
+    /// `start`, `middle` or `end` of that side.
+    pub along: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,6 +313,7 @@ impl Default for Settings {
             printers: Vec::new(),
             last: std::collections::BTreeMap::new(),
             layout: std::collections::BTreeMap::new(),
+            islands: std::collections::BTreeMap::new(),
             snap: SnapSettings::default(),
         }
     }

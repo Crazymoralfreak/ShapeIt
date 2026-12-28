@@ -1107,6 +1107,7 @@ union-history-keep = Keep
 union-history-ask = Ask
 union-history-always = Do not ask again (can be changed in Settings)
 settings-union-history = History on union
+island-move = Drag to any side of the view
 manipulator-hint = Manipulator of what is selected: move arrows, turning rings and scale. W, E, R keep one of them, the same key again brings all back.
 settings-handle-size = Size of the manipulators
 settings-handle-width = Line thickness of the manipulators

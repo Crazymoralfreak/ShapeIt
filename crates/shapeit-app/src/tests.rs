@@ -9008,6 +9008,60 @@ fn the_search_button_opens_the_finder_for_a_real_click() {
 }
 
 #[test]
+fn an_island_is_carried_to_another_side_and_stays_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    h.run_steps(5);
+    let name = h.state().tr.tr("island-move");
+    let filter = crate::islands::rect_id(crate::islands::Isle::Filter);
+    let island: egui::Rect = h.ctx.data(|d| d.get_temp(filter)).unwrap();
+    // The filter's own grip.
+    let grip = h
+        .query_all_by_label(&name)
+        .map(|n| n.rect().center())
+        .find(|p| island.contains(*p))
+        .unwrap();
+    let view = h.state().viewport.last.as_ref().unwrap().0;
+    let to = egui::pos2(view.left() + 8.0, view.center().y);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.event(egui::Event::PointerMoved(grip));
+    h.run_steps(1);
+    h.event(button(grip, true));
+    h.run_steps(1);
+    for at in [grip + egui::vec2(0.0, -40.0), view.center(), to] {
+        h.event(egui::Event::PointerMoved(at));
+        h.run_steps(1);
+    }
+    h.event(button(to, false));
+    h.run_steps(5);
+    let place = h.state().settings.islands.get("filter").cloned().unwrap();
+    assert_eq!(
+        (place.side.as_str(), place.along.as_str()),
+        ("left", "middle")
+    );
+    // It stands upright by the left edge now.
+    let island: egui::Rect = h.ctx.data(|d| d.get_temp(filter)).unwrap();
+    assert!(island.height() > island.width() * 3.0, "{island:?}");
+    assert!(
+        (island.left() - view.left() - 12.0).abs() < 2.0,
+        "{island:?}"
+    );
+    assert!(
+        (island.center().y - view.center().y).abs() < 2.0,
+        "{island:?}"
+    );
+    // And comes back where it was put.
+    let file = Paths::portable_in(dir.path()).settings_file();
+    let kept = std::fs::read_to_string(file).unwrap();
+    assert!(kept.contains("islands") && kept.contains("left"), "{kept}");
+}
+
+#[test]
 fn the_finder_list_stays_where_the_wheel_put_it() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(app_in(dir.path()));

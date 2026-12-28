@@ -113,6 +113,15 @@ lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
 
+# For tests while working: optimised as a release is, but built in pieces and
+# only what changed, so a change is checked in a fraction of the time.
+# `cargo test --profile quick`.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
 # The solver is arithmetic over thousands of cells: unusably slow unoptimised.
 [profile.dev.package.shapeit-topopt]
 opt-level = 3

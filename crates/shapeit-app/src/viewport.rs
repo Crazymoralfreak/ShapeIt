@@ -21,6 +21,7 @@ use shapeit_ui_kit::Palette;
 
 use crate::canvas::{self, Canvas, Coat};
 use crate::document::Workspace;
+use crate::islands::{Isle, Slot};
 use crate::picking::{self, Filter, View};
 
 /// The texture handed to egui and the renderer that draws it.
@@ -106,6 +107,11 @@ pub struct ViewportPanel {
     pub manipulator_free: bool,
     /// The picture of a body dragged and where it is drawn meanwhile.
     pub moved: Option<(u64, [[f32; 4]; 4])>,
+    /// Where the islands of buttons stand, from the settings.
+    pub(crate) filter_slot: Slot,
+    pub(crate) switch_slot: Slot,
+    /// The islands drawn this frame, for the next to keep clear of.
+    pub(crate) taken: Vec<(Option<Slot>, egui::Rect)>,
     /// The view's area and its response in the last frame, for sketch
     /// mode, which draws over it.
     pub last: Option<(egui::Rect, egui::Response)>,
@@ -124,6 +130,8 @@ const HOLD_SECONDS: f64 = 0.6;
 pub enum ViewportAction {
     /// Open help about the viewport.
     Help,
+    /// An island of buttons was carried to another place.
+    Island(Isle, Slot),
     /// A click picked this, or empty space; `add` when Shift or Ctrl was
     /// held.
     Pick {
@@ -1107,8 +1115,9 @@ impl ViewportPanel {
             );
         }
 
+        self.taken.clear();
         if !sketching {
-            self.filter_bar(ui, rect, palette, tr, workspace.filter, &mut actions);
+            self.filter_bar(ui.ctx(), rect, palette, tr, workspace.filter, &mut actions);
             let scripts = &self.scripts;
             if response.secondary_clicked()
                 && let Some(at) = response.interact_pointer_pos()
@@ -1138,7 +1147,7 @@ impl ViewportPanel {
             (CommandId::ViewIsolate, workspace.isolation.is_some()),
             (CommandId::ViewSection, workspace.section.is_some()),
         ];
-        Self::island(ui, rect, palette, tr, &switches, &mut actions);
+        self.switches(ui.ctx(), rect, palette, tr, &switches, &mut actions);
         if self.gpu.as_ref().is_some_and(|g| g.software)
             && !self.software_note_closed
             && self.software_note(ui, rect, palette, tr)
@@ -1386,43 +1395,29 @@ impl ViewportPanel {
     /// The buttons along the top left that choose what a click picks.
     fn filter_bar(
         &mut self,
-        ui: &mut egui::Ui,
+        ctx: &egui::Context,
         rect: egui::Rect,
         palette: &Palette,
         tr: &Localizer,
         current: Filter,
         actions: &mut Vec<ViewportAction>,
     ) {
-        let bar = egui::Rect::from_min_size(
-            rect.left_bottom() + egui::vec2(12.0, -44.0),
-            egui::vec2((rect.width() - 24.0).max(0.0), 32.0),
-        );
-        if !rect.contains_rect(bar) {
-            return;
-        }
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar));
-        let shown = crate::layout::bar_frame(palette).show(&mut child, |ui| {
-            ui.horizontal(|ui| {
-                ui.set_min_height(crate::layout::BAR_BUTTON);
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for filter in Filter::ALL {
-                    let name = tr.tr(filter.label_key());
-                    let on = current == filter;
-                    if filter_button(ui, palette, filter, on, &name)
-                        .on_hover_text(format!("{}: {name}", tr.tr("pick-filter")))
-                        .clicked()
-                    {
-                        actions.push(ViewportAction::Filter(filter));
-                    }
+        let isle = (Isle::Filter, self.filter_slot);
+        let moved = crate::islands::show(ctx, palette, tr, isle, rect, &mut self.taken, |ui, _| {
+            for filter in Filter::ALL {
+                let name = tr.tr(filter.label_key());
+                let on = current == filter;
+                if filter_button(ui, palette, filter, on, &name)
+                    .on_hover_text(format!("{}: {name}", tr.tr("pick-filter")))
+                    .clicked()
+                {
+                    actions.push(ViewportAction::Filter(filter));
                 }
-            });
+            }
         });
-        ui.ctx().data_mut(|d| {
-            d.insert_temp(
-                egui::Id::unique(crate::layout::FILTER_BAR),
-                shown.response.rect,
-            );
-        });
+        if let Some(slot) = moved {
+            actions.push(ViewportAction::Island(Isle::Filter, slot));
+        }
     }
 
     /// The field a size is changed in, by its label.
@@ -1784,71 +1779,60 @@ impl ViewportPanel {
         }
     }
 
-    /// The island in the corner, above the pick filter: clear of the bar of
-    /// actions in the middle of the bottom: what is switched over the view.
-    fn island(
-        ui: &mut egui::Ui,
+    /// What is switched over the view, on an island of its own.
+    fn switches(
+        &mut self,
+        ctx: &egui::Context,
         rect: egui::Rect,
         palette: &Palette,
         tr: &Localizer,
         switches: &[(CommandId, bool)],
         actions: &mut Vec<ViewportAction>,
     ) {
-        let bar = egui::Rect::from_min_size(
-            rect.left_bottom() + egui::vec2(12.0, -84.0),
-            egui::vec2((rect.width() - 24.0).max(0.0), 32.0),
-        );
-        if !rect.contains_rect(bar) {
-            return;
-        }
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar));
-        let shown = crate::layout::bar_frame(palette).show(&mut child, |ui| {
-            ui.horizontal(|ui| {
-                ui.set_min_height(crate::layout::BAR_BUTTON);
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for &(id, on) in switches {
-                    let Some(found) = shapeit_commands::find(id) else {
-                        continue;
-                    };
-                    let name = tr.tr(found.label_key);
-                    let (area, response) = ui.allocate_exact_size(
-                        egui::Vec2::splat(crate::layout::BAR_BUTTON),
-                        egui::Sense::click(),
-                    );
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(egui::Role::Button, true, on, name.clone())
-                    });
-                    let (fill, ink) = if on {
-                        (palette.accent, palette.on_accent)
-                    } else if response.hovered() {
-                        (palette.surface_raised, palette.text)
-                    } else {
-                        (egui::Color32::TRANSPARENT, palette.text)
-                    };
-                    let painter = ui.painter();
-                    painter.rect_filled(area, 6.0, fill);
-                    crate::toolbar::paint(
-                        painter,
-                        id,
-                        area.shrink(5.0),
-                        ink,
-                        fill,
-                        palette.surface_raised,
-                    );
-                    let hint = if id == CommandId::ViewManipulator {
-                        tr.tr("manipulator-hint")
-                    } else {
-                        name.clone()
-                    };
-                    if response.on_hover_text(hint).clicked() {
-                        actions.push(ViewportAction::Command(id));
-                    }
+        let isle = (Isle::Switches, self.switch_slot);
+        let moved = crate::islands::show(ctx, palette, tr, isle, rect, &mut self.taken, |ui, _| {
+            for &(id, on) in switches {
+                let Some(found) = shapeit_commands::find(id) else {
+                    continue;
+                };
+                let name = tr.tr(found.label_key);
+                let (area, response) = ui.allocate_exact_size(
+                    egui::Vec2::splat(crate::layout::BAR_BUTTON),
+                    egui::Sense::click(),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, on, name.clone())
+                });
+                let (fill, ink) = if on {
+                    (palette.accent, palette.on_accent)
+                } else if response.hovered() {
+                    (palette.surface_raised, palette.text)
+                } else {
+                    (egui::Color32::TRANSPARENT, palette.text)
+                };
+                let painter = ui.painter();
+                painter.rect_filled(area, 6.0, fill);
+                crate::toolbar::paint(
+                    painter,
+                    id,
+                    area.shrink(5.0),
+                    ink,
+                    fill,
+                    palette.surface_raised,
+                );
+                let hint = if id == CommandId::ViewManipulator {
+                    tr.tr("manipulator-hint")
+                } else {
+                    name.clone()
+                };
+                if response.on_hover_text(hint).clicked() {
+                    actions.push(ViewportAction::Command(id));
                 }
-            });
+            }
         });
-        ui.ctx().data_mut(|d| {
-            d.insert_temp(egui::Id::unique(crate::layout::ISLAND), shown.response.rect);
-        });
+        if let Some(slot) = moved {
+            actions.push(ViewportAction::Island(Isle::Switches, slot));
+        }
     }
 
     /// The cube in the top right corner; a click on a face turns the view
