@@ -1195,11 +1195,10 @@ pub(crate) fn apply_body(
                 separate,
                 ..
             } => {
-                let copy = solid.mirrored(*origin, *normal)?;
                 if *separate {
-                    Ok(copy)
+                    solid.mirrored(*origin, *normal)
                 } else {
-                    solid.boolean(Boolean::Union, &copy)
+                    solid.with_reflection(*origin, *normal)
                 }
             }
             Operation::Pattern { pattern, .. } => patterned(&solid, pattern, &path),

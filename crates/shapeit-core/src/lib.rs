@@ -30,6 +30,7 @@ mod seated;
 pub mod shell;
 pub mod split;
 mod store;
+mod symmetry;
 pub mod thread;
 
 pub use body::{Body, Boolean, Primitive};

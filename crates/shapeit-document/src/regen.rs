@@ -21,6 +21,7 @@ use shapeit_sketch::{PlaneSource, SketchPlane};
 /// Bodies of the model, by the step that made them.
 pub type Bodies = BTreeMap<StepId, Body>;
 
+mod ahead;
 mod deps;
 mod links;
 mod store;
@@ -188,6 +189,12 @@ struct Pass<'a> {
     made_at: HashMap<u64, usize>,
     limit: Duration,
     cancel: &'a Cancel,
+    /// Steps built before their turn, by place.
+    ahead: HashMap<usize, ahead::Made>,
+    /// The places whose result was taken from there.
+    taken: HashSet<usize>,
+    /// The place of the step being built.
+    place: usize,
 }
 
 impl Model {
@@ -216,6 +223,9 @@ impl Model {
             made_at: HashMap::new(),
             limit,
             cancel,
+            ahead: ahead::run(self, document, built, limit, cancel, &self.at),
+            taken: HashSet::new(),
+            place: 0,
         };
         let mut state = State::new();
         for (index, step) in document.steps[..built].iter().enumerate() {
@@ -254,6 +264,7 @@ impl Model {
                         error: None,
                         time: Duration::ZERO,
                     };
+                    pass.place = index;
                     match self.build(&mut pass, asked, &state) {
                         Some(made) => Arc::new(made),
                         None => break,
@@ -359,7 +370,14 @@ impl Model {
         } else if let Some(why) = &step.binding_error {
             built.error = Some(CoreError::new(ErrorKind::InvalidInput, why.clone()));
         } else {
-            match self.run(pass, &step, &built.read) {
+            let early = self.early(pass, &step, &built.read);
+            let spent = early.as_ref().map(|(_, time)| *time);
+            let result = match early {
+                Some((result, _)) => result,
+                None => self.run(pass, &step, &built.read),
+            };
+            built.time = spent.unwrap_or_default();
+            match result {
                 Ok((after, links)) => {
                     let mut writes = deps::writes(&step, state);
                     // Whatever is new was made by this step too.
@@ -390,8 +408,36 @@ impl Model {
                 Err(e) => built.error = Some(e),
             }
         }
-        built.time = started.elapsed();
+        built.time += started.elapsed();
         Some(built)
+    }
+
+    /// The result of `step` built before its turn, when it was built from
+    /// these very bodies.
+    #[allow(clippy::type_complexity)]
+    fn early(
+        &mut self,
+        pass: &mut Pass<'_>,
+        step: &Step,
+        read: &[(StepId, u64)],
+    ) -> Option<(Result<(Bodies, links::Links), CoreError>, Duration)> {
+        let made = pass.ahead.remove(&pass.place)?;
+        let same = made.read.len() == read.len()
+            && made.refs == deps::refs(&pass.followed, step)
+            && made.read.iter().zip(read).all(|(had, &(id, version))| {
+                had.0 == id
+                    && match had.1 {
+                        ahead::From::Held(held) => held == version,
+                        ahead::From::Step(at) => {
+                            pass.taken.contains(&at) && pass.made_at.get(&version) == Some(&at)
+                        }
+                    }
+            });
+        same.then(|| {
+            pass.taken.insert(pass.place);
+            self.runs += 1;
+            (made.result, made.time)
+        })
     }
 
     /// Puts the body of `version` back in memory, building again what led

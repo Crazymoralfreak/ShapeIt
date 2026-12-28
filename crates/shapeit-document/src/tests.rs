@@ -2699,3 +2699,54 @@ fn a_piston_with_ring_grooves_stays_exact() {
         );
     }
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn parts_that_do_not_wait_for_one_another_are_built_alike() {
+    let mut doc = crate::Document::new();
+    let mut run = |doc: &mut crate::Document, name: &str, args: serde_json::Value| {
+        let command = crate::commands::command(doc, name, &args).unwrap();
+        crate::commands::apply(doc, command)
+    };
+    // Twelve blocks of their own, each then pierced by a rod of its own.
+    let mut blocks = Vec::new();
+    for i in 0..12 {
+        let at = [f64::from(i) * 20.0, 0.0, 0.0];
+        let block = run(
+            &mut doc,
+            "model.box",
+            serde_json::json!({"size": [10, 10, 10], "at": at}),
+        );
+        blocks.push(block);
+    }
+    for (i, block) in blocks.iter().enumerate() {
+        let rod = run(
+            &mut doc,
+            "model.cylinder",
+            serde_json::json!({"radius": 2, "height": 30, "at": [i as f64 * 20.0 + 5.0, 5, -10]}),
+        );
+        run(
+            &mut doc,
+            "model.subtract",
+            serde_json::json!({
+                "target": format!("b{}", block.0),
+                "tools": [format!("b{}", rod.0)]
+            }),
+        );
+    }
+    let mut model = crate::regen::Model::new();
+    model.rebuild_all(&doc);
+    assert!(model.errors().is_empty(), "{:?}", model.errors());
+    // Each step was run once.
+    assert_eq!(model.runs(), doc.steps.len());
+    let volumes: Vec<f64> = model
+        .bodies()
+        .values()
+        .map(|b| b.mass_properties(0.01).volume)
+        .collect();
+    assert_eq!(volumes.len(), 12);
+    let pierced = 1000.0 - std::f64::consts::PI * 4.0 * 10.0;
+    for v in volumes {
+        assert!((v - pierced).abs() < 1.0, "{v} against {pierced}");
+    }
+}
