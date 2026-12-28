@@ -81,7 +81,10 @@ where
     })?;
     negative_wires.into_iter().try_for_each(|chunk| {
         let pt = chunk.poly.front();
-        let idx = pre_faces.iter().position(|face| face[0].poly.include(pt));
+        // A face cancelled by an earlier wire is empty and holds nothing.
+        let idx = pre_faces
+            .iter()
+            .position(|face| face.first().is_some_and(|c| c.poly.include(pt)));
         if let Some(i) = idx {
             let outer_area = pre_faces[i][0].poly.area();
             let chunk_area = chunk.poly.area();

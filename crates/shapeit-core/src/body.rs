@@ -637,6 +637,39 @@ impl Body {
 }
 
 /// `a` combined with `b` by the kernel.
+/// A cut keeps every outermost side the tool does not reach. The kernel may
+/// lose the walls it does not cross: a cut wholly inside the body comes back
+/// as the walls of the cavity alone, which the body's own walls are put
+/// back around; any other loss is refused.
+fn with_outside(cut: Body, a: &Solid, b: &Solid) -> Result<Body> {
+    let (body, tool) = (Body::checked(a.clone())?, Body::checked(b.clone())?);
+    let (min, max) = body.bounding_box();
+    let (tool_min, tool_max) = tool.bounding_box();
+    let (cut_min, cut_max) = cut.bounding_box();
+    let slack = body.size() * RELATIVE_TOLERANCE;
+    let short_of = |i: usize| (tool_min[i] > min[i] + slack, tool_max[i] < max[i] - slack);
+    let lost = (0..3).any(|i| {
+        let (low, high) = short_of(i);
+        (low && cut_min[i] > min[i] + slack) || (high && cut_max[i] < max[i] - slack)
+    });
+    if !lost {
+        return Ok(cut);
+    }
+    let inside = (0..3).all(|i| short_of(i) == (true, true));
+    if let Shape::Exact(walls) = &cut.shape
+        && inside
+        && cut.mass_properties(slack).volume < 0.0
+    {
+        let mut shells = a.boundaries().clone();
+        shells.extend(walls.boundaries().iter().cloned());
+        return Body::checked(Solid::new(shells));
+    }
+    Err(CoreError::new(
+        ErrorKind::InvalidResult,
+        "the cut lost the outside of the body",
+    ))
+}
+
 fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean) -> Result<Body> {
     {
         // Unit size around the common centre.
@@ -647,6 +680,7 @@ fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean) -> Result<Body> {
             let moved = builder::translated(solid, -centre.to_vec());
             builder::scaled(&moved, Point3::origin(), Vector3::new(1.0, 1.0, 1.0) / size)
         };
+        let original = (a.clone(), b.clone());
         let (a, b) = (to_unit(a), to_unit(b));
         let mut last = String::new();
         for tol in BOOLEAN_TOLERANCES {
@@ -672,7 +706,11 @@ fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean) -> Result<Body> {
                 }) => {
                     let back =
                         builder::scaled(&solid, Point3::origin(), Vector3::new(size, size, size));
-                    return Body::checked(builder::translated(&back, centre.to_vec()));
+                    let body = Body::checked(builder::translated(&back, centre.to_vec()))?;
+                    return match operation {
+                        Boolean::Difference => with_outside(body, &original.0, &original.1),
+                        _ => Ok(body),
+                    };
                 }
                 Ok(_) => {}
                 Err(e) => last = e,
@@ -1112,5 +1150,51 @@ mod sound_tests {
         // Far more gone than a drill takes, and material out of nowhere.
         assert!(!body.sound(&drill, Boolean::Difference, &block([40.0, 40.0, 10.0])));
         assert!(!body.sound(&drill, Boolean::Difference, &block([40.0, 40.0, 30.0])));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod enclosed_tests {
+    use super::*;
+
+    #[test]
+    fn a_tool_inside_the_body_leaves_a_cavity_and_the_body() {
+        let block = Primitive::Box {
+            size: [100.0, 100.0, 100.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let (min, max) = block.bounding_box();
+        let at = std::array::from_fn(|i| (min[i] + max[i]) / 2.0 - 5.0);
+        let tool = Primitive::Box {
+            size: [10.0, 10.0, 10.0],
+        }
+        .build(at)
+        .unwrap();
+        let cut = block.boolean(Boolean::Difference, &tool).unwrap();
+        let volume = cut.mass_properties(0.1).volume;
+        assert!((volume - 999_000.0).abs() < 1.0, "volume {volume}");
+        assert_eq!(cut.bounding_box(), block.bounding_box());
+        assert_eq!(cut.face_count(), 12);
+        // The body with its cavity is still cut: a pit in the top, one in
+        // the side, and one that opens the cavity.
+        for (size, from) in [
+            ([10.0, 10.0, 10.0], [-5.0, -5.0, 45.0]),
+            ([10.0, 10.0, 10.0], [45.0, -5.0, -5.0]),
+            ([4.0, 4.0, 60.0], [-2.0, -2.0, -2.0]),
+        ] {
+            let middle: [f64; 3] = std::array::from_fn(|i| (min[i] + max[i]) / 2.0);
+            let tool = Primitive::Box { size }
+                .build(std::array::from_fn(|i| middle[i] + from[i]))
+                .unwrap();
+            let again = cut.boolean(Boolean::Difference, &tool).unwrap();
+            let volume = again.mass_properties(0.1).volume;
+            assert!(
+                volume > 990_000.0 && volume < 999_000.0,
+                "{from:?}: {volume}"
+            );
+            assert_eq!(again.bounding_box(), block.bounding_box(), "{from:?}");
+        }
     }
 }
