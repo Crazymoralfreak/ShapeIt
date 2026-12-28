@@ -152,7 +152,10 @@ impl Body {
         let cutter = hole.cutter(margin, through + margin)?;
         // Turn +Z onto the face's outward normal, then move to `at`.
         let cutter = cutter.z_onto(n)?;
-        self.boolean(Boolean::Difference, &cutter.translated(at))
+        // The rules for faces that go round spoil holes drilled into a
+        // simple body; a large one is not cut exactly without them.
+        let seams = !self.is_simple();
+        self.combined(Boolean::Difference, &cutter.translated(at), seams)
     }
 
     /// The body turned about the origin so that +Z points along `n` (unit).

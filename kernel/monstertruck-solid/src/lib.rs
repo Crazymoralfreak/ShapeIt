@@ -42,6 +42,7 @@
 )]
 
 mod transversal;
+pub use transversal::with_seam_rules;
 pub use transversal::{
     PlaneCut, ShapeOpsCurve, ShapeOpsError, ShapeOpsSurface, ShellOrientationHints,
     SnapCurveEndpoints, and, and_with_orientation_hints, clip_half_space_z, difference, or,

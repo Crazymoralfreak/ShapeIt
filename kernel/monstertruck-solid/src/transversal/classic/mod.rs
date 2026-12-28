@@ -19,6 +19,7 @@
 //!   the current error enum has no single `Internal` variant.
 
 mod divide_face;
+pub use divide_face::with_seam_rules;
 mod faces_classification;
 mod intersection_curve;
 mod loops_store;

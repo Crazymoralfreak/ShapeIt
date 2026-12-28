@@ -2704,7 +2704,7 @@ fn a_piston_with_ring_grooves_stays_exact() {
 #[allow(clippy::unwrap_used)]
 fn parts_that_do_not_wait_for_one_another_are_built_alike() {
     let mut doc = crate::Document::new();
-    let mut run = |doc: &mut crate::Document, name: &str, args: serde_json::Value| {
+    let run = |doc: &mut crate::Document, name: &str, args: serde_json::Value| {
         let command = crate::commands::command(doc, name, &args).unwrap();
         crate::commands::apply(doc, command)
     };

@@ -13,3 +13,5 @@ pub use integrate::{
     and_with_orientation_hints, clip_half_space_z, difference, or, plane_cut, symmetric_difference,
 };
 pub use monstertruck_traits::SnapCurveEndpoints;
+
+pub use classic::with_seam_rules;

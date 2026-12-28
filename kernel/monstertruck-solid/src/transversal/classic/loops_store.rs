@@ -426,7 +426,12 @@ where
     let (u, v) = surface.search_nearest_parameter(point, surface_hint, 10)?;
     let pt1 = surface.evaluate(u, v);
     if point.near(&pt0) && point.near(&pt1) && pt0.near(&pt1) {
-        Some((pt0, t, Point2::new(u, v)))
+        let at = if super::divide_face::seam_rules() {
+            pt0
+        } else {
+            point
+        };
+        Some((at, t, Point2::new(u, v)))
     } else {
         let l = curve.derivative(t);
         let n = surface.normal(u, v);

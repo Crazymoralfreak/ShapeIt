@@ -33,7 +33,9 @@ where
     // says which turn is meant.
     let first = wire.front_edge()?.curve();
     let (t0, t1) = first.range_tuple();
-    if let Some(inside) = surface.search_parameter(first.subs((t0 + t1) / 2.0), None, 100) {
+    if seam_rules()
+        && let Some(inside) = surface.search_parameter(first.subs((t0 + t1) / 2.0), None, 100)
+    {
         p = same_turn(&surface, p, inside.into());
     }
     let vec = wire.edge_iter().try_fold(vec![p], |mut vec, edge| {
@@ -48,9 +50,17 @@ where
             // the search from it fails, and one from nowhere does not.
             let found = surface
                 .search_parameter(*q, Some(p.into()), 100)
-                .or_else(|| surface.search_parameter(*q, None, 100))?
+                .or_else(|| {
+                    seam_rules()
+                        .then(|| surface.search_parameter(*q, None, 100))
+                        .flatten()
+                })?
                 .into();
-            p = same_turn(&surface, found, p);
+            p = if seam_rules() {
+                same_turn(&surface, found, p)
+            } else {
+                found
+            };
             Some(p)
         };
         let add: Option<Vec<Point2>> = match edge.orientation() {
@@ -61,6 +71,30 @@ where
         Some(vec)
     })?;
     Some(PolylineCurve(vec))
+}
+
+thread_local! {
+    static SEAM_RULES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the rules for seams, poles and nested holes are asked for.
+pub(super) fn seam_rules() -> bool {
+    SEAM_RULES.with(std::cell::Cell::get)
+}
+
+/// Runs `f` with the rules for faces that go round: a loop is kept to one
+/// turn, a search lost at a pole is made again, and a hole goes to the
+/// smallest face around it. They keep the walls of grooves and rings, and
+/// spoil cuts made by a plain drill, so the caller says when.
+pub fn with_seam_rules<T>(f: impl FnOnce() -> T) -> T {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            SEAM_RULES.with(|k| k.set(self.0));
+        }
+    }
+    let _back = Back(SEAM_RULES.with(|k| k.replace(true)));
+    f()
 }
 
 /// `found` moved by whole periods of the surface to lie nearest `near`.
@@ -123,7 +157,7 @@ where
                 .map(|(i, c)| (i, c.poly.area()))
         };
         let idx = around()
-            .filter(|&(_, area)| area > hole + tol)
+            .filter(|&(_, area)| seam_rules() && area > hole + tol)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .or_else(|| around().next())
             .map(|(i, _)| i);

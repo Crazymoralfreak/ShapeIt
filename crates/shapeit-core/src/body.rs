@@ -259,6 +259,13 @@ impl Body {
     /// `self` combined with `other`: exactly when the kernel can, otherwise
     /// on fine meshes.
     pub fn boolean(&self, operation: Boolean, other: &Body) -> Result<Body> {
+        let seams = !other.is_drill() || !self.is_simple();
+        self.combined(operation, other, seams)
+    }
+
+    /// [`Body::boolean`]; `seams`: with the kernel's rules for faces that go
+    /// round, which a hole drilled in a simple body is made better without.
+    pub(crate) fn combined(&self, operation: Boolean, other: &Body, seams: bool) -> Result<Body> {
         let mut exact_error = None;
         if let (Shape::Exact(a), Shape::Exact(b)) = (&self.shape, &other.shape) {
             // Bodies that are apart: the kernel cannot combine them (it
@@ -293,7 +300,7 @@ impl Body {
             {
                 return Ok(body);
             }
-            match exact_boolean(a, b, operation) {
+            match exact_boolean(a, b, operation, seams) {
                 Ok(body) => return Ok(body),
                 Err(e) => exact_error = Some(e),
             }
@@ -357,7 +364,7 @@ impl Body {
             && self.is_simple()
             && other.is_drill()
             && let Shape::Exact(larger) = &other.grown().shape
-            && let Ok(body) = exact_boolean(a, larger, operation)
+            && let Ok(body) = exact_boolean(a, larger, operation, false)
         {
             return Ok(body);
         }
@@ -478,11 +485,11 @@ impl Body {
         if let Some(Ok(body)) = crate::coaxial::boolean(self, tool, Boolean::Difference) {
             return Some(body);
         }
-        exact_boolean(a, b, Boolean::Difference)
+        exact_boolean(a, b, Boolean::Difference, false)
             .ok()
             .or_else(|| match &tool.grown().shape {
                 Shape::Exact(larger) if self.is_simple() && tool.is_drill() => {
-                    exact_boolean(a, larger, Boolean::Difference).ok()
+                    exact_boolean(a, larger, Boolean::Difference, false).ok()
                 }
                 _ => None,
             })
@@ -507,7 +514,7 @@ impl Body {
                 let Shape::Exact(b) = &turned.shape else {
                     return None;
                 };
-                exact_boolean(a, b, operation)
+                exact_boolean(a, b, operation, false)
                     .ok()
                     .filter(|result| self.sound(&turned, operation, result))
             })
@@ -540,7 +547,7 @@ impl Body {
 
     /// Few enough faces for one more try at the kernel to cost little; a
     /// casting full of holes that it cannot cut is not asked twice.
-    fn is_simple(&self) -> bool {
+    pub(crate) fn is_simple(&self) -> bool {
         self.face_count() <= SIMPLE
     }
 
@@ -688,7 +695,8 @@ fn with_outside(cut: Body, a: &Solid, b: &Solid) -> Result<Body> {
     ))
 }
 
-fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean) -> Result<Body> {
+/// `seams`: with the kernel's rules for faces that go round.
+fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean, seams: bool) -> Result<Body> {
     {
         // Unit size around the common centre.
         let (min, max) = bounds([a, b]);
@@ -704,12 +712,18 @@ fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean) -> Result<Body> {
         for tol in BOOLEAN_TOLERANCES {
             // A panic deep in the kernel is a failed try: the mesh path
             // after the loop still gets its turn.
-            let result =
+            let run = || {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match operation {
                     Boolean::Union => monstertruck_solid::or(&a, &b, tol),
                     Boolean::Difference => monstertruck_solid::difference(&a, &b, tol),
                     Boolean::Intersection => monstertruck_solid::and(&a, &b, tol),
-                }));
+                }))
+            };
+            let result = if seams {
+                monstertruck_solid::with_seam_rules(run)
+            } else {
+                run()
+            };
             let Ok(result) = result else {
                 last = "the kernel failed".to_owned();
                 continue;
