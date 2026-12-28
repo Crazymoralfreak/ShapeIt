@@ -1283,8 +1283,10 @@ impl SketchMode {
         // Clicks.
         if response.clicked_by(egui::PointerButton::Primary)
             && !response.double_clicked_by(egui::PointerButton::Primary)
-            && on_handle.is_none()
             && let Some(p) = pointer
+            // A handle is for dragging: a click that lands on one inside a
+            // region chooses the region, as if the handle were not there.
+            && (on_handle.is_none() || regions::region_at(&regions::regions(sketch), p).is_some())
         {
             self.refusal = None;
             let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
