@@ -475,7 +475,7 @@ impl Body {
         if !tool.is_drill() || self.is_simple() {
             return None;
         }
-        [180.0, 107.0, 253.0, 17.0, 73.0, 197.0, 300.0]
+        [17.0, 197.0, 73.0, 253.0, 107.0, 300.0, 180.0]
             .into_iter()
             .find_map(|degrees| {
                 let turned = crate::coaxial::about_own_axis(tool, degrees)?;
