@@ -41,7 +41,7 @@ pub use isolate::Cancel;
 pub use mesh::{FaceInfo, MassProperties, Mesh};
 pub use mold::{Mold, MoldOptions};
 pub use profile::{Extent, Profile};
-pub use thread::{Thread, ThreadPlace};
+pub use thread::{RoundWall, Thread, ThreadPlace};
 pub mod building;
 pub mod route;
 

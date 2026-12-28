@@ -3101,22 +3101,43 @@ impl ShapeItApp {
             .bodies
             .get(&body)
             .map_or((across, 1.0), |solid| {
-                crate::feature_card::thread_for(solid, face, across)
+                match self.workspace.built.meshes.get(&body) {
+                    Some(mesh) => crate::feature_card::thread_for(solid, mesh, face, across),
+                    None => (across, 1.0),
+                }
             });
         // The other faces as wide and as deep as this one: the rest of a ring
         // or a row of holes.
         let mut like = Vec::new();
         if let Some(mesh) = self.workspace.built.meshes.get(&body) {
+            // A body that is a mesh is measured from it right here: a
+            // thread of its own for each face held the window for seconds.
+            let exact = self
+                .workspace
+                .built
+                .bodies
+                .get(&body)
+                .is_some_and(shapeit_core::Body::is_exact);
             let picked = self.workspace.parts.iter().find_map(|&(b, p)| match p {
                 Part::Face(k) if b == body => Some(k),
                 _ => None,
             });
             for k in mesh.face_roots() {
-                if Some(k) == picked {
+                if Some(k) == picked || !crate::picking::may_be_wall(mesh, k, across, deep) {
                     continue;
                 }
+                let measure = if exact {
+                    self.workspace
+                        .measure(body, Part::Face(k))
+                        .map(|m| m.measure)
+                } else {
+                    shapeit_core::measure::measure_mesh(
+                        mesh,
+                        shapeit_core::measure::Element::Face(k),
+                    )
+                };
                 let same = matches!(
-                    self.workspace.measure(body, Part::Face(k)).map(|m| m.measure),
+                    measure,
                     Some(Measure::Face {
                         shape: FaceShape::Cylinder { radius, height, .. },
                         ..
@@ -3149,19 +3170,9 @@ impl ShapeItApp {
             like = picked.into_iter().filter(|p| *p != face).collect();
         }
         let hole = self.workspace.built.bodies.get(&body).and_then(|solid| {
-            let thread = shapeit_core::Thread {
-                diameter: size.0,
-                pitch: size.1,
-                length: None,
-                flip: false,
-            };
-            let mesh = solid.mesh(shapeit_core::mesh::DISPLAY_TOLERANCE);
-            Some(
-                solid
-                    .thread_place_on(&mesh, face, &thread, 0.5)
-                    .ok()?
-                    .internal,
-            )
+            let mesh = self.workspace.built.meshes.get(&body)?;
+            let wall = solid.round_wall_on(mesh, face, 0.5)?;
+            wall.takes(size.0, size.1).then_some(wall.internal)
         });
         self.open_body_card(crate::feature_card::Kind::Thread { body, face }, &[]);
         if let Some(card) = &mut self.feature {

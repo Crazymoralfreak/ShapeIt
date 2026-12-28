@@ -22,30 +22,25 @@ pub enum CardAction {
 /// The thread of the standard row that the round face `across` wide at
 /// `face` takes best, as (diameter, pitch); the face's own width with the
 /// pitch of the nearest size when none does.
-pub fn thread_for(solid: &shapeit_core::Body, face: [f64; 3], across: f64) -> (f64, f64) {
+/// `mesh` is the body's shown mesh: making another one held the window.
+pub fn thread_for(
+    solid: &shapeit_core::Body,
+    mesh: &shapeit_core::Mesh,
+    face: [f64; 3],
+    across: f64,
+) -> (f64, f64) {
     let rows = shapeit_library::standards::THREADS;
-    let mesh = solid.mesh(shapeit_core::mesh::DISPLAY_TOLERANCE);
-    let place = |diameter: f64, pitch: f64| {
-        let thread = shapeit_core::Thread {
-            diameter,
-            pitch,
-            length: None,
-            flip: false,
-        };
-        solid.thread_place_on(&mesh, face, &thread, 0.5).ok()
-    };
-    let best = rows
-        .iter()
-        .filter_map(|&(_, d, pitch)| {
-            // A rod is the nominal width, a hole the tap drill.
-            let meant = if place(d, pitch)?.internal {
-                d - pitch
-            } else {
-                d
-            };
-            Some(((across - meant).abs(), (d, pitch)))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0));
+    let wall = solid.round_wall_on(mesh, face, 0.5);
+    let best = wall.and_then(|wall| {
+        rows.iter()
+            .filter(|&&(_, d, pitch)| wall.takes(d, pitch))
+            .map(|&(_, d, pitch)| {
+                // A rod is the nominal width, a hole the tap drill.
+                let meant = if wall.internal { d - pitch } else { d };
+                ((across - meant).abs(), (d, pitch))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    });
     if let Some((_, size)) = best {
         return size;
     }
@@ -55,7 +50,7 @@ pub fn thread_for(solid: &shapeit_core::Body, face: [f64; 3], across: f64) -> (f
         .min_by(|a, b| (a.1 - across).abs().total_cmp(&(b.1 - across).abs()))
         .map_or(1.0, |m| m.2);
     let round = |v: f64| (v * 100.0).round() / 100.0;
-    if place(round(across + pitch), pitch).is_some_and(|p| p.internal) {
+    if wall.is_some_and(|w| w.internal && w.takes(round(across + pitch), pitch)) {
         (round(across + pitch), pitch)
     } else {
         (round(across), pitch)

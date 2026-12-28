@@ -389,6 +389,36 @@ pub fn face_point(mesh: &Mesh, index: usize) -> Option<[f64; 3]> {
         .map(|(_, p)| [p.x, p.y, p.z])
 }
 
+/// Whether face `index` can be the wall of a hole `across` wide and `deep`
+/// long, told from its triangles alone. A face is measured on its own
+/// thread, and a body with threads has thousands: only these are worth it.
+pub fn may_be_wall(mesh: &Mesh, index: usize, across: f64, deep: f64) -> bool {
+    let full = std::f64::consts::PI * across * deep;
+    let mut area = 0.0;
+    let mut low = DVec3::INFINITY;
+    let mut high = DVec3::NEG_INFINITY;
+    let triangles = mesh
+        .face_members(index)
+        .into_iter()
+        .filter_map(|m| mesh.faces.get(m))
+        .flat_map(|&(start, end)| start..end);
+    for t in triangles {
+        let Some(corners) = mesh.indices.get(3 * t as usize..3 * t as usize + 3) else {
+            continue;
+        };
+        let [a, b, c] = [0, 1, 2].map(|k| point(mesh.positions[corners[k] as usize]));
+        area += (b - a).cross(c - a).length() / 2.0;
+        low = low.min(a).min(b).min(c);
+        high = high.max(a).max(b).max(c);
+        // Too much already: a large face need not be walked to its end.
+        if area > full * 1.1 {
+            return false;
+        }
+    }
+    // Half a wall still counts; a face wider than the hole can hold does not.
+    area > full * 0.3 && (high - low).length() < 1.8 * across.hypot(deep)
+}
+
 /// The point a turn or a move takes from a picked part: a corner itself,
 /// else the middle of what holds it, so a circle and the wall of a hole
 /// give their centre.
@@ -450,7 +480,36 @@ pub fn edge_length(mesh: &Mesh, index: usize) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn only_faces_the_size_of_a_hole_are_worth_measuring_for_a_thread() {
+        // A plate with two holes 6.8 across and 14 deep.
+        let mut plate = shapeit_core::Primitive::Box {
+            size: [60.0, 40.0, 14.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        for x in [15.0, 45.0] {
+            let pin = shapeit_core::Primitive::Cylinder {
+                radius: 3.4,
+                height: 14.0,
+            }
+            .build([x, 20.0, 0.0])
+            .unwrap();
+            plate = plate
+                .boolean(shapeit_core::Boolean::Difference, &pin)
+                .unwrap();
+        }
+        let mesh = plate.mesh(shapeit_core::mesh::DISPLAY_TOLERANCE);
+        let walls = mesh
+            .face_roots()
+            .filter(|&k| may_be_wall(&mesh, k, 6.8, 14.0))
+            .count();
+        assert_eq!(walls, 2);
+        assert!(mesh.face_roots().count() >= 8);
+    }
 
     #[test]
     fn the_nearest_point_of_a_segment_stays_on_it() {

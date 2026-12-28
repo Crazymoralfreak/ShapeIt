@@ -35,6 +35,15 @@ const NEAR: f64 = 2.5;
 /// A round wall: its base, axis, radius, height and whether it bulges out.
 type Wall = ([f64; 3], [f64; 3], f64, f64, bool);
 
+/// A round face as a thread sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct RoundWall {
+    /// The diameter.
+    pub across: f64,
+    /// The wall of a hole, not of a rod.
+    pub internal: bool,
+}
+
 /// Where a thread runs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThreadPlace {
@@ -205,6 +214,25 @@ impl Body {
     }
 
     /// about many threads or many sizes of one body.
+    /// The round face at `at`, found once: asking about each thread size in
+    /// turn walked the whole body every time one did not fit.
+    pub fn round_wall_on(&self, mesh: &crate::Mesh, at: [f64; 3], reach: f64) -> Option<RoundWall> {
+        match self.face_kind_on(mesh, at, reach) {
+            Ok((_, Kind::Round { radius, convex, .. })) => Some(RoundWall {
+                across: 2.0 * radius,
+                internal: !convex,
+            }),
+            Ok(_) => None,
+            // The face there is of no one shape: turns were cut into it.
+            Err(_) => self.wall_at(mesh, at, reach.min(0.5), |_, _| true).map(
+                |(_, _, radius, _, convex)| RoundWall {
+                    across: 2.0 * radius,
+                    internal: !convex,
+                },
+            ),
+        }
+    }
+
     pub fn thread_place_on(
         &self,
         mesh: &crate::Mesh,
@@ -375,6 +403,19 @@ impl Body {
 }
 
 /// Whether a round wall of `radius` can take `thread`.
+impl RoundWall {
+    /// Whether a thread of this size goes on the wall.
+    pub fn takes(&self, diameter: f64, pitch: f64) -> bool {
+        let thread = Thread {
+            diameter,
+            pitch,
+            length: None,
+            flip: false,
+        };
+        pitch < diameter / 2.0 && wall_fits(self.across / 2.0, !self.internal, &thread).is_ok()
+    }
+}
+
 fn wall_fits(radius: f64, convex: bool, thread: &Thread) -> Result<()> {
     let Thread {
         diameter, pitch, ..
