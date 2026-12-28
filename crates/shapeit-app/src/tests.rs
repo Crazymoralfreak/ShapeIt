@@ -9518,7 +9518,7 @@ fn a_body_made_while_one_is_shown_alone_is_shown_too() {
     let mut h = with_a_box(dir.path());
     let ctx = h.ctx.clone();
     let first: Vec<_> = h.state().workspace.built.meshes.keys().copied().collect();
-    h.state_mut().workspace.selection = first.iter().copied().collect();
+    h.state_mut().workspace.selection = first.to_vec();
     h.state_mut().isolate(false);
     h.state_mut().run_command(&ctx, CommandId::AddBox);
     h.state_mut().place(None);
