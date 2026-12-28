@@ -9527,3 +9527,41 @@ fn a_body_made_while_one_is_shown_alone_is_shown_too() {
     assert_eq!(w.built.meshes.len(), 2);
     assert!(w.built.meshes.keys().all(|&id| !w.left_out(id)));
 }
+
+#[test]
+fn an_extrusion_does_not_cut_what_is_not_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    let run = |h: &mut Harness<'static, ShapeItApp>, name: &str, args: serde_json::Value| {
+        let c = shapeit_document::commands::command(h.state().workspace.document(), name, &args)
+            .unwrap();
+        h.state_mut()
+            .workspace
+            .change(name, |d| shapeit_document::commands::apply(d, c));
+    };
+    // A circle drawn through the box, seen as part of it.
+    run(&mut h, "sketch.new", serde_json::json!({"plane": "xy"}));
+    let sketch = h.state().workspace.document().steps.last().unwrap().id.0;
+    run(
+        &mut h,
+        "sketch.circle",
+        serde_json::json!({"sketch": format!("s{sketch}"), "center": [0, 0], "radius": 3}),
+    );
+    settle(&mut h);
+    let cuts = |h: &mut Harness<'static, ShapeItApp>| {
+        h.state_mut().run_command(&ctx, CommandId::Extrude);
+        settle(h);
+        let cuts = h.state().feature.as_ref().unwrap().cuts;
+        h.state_mut()
+            .feature_action(crate::feature_card::CardAction::Cancel);
+        settle(h);
+        cuts
+    };
+    assert!(cuts(&mut h).is_some());
+    h.state_mut().workspace.isolation = Some(crate::section::Isolation {
+        keep: Default::default(),
+        ghost: false,
+    });
+    assert!(cuts(&mut h).is_none());
+}

@@ -1953,7 +1953,7 @@ impl ShapeItApp {
                 // What is not seen is not cut unasked.
                 .filter(|(id, _)| {
                     let looks = &self.workspace.document().looks;
-                    !looks.get(id).is_some_and(|l| l.hidden)
+                    !looks.get(id).is_some_and(|l| l.hidden) && !self.workspace.left_out(**id)
                 })
                 .map(|(id, m)| (*id, m.clone()))
                 .collect();
