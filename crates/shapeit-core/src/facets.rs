@@ -151,7 +151,10 @@ impl Facets {
                 Boolean::Intersection => {
                     CoreError::new(ErrorKind::InvalidInput, "the bodies have nothing in common")
                 }
-                _ => CoreError::new(ErrorKind::InvalidResult, "the result is empty"),
+                Boolean::Difference => {
+                    CoreError::new(ErrorKind::NothingLeft, "the result is empty")
+                }
+                Boolean::Union => CoreError::new(ErrorKind::InvalidResult, "the result is empty"),
             });
         }
         // Manifold's output shares its vertices already; welding again may
@@ -652,6 +655,41 @@ impl Facets {
             ));
         }
         Ok(())
+    }
+
+    /// Whether `p` is inside: a ray from it leaves through an odd number
+    /// of triangles.
+    pub(crate) fn holds(&self, p: [f64; 3]) -> bool {
+        // Askew to every axis, so that it runs along no flat face.
+        const RAY: [f64; 3] = [0.5773, 0.5921, 0.5617];
+        let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let cross = |a: [f64; 3], b: [f64; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let crossed = self
+            .triangles
+            .iter()
+            .filter(|t| {
+                let [a, b, c] = t.map(|i| self.positions[i as usize]);
+                let (u, v) = (sub(b, a), sub(c, a));
+                let h = cross(RAY, v);
+                let det = dot(u, h);
+                if det.abs() < 1e-12 {
+                    return false;
+                }
+                let w = sub(p, a);
+                let s = dot(w, h) / det;
+                let q = cross(w, u);
+                let r = dot(RAY, q) / det;
+                s >= 0.0 && r >= 0.0 && s + r <= 1.0 && dot(v, q) / det > 0.0
+            })
+            .count();
+        crossed % 2 == 1
     }
 
     fn manifold(&self, face_offset: u32) -> Result<Manifold<f64>> {

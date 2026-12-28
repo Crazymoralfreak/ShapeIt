@@ -361,14 +361,39 @@ impl Body {
         {
             return Ok(body);
         }
+        if operation == Boolean::Difference && meshed.is_err() && self.lies_within(other) {
+            return Err(CoreError::new(
+                ErrorKind::NothingLeft,
+                "the tool holds the whole body",
+            ));
+        }
         match (meshed, exact_error) {
             (Ok(body), _) => Ok(body),
-            (Err(e), Some(exact)) if e.kind != ErrorKind::InvalidInput => Err(CoreError::new(
-                exact.kind,
-                format!("{}; then {}", exact.detail, e.detail),
-            )),
+            (Err(e), Some(exact))
+                if !matches!(e.kind, ErrorKind::InvalidInput | ErrorKind::NothingLeft) =>
+            {
+                Err(CoreError::new(
+                    exact.kind,
+                    format!("{}; then {}", exact.detail, e.detail),
+                ))
+            }
             (Err(e), _) => Err(e),
         }
+    }
+
+    /// Whether every corner of this body is inside `other`. Asked only when
+    /// a cut has failed, to say why.
+    fn lies_within(&self, other: &Body) -> bool {
+        let (a_min, a_max) = self.rough_bounds();
+        let (b_min, b_max) = other.bounding_box();
+        if (0..3).any(|i| a_min[i] < b_min[i] || a_max[i] > b_max[i]) {
+            return false;
+        }
+        let tolerance = (other.size() * RELATIVE_TOLERANCE).max(MIN_TOLERANCE);
+        let (Ok(own), Ok(tool)) = (self.facets(tolerance), other.facets(tolerance)) else {
+            return false;
+        };
+        own.positions.iter().all(|p| tool.holds(*p))
     }
 
     /// The separate pieces of an exact body; shells whose boxes meet (a

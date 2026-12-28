@@ -70,13 +70,11 @@ impl Body {
         let half = Primitive::Box {
             size: [2.0 * r, 2.0 * r, r],
         }
-        .build([-r, -r, 0.0])?
-        .z_onto(n)?
-        .translated(point);
+        .build([-r, -r, 0.0])?;
         let misses = || bad("the plane does not cut the body");
         // A plane with body on both sides does cut it: a failure then is
         // the kernel's own and is reported as such.
-        let along = |c: [f64; 3]| (0..3).map(|i| (c[i] - point[i]) * normal[i]).sum::<f64>();
+        let along = |c: [f64; 3]| (0..3).map(|i| (c[i] - point[i]) * n[i]).sum::<f64>();
         let corners =
             (0..8).map(|k| along([0, 1, 2].map(|i| if k >> i & 1 == 1 { max[i] } else { min[i] })));
         let (low, high) = corners.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), d| {
@@ -90,9 +88,33 @@ impl Body {
             }
             Ok(b)
         };
-        let above = side(self.boolean(Boolean::Intersection, &half))?;
-        let below = side(self.boolean(Boolean::Difference, &half))?;
-        Ok((above, below))
+        // Both parts, the plane `shift` along its normal. The part below is
+        // what the box leaves, or else what the box turned over holds.
+        let parts = |shift: f64| -> Result<(Body, Body)> {
+            let at = [0, 1, 2].map(|i| point[i] + n[i] * shift);
+            let tool = |to: Vector3| -> Result<Body> { Ok(half.z_onto(to)?.translated(at)) };
+            let above = side(self.boolean(Boolean::Intersection, &tool(n)?))?;
+            let below = side(self.boolean(Boolean::Difference, &tool(n)?))
+                .or_else(|e| side(self.boolean(Boolean::Intersection, &tool(-n)?)).or(Err(e)))?;
+            Ok((above, below))
+        };
+        let failed = match parts(0.0) {
+            Ok(both) => return Ok(both),
+            Err(e) if !crosses => return Err(e),
+            Err(e) => e,
+        };
+        // The plane may run along seams of the faces, which the kernel
+        // cannot cut; a few microns aside it can. Exact parts are best.
+        let mut meshed = None;
+        for shift in [0.001, -0.001, 0.01, -0.01, 0.05, -0.05] {
+            if let Ok((above, below)) = parts(shift) {
+                if above.is_exact() && below.is_exact() {
+                    return Ok((above, below));
+                }
+                meshed.get_or_insert((above, below));
+            }
+        }
+        meshed.ok_or(failed)
     }
 }
 
@@ -116,5 +138,29 @@ mod along_tests {
         for (i, want) in [30.0, 10.0, 10.0].into_iter().enumerate() {
             assert!((hi[i] - lo[i] - want).abs() < 1e-6, "{lo:?} {hi:?}");
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod whole_tests {
+    use super::*;
+    use crate::error::ErrorKind;
+
+    #[test]
+    fn a_cut_holding_the_whole_body_says_so() {
+        let body = Primitive::Cylinder {
+            radius: 5.0,
+            height: 10.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let tool = Primitive::Box {
+            size: [40.0, 40.0, 40.0],
+        }
+        .build([-20.0, -20.0, -1.0])
+        .unwrap();
+        let error = body.boolean(Boolean::Difference, &tool).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::NothingLeft, "{}", error.detail);
     }
 }

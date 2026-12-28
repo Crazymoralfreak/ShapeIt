@@ -21,6 +21,8 @@ pub enum ErrorKind {
     TimedOut,
     /// The user stopped it.
     Cancelled,
+    /// A cut that takes the whole body: there is nothing to keep.
+    NothingLeft,
     /// The step names a body that is not there at that point of the
     /// history: deleted, used up by a boolean, or never made.
     MissingBody,
@@ -39,6 +41,7 @@ impl ErrorKind {
             Self::Crashed => "core-error-crashed",
             Self::TimedOut => "core-error-timed-out",
             Self::Cancelled => "core-error-cancelled",
+            Self::NothingLeft => "core-error-nothing-left",
             Self::MissingBody => "core-error-missing-body",
             Self::MissingFace => "core-error-missing-face",
         }
@@ -53,6 +56,7 @@ impl ErrorKind {
             Self::Crashed => "core-hint-crashed",
             Self::TimedOut => "core-hint-timed-out",
             Self::Cancelled => "core-hint-cancelled",
+            Self::NothingLeft => "core-hint-nothing-left",
             Self::MissingBody => "core-hint-missing-body",
             Self::MissingFace => "core-hint-missing-face",
         }
