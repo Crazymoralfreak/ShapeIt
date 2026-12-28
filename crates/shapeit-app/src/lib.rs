@@ -900,7 +900,7 @@ impl ShapeItApp {
                 self.run_found(ctx, scripts_ui::Found::Script(path));
             }
             ViewportAction::Filter(filter) => self.workspace.filter = filter,
-            ViewportAction::Island(isle, slot) => self.place_island(isle, slot),
+            ViewportAction::Island(places) => self.place_islands(&places),
             ViewportAction::SetSize(target, value) => self.set_size(target, value),
             ViewportAction::Handle(event) => self.handle_event(event),
             ViewportAction::Place(at, normal) => self.place(Some((at, normal))),

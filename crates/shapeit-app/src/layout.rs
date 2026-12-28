@@ -495,7 +495,6 @@ impl ShapeItApp {
             tr,
             (Isle::Actions, slot),
             view,
-            &mut self.viewport.taken,
             |ui, _| {
                 for (i, id) in commands.into_iter().enumerate() {
                     let Some(command) = shapeit_commands::find(id) else {
@@ -517,17 +516,19 @@ impl ShapeItApp {
                 }
             },
         );
-        if let Some(slot) = moved {
-            self.place_island(Isle::Actions, slot);
+        if !moved.is_empty() {
+            self.place_islands(&moved);
         }
         if let Some(id) = chosen {
             self.run_command(ui.ctx(), id);
         }
     }
 
-    /// Keeps the place an island was carried to.
-    pub(crate) fn place_island(&mut self, isle: Isle, slot: Slot) {
-        slot.keep(&mut self.settings, isle);
+    /// Keeps the places of the islands after one was carried.
+    pub(crate) fn place_islands(&mut self, places: &[(Isle, Slot)]) {
+        for &(isle, slot) in places {
+            slot.keep(&mut self.settings, isle);
+        }
         self.save_settings();
     }
 }

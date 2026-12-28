@@ -1,6 +1,6 @@
 //! The islands of buttons over the view: each is carried by its grip to any
-//! side, stands at the start, the middle or the end of it, upright on the
-//! left and the right, and makes way for the ones already there.
+//! side, stays where along it it was let go, upright on the left and the
+//! right; islands on one side stand one after another and never overlap.
 
 use eframe::egui::{self, Pos2, Rect, Vec2, pos2, vec2};
 use shapeit_i18n::Localizer;
@@ -17,15 +17,17 @@ const UNSEEN: Vec2 = vec2(30.0, 30.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Isle {
-    /// The switches of what the view shows.
-    Switches,
     /// What a click picks.
     Filter,
+    /// The switches of what the view shows.
+    Switches,
     /// What can be done with what is selected.
     Actions,
 }
 
 impl Isle {
+    const ALL: [Isle; 3] = [Isle::Filter, Isle::Switches, Isle::Actions];
+
     fn name(self) -> &'static str {
         match self {
             Isle::Switches => "switches",
@@ -39,42 +41,19 @@ impl Isle {
     }
 
     pub(crate) fn home(self) -> Slot {
-        let along = match self {
-            Isle::Actions => Along::Middle,
-            _ => Along::Start,
-        };
         Slot {
             side: Side::Bottom,
-            along,
+            at: if self == Isle::Actions { 500 } else { 0 },
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Along {
-    /// The left of the top and the bottom, the top of the sides.
-    Start,
-    Middle,
-    End,
-}
-
-impl Along {
-    const ALL: [Along; 3] = [Along::Start, Along::Middle, Along::End];
-
-    fn name(self) -> &'static str {
-        match self {
-            Along::Start => "start",
-            Along::Middle => "middle",
-            Along::End => "end",
-        }
-    }
-}
-
-/// Where an island stands.
+/// Where an island was put: a side, and how far along it the middle of the
+/// island was let go, in thousandths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Slot {
     pub side: Side,
-    pub along: Along,
+    pub at: u16,
 }
 
 impl Slot {
@@ -89,10 +68,7 @@ impl Slot {
                 .into_iter()
                 .find(|s| s.name() == place.side)
                 .unwrap_or(home.side),
-            along: Along::ALL
-                .into_iter()
-                .find(|a| a.name() == place.along)
-                .unwrap_or(home.along),
+            at: place.at.min(1000),
         }
     }
 
@@ -101,28 +77,37 @@ impl Slot {
             isle.name().to_owned(),
             IslandPlace {
                 side: self.side.name().to_owned(),
-                along: self.along.name().to_owned(),
+                at: self.at,
             },
         );
     }
 
-    /// The slot nearest `at`: the nearest side and the third of it.
+    /// The slot under `at`: the nearest side and how far along it, drawn to
+    /// the two ends and the middle.
     fn nearest(view: Rect, at: Pos2) -> Slot {
         let side = Side::nearest(view, at);
-        let part = if side.upright() {
-            (at.y - view.top()) / view.height().max(1.0)
+        let part = along(view, side, at);
+        let at = if part < 60 {
+            0
+        } else if part > 940 {
+            1000
+        } else if part.abs_diff(500) < 30 {
+            500
         } else {
-            (at.x - view.left()) / view.width().max(1.0)
+            part
         };
-        let along = if part < 1.0 / 3.0 {
-            Along::Start
-        } else if part > 2.0 / 3.0 {
-            Along::End
-        } else {
-            Along::Middle
-        };
-        Slot { side, along }
+        Slot { side, at }
     }
+}
+
+/// How far along `side` the point `at` is, in thousandths.
+fn along(view: Rect, side: Side, at: Pos2) -> u16 {
+    let part = if side.upright() {
+        (at.y - view.top()) / view.height().max(1.0)
+    } else {
+        (at.x - view.left()) / view.width().max(1.0)
+    };
+    (part.clamp(0.0, 1.0) * 1000.0).round() as u16
 }
 
 /// The bottom left corner, where the filter and the switches start out.
@@ -132,55 +117,131 @@ impl Default for Slot {
     }
 }
 
-/// Where an island of `size` in `slot` stands, clear of those `taken`: past
-/// them along the side, or else further from the edge. One in the same slot
-/// is stacked over.
-pub(crate) fn position(view: Rect, slot: Slot, size: Vec2, taken: &[(Option<Slot>, Rect)]) -> Pos2 {
-    let upright = slot.side.upright();
-    let (room, long) = if upright {
-        (view.height(), size.y)
-    } else {
-        (view.width(), size.x)
-    };
-    let along = match slot.along {
-        Along::Start => EDGE,
-        Along::Middle => (room - long) / 2.0,
-        Along::End => room - long - EDGE,
-    };
-    let at = |along: f32, out: f32| match slot.side {
-        Side::Bottom => pos2(view.left() + along, view.bottom() - out - size.y),
-        Side::Top => pos2(view.left() + along, view.top() + out),
-        Side::Left => pos2(view.left() + out, view.top() + along),
-        Side::Right => pos2(view.right() - out - size.x, view.top() + along),
-    };
-    let (mut along, mut out) = (along, EDGE);
-    // Each obstacle moves it once or twice; more means there is no room.
-    for _ in 0..taken.len() * 2 + 1 {
-        let here = Rect::from_min_size(at(along, out), size);
-        let Some((other, rect)) = taken
-            .iter()
-            .find(|(_, r)| r.expand(GAP - 1.0).intersects(here))
-        else {
-            break;
-        };
-        let past = if upright {
-            rect.bottom() - view.top() + GAP
-        } else {
-            rect.right() - view.left() + GAP
-        };
-        if *other != Some(slot) && past > along && past + long <= room - EDGE {
-            along = past;
-        } else {
-            out = GAP
-                + match slot.side {
-                    Side::Bottom => view.bottom() - rect.top(),
-                    Side::Top => rect.bottom() - view.top(),
-                    Side::Left => rect.right() - view.left(),
-                    Side::Right => view.right() - rect.left(),
+/// Where each island stands. Those of one side keep the order of their
+/// places and make way for one another, on a further row when the side is
+/// full; the upright ones fit between those along the top and the bottom.
+pub(crate) fn arrange(view: Rect, islands: &[(Isle, Slot, Vec2)]) -> Vec<(Isle, Rect)> {
+    let mut placed: Vec<(Isle, Rect)> = Vec::new();
+    for side in [Side::Bottom, Side::Top, Side::Left, Side::Right] {
+        let upright = side.upright();
+        let mut mine: Vec<&(Isle, Slot, Vec2)> =
+            islands.iter().filter(|i| i.1.side == side).collect();
+        mine.sort_by_key(|i| (i.1.at, Isle::ALL.iter().position(|&a| a == i.0)));
+        let long = |size: Vec2| if upright { size.y } else { size.x };
+        let thick = |size: Vec2| if upright { size.x } else { size.y };
+        let length = if upright { view.height() } else { view.width() };
+        let (mut start, mut end) = (EDGE, length - EDGE);
+        if upright {
+            // Clear of what stands along the top and the bottom in the way.
+            let wide = mine.iter().map(|i| thick(i.2)).fold(0.0, f32::max);
+            let from = match side {
+                Side::Left => view.left() + EDGE,
+                _ => view.right() - EDGE - wide,
+            };
+            for (_, r) in &placed {
+                if r.right() > from && r.left() < from + wide {
+                    if r.center().y > view.center().y {
+                        end = end.min(r.top() - view.top() - GAP);
+                    } else {
+                        start = start.max(r.bottom() - view.top() + GAP);
+                    }
+                }
+            }
+        }
+        let mut out = EDGE;
+        let mut rest = mine.as_slice();
+        while !rest.is_empty() {
+            // As many as fit side by side, one at least.
+            let mut used = 0.0;
+            let mut count = 0;
+            for i in rest {
+                let more = long(i.2) + if count > 0 { GAP } else { 0.0 };
+                if count > 0 && used + more > end - start {
+                    break;
+                }
+                used += more;
+                count += 1;
+            }
+            let (row, further) = rest.split_at(count);
+            rest = further;
+            let mut at = Vec::with_capacity(row.len());
+            let mut free = start;
+            for i in row {
+                let wanted = f32::from(i.1.at) / 1000.0 * length - long(i.2) / 2.0;
+                let here = wanted.max(free);
+                free = here + long(i.2) + GAP;
+                at.push(here);
+            }
+            let mut limit = end;
+            for (here, i) in at.iter_mut().zip(row).rev() {
+                *here = here.min(limit - long(i.2)).max(start);
+                limit = *here - GAP;
+            }
+            for (&here, &&(isle, _, size)) in at.iter().zip(row) {
+                let min = match side {
+                    Side::Bottom => pos2(view.left() + here, view.bottom() - out - size.y),
+                    Side::Top => pos2(view.left() + here, view.top() + out),
+                    Side::Left => pos2(view.left() + out, view.top() + here),
+                    Side::Right => pos2(view.right() - out - size.x, view.top() + here),
                 };
+                placed.push((isle, Rect::from_min_size(min, size)));
+            }
+            out += row.iter().map(|i| thick(i.2)).fold(0.0, f32::max) + GAP;
         }
     }
-    at(along, out)
+    placed
+}
+
+/// An island as it was last drawn.
+#[derive(Clone, Copy)]
+struct Stand {
+    slot: Slot,
+    size: Vec2,
+    frame: u64,
+}
+
+fn stand_id(isle: Isle) -> egui::Id {
+    egui::Id::unique(("island-stand", isle.name()))
+}
+
+/// The other islands on screen, as of this frame or the last.
+fn others(ctx: &egui::Context, isle: Isle) -> Vec<(Isle, Slot, Vec2)> {
+    let now = ctx.cumulative_frame_nr();
+    Isle::ALL
+        .into_iter()
+        .filter(|&other| other != isle)
+        .filter_map(|other| {
+            let stand: Stand = ctx.data(|d| d.get_temp(stand_id(other)))?;
+            (stand.frame + 1 >= now).then_some((other, stand.slot, stand.size))
+        })
+        .collect()
+}
+
+/// Where `isle` stands among the others.
+fn rect_of(view: Rect, mut islands: Vec<(Isle, Slot, Vec2)>, isle: (Isle, Slot, Vec2)) -> Rect {
+    islands.push(isle);
+    arrange(view, &islands)
+        .into_iter()
+        .find(|(i, _)| *i == isle.0)
+        .map_or(Rect::from_min_size(view.min, isle.2), |(_, r)| r)
+}
+
+/// The new places when `isle` is let go at `pointer`: its own, and for the
+/// others on that side where they stand now, so that it goes before or
+/// after each as it was dropped.
+fn dropped(ctx: &egui::Context, view: Rect, isle: Isle, pointer: Pos2) -> Vec<(Isle, Slot)> {
+    let slot = Slot::nearest(view, pointer);
+    let mut places: Vec<(Isle, Slot)> = others(ctx, isle)
+        .into_iter()
+        .filter(|o| o.1.side == slot.side)
+        .filter_map(|(other, old, _)| {
+            let rect: Rect = ctx.data(|d| d.get_temp(rect_id(other)))?;
+            let at = along(view, old.side, rect.center());
+            Some((other, Slot { side: old.side, at }))
+        })
+        .collect();
+    places.push((isle, slot));
+    places
 }
 
 /// The six dots an island is carried by.
@@ -216,28 +277,27 @@ fn grip(ui: &mut egui::Ui, palette: &Palette, upright: bool, hint: &str) -> egui
     response.on_hover_cursor(egui::CursorIcon::Grab)
 }
 
-/// Draws an island where its slot says, clear of those `taken`, and adds it
-/// to them. `content` is told whether the island stands upright. Returns
-/// the slot it was let go in, when it was carried somewhere.
+/// Draws an island where its slot says, clear of the others. `content` is
+/// told whether the island stands upright. Returns the new places when it
+/// was carried somewhere.
 pub(crate) fn show(
     ctx: &egui::Context,
     palette: &Palette,
     tr: &Localizer,
     (isle, slot): (Isle, Slot),
     view: Rect,
-    taken: &mut Vec<(Option<Slot>, Rect)>,
     content: impl FnOnce(&mut egui::Ui, bool),
-) -> Option<Slot> {
+) -> Vec<(Isle, Slot)> {
     let id = isle.id();
     let seen: Option<Vec2> = ctx.data(|d| d.get_temp(id));
     let size = seen.unwrap_or(UNSEEN);
     let carried: Option<Pos2> = ctx.data(|d| d.get_temp(id));
     let at = match carried {
         Some(pointer) => pointer - size / 2.0,
-        None => position(view, slot, size, taken),
+        None => rect_of(view, others(ctx, isle), (isle, slot, size)).min,
     };
     let upright = slot.side.upright();
-    let mut moved = None;
+    let mut moved = Vec::new();
     let area = egui::Area::new(id)
         .fixed_pos(at)
         .constrain_to(view)
@@ -266,11 +326,11 @@ pub(crate) fn show(
                         .on_hover_text(tr.tr("island-move"));
                     if let Some(pointer) = handle.interact_pointer_pos() {
                         if handle.drag_stopped() {
-                            moved = Some(Slot::nearest(view, pointer));
+                            moved = dropped(ctx, view, isle, pointer);
                             ctx.data_mut(|d| d.remove_temp::<Pos2>(id));
                         } else if handle.dragged() {
                             ctx.data_mut(|d| d.insert_temp(id, pointer));
-                            preview(ctx, palette, view, Slot::nearest(view, pointer), size);
+                            preview(ctx, palette, view, isle, pointer, size);
                         }
                     }
                     content(ui, upright);
@@ -283,9 +343,25 @@ pub(crate) fn show(
         ctx.data_mut(|d| d.insert_temp(id, now.size()));
         ctx.request_repaint();
     }
-    ctx.data_mut(|d| d.insert_temp(rect_id(isle), now));
-    if carried.is_none() {
-        taken.push((Some(slot), now));
+    let frame = ctx.cumulative_frame_nr();
+    let before: Option<Stand> = ctx.data(|d| d.get_temp(stand_id(isle)));
+    ctx.data_mut(|d| {
+        d.insert_temp(rect_id(isle), now);
+        // The others close up behind one that is being carried.
+        if carried.is_some() {
+            d.remove::<Stand>(stand_id(isle));
+        } else {
+            let stand = Stand {
+                slot,
+                size: now.size(),
+                frame,
+            };
+            d.insert_temp(stand_id(isle), stand);
+        }
+    });
+    // One that has moved or changed makes the others look again.
+    if before.is_none_or(|b| b.slot != slot || (b.size - now.size()).length() > 0.5) {
+        ctx.request_repaint();
     }
     moved
 }
@@ -306,14 +382,22 @@ pub(crate) fn above(ctx: &egui::Context, view: Rect) -> f32 {
 }
 
 /// Shows where the carried island would go.
-fn preview(ctx: &egui::Context, palette: &Palette, view: Rect, slot: Slot, size: Vec2) {
+fn preview(
+    ctx: &egui::Context,
+    palette: &Palette,
+    view: Rect,
+    isle: Isle,
+    pointer: Pos2,
+    size: Vec2,
+) {
+    let slot = Slot::nearest(view, pointer);
     // Turned to suit the side.
     let size = if slot.side.upright() == (size.y > size.x) {
         size
     } else {
         vec2(size.y, size.x)
     };
-    let rect = Rect::from_min_size(position(view, slot, size, &[]), size);
+    let rect = rect_of(view, others(ctx, isle), (isle, slot, size));
     let front = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::unique("island-drop"),
@@ -336,58 +420,85 @@ mod tests {
         max: pos2(900.0, 650.0),
     };
 
-    fn slot(side: Side, along: Along) -> Slot {
-        Slot { side, along }
+    fn slot(side: Side, at: u16) -> Slot {
+        Slot { side, at }
     }
 
-    fn placed(taken: &mut Vec<(Option<Slot>, Rect)>, at: Slot, size: Vec2) -> Rect {
-        let rect = Rect::from_min_size(position(VIEW, at, size, taken), size);
-        taken.push((Some(at), rect));
-        rect
-    }
-
-    #[test]
-    fn islands_make_way_for_each_other() {
-        let mut taken = Vec::new();
-        let start = slot(Side::Bottom, Along::Start);
-        let filter = placed(&mut taken, start, vec2(160.0, 32.0));
-        assert_eq!(filter.min, pos2(112.0, 606.0));
-        // The same place: over the first.
-        let switches = placed(&mut taken, start, vec2(160.0, 32.0));
-        assert_eq!(switches.min, pos2(112.0, 566.0));
-        // A long one in the middle: past them in the same row.
-        let actions = placed(
-            &mut taken,
-            slot(Side::Bottom, Along::Middle),
-            vec2(600.0, 32.0),
-        );
-        assert_eq!(actions.min, pos2(280.0, 606.0));
-        // Upright on the right, at its end.
-        let right = placed(&mut taken, slot(Side::Right, Along::End), vec2(32.0, 200.0));
-        assert!(right.max.x <= VIEW.right() - EDGE && right.max.y <= VIEW.bottom());
-        for (i, (_, a)) in taken.iter().enumerate() {
-            for (_, b) in &taken[i + 1..] {
+    fn apart(placed: &[(Isle, Rect)]) {
+        for (i, (_, a)) in placed.iter().enumerate() {
+            assert!(VIEW.contains_rect(*a), "{a:?}");
+            for (_, b) in &placed[i + 1..] {
                 assert!(!a.intersects(*b), "{a:?} {b:?}");
             }
         }
     }
 
+    fn find(placed: &[(Isle, Rect)], isle: Isle) -> Rect {
+        placed
+            .iter()
+            .find(|p| p.0 == isle)
+            .map(|p| p.1)
+            .unwrap_or(Rect::NOTHING)
+    }
+
     #[test]
-    fn a_dropped_island_takes_the_nearest_side_and_third() {
+    fn islands_stand_one_after_another() {
+        let bar = vec2(160.0, 32.0);
+        // All at one place: side by side from there, in their order.
+        let all: Vec<_> = Isle::ALL.map(|i| (i, slot(Side::Bottom, 0), bar)).into();
+        let placed = arrange(VIEW, &all);
+        apart(&placed);
+        assert_eq!(find(&placed, Isle::Filter).min, pos2(112.0, 606.0));
+        assert_eq!(find(&placed, Isle::Switches).min, pos2(280.0, 606.0));
+        assert_eq!(find(&placed, Isle::Actions).min, pos2(448.0, 606.0));
+        // At the far end the earlier ones give way backwards.
+        let all: Vec<_> = Isle::ALL.map(|i| (i, slot(Side::Top, 1000), bar)).into();
+        let placed = arrange(VIEW, &all);
+        apart(&placed);
+        assert_eq!(find(&placed, Isle::Actions).right(), VIEW.right() - EDGE);
+        assert_eq!(find(&placed, Isle::Filter).top(), VIEW.top() + EDGE);
+        // Too long for one row: the last goes further in.
+        let long = vec2(500.0, 32.0);
+        let placed = arrange(
+            VIEW,
+            &[
+                (Isle::Filter, slot(Side::Bottom, 0), long),
+                (Isle::Switches, slot(Side::Bottom, 0), long),
+            ],
+        );
+        apart(&placed);
+        assert!(find(&placed, Isle::Switches).bottom() < find(&placed, Isle::Filter).top());
+        // Where it was let go, not at one of a few places.
+        let placed = arrange(
+            VIEW,
+            &[(Isle::Filter, slot(Side::Left, 300), vec2(32.0, 160.0))],
+        );
+        assert_eq!(find(&placed, Isle::Filter).center().y, VIEW.top() + 180.0);
+        // An upright one stays clear of the row along the bottom.
+        let placed = arrange(
+            VIEW,
+            &[
+                (Isle::Filter, slot(Side::Bottom, 0), bar),
+                (Isle::Switches, slot(Side::Left, 1000), vec2(32.0, 160.0)),
+            ],
+        );
+        apart(&placed);
+        assert_eq!(find(&placed, Isle::Switches).left(), VIEW.left() + EDGE);
+    }
+
+    #[test]
+    fn a_dropped_island_keeps_the_place_it_was_let_go() {
         assert_eq!(
-            Slot::nearest(VIEW, pos2(110.0, 340.0)),
-            slot(Side::Left, Along::Middle)
+            Slot::nearest(VIEW, pos2(110.0, 230.0)),
+            slot(Side::Left, 300)
         );
         assert_eq!(
-            Slot::nearest(VIEW, pos2(850.0, 60.0)),
-            slot(Side::Top, Along::End)
+            Slot::nearest(VIEW, pos2(890.0, 55.0)),
+            slot(Side::Top, 1000)
         );
         let mut settings = Settings::default();
         assert_eq!(Slot::of(&settings, Isle::Actions), Isle::Actions.home());
-        slot(Side::Left, Along::End).keep(&mut settings, Isle::Actions);
-        assert_eq!(
-            Slot::of(&settings, Isle::Actions),
-            slot(Side::Left, Along::End)
-        );
+        slot(Side::Left, 730).keep(&mut settings, Isle::Actions);
+        assert_eq!(Slot::of(&settings, Isle::Actions), slot(Side::Left, 730));
     }
 }

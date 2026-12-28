@@ -9040,10 +9040,7 @@ fn an_island_is_carried_to_another_side_and_stays_there() {
     h.event(button(to, false));
     h.run_steps(5);
     let place = h.state().settings.islands.get("filter").cloned().unwrap();
-    assert_eq!(
-        (place.side.as_str(), place.along.as_str()),
-        ("left", "middle")
-    );
+    assert_eq!((place.side.as_str(), place.at), ("left", 500));
     // It stands upright by the left edge now.
     let island: egui::Rect = h.ctx.data(|d| d.get_temp(filter)).unwrap();
     assert!(island.height() > island.width() * 3.0, "{island:?}");

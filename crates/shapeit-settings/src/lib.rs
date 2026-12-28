@@ -191,8 +191,8 @@ pub struct Settings {
 pub struct IslandPlace {
     /// `left`, `right`, `top` or `bottom`.
     pub side: String,
-    /// `start`, `middle` or `end` of that side.
-    pub along: String,
+    /// How far along the side its middle was let go, in thousandths.
+    pub at: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

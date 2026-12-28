@@ -110,8 +110,6 @@ pub struct ViewportPanel {
     /// Where the islands of buttons stand, from the settings.
     pub(crate) filter_slot: Slot,
     pub(crate) switch_slot: Slot,
-    /// The islands drawn this frame, for the next to keep clear of.
-    pub(crate) taken: Vec<(Option<Slot>, egui::Rect)>,
     /// The view's area and its response in the last frame, for sketch
     /// mode, which draws over it.
     pub last: Option<(egui::Rect, egui::Response)>,
@@ -131,7 +129,7 @@ pub enum ViewportAction {
     /// Open help about the viewport.
     Help,
     /// An island of buttons was carried to another place.
-    Island(Isle, Slot),
+    Island(Vec<(Isle, Slot)>),
     /// A click picked this, or empty space; `add` when Shift or Ctrl was
     /// held.
     Pick {
@@ -1115,7 +1113,6 @@ impl ViewportPanel {
             );
         }
 
-        self.taken.clear();
         if !sketching {
             self.filter_bar(ui.ctx(), rect, palette, tr, workspace.filter, &mut actions);
             let scripts = &self.scripts;
@@ -1403,7 +1400,7 @@ impl ViewportPanel {
         actions: &mut Vec<ViewportAction>,
     ) {
         let isle = (Isle::Filter, self.filter_slot);
-        let moved = crate::islands::show(ctx, palette, tr, isle, rect, &mut self.taken, |ui, _| {
+        let moved = crate::islands::show(ctx, palette, tr, isle, rect, |ui, _| {
             for filter in Filter::ALL {
                 let name = tr.tr(filter.label_key());
                 let on = current == filter;
@@ -1415,8 +1412,8 @@ impl ViewportPanel {
                 }
             }
         });
-        if let Some(slot) = moved {
-            actions.push(ViewportAction::Island(Isle::Filter, slot));
+        if !moved.is_empty() {
+            actions.push(ViewportAction::Island(moved));
         }
     }
 
@@ -1790,7 +1787,7 @@ impl ViewportPanel {
         actions: &mut Vec<ViewportAction>,
     ) {
         let isle = (Isle::Switches, self.switch_slot);
-        let moved = crate::islands::show(ctx, palette, tr, isle, rect, &mut self.taken, |ui, _| {
+        let moved = crate::islands::show(ctx, palette, tr, isle, rect, |ui, _| {
             for &(id, on) in switches {
                 let Some(found) = shapeit_commands::find(id) else {
                     continue;
@@ -1830,8 +1827,8 @@ impl ViewportPanel {
                 }
             }
         });
-        if let Some(slot) = moved {
-            actions.push(ViewportAction::Island(Isle::Switches, slot));
+        if !moved.is_empty() {
+            actions.push(ViewportAction::Island(moved));
         }
     }
 
