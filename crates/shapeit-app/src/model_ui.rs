@@ -875,7 +875,15 @@ impl ShapeItApp {
         };
         ui.horizontal(|ui| {
             let label = ui.label(self.tr.tr("body-name"));
-            let response = ui.text_edit_singleline(&mut name).labelled_by(label.id);
+            let mut edit = egui::TextEdit::singleline(&mut name).show(ui);
+            let response = edit.response.response.labelled_by(label.id);
+            // Coming into the field takes the whole name: typing replaces it.
+            if response.gained_focus() {
+                use egui::text::{CCursor, CCursorRange};
+                let all = CCursorRange::two(CCursor::new(0), CCursor::new(name.chars().count()));
+                edit.state.cursor.set_char_range(Some(all));
+                edit.state.store(ui.ctx(), response.id);
+            }
             if response.has_focus() {
                 self.naming = Some((body, name));
             } else if response.lost_focus() {

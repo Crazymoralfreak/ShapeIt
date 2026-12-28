@@ -9565,3 +9565,22 @@ fn an_extrusion_does_not_cut_what_is_not_shown() {
     });
     assert!(cuts(&mut h).is_none());
 }
+
+#[test]
+fn clicking_the_name_of_a_body_lets_typing_replace_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let body = *h.state().workspace.built.meshes.keys().next().unwrap();
+    h.state_mut().workspace.select(Some(body), false);
+    settle(&mut h);
+    let label = h.state().tr.tr("body-name");
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, &label)
+        .click();
+    settle(&mut h);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, &label)
+        .type_text("Lid");
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().object_name(body), "Lid");
+}
