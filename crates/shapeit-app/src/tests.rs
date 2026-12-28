@@ -2648,6 +2648,10 @@ fn an_edge_grip_rounds_one_way_and_chamfers_the_other_and_push_pull_and_move_are
     );
     let before_menu = volume(&h);
     // The top face pulled 5 mm from the menu.
+    h.state_mut().workspace.pick_part(None, false);
+    h.state_mut().run_command(&ctx, CommandId::PushPull);
+    let needs = h.state().tr.tr("feature-needs-flat-face");
+    assert!(h.state().notices.contains(&needs));
     let top = h.state().workspace.built.bodies[&block]
         .face_near([10.0, 10.0, 10.0])
         .unwrap()
@@ -2657,6 +2661,8 @@ fn an_edge_grip_rounds_one_way_and_chamfers_the_other_and_push_pull_and_move_are
         .pick_part(Some((block, Part::Face(top))), false);
     h.state_mut().run_command(&ctx, CommandId::PushPull);
     settle(&mut h);
+    let needs = h.state().tr.tr("feature-needs-flat-face");
+    assert!(!h.state().notices.contains(&needs));
     apply(&mut h);
     assert!(
         (volume(&h) - (before_menu + 2000.0)).abs() < 1.0,

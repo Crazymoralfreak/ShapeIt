@@ -1947,6 +1947,7 @@ impl ShapeItApp {
         let mut card = crate::feature_card::FeatureCard::new(kind, sketch, regions.clone(), axis)
             .with_units(self.workspace.document().units)
             .recall(&self.settings.last);
+        self.forget_needs();
         if card.kind == crate::feature_card::Kind::Tube {
             let units = self.workspace.document().units;
             card.distance = crate::units::length_text(20.0, units);
@@ -2743,6 +2744,18 @@ impl ShapeItApp {
 
 /// Shells, mirrors and patterns of the selected body.
 impl ShapeItApp {
+    /// A card that opens answers what a command asked for before it: "select
+    /// a flat face" has nothing left to say.
+    fn forget_needs(&mut self) {
+        let asked = [
+            "feature-needs-flat-face",
+            "feature-needs-path",
+            "feature-needs-sections",
+        ]
+        .map(|k| self.tr.tr(k));
+        self.notices.retain(|n| !asked.contains(n));
+    }
+
     fn open_body_card(
         &mut self,
         kind: crate::feature_card::Kind,
@@ -2757,6 +2770,7 @@ impl ShapeItApp {
         .with_units(self.workspace.document().units)
         .recall(&self.settings.last);
         card.also = also.iter().map(|&b| (b, None)).collect();
+        self.forget_needs();
         self.feature = Some(card);
         self.feature_action(crate::feature_card::CardAction::Changed);
     }
