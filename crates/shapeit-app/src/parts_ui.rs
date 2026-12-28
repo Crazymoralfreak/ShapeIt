@@ -524,7 +524,10 @@ impl ShapeItApp {
             .errors
             .iter()
             .find(|(id, _)| *id == step)
-            .map(|(_, e)| format!("{} {}", tr.tr(e.kind.message_key()), e.detail));
+            .map(|(_, e)| {
+                let why = crate::part_errors::explain(tr, Some(generator), &e.detail);
+                format!("{} {why}", tr.tr(e.kind.message_key()))
+            });
         let outcomes = generator.calculate(&params);
         let title = part_title(tr, &part, &params);
         let mut changed = false;
@@ -590,7 +593,11 @@ impl ShapeItApp {
                                     );
                                 }
                             });
-                        if let Some(error) = card.error.as_ref().or(built_error.as_ref()) {
+                        let refused = card
+                            .error
+                            .as_ref()
+                            .map(|e| crate::part_errors::explain(tr, Some(generator), e));
+                        if let Some(error) = refused.as_ref().or(built_error.as_ref()) {
                             ui.add_space(4.0);
                             ui.colored_label(palette.danger, error);
                         }
@@ -846,6 +853,7 @@ impl ShapeItApp {
                             }
                         }
                         if let Some(error) = &card.error {
+                            let error = crate::part_errors::explain(tr, None, error);
                             ui.colored_label(palette.danger, error);
                         }
                         ui.add_space(8.0);

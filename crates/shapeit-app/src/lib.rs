@@ -44,6 +44,7 @@ mod modal;
 mod model_ui;
 mod objects_ui;
 mod part_anchor;
+mod part_errors;
 mod parts_ui;
 mod path_dialog;
 mod picking;
@@ -1602,18 +1603,18 @@ impl ShapeItApp {
 
                         for (key, value, range) in [
                             (
-                                "settings-handle-size",
+                                self.tr.tr("settings-handle-size"),
                                 &mut self.settings.handle_size,
                                 60..=200,
                             ),
                             (
-                                "settings-handle-width",
+                                self.tr.tr("settings-handle-width"),
                                 &mut self.settings.handle_width,
                                 50..=250,
                             ),
                         ] {
                             let label = ui
-                                .label(self.tr.tr(key))
+                                .label(key)
                                 .on_hover_text(self.tr.tr("settings-handle-hint"))
                                 .id;
                             changed_updates |= ui
@@ -1626,12 +1627,12 @@ impl ShapeItApp {
                         ui.label(self.tr.tr("settings-union-history"));
                         ui.horizontal(|ui| {
                             for (value, text) in [
-                                ("", "union-history-ask"),
-                                (fix_ui::REMOVE, "union-history-remove"),
-                                (fix_ui::KEEP, "union-history-keep"),
+                                ("", self.tr.tr("union-history-ask")),
+                                (fix_ui::REMOVE, self.tr.tr("union-history-remove")),
+                                (fix_ui::KEEP, self.tr.tr("union-history-keep")),
                             ] {
                                 let on = self.settings.union_history == value;
-                                if ui.selectable_label(on, self.tr.tr(text)).clicked() && !on {
+                                if ui.selectable_label(on, text).clicked() && !on {
                                     self.settings.union_history = value.to_owned();
                                     changed_updates = true;
                                 }

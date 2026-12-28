@@ -302,6 +302,14 @@ fn file_name(name: &str) -> String {
     format!("{}.rhai", clean.trim_matches('.'))
 }
 
+/// Other words a command is looked for by.
+fn also_key(id: CommandId) -> Option<&'static str> {
+    match id {
+        CommandId::Pattern => Some("cmd-pattern-also"),
+        _ => None,
+    }
+}
+
 /// The finder's list for `query`: label, hint at the right, what it does.
 pub(crate) fn found(tr: &Localizer, saved: &[Saved], query: &str) -> Vec<(String, String, Found)> {
     let mut out = Vec::new();
@@ -311,7 +319,13 @@ pub(crate) fn found(tr: &Localizer, saved: &[Saved], query: &str) -> Vec<(String
         }
         let label = tr.tr(command.label_key);
         let menu = tr.tr(command.menu.label_key());
-        if matches(query, &format!("{label} {} {menu}", command.id.name())) {
+        // Other words for the command, where it has any: what is inside its
+        // card, or what people call it elsewhere.
+        let also = also_key(command.id).map(|k| tr.tr(k)).unwrap_or_default();
+        if matches(
+            query,
+            &format!("{label} {} {menu} {also}", command.id.name()),
+        ) {
             out.push((label, menu, Found::Command(command.id)));
         }
     }
@@ -1160,6 +1174,22 @@ impl ShapeItApp {
             self.run_found(ctx, what);
         } else if escape || outside {
             self.scripts.find = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod finder_tests {
+    use super::*;
+
+    #[test]
+    fn a_pattern_is_found_by_the_way_it_goes() {
+        let tr = Localizer::new(shapeit_i18n::Language::Russian);
+        for query in ["вдоль", "по кругу", "в ряд"] {
+            let hit = found(&tr, &[], query)
+                .iter()
+                .any(|f| matches!(f.2, Found::Command(CommandId::Pattern)));
+            assert!(hit, "{query}");
         }
     }
 }

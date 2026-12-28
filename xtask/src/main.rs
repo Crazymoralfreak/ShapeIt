@@ -128,11 +128,15 @@ fn sources(root: &Path) -> Vec<(String, PathBuf, String)> {
     out
 }
 
-/// The text before the first `#[cfg(test)]`: test modules sit at the end
-/// of a file in this repository.
+/// The text before the test module: test modules sit at the end of a file
+/// in this repository. A single item kept for tests further up does not cut
+/// the file there.
 fn strip_tests(text: &str) -> String {
-    match text.find("#[cfg(test)]") {
-        Some(i) => text[..i].to_owned(),
+    let module =
+        Regex::new(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\(crate\))? )?mod \w+\s*\{")
+            .unwrap_or_else(|_| unreachable!());
+    match module.find(text) {
+        Some(m) => text[..m.start()].to_owned(),
         None => text.to_owned(),
     }
 }
@@ -235,7 +239,11 @@ fn theme_check(root: &Path) -> Vec<String> {
         if krate == "shapeit-ui-kit" {
             continue;
         }
-        for m in colour.find_iter(&text) {
+        // "Nothing" is not a colour of any theme.
+        for m in colour
+            .find_iter(&text)
+            .filter(|m| m.as_str() != "Color32::TRANSPARENT")
+        {
             problems.push(format!(
                 "{}:{}: colour literal {}; take colours from the theme palette",
                 rel(root, &path),

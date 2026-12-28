@@ -1761,17 +1761,23 @@ impl FeatureCard {
 
     fn extrude_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
         let mut changed = false;
-        if !self.through {
+        // Nothing moves when "through all" is switched: the distance stays
+        // where it was, dimmed, and the line under it changes its question.
+        let through = self.through;
+        ui.add_enabled_ui(!through, |ui| {
             changed |= Self::length_field(
                 ui,
                 &tr.tr("feature-distance"),
                 &mut self.distance,
                 &crate::units::unit_name(tr, self.units),
             );
-            changed |= ui
-                .checkbox(&mut self.symmetric, tr.tr("feature-symmetric"))
-                .changed();
-        }
+        });
+        changed |= if through {
+            ui.checkbox(&mut self.flip, tr.tr("feature-flip")).changed()
+        } else {
+            ui.checkbox(&mut self.symmetric, tr.tr("feature-symmetric"))
+                .changed()
+        };
         changed |= Self::length_field(
             ui,
             &tr.tr("feature-start-offset"),
@@ -1782,9 +1788,6 @@ impl FeatureCard {
             .checkbox(&mut self.through, tr.tr("feature-through-all"))
             .on_hover_text(tr.tr("feature-through-all-hint"))
             .changed();
-        if self.through {
-            changed |= ui.checkbox(&mut self.flip, tr.tr("feature-flip")).changed();
-        }
         changed
     }
 
