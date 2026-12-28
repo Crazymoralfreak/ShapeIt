@@ -53,6 +53,9 @@ pub struct PartCard {
     pub kept: Option<&'static str>,
 }
 
+/// The card's header: a title of two lines and the standard under it.
+const HEADER_HEIGHT: f32 = 56.0;
+
 /// A one-line description of a part for its tile's tooltip.
 fn about_key(id: &str) -> &'static str {
     match id {
@@ -553,6 +556,9 @@ impl ShapeItApp {
                                 ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
                             part_icon(ui.painter(), rect, generator.id, &palette);
                             ui.vertical(|ui| {
+                                // The fields below must not move when a
+                                // longer size wraps the title.
+                                ui.set_min_height(HEADER_HEIGHT);
                                 ui.label(RichText::new(&title).strong().size(15.0));
                                 if !generator.standard.is_empty() {
                                     ui.label(

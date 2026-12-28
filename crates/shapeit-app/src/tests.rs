@@ -3290,6 +3290,30 @@ fn a_safety_factor_of_a_part_becomes_a_requirement() {
 }
 
 #[test]
+fn a_longer_part_title_does_not_move_the_fields_of_its_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    h.run();
+    h.get_by_label("Close").click_accesskit();
+    h.run();
+    h.state_mut().tr = shapeit_i18n::Localizer::new(shapeit_i18n::Language::Russian);
+    h.run();
+    let tr = shapeit_i18n::Localizer::new(shapeit_i18n::Language::Russian);
+    let field = tr.tr("part-size");
+    let mut at = Vec::new();
+    // One title fits a line, the other takes two.
+    for (part, size) in [("bolt_hex", "M8"), ("bolt_socket", "M16")] {
+        h.state_mut().insert_part(part);
+        settle(&mut h);
+        let card = h.state_mut().parts.card.as_mut().unwrap();
+        card.fields.insert("size", size.to_owned());
+        settle(&mut h);
+        at.push(h.get_by_label(&field).rect().top());
+    }
+    assert!((at[0] - at[1]).abs() < 0.5, "{at:?}");
+}
+
+#[test]
 fn a_frame_is_put_on_the_last_sketch_in_space_with_its_cut_list() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(app_in(dir.path()));
