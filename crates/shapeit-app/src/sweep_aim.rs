@@ -217,6 +217,49 @@ impl Aim {
             .filter(|(length, _)| *length > 1e-6)
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, id)| id)
+            // A thin wall can pass between the samples; its corners cannot.
+            .or_else(|| self.most_corners(from, to))
+    }
+
+    /// The body with most corners of its mesh well inside what is swept.
+    fn most_corners(&self, from: f64, to: f64) -> Option<StepId> {
+        const WELL: f64 = 0.05;
+        let plane = &self.sketch.plane;
+        let origin = DVec3::from(plane.origin);
+        let (x, y) = (DVec3::from(plane.x_axis), DVec3::from(plane.y_axis));
+        let normal = self.normal();
+        let swept = |p: [f64; 2]| {
+            let mut odd = false;
+            for ring in &self.loops {
+                for (i, a) in ring.iter().enumerate() {
+                    let b = ring[(i + 1) % ring.len()];
+                    if (a[1] > p[1]) != (b[1] > p[1])
+                        && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+                    {
+                        odd = !odd;
+                    }
+                }
+            }
+            odd
+        };
+        self.bodies
+            .iter()
+            .map(|body| {
+                let count = body
+                    .mesh
+                    .positions
+                    .iter()
+                    .map(|p| wide(*p) - origin)
+                    .filter(|r| {
+                        let depth = r.dot(normal);
+                        depth > from + WELL && depth < to - WELL && swept([r.dot(x), r.dot(y)])
+                    })
+                    .count();
+                (count, body.id)
+            })
+            .filter(|(count, _)| *count > 0)
+            .max_by_key(|(count, _)| *count)
+            .map(|(_, id)| id)
     }
 
     /// Whether the box of `body` meets the box of the lines at all.
@@ -594,5 +637,33 @@ mod tests {
         }
         let aim = Aim::new(sketch, &[], vec![(StepId(1), Arc::new(block))]);
         assert_eq!(aim.neighbour(Reach::Symmetric(9.0), true), Some(StepId(1)));
+    }
+
+    #[test]
+    fn a_thin_ring_is_found_by_a_wide_cut() {
+        // A wall 2 thick, narrower than the spacing of the samples spread
+        // over a 120 x 200 rectangle.
+        let tube = |r: f64| {
+            shapeit_core::Primitive::Cylinder {
+                radius: r,
+                height: 20.0,
+            }
+            .build([0.0, 0.0, -10.0])
+            .unwrap()
+        };
+        let ring = tube(28.0)
+            .boolean(shapeit_core::Boolean::Difference, &tube(26.0))
+            .unwrap()
+            .mesh(0.1);
+        let mut sketch = Sketch::new(shapeit_sketch::SketchPlane::yz());
+        let corners = [[-60.0, -0.03], [60.0, -0.03], [60.0, 200.0], [-60.0, 200.0]];
+        for i in 0..4 {
+            sketch.add_line(corners[i], corners[(i + 1) % 4]);
+        }
+        let aim = Aim::new(sketch, &[], vec![(StepId(1), Arc::new(ring))]);
+        assert_eq!(
+            aim.neighbour(Reach::Symmetric(30.0), false),
+            Some(StepId(1))
+        );
     }
 }

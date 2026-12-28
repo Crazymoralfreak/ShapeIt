@@ -2158,6 +2158,14 @@ impl ShapeItApp {
                     .collect::<Result<Vec<_>, _>>();
                 match build(&args).and_then(|first| Ok((first, others?))) {
                     Err(e) => {
+                        // The preview of the choice before would look like
+                        // the result of this one.
+                        if no_target && card.step.take().is_some() {
+                            for (_, step) in &mut card.also {
+                                *step = None;
+                            }
+                            self.workspace.undo();
+                        }
                         card.error = Some(if no_target {
                             self.tr.tr("feature-needs-target")
                         } else if e.code == "no_region" {
