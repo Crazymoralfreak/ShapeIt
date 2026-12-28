@@ -1785,3 +1785,38 @@ fn a_collar_with_holes_stays_exact() {
         "{volume} against {want}"
     );
 }
+
+/// A short wide bore flush with both faces of a wall, as a seal seat in a
+/// cover, stays exact.
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_bore_flush_with_both_faces_of_a_wall_stays_exact() {
+    use crate::{Boolean, Primitive};
+    let outer = Primitive::Box {
+        size: [42.0, 218.0, 510.0],
+    }
+    .build([-56.0, -96.0, -55.0])
+    .unwrap();
+    let cavity = Primitive::Box {
+        size: [50.0, 180.0, 498.0],
+    }
+    .build([-50.0, -74.0, -49.0])
+    .unwrap();
+    let cover = outer.boolean(Boolean::Difference, &cavity).unwrap();
+    for radius in [34.0, 20.0] {
+        let pin = Primitive::Cylinder {
+            radius,
+            height: 6.0,
+        }
+        .build([0.0; 3])
+        .unwrap()
+        .rotated([0.0; 3], [0.0, 1.0, 0.0], 90.0)
+        .unwrap()
+        .translated([-56.0, 0.0, 0.0]);
+        let bored = cover.boolean(Boolean::Difference, &pin).unwrap();
+        assert!(bored.is_exact(), "{radius}");
+        let gone = cover.mass_properties(0.01).volume - bored.mass_properties(0.01).volume;
+        let meant = std::f64::consts::PI * radius * radius * 6.0;
+        assert!((gone / meant - 1.0).abs() < 1e-3, "{gone} for {meant}");
+    }
+}

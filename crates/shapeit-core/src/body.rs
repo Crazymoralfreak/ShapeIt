@@ -354,8 +354,9 @@ impl Body {
             };
             if flat { body.sharpened() } else { body }
         });
-        // A tool whose face only touches a round wall is not taken by the
-        // kernel; a micrometre larger, it crosses the wall. Tried only
+        // A tool whose face only touches a round wall, or lies flush with
+        // both faces of a wall it goes through, is not taken by the kernel;
+        // a micrometre larger, it crosses them. Tried only
         // where the answer would not be exact otherwise.
         if operation == Boolean::Difference
             && !meshed.as_ref().is_ok_and(Body::is_exact)
@@ -363,8 +364,15 @@ impl Body {
             && other.is_exact()
             && self.is_simple()
             && other.is_drill()
-            && let Shape::Exact(larger) = &other.grown().shape
-            && let Ok(body) = exact_boolean(a, larger, operation, false)
+            && let Some(body) = taken_larger(a, other, operation).or_else(|| {
+                let pin = other.plain_pin()?;
+                let Shape::Exact(same) = &pin.shape else {
+                    return None;
+                };
+                exact_boolean(a, same, operation, false)
+                    .ok()
+                    .or_else(|| taken_larger(a, &pin, operation))
+            })
         {
             return Ok(body);
         }
@@ -487,7 +495,7 @@ impl Body {
         }
         exact_boolean(a, b, Boolean::Difference, false)
             .ok()
-            .or_else(|| match &tool.grown().shape {
+            .or_else(|| match &tool.grown(TOUCH).shape {
                 Shape::Exact(larger) if self.is_simple() && tool.is_drill() => {
                     exact_boolean(a, larger, Boolean::Difference, false).ok()
                 }
@@ -551,6 +559,44 @@ impl Body {
         self.face_count() <= SIMPLE
     }
 
+    /// The same round pin built as a primitive, when this body is one: the
+    /// kernel takes that where it gives up on a circle drawn and extruded.
+    fn plain_pin(&self) -> Option<Body> {
+        use crate::measure::{Element, FaceShape, Measure};
+        let mesh = self.mesh(crate::mesh::DISPLAY_TOLERANCE);
+        let (base, axis, radius, height) = mesh.face_roots().find_map(|k| {
+            match self.measure_on(Element::Face(k), &mesh).ok()?.measure {
+                Measure::Face {
+                    shape:
+                        FaceShape::Cylinder {
+                            base,
+                            axis,
+                            radius,
+                            height,
+                        },
+                    ..
+                } => Some((base, axis, radius, height)),
+                _ => None,
+            }
+        })?;
+        let meant = std::f64::consts::PI * radius * radius * height;
+        let volume = self.mass_properties(radius * 1e-3).volume;
+        if (volume / meant - 1.0).abs() > 0.01 {
+            return None;
+        }
+        // Turned from +Z to the pin's axis.
+        let angle = axis[2].clamp(-1.0, 1.0).acos().to_degrees();
+        let about = if axis[0].hypot(axis[1]) > 1e-9 {
+            [-axis[1], axis[0], 0.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let pin = crate::Primitive::Cylinder { radius, height }
+            .build([0.0; 3])
+            .ok()?;
+        Some(pin.rotated([0.0; 3], about, angle).ok()?.translated(base))
+    }
+
     /// A round tool of a few faces, as a drilled hole is.
     fn is_drill(&self) -> bool {
         let Shape::Exact(solid) = &self.shape else {
@@ -564,25 +610,22 @@ impl Body {
                 .any(|face| !matches!(face.surface(), monstertruck_modeling::Surface::Plane(_)))
     }
 
-    /// The exact body a micrometre larger at most, about its middle.
-    fn grown(&self) -> Body {
+    /// The exact body with each of its outermost faces `reach` further out,
+    /// about its middle. Grown in proportion, the ends of a short wide pin
+    /// moved too little for the kernel to see them apart from a flush wall.
+    fn grown(&self, reach: f64) -> Body {
         let Shape::Exact(solid) = &self.shape else {
             return self.clone();
         };
         let (min, max) = self.bounding_box();
-        let longest = (0..3).map(|i| max[i] - min[i]).fold(MIN_SIZE, f64::max);
-        let factor = 1.0 + 2.0 * TOUCH / longest;
+        let [x, y, z] = [0, 1, 2].map(|i| 1.0 + 2.0 * reach / (max[i] - min[i]).max(MIN_SIZE));
         let middle = Vector3::new(
             (min[0] + max[0]) / 2.0,
             (min[1] + max[1]) / 2.0,
             (min[2] + max[2]) / 2.0,
         );
         let moved = builder::translated(solid, -middle);
-        let scaled = builder::scaled(
-            &moved,
-            Point3::origin(),
-            Vector3::new(factor, factor, factor),
-        );
+        let scaled = builder::scaled(&moved, Point3::origin(), Vector3::new(x, y, z));
         Body {
             shown: Default::default(),
             shape: Shape::Exact(builder::translated(&scaled, middle)),
@@ -928,11 +971,24 @@ impl Body {
     }
 }
 
+/// `tool` applied a hair larger than it is, when the kernel takes that.
+fn taken_larger(a: &Solid, tool: &Body, operation: Boolean) -> Option<Body> {
+    [TOUCH, HAIR]
+        .into_iter()
+        .find_map(|reach| match &tool.grown(reach).shape {
+            Shape::Exact(larger) => exact_boolean(a, larger, operation, false).ok(),
+            Shape::Faceted(_) => None,
+        })
+}
+
 /// The faces a body may have for a second try at the kernel to be quick.
 const SIMPLE: usize = 120;
 
 /// How far a tool that only touches is made to reach in, mm.
 const TOUCH: f64 = 1e-3;
+
+/// The second reach to try: the kernel now and then takes this one only, mm.
+const HAIR: f64 = 1e-6;
 
 /// Whether two boxes share any volume.
 /// Whether there is room between two boxes.
@@ -1260,5 +1316,45 @@ mod enclosed_tests {
         let half = bar.boolean(Boolean::Difference, &tool).unwrap();
         let volume = half.mass_properties(0.1).volume;
         assert!((volume - 10_000.0).abs() < 1.0, "volume {volume}");
+    }
+}
+
+#[cfg(test)]
+mod pin_tests {
+    #![allow(clippy::unwrap_used)]
+    use crate::{Boolean, Primitive};
+
+    #[test]
+    fn a_round_pin_is_built_again_where_it_was_and_a_tube_is_not_one() {
+        let pin = Primitive::Cylinder {
+            radius: 34.0,
+            height: 6.0,
+        }
+        .build([0.0; 3])
+        .unwrap()
+        .rotated([0.0; 3], [0.0, 1.0, 0.0], 90.0)
+        .unwrap()
+        .translated([-56.0, 7.0, 3.0]);
+        let again = pin.plain_pin().unwrap();
+        let (was, is) = (pin.bounding_box(), again.bounding_box());
+        for i in 0..3 {
+            assert!((was.0[i] - is.0[i]).abs() < 1e-3, "{was:?} {is:?}");
+            assert!((was.1[i] - is.1[i]).abs() < 1e-3, "{was:?} {is:?}");
+        }
+        let core = Primitive::Cylinder {
+            radius: 20.0,
+            height: 6.0,
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let tube = Primitive::Cylinder {
+            radius: 34.0,
+            height: 6.0,
+        }
+        .build([0.0; 3])
+        .unwrap()
+        .boolean(Boolean::Difference, &core)
+        .unwrap();
+        assert!(tube.plain_pin().is_none());
     }
 }
