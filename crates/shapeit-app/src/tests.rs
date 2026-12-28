@@ -9783,3 +9783,56 @@ fn the_finder_stays_open_after_the_click_that_opens_it() {
     h.step();
     assert!(h.state().scripts.find.is_some());
 }
+
+/// A slow frame hands a click and the typing after it over together: the
+/// field clicked still gets all of it, in place of what it held.
+#[test]
+fn what_is_typed_right_after_a_click_waits_for_the_field_to_take_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let c = shapeit_document::commands::command(
+        h.state().workspace.document(),
+        "model.box",
+        &serde_json::json!({"size": [20, 30, 10]}),
+    )
+    .unwrap();
+    h.state_mut()
+        .workspace
+        .change("box", |d| shapeit_document::commands::apply(d, c));
+    settle(&mut h);
+    let body = h.state().workspace.document().steps[0].id;
+    h.state_mut().workspace.selection = vec![body];
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::MoveBody);
+    settle(&mut h);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    let at = h
+        .get_by_role(egui::accesskit::Role::TextInput)
+        .rect()
+        .center();
+    h.event(egui::Event::PointerMoved(at));
+    h.step();
+    let mut input = egui::RawInput::default();
+    for _ in 0..3 {
+        for pressed in [true, false] {
+            input.events.push(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+    }
+    input.events.push(egui::Event::Text("1".into()));
+    input.events.push(egui::Event::Text("2".into()));
+    // The harness does not call the hook itself.
+    let mut held = crate::input_order::Held::default();
+    assert!(held.order(&mut input));
+    h.input_mut().events.append(&mut input.events);
+    h.step();
+    assert!(!held.order(&mut input));
+    h.input_mut().events.append(&mut input.events);
+    h.run_steps(3);
+    assert_eq!(h.state().feature.as_ref().unwrap().distance, "12");
+}

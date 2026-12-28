@@ -33,6 +33,7 @@ mod handles;
 mod help_window;
 mod hints;
 mod icons;
+mod input_order;
 mod islands;
 mod keys;
 mod layout;
@@ -310,6 +311,8 @@ struct ShapeItApp {
     /// The step being renamed, its new name, and whether the field is new.
     pub(crate) naming_step: Option<(shapeit_document::StepId, String, bool)>,
     feature: Option<feature_card::FeatureCard>,
+    /// Typing that waits for the field a click in the same frame goes to.
+    held: input_order::Held,
     /// The history step whose numbers are being changed.
     edited: Option<step_edit::Edited>,
     /// The history further back than the kept steps is shown too.
@@ -530,6 +533,7 @@ impl ShapeItApp {
             before_sketch: None,
             naming_step: None,
             feature: None,
+            held: input_order::Held::default(),
             timeline_older: false,
             timeline_group: None,
             part_history: timeline::PartHistory::default(),
@@ -1764,6 +1768,12 @@ impl ShapeItApp {
 }
 
 impl eframe::App for ShapeItApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if self.held.order(input) {
+            ctx.request_repaint();
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         if let Some(seconds) = frame.info().cpu_usage {
             let now = ui.input(|i| i.time);
