@@ -9668,3 +9668,32 @@ fn regions_of_a_sketch_are_gathered_click_by_click() {
     click_at(&mut h, away);
     assert_eq!(chosen(&h), 0, "a click beside them all lets them go");
 }
+
+#[test]
+fn recovered_work_is_saved_back_to_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let autosaves = Paths::portable_in(dir.path()).data.join("autosave");
+    let file = dir.path().join("bracket.shapeit");
+    let mut d = shapeit_document::Document::new();
+    shapeit_document::file::save(&d, &file).unwrap();
+    // A run that crashed with a box added and not saved.
+    let c = shapeit_document::commands::command(
+        &d,
+        "model.box",
+        &serde_json::json!({"size": [10, 10, 10]}),
+    )
+    .unwrap();
+    shapeit_document::commands::apply(&mut d, c);
+    let saver = shapeit_document::autosave::Autosave::start(&autosaves).unwrap();
+    saver.write(&d, Some(&file), "bracket").unwrap();
+    saver.abandon();
+    let mut app = app_in(dir.path());
+    app.find_orphans();
+    let mut h = harness(app);
+    h.run();
+    h.get_by_label("Open").click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.path.as_deref(), Some(file.as_path()));
+    assert_eq!(h.state().workspace.name().as_deref(), Some("bracket"));
+    assert!(h.state().workspace.editor.is_dirty());
+}

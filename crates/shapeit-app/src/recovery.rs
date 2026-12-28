@@ -268,6 +268,13 @@ impl ShapeItApp {
                 let name = self.tr.tr_args("recover-name", &[("name", &name)]);
                 self.workspace.open_copy(document, &name);
                 self.workspace.editor.mark_unsaved();
+                // It goes back to its own file, unless that was written
+                // after the copy: then saving must not take its place.
+                if let Some(file) = &orphan.meta.original
+                    && written_by(file, orphan.meta.saved)
+                {
+                    self.workspace.path = Some(file.clone());
+                }
                 if let Some(dir) = self.autosave_dir() {
                     self.write_autosave(&dir);
                 }
@@ -282,6 +289,16 @@ impl ShapeItApp {
             }
         }
     }
+}
+
+/// Whether the file at `path` is there and was last written no later than
+/// `saved`, in seconds since 1970.
+fn written_by(path: &std::path::Path, saved: u64) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .is_some_and(|at| at.as_secs() <= saved)
 }
 
 /// How long ago and the date and time by the wall clock: "5 minutes ago"
