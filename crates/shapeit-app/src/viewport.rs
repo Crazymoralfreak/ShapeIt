@@ -227,6 +227,16 @@ impl ViewportPanel {
         self.flight.map_or(self.camera, |(_, to, _)| to)
     }
 
+    /// Where the view is, or is flying to.
+    pub(crate) fn heading(&self) -> Camera {
+        self.destination()
+    }
+
+    /// Goes back to a view it left.
+    pub(crate) fn return_to(&mut self, to: Camera) {
+        self.fly(to);
+    }
+
     fn fly(&mut self, to: Camera) {
         if self.animate {
             self.flight = Some((self.camera, to, None));

@@ -1681,6 +1681,8 @@ impl ShapeItApp {
         );
         if let Some((_, body, face)) = self.workspace.hit(origin, way) {
             self.sketch = None;
+            // The view stays where the click was aimed.
+            self.before_sketch = None;
             self.pick(Some((body, Part::Face(face))), false);
         }
     }
@@ -1689,6 +1691,9 @@ impl ShapeItApp {
     fn face_plane(&mut self, plane: &shapeit_sketch::SketchPlane) {
         use shapeit_render::camera::StandardView;
         use shapeit_sketch::PlaneSource;
+        if self.before_sketch.is_none() {
+            self.before_sketch = Some(self.viewport.heading());
+        }
         match plane.source {
             PlaneSource::Xy => self.viewport.set_view(StandardView::Top),
             PlaneSource::Xz => self.viewport.set_view(StandardView::Front),

@@ -9609,3 +9609,23 @@ fn a_row_of_the_object_list_is_picked_right_of_its_name() {
     settle(&mut h);
     assert_eq!(h.state().workspace.selection, vec![body]);
 }
+
+#[test]
+fn a_sketch_gives_back_the_view_it_turned() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let before = h.state().viewport.heading();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.state_mut().viewport.camera.distance /= 10.0;
+    let looking = h.state().viewport.heading();
+    assert!((looking.pitch - before.pitch).abs() > 0.1);
+    h.state_mut()
+        .sketch_action(crate::sketch_mode::SketchAction::Exit);
+    settle(&mut h);
+    let after = h.state().viewport.heading();
+    assert!((after.pitch - before.pitch).abs() < 1e-9);
+    assert!((after.yaw - before.yaw).abs() < 1e-9);
+    assert!((after.distance - before.distance).abs() < 1e-9);
+}

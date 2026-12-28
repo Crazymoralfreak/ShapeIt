@@ -302,6 +302,9 @@ struct ShapeItApp {
     local_model: Option<Option<std::sync::Arc<shapeit_chat::local::LocalModel>>>,
     /// Sketch mode, while a sketch is being drawn.
     sketch: Option<sketch_mode::SketchMode>,
+    /// The view as it was before the sketch turned it to its plane; it is
+    /// gone back to when the sketch is done.
+    before_sketch: Option<shapeit_render::camera::Camera>,
     /// An extrusion or revolution being set.
     /// The step being renamed, its new name, and whether the field is new.
     pub(crate) naming_step: Option<(shapeit_document::StepId, String, bool)>,
@@ -521,6 +524,7 @@ impl ShapeItApp {
             chat_key_saved: None,
             local_model: None,
             sketch: None,
+            before_sketch: None,
             naming_step: None,
             feature: None,
             timeline_older: false,
@@ -1771,6 +1775,12 @@ impl ShapeItApp {
     /// can drive it without a real window.
     fn draw(&mut self, ui: &mut egui::Ui) {
         self.viewport.animate = self.animations_allowed && self.settings.animations;
+        // A sketch done with, however it ended, gives the view back.
+        if self.sketch.is_none()
+            && let Some(before) = self.before_sketch.take()
+        {
+            self.viewport.return_to(before);
+        }
         let look =
             handles::Look::from_settings(self.settings.handle_size, self.settings.handle_width);
         self.viewport.handle_look = look;
