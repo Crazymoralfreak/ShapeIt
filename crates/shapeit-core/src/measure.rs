@@ -42,6 +42,7 @@ const GAUSS: [(f64, f64); 8] = [
 
 /// Pieces a curve is cut into for the integrals.
 const PIECES: usize = 64;
+const CHORDS: u32 = 64;
 
 /// What an edge is.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -165,8 +166,59 @@ fn integrate(t0: f64, t1: f64, mut f: impl FnMut(f64) -> f64) -> f64 {
     sum * 0.5 * h
 }
 
+/// The length of a curve through [`CHORDS`] chords and twice as many, the
+/// two put together so that their errors cancel. For a curve a cut left
+/// behind, whose points are each found by search and whose derivative is
+/// too rough to integrate.
+fn length_by_chords(curve: &Curve) -> f64 {
+    let (t0, t1) = curve.range_tuple();
+    let fine = 2 * CHORDS;
+    let points: Vec<Point3> = (0..=fine)
+        .map(|i| curve.subs(t0 + (t1 - t0) * f64::from(i) / f64::from(fine)))
+        .collect();
+    let along = |step: usize| {
+        points
+            .iter()
+            .step_by(step)
+            .zip(points.iter().step_by(step).skip(1))
+            .map(|(a, b)| a.distance(*b))
+            .sum::<f64>()
+    };
+    let (rough, close) = (along(2), along(1));
+    close + (close - rough) / 3.0
+}
+
+/// An arc of a circle: its centre, axis, radius and the angle it goes
+/// through about that axis.
+///
+/// The length and area of an arc come from these, not from the quadrature:
+/// an edge a cut left behind is a curve found point by point, and hundreds
+/// of its derivatives held up the window over one face with a few holes.
+fn arc(curve: &Curve) -> Option<(Point3, Vector3, f64, f64)> {
+    let (centre, axis, radius) = circle(curve)?;
+    let (t0, t1) = curve.range_tuple();
+    let at = |i: u32| curve.subs(t0 + (t1 - t0) * f64::from(i) / 16.0) - centre;
+    let mut last = at(0);
+    let mut sweep = 0.0;
+    for i in 1..=16 {
+        let next = at(i);
+        sweep += last.cross(next).dot(axis).atan2(last.dot(next));
+        last = next;
+    }
+    Some((centre, axis, radius, sweep))
+}
+
 fn curve_length(curve: &Curve) -> f64 {
     let (t0, t1) = curve.range_tuple();
+    if let Curve::Line(_) = curve {
+        return (curve.subs(t1) - curve.subs(t0)).magnitude();
+    }
+    if let Some((_, _, radius, sweep)) = arc(curve) {
+        return radius * sweep.abs();
+    }
+    if let Curve::IntersectionCurve(_) = curve {
+        return length_by_chords(curve);
+    }
     integrate(t0, t1, |t| curve.der(t).magnitude())
 }
 
@@ -240,9 +292,18 @@ fn wire_area(wire: &Wire, n: Vector3) -> f64 {
         .map(|e| {
             let curve = e.curve();
             let (t0, t1) = curve.range_tuple();
-            let a = integrate(t0, t1, |t| {
-                curve.subs(t).to_vec().cross(curve.der(t)).dot(n) * 0.5
-            });
+            let (from, to) = (curve.subs(t0).to_vec(), curve.subs(t1).to_vec());
+            let a = if let Curve::Line(_) = curve {
+                from.cross(to).dot(n) * 0.5
+            } else if let Some((centre, axis, radius, sweep)) = arc(&curve) {
+                // The chord from the centre's side and the sector.
+                (centre.to_vec().cross(to - from).dot(n) + radius * radius * sweep * axis.dot(n))
+                    * 0.5
+            } else {
+                integrate(t0, t1, |t| {
+                    curve.subs(t).to_vec().cross(curve.der(t)).dot(n) * 0.5
+                })
+            };
             if e.orientation() { a } else { -a }
         })
         .sum()
@@ -1300,5 +1361,50 @@ mod flat_tests {
             .unwrap();
         let measured = body.measure_on(Element::Face(many), &mesh).unwrap();
         assert!(!measured.exact);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod arc_tests {
+    use super::*;
+    use crate::body::{Boolean, Primitive};
+
+    #[test]
+    fn a_face_with_a_hole_and_its_rim_are_measured_by_formula() {
+        let plate = Primitive::Box {
+            size: [80.0, 80.0, 20.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let top = plate.mass_properties(0.01).max[2];
+        let drill = Primitive::Cylinder {
+            radius: 10.0,
+            height: 60.0,
+        }
+        .build([40.0, 40.0, top - 40.0])
+        .unwrap();
+        let holed = plate.boolean(Boolean::Difference, &drill).unwrap();
+        assert!(holed.is_exact());
+        let mesh = holed.mesh(crate::mesh::DISPLAY_TOLERANCE);
+        let face = (0..holed.face_count())
+            .find(|&k| {
+                let info = mesh.face_info(k);
+                info.flat && info.normal[2] > 0.9 && (info.centre[2] - top).abs() < 1e-6
+            })
+            .unwrap();
+        let measured = holed.measure_on(Element::Face(face), &mesh).unwrap();
+        let Measure::Face {
+            area, perimeter, ..
+        } = measured.measure
+        else {
+            panic!("{measured:?}");
+        };
+        let pi = std::f64::consts::PI;
+        assert!((area - (6400.0 - 100.0 * pi)).abs() < 1e-6, "{area}");
+        assert!(
+            (perimeter - (320.0 + 20.0 * pi)).abs() < 1e-6,
+            "{perimeter}"
+        );
     }
 }

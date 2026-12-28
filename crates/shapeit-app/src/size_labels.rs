@@ -253,9 +253,16 @@ pub fn draw(
             _ => {}
         }
     }
-    if let Some((body, part)) = hovered
-        && !workspace.parts.contains(&(body, part))
-        && let Some(m) = workspace.measure(body, part)
+    let hovered = hovered.filter(|p| !workspace.parts.contains(p));
+    let under = hovered.and_then(|(body, part)| {
+        let found = workspace.measure_soon(body, part);
+        if found.is_none() && workspace.measuring(body, part) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(30));
+        }
+        found
+    });
+    if let Some(m) = under
         && let Some(anchor) = screen_of(anchor_of(&m.measure), &screen)
     {
         labels.push(Label {

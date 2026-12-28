@@ -417,11 +417,19 @@ pub struct Workspace {
 
 use shapeit_core::measure::{Element, Measured};
 
-/// Measured parts, and the `content` they were measured for.
-type SizeCache = (
-    u64,
-    std::collections::HashMap<(StepId, Part), Option<Measured>>,
-);
+/// Measured parts and those being measured, and the `content` they are of.
+#[derive(Default)]
+struct SizeCache {
+    content: u64,
+    done: std::collections::HashMap<(StepId, Part), Option<Measured>>,
+    running: std::collections::HashMap<(StepId, Part), std::sync::mpsc::Receiver<Option<Measured>>>,
+}
+
+/// How long a frame waits for sizes before going on without them; tests
+/// wait for them.
+const SOON: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 10_000 } else { 4 });
+const MOST_MEASURING: usize = 2;
 
 /// How long measuring one part may take before it is given up.
 const MEASURE_LIMIT: std::time::Duration = std::time::Duration::from_secs(8);
@@ -1224,29 +1232,88 @@ impl Workspace {
     /// is gone, or one that could not be measured); measured once per
     /// rebuild.
     pub fn measure(&self, body: StepId, part: Part) -> Option<Measured> {
+        let key = (body, part);
+        let mut sizes = self.current_sizes();
+        if let Some(found) = sizes.done.get(&key) {
+            return found.clone();
+        }
+        let running = match sizes.running.remove(&key) {
+            Some(running) => running,
+            None => self.start_measuring(body, part)?,
+        };
+        let found = running.recv().ok().flatten();
+        sizes.done.insert(key, found.clone());
+        found
+    }
+
+    /// The same without holding up the frame, for what is only under the
+    /// pointer: `None` while the sizes are still being worked out, which
+    /// [`Workspace::measuring`] tells apart from there being none.
+    pub fn measure_soon(&self, body: StepId, part: Part) -> Option<Measured> {
+        let key = (body, part);
+        let mut sizes = self.current_sizes();
+        let SizeCache { done, running, .. } = &mut *sizes;
+        running.retain(|&key, receiver| match receiver.try_recv() {
+            Ok(found) => {
+                done.insert(key, found);
+                false
+            }
+            Err(e) => e == std::sync::mpsc::TryRecvError::Empty,
+        });
+        if let Some(found) = done.get(&key) {
+            return found.clone();
+        }
+        // A pointer swept over a body must not start a thread for every
+        // face it crosses.
+        if !running.contains_key(&key) && running.len() < MOST_MEASURING {
+            running.insert(key, self.start_measuring(body, part)?);
+        }
+        let found = running.get(&key)?.recv_timeout(SOON).ok()?;
+        running.remove(&key);
+        done.insert(key, found.clone());
+        found
+    }
+
+    /// Whether the sizes of this part are still to come.
+    pub fn measuring(&self, body: StepId, part: Part) -> bool {
+        !self.current_sizes().done.contains_key(&(body, part)) && part != Part::Body
+    }
+
+    fn current_sizes(&self) -> std::cell::RefMut<'_, SizeCache> {
+        let mut sizes = self.sizes.borrow_mut();
+        if sizes.content != self.content {
+            *sizes = SizeCache {
+                content: self.content,
+                ..SizeCache::default()
+            };
+        }
+        sizes
+    }
+
+    /// Measures a part on a thread of its own.
+    fn start_measuring(
+        &self,
+        body: StepId,
+        part: Part,
+    ) -> Option<std::sync::mpsc::Receiver<Option<Measured>>> {
         let element = match part {
             Part::Face(k) => Element::Face(k),
             Part::Edge(k) => Element::Edge(k),
             Part::Vertex(k) => Element::Vertex(k),
             Part::Body => return None,
         };
-        let mut sizes = self.sizes.borrow_mut();
-        if sizes.0 != self.content {
-            *sizes = (self.content, std::collections::HashMap::new());
-        }
-        if let Some(found) = sizes.1.get(&(body, part)) {
-            return found.clone();
-        }
         let shown = self.built.meshes.get(&body).cloned();
-        let found = self.built.bodies.get(&body).cloned().and_then(|b| {
-            isolate::run(MEASURE_LIMIT, &Cancel::new(), move || match &shown {
-                Some(mesh) => b.measure_on(element, mesh),
-                None => b.measure(element),
-            })
-            .ok()
+        let body = self.built.bodies.get(&body).cloned()?;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let found = isolate::run(MEASURE_LIMIT, &Cancel::new(), move || match &shown {
+                Some(mesh) => body.measure_on(element, mesh),
+                None => body.measure(element),
+            });
+            // Nobody waits once the model has changed.
+            let _ = sender.send(found.ok());
         });
-        sizes.1.insert((body, part), found.clone());
-        found
+        Some(receiver)
     }
 }
 
