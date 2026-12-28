@@ -388,6 +388,10 @@ fn join_lines(pieces: Vec<&[[f32; 3]]>) -> Vec<[f32; 3]> {
         .iter()
         .filter_map(|p| Some([*p.first()?, *p.last()?]))
         .collect();
+    // A seam is no edge: nothing to join.
+    if ends.is_empty() {
+        return Vec::new();
+    }
     if ends.len() != pieces.len() {
         return pieces.concat();
     }
