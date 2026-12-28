@@ -9735,3 +9735,27 @@ fn recovered_work_is_saved_back_to_its_file() {
     assert_eq!(h.state().workspace.name().as_deref(), Some("bracket"));
     assert!(h.state().workspace.editor.is_dirty());
 }
+
+#[test]
+fn the_finder_stays_open_after_the_click_that_opens_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    settle(&mut h);
+    let label = h.state().tr.tr("top-search");
+    // A mouse, not a press through accessibility: the pointer is there
+    // and the click is a press and a release.
+    let at = h.get_by_label(&label).rect().center();
+    h.event(egui::Event::PointerMoved(at));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.step();
+    h.step();
+    h.step();
+    assert!(h.state().scripts.find.is_some());
+}
