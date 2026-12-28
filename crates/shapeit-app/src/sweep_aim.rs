@@ -172,8 +172,8 @@ impl Aim {
     }
 
     /// The body for a result the user asked for. A join grows the body the
-    /// sketch touches, even when another stands further along the way; a cut
-    /// takes the one gone into.
+    /// sweep begins inside of, else the one the sketch touches, even when
+    /// another stands further along the way; a cut takes the one gone into.
     pub fn neighbour(&self, reach: Reach, join: bool) -> Option<StepId> {
         const JUST: f64 = 0.05;
         let (start, end): (Vec<f64>, Vec<f64>) = match reach {
@@ -181,8 +181,16 @@ impl Aim {
             Reach::Symmetric(d) => (Vec::new(), vec![d.abs() + JUST, -d.abs() - JUST]),
             Reach::Through { .. } => (Vec::new(), Vec::new()),
         };
+        // A body the sweep runs into from its first step is joined before
+        // one that only lies against the sketch from behind.
+        let into: Vec<f64> = match reach {
+            Reach::One(d) => vec![JUST * d.signum()],
+            Reach::Symmetric(_) | Reach::Through { .. } => Vec::new(),
+        };
+        let begun = || self.most_at(&self.inside, &into).filter(|_| join);
         let touched = || self.most_at(&self.inside, &start).filter(|_| join);
-        touched()
+        begun()
+            .or_else(touched)
             .or_else(|| self.target(reach))
             .or_else(|| self.most_at(&self.inside, &start))
             .or_else(|| self.most_at(&self.inside, &end))
@@ -637,6 +645,33 @@ mod tests {
         }
         let aim = Aim::new(sketch, &[], vec![(StepId(1), Arc::new(block))]);
         assert_eq!(aim.neighbour(Reach::Symmetric(9.0), true), Some(StepId(1)));
+    }
+
+    #[test]
+    fn a_join_takes_the_body_it_runs_into_before_the_one_behind() {
+        // A boss sketched on a plane where a sleeve ends and a wall begins:
+        // the sleeve covers more of the circle, but only the wall is grown.
+        let block = |x: f64, width: f64| {
+            shapeit_core::Primitive::Box {
+                size: [10.0, width, 20.0],
+            }
+            .build([x, -10.0, -10.0])
+            .unwrap()
+            .mesh(0.1)
+        };
+        let mut sketch = Sketch::new(shapeit_sketch::SketchPlane::yz());
+        sketch.add_circle([0.0, 0.0], 7.0).unwrap();
+        let ids = [StepId(1), StepId(2)];
+        let aim = Aim::new(
+            sketch,
+            &[],
+            vec![
+                (ids[0], Arc::new(block(-10.0, 20.0))),
+                (ids[1], Arc::new(block(0.0, 9.0))),
+            ],
+        );
+        assert_eq!(aim.neighbour(Reach::One(14.0), true), Some(ids[1]));
+        assert_eq!(aim.neighbour(Reach::One(-14.0), true), Some(ids[0]));
     }
 
     #[test]
