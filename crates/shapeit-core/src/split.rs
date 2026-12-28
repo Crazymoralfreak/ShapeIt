@@ -74,8 +74,17 @@ impl Body {
         .z_onto(n)?
         .translated(point);
         let misses = || bad("the plane does not cut the body");
+        // A plane with body on both sides does cut it: a failure then is
+        // the kernel's own and is reported as such.
+        let along = |c: [f64; 3]| (0..3).map(|i| (c[i] - point[i]) * normal[i]).sum::<f64>();
+        let corners =
+            (0..8).map(|k| along([0, 1, 2].map(|i| if k >> i & 1 == 1 { max[i] } else { min[i] })));
+        let (low, high) = corners.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), d| {
+            (l.min(d), h.max(d))
+        });
+        let crosses = low < -1e-6 && high > 1e-6;
         let side = |b: Result<Body>| -> Result<Body> {
-            let b = b.map_err(|_| misses())?;
+            let b = b.map_err(|e| if crosses { e } else { misses() })?;
             if b.mass_properties(0.1).volume.abs() < 1e-6 {
                 return Err(misses());
             }
