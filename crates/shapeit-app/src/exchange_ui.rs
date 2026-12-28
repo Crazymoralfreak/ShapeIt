@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
-use eframe::egui::{self, RichText, Stroke, pos2, vec2};
+use eframe::egui::{self, RichText, Stroke, vec2};
 use shapeit_document::import::{MeshOptions, Read};
 use shapeit_document::{Operation, StepId};
 use shapeit_io::{Format, Holds};
@@ -647,7 +647,7 @@ impl ShapeItApp {
         let width = 340.0;
         let tr = &self.tr;
         egui::Area::new(egui::Id::unique("export-card"))
-            .fixed_pos(pos2(viewport.right() - width - 12.0, viewport.top() + 8.0))
+            .fixed_pos(crate::islands::card_corner(ctx, viewport, width))
             // Below the lists its fields open.
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
@@ -755,7 +755,7 @@ impl ShapeItApp {
         let width = 340.0;
         let mut close = false;
         egui::Area::new(egui::Id::unique("import-report"))
-            .fixed_pos(pos2(viewport.right() - width - 12.0, viewport.top() + 8.0))
+            .fixed_pos(crate::islands::card_corner(ctx, viewport, width))
             // Below the lists its fields open.
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
@@ -1116,7 +1116,7 @@ impl ShapeItApp {
         let width = 320.0;
         let mut close = false;
         egui::Area::new(egui::Id::unique("fit-card"))
-            .fixed_pos(pos2(viewport.right() - width - 12.0, viewport.top() + 8.0))
+            .fixed_pos(crate::islands::card_corner(ctx, viewport, width))
             // Below the lists its fields open.
             .order(egui::Order::Middle)
             .show(ctx, |ui| {

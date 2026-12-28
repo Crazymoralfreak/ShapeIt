@@ -22,12 +22,20 @@ fn create_parameter_boundary<P, C, S>(
 ) -> Option<PolylineCurve<Point2>>
 where
     P: Copy,
-    C: BoundedCurve<Point = P> + ParameterDivision1D<Point = P>,
-    S: Clone + SearchParameter<SurfaceParameter, Point = P>,
+    C: BoundedCurve<Point = P> + ParameterDivision1D<Point = P> + ParametricCurve<Point = P>,
+    S: Clone + SearchParameter<SurfaceParameter, Point = P> + ParametricSurface,
 {
     let surface = face.surface();
     let pt = wire.front_vertex().unwrap().point();
-    let p: Point2 = surface.search_parameter(pt, None, 100)?.into();
+    let mut p: Point2 = surface.search_parameter(pt, None, 100)?.into();
+    // A start on the seam of a face that goes round may be found a whole
+    // turn away from the rest of the loop; the middle of its first edge
+    // says which turn is meant.
+    let first = wire.front_edge()?.curve();
+    let (t0, t1) = first.range_tuple();
+    if let Some(inside) = surface.search_parameter(first.subs((t0 + t1) / 2.0), None, 100) {
+        p = same_turn(&surface, p, inside.into());
+    }
     let vec = wire.edge_iter().try_fold(vec![p], |mut vec, edge| {
         let poly = polys.entry(edge.id()).or_insert_with(|| {
             let curve = edge.curve();
@@ -36,7 +44,13 @@ where
         });
         let mut p = *vec.last().unwrap();
         let closure = |q: &P| -> Option<Point2> {
-            p = surface.search_parameter(*q, Some(p.into()), 100)?.into();
+            // Past a pole of a turned face the point before is no guide:
+            // the search from it fails, and one from nowhere does not.
+            let found = surface
+                .search_parameter(*q, Some(p.into()), 100)
+                .or_else(|| surface.search_parameter(*q, None, 100))?
+                .into();
+            p = same_turn(&surface, found, p);
             Some(p)
         };
         let add: Option<Vec<Point2>> = match edge.orientation() {
@@ -47,6 +61,17 @@ where
         Some(vec)
     })?;
     Some(PolylineCurve(vec))
+}
+
+/// `found` moved by whole periods of the surface to lie nearest `near`.
+fn same_turn<S: ParametricSurface>(surface: &S, mut found: Point2, near: Point2) -> Point2 {
+    if let Some(period) = surface.period_u() {
+        found.x -= ((found.x - near.x) / period).round() * period;
+    }
+    if let Some(period) = surface.period_v() {
+        found.y -= ((found.y - near.y) / period).round() * period;
+    }
+    found
 }
 
 #[derive(Clone, Debug)]
@@ -62,8 +87,10 @@ fn divide_one_face<C, S>(
     tol: f64,
 ) -> Option<Vec<FaceWithShapesOpStatus<C, S>>>
 where
-    C: BoundedCurve<Point = Point3> + ParameterDivision1D<Point = Point3>,
-    S: Clone + SearchParameter<SurfaceParameter, Point = Point3>,
+    C: BoundedCurve<Point = Point3>
+        + ParameterDivision1D<Point = Point3>
+        + ParametricCurve<Point = Point3>,
+    S: Clone + SearchParameter<SurfaceParameter, Point = Point3> + ParametricSurface,
 {
     let (mut pre_faces, mut negative_wires) = (Vec::new(), Vec::new());
     let mut map = HashMap::default();
@@ -81,10 +108,25 @@ where
     })?;
     negative_wires.into_iter().try_for_each(|chunk| {
         let pt = chunk.poly.front();
-        // A face cancelled by an earlier wire is empty and holds nothing.
-        let idx = pre_faces
-            .iter()
-            .position(|face| face.first().is_some_and(|c| c.poly.include(pt)));
+        // A hole belongs to the smallest face around it: with circles one
+        // inside another the first face found may be the outermost. A face
+        // as large as the hole is the hole's own other side, and is taken
+        // only when nothing larger holds it. A face cancelled by an earlier
+        // wire is empty and holds nothing.
+        let hole = -chunk.poly.area();
+        let around = || {
+            pre_faces
+                .iter()
+                .enumerate()
+                .filter_map(|(i, face)| Some((i, face.first()?)))
+                .filter(|(_, c)| c.poly.include(pt))
+                .map(|(i, c)| (i, c.poly.area()))
+        };
+        let idx = around()
+            .filter(|&(_, area)| area > hole + tol)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .or_else(|| around().next())
+            .map(|(i, _)| i);
         if let Some(i) = idx {
             let outer_area = pre_faces[i][0].poly.area();
             let chunk_area = chunk.poly.area();
@@ -130,8 +172,10 @@ pub(super) fn divide_faces<C, S>(
     tol: f64,
 ) -> Option<FacesClassification<Point3, C, S>>
 where
-    C: BoundedCurve<Point = Point3> + ParameterDivision1D<Point = Point3>,
-    S: Clone + SearchParameter<SurfaceParameter, Point = Point3>,
+    C: BoundedCurve<Point = Point3>
+        + ParameterDivision1D<Point = Point3>
+        + ParametricCurve<Point = Point3>,
+    S: Clone + SearchParameter<SurfaceParameter, Point = Point3> + ParametricSurface,
 {
     let mut res = FacesClassification::<Point3, C, S>::default();
     shell

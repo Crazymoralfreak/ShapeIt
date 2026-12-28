@@ -381,6 +381,30 @@ pub(crate) fn above(ctx: &egui::Context, view: Rect) -> f32 {
         .fold(view.bottom() - EDGE, |low, r| low.min(r.top() - GAP))
 }
 
+/// Where a card of `width` stands in the top right corner of the view: beside
+/// an island on the right edge and under one along the top, never over either.
+pub(crate) fn card_corner(ctx: &egui::Context, view: Rect, width: f32) -> Pos2 {
+    let islands: Vec<Rect> = Isle::ALL
+        .into_iter()
+        .filter_map(|isle| ctx.data(|d| d.get_temp::<Rect>(rect_id(isle))))
+        .collect();
+    beside(view, width, &islands)
+}
+
+fn beside(view: Rect, width: f32, islands: &[Rect]) -> Pos2 {
+    let right = islands
+        .iter()
+        .filter(|r| r.height() > r.width() && r.right() > view.right() - 2.0 * EDGE - r.width())
+        .fold(view.right() - EDGE, |right, r| right.min(r.left() - GAP));
+    let left = (right - width).max(view.left() + EDGE);
+    let top = islands
+        .iter()
+        .filter(|r| r.width() >= r.height() && r.center().y < view.center().y)
+        .filter(|r| r.right() > left && r.left() < right)
+        .fold(view.top() + 8.0, |top, r| top.max(r.bottom() + GAP));
+    pos2(left, top)
+}
+
 /// Shows where the carried island would go.
 fn preview(
     ctx: &egui::Context,
@@ -439,6 +463,18 @@ mod tests {
             .find(|p| p.0 == isle)
             .map(|p| p.1)
             .unwrap_or(Rect::NOTHING)
+    }
+
+    #[test]
+    fn a_card_stands_clear_of_the_islands() {
+        assert_eq!(beside(VIEW, 200.0, &[]), pos2(688.0, 58.0));
+        let right = Rect::from_min_size(pos2(858.0, 200.0), vec2(30.0, 160.0));
+        let top = Rect::from_min_size(pos2(600.0, 62.0), vec2(160.0, 32.0));
+        assert_eq!(beside(VIEW, 200.0, &[right]), pos2(650.0, 58.0));
+        assert_eq!(beside(VIEW, 200.0, &[right, top]), pos2(650.0, 102.0));
+        // One along the bottom is not in the way.
+        let low = Rect::from_min_size(pos2(700.0, 600.0), vec2(160.0, 32.0));
+        assert_eq!(beside(VIEW, 200.0, &[low]), pos2(688.0, 58.0));
     }
 
     #[test]

@@ -2518,3 +2518,184 @@ fn overlapping_shapes_of_one_sketch_are_swept_as_one() {
     let volume = body.mass_properties(0.02).volume;
     assert!((68_000.0..70_000.0).contains(&volume), "{volume}");
 }
+
+#[test]
+#[allow(clippy::panic)]
+fn a_piston_with_ring_grooves_stays_exact() {
+    use serde_json::{Value, json};
+    fn run(d: &mut crate::model::Document, name: &str, args: Value) -> String {
+        let c =
+            crate::commands::command(d, name, &args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        crate::commands::apply(d, c);
+        format!("b{}", d.steps.last().unwrap().id.0)
+    }
+    /// Whether the document rebuilds to exact bodies, and their volume.
+    fn state(d: &crate::model::Document) -> (bool, f64) {
+        let mut m = crate::regen::Model::new();
+        m.rebuild_all(d);
+        let v = m
+            .bodies()
+            .values()
+            .map(|b| b.mass_properties(0.05).volume)
+            .sum();
+        (
+            m.errors().is_empty() && m.bodies().iter().all(|(_, b)| b.is_exact()),
+            v,
+        )
+    }
+    let sk = |d: &mut crate::model::Document, a: Value| run(d, "sketch.new", a).replace('b', "s");
+    let level = |z: f64| json!({"origin": [0,0,z], "normal": [0,0,1], "x_axis": [1,0,0]});
+    let poly = |d: &mut crate::model::Document, s: &str, p: Value| {
+        run(
+            d,
+            "sketch.polyline",
+            json!({"sketch": s, "closed": true, "points": p}),
+        );
+    };
+    let mut d = crate::model::Document::default();
+    let s = sk(&mut d, level(-23.0));
+    run(
+        &mut d,
+        "sketch.circle",
+        json!({"sketch": s, "center": [0,0], "radius": 42.95}),
+    );
+    let body = run(
+        &mut d,
+        "model.extrude",
+        json!({"sketch": s, "distance": 58}),
+    );
+    let cut = |d: &mut crate::model::Document, s: &str, extra: Value| {
+        let mut a = json!({"sketch": s, "combine": "cut", "target": body});
+        for (k, v) in extra.as_object().unwrap() {
+            a[k] = v.clone();
+        }
+        run(d, "model.extrude", a);
+    };
+    type Op<'a> = Box<dyn Fn(&mut crate::model::Document) + 'a>;
+    let under: Op = Box::new(|d| {
+        let s = sk(d, json!({"plane": "yz"}));
+        poly(d, &s, json!([[-19, -26], [19, -26], [19, -17], [-19, -17]]));
+        cut(d, &s, json!({"distance": 100, "direction": "symmetric"}));
+    });
+    let crescents: Op = Box::new(|d| {
+        let s = sk(d, level(-24.0));
+        run(
+            d,
+            "sketch.circle",
+            json!({"sketch": s, "center": [0,0], "radius": 37}),
+        );
+        run(
+            d,
+            "sketch.line",
+            json!({"sketch": s, "from": [-40,17], "to": [40,17]}),
+        );
+        run(
+            d,
+            "sketch.line",
+            json!({"sketch": s, "from": [-40,-17], "to": [40,-17]}),
+        );
+        cut(d, &s, json!({"distance": 50, "regions": [[0,28],[0,-28]]}));
+    });
+    let slot: Op = Box::new(|d| {
+        let s = sk(d, level(-24.0));
+        poly(d, &s, json!([[-14, -20], [14, -20], [14, 20], [-14, 20]]));
+        cut(d, &s, json!({"distance": 46}));
+    });
+    let bore: Op = Box::new(|d| {
+        let s = sk(d, json!({"plane": "yz"}));
+        run(
+            d,
+            "sketch.circle",
+            json!({"sketch": s, "center": [0,0], "radius": 11}),
+        );
+        cut(d, &s, json!({"distance": 200, "direction": "symmetric"}));
+    });
+    let clips: Op = Box::new(|d| {
+        for x in [31.0, -32.2] {
+            let s = sk(
+                d,
+                json!({"origin": [x,0,0], "normal": [1,0,0], "x_axis": [0,1,0]}),
+            );
+            run(
+                d,
+                "sketch.circle",
+                json!({"sketch": s, "center": [0,0], "radius": 11.75}),
+            );
+            cut(d, &s, json!({"distance": 1.2}));
+        }
+    });
+    let slip: Op = Box::new(|d| {
+        for (a, b) in [(33.0, 50.0), (-50.0, -33.0)] {
+            let s = sk(d, level(-25.0));
+            poly(d, &s, json!([[a, -45], [b, -45], [b, 45], [a, 45]]));
+            cut(d, &s, json!({"distance": 13}));
+        }
+    });
+    let ring = |d: &mut crate::model::Document, r: f64, lo: f64, hi: f64| {
+        let s = sk(d, level(lo));
+        run(
+            d,
+            "sketch.circle",
+            json!({"sketch": s, "center": [0,0], "radius": r}),
+        );
+        run(
+            d,
+            "sketch.circle",
+            json!({"sketch": s, "center": [0,0], "radius": 46}),
+        );
+        cut(
+            d,
+            &s,
+            json!({"distance": hi - lo, "regions": [[0.5 * (r + 46.0), 0]]}),
+        );
+    };
+    let g1: Op = Box::new(|d| ring(d, 39.2, 27.2, 29.0));
+    let g2: Op = Box::new(|d| ring(d, 39.2, 21.7, 23.5));
+    let g3: Op = Box::new(|d| ring(d, 39.6, 15.0, 18.0));
+    let holes: Op = Box::new(|d| {
+        let s = sk(d, json!({"plane": "xz"}));
+        for x in [-9, 0, 9] {
+            run(
+                d,
+                "sketch.circle",
+                json!({"sketch": s, "center": [x,16.5], "radius": 1.25}),
+            );
+        }
+        cut(d, &s, json!({"distance": 100, "direction": "symmetric"}));
+    });
+    let bowl: Op = Box::new(|d| {
+        let s = sk(d, level(31.0));
+        run(
+            d,
+            "sketch.circle",
+            json!({"sketch": s, "center": [0,0], "radius": 24}),
+        );
+        cut(d, &s, json!({"distance": 5}));
+    });
+    // The order a piston is turned and drilled in. Each cut is checked by
+    // what it takes away: a wall of a groove once went missing, and the
+    // crown with it.
+    for (step, op, taken) in [
+        ("under", &under, 19068.0),
+        ("slot", &slot, 44016.0),
+        ("bore", &bore, 21724.0),
+        ("slip", &slip, 4343.0),
+        ("clips", &clips, 128.0),
+        ("crescents", &crescents, 83476.0),
+        ("g1", &g1, 1739.0),
+        ("g2", &g2, 1741.0),
+        ("g3", &g3, 2606.0),
+        ("holes", &holes, 78.0),
+        ("bowl", &bowl, 7235.0),
+    ] {
+        let before = state(&d).1;
+        op(&mut d);
+        let (exact, after) = state(&d);
+        assert!(exact, "{step} left the body a mesh");
+        assert!(
+            (before - after - taken).abs() < 0.02 * taken + 60.0,
+            "{step} took {}, not {taken}",
+            before - after
+        );
+    }
+}

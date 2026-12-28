@@ -565,7 +565,7 @@ impl ShapeItApp {
         };
         let width = 312.0;
         egui::Area::new(egui::Id::unique("blank-card"))
-            .fixed_pos(pos2(viewport.right() - width - 12.0, viewport.top() + 8.0))
+            .fixed_pos(crate::islands::card_corner(ctx, viewport, width))
             // Below the lists its fields open.
             .order(egui::Order::Middle)
             .show(ctx, |ui| {

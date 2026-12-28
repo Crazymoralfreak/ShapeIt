@@ -279,8 +279,10 @@ fn what_the_kernel_cannot_do_comes_out_faceted() {
         let result = a
             .boolean(op, &b)
             .unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        // Flat bodies get their planes back; curved ones stay meshes.
-        assert_eq!(result.is_exact(), name == "side by side", "{name}");
+        // Flat bodies get their planes back, and the kernel now makes the
+        // bowl a sphere leaves in a face; the other curved ones stay meshes.
+        let exact = name == "side by side" || name == "face";
+        assert_eq!(result.is_exact(), exact, "{name}");
         let got = result.mass_properties(FINE).volume;
         assert!(
             relative_error(got, volume) < 0.003,
