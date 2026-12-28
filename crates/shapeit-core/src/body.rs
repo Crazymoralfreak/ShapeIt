@@ -636,6 +636,21 @@ impl Body {
     }
 }
 
+/// The box of the vertices of `solid` meshed to `tolerance`.
+fn drawn_box(solid: &Solid, tolerance: f64) -> ([f64; 3], [f64; 3]) {
+    use monstertruck_meshing::prelude::*;
+    let polygon = solid.robust_triangulation(tolerance).to_polygon();
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for p in polygon.positions() {
+        for (i, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+            min[i] = min[i].min(v);
+            max[i] = max[i].max(v);
+        }
+    }
+    (min, max)
+}
+
 /// `a` combined with `b` by the kernel.
 /// A cut keeps every outermost side the tool does not reach. The kernel may
 /// lose the walls it does not cross: a cut wholly inside the body comes back
@@ -643,10 +658,13 @@ impl Body {
 /// back around; any other loss is refused.
 fn with_outside(cut: Body, a: &Solid, b: &Solid) -> Result<Body> {
     let (body, tool) = (Body::checked(a.clone())?, Body::checked(b.clone())?);
-    let (min, max) = body.bounding_box();
-    let (tool_min, tool_max) = tool.bounding_box();
-    let (cut_min, cut_max) = cut.bounding_box();
-    let slack = body.size() * RELATIVE_TOLERANCE;
+    // All three measured alike: the margin of `bounding_box` grows with a
+    // body, so a half of one would seem to have lost more than it did.
+    let tolerance = body.box_tolerance();
+    let (min, max) = body.box_to(tolerance);
+    let (tool_min, tool_max) = tool.box_to(tolerance);
+    let (cut_min, cut_max) = cut.box_to(tolerance);
+    let slack = tolerance * 2.0;
     let short_of = |i: usize| (tool_min[i] > min[i] + slack, tool_max[i] < max[i] - slack);
     let lost = (0..3).any(|i| {
         let (low, high) = short_of(i);
@@ -754,25 +772,36 @@ impl Body {
     /// The box around the body, from a coarse mesh: vertices alone miss
     /// curved faces (a sphere's are its poles).
     pub fn bounding_box(&self) -> ([f64; 3], [f64; 3]) {
-        use monstertruck_meshing::prelude::*;
         let solid = match &self.shape {
             Shape::Faceted(f) => return f.bounds(),
             Shape::Exact(solid) => solid,
         };
-        let (lo, hi) = bounds([solid]);
-        let tolerance = ((hi - lo).magnitude() * 0.005).max(MIN_SIZE);
-        let polygon = solid.robust_triangulation(tolerance).to_polygon();
-        let mut min = [f64::INFINITY; 3];
-        let mut max = [f64::NEG_INFINITY; 3];
-        for p in polygon.positions() {
-            for (i, v) in [p.x, p.y, p.z].into_iter().enumerate() {
-                min[i] = min[i].min(v);
-                max[i] = max[i].max(v);
-            }
-        }
+        let tolerance = self.box_tolerance();
+        let (min, max) = drawn_box(solid, tolerance);
         // The chords of the mesh cut inside curved faces by up to the
         // tolerance.
         (min.map(|v| v - tolerance), max.map(|v| v + tolerance))
+    }
+
+    /// How finely the body is meshed to find its box: it grows with the body.
+    fn box_tolerance(&self) -> f64 {
+        match &self.shape {
+            Shape::Faceted(_) => MIN_SIZE,
+            Shape::Exact(solid) => {
+                let (lo, hi) = bounds([solid]);
+                ((hi - lo).magnitude() * 0.005).max(MIN_SIZE)
+            }
+        }
+    }
+
+    /// The box of the body meshed to `tolerance`, without the margin that
+    /// [`Body::bounding_box`] adds: two bodies measured with one tolerance
+    /// compare.
+    fn box_to(&self, tolerance: f64) -> ([f64; 3], [f64; 3]) {
+        match &self.shape {
+            Shape::Faceted(f) => f.bounds(),
+            Shape::Exact(solid) => drawn_box(solid, tolerance),
+        }
     }
 
     /// How many faces the body has.
@@ -1196,5 +1225,26 @@ mod enclosed_tests {
             );
             assert_eq!(again.bounding_box(), block.bounding_box(), "{from:?}");
         }
+    }
+
+    #[test]
+    fn a_long_body_is_cut_in_half() {
+        let bar = Primitive::Box {
+            size: [10.0, 10.0, 200.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let (min, max) = bar.bounding_box();
+        let middle: [f64; 3] = std::array::from_fn(|i| (min[i] + max[i]) / 2.0);
+        // Everything below the middle goes: the half left is shorter, and so
+        // is the margin of its box.
+        let tool = Primitive::Box {
+            size: [40.0, 40.0, 150.0],
+        }
+        .build([middle[0] - 20.0, middle[1] - 20.0, middle[2] - 150.0])
+        .unwrap();
+        let half = bar.boolean(Boolean::Difference, &tool).unwrap();
+        let volume = half.mass_properties(0.1).volume;
+        assert!((volume - 10_000.0).abs() < 1.0, "volume {volume}");
     }
 }
