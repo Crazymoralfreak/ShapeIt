@@ -202,13 +202,20 @@ impl ShapeItApp {
         }
         if let Some(key) = self.hint_key() {
             let text = self.tr.tr(key);
-            egui::Area::new(egui::Id::unique("step-hint"))
+            let id = egui::Id::unique("step-hint");
+            let up = if self.sketch.is_some() { 76.0 } else { 48.0 };
+            let mut at = view_rect.center_bottom() - egui::vec2(0.0, up);
+            // Over the sketch's status card, when the two would cross.
+            if self.sketch.is_some()
+                && let Some(card) =
+                    ctx.data(|d| d.get_temp::<egui::Rect>(crate::sketch_mode::status_id()))
+                && let Some(size) = ctx.data(|d| d.get_temp::<egui::Vec2>(id))
+            {
+                at.y = above_card(at, size, card);
+            }
+            let shown = egui::Area::new(id)
                 .pivot(egui::Align2::CENTER_BOTTOM)
-                .fixed_pos({
-                    // Above the sketch's status card, which sits lower left.
-                    let up = if self.sketch.is_some() { 76.0 } else { 48.0 };
-                    view_rect.center_bottom() - egui::vec2(0.0, up)
-                })
+                .fixed_pos(at)
                 .interactable(false)
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -218,6 +225,11 @@ impl ShapeItApp {
                         );
                     });
                 });
+            let size = shown.response.rect.size();
+            if ctx.data(|d| d.get_temp::<egui::Vec2>(id)) != Some(size) {
+                ctx.data_mut(|d| d.insert_temp(id, size));
+                ctx.request_repaint();
+            }
         }
         self.under_list(ctx);
     }
@@ -263,5 +275,31 @@ impl ShapeItApp {
         {
             self.under = None;
         }
+    }
+}
+
+/// The bottom of a hint of `size` wanted at the middle `at`: over `card` when
+/// the two would cross.
+fn above_card(at: egui::Pos2, size: egui::Vec2, card: egui::Rect) -> f32 {
+    let wanted = egui::Rect::from_min_size(at - egui::vec2(size.x / 2.0, size.y), size);
+    if wanted.intersects(card.expand(6.0)) {
+        card.top() - 8.0
+    } else {
+        at.y
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hint_rises_over_the_card_it_would_cross() {
+        let at = egui::pos2(400.0, 500.0);
+        let size = egui::vec2(300.0, 30.0);
+        let far = egui::Rect::from_min_max(egui::pos2(12.0, 440.0), egui::pos2(200.0, 520.0));
+        assert_eq!(above_card(at, size, far), 500.0);
+        let near = egui::Rect::from_min_max(egui::pos2(12.0, 440.0), egui::pos2(320.0, 520.0));
+        assert_eq!(above_card(at, size, near), 432.0);
     }
 }

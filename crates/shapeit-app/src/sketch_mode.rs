@@ -1319,25 +1319,25 @@ impl SketchMode {
                             self.selected.push(hit);
                         }
                     } else {
-                        // Inside a region: it is chosen for a sweep.
+                        // Inside a region: it is chosen for a sweep. A click
+                        // adds one and takes it back; outside every region,
+                        // all are let go.
                         let found = regions::regions(sketch);
                         let index = regions::region_at(&found, p);
                         let already = self
                             .regions
                             .iter()
                             .position(|q| regions::region_at(&found, *q) == index);
-                        if !add {
-                            self.regions.retain(|_| false);
-                        }
                         match (index, already) {
-                            (Some(_), Some(i)) if add => {
+                            (Some(_), Some(i)) => {
                                 self.regions.remove(i);
                             }
-                            (Some(_), _) => self.regions.push(p),
+                            (Some(_), None) => self.regions.push(p),
                             (None, _) => {
                                 if let Some(at) = response.interact_pointer_pos()
                                     && !add
                                 {
+                                    self.regions.clear();
                                     actions.push(SketchAction::Outside(at));
                                 }
                             }
@@ -2504,7 +2504,7 @@ impl SketchMode {
         palette: &Palette,
         tr: &Localizer,
     ) {
-        egui::Area::new(egui::Id::unique("sketch-status"))
+        let card = egui::Area::new(egui::Id::unique("sketch-status"))
             .pivot(egui::Align2::LEFT_BOTTOM)
             .fixed_pos(egui::pos2(
                 rect.left() + 12.0,
@@ -2572,7 +2572,15 @@ impl SketchMode {
                     }
                 });
             });
+        // The step hint stands clear of it.
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(status_id(), card.response.rect));
     }
+}
+
+/// Where the card saying how far the sketch is defined was last drawn.
+pub(crate) fn status_id() -> egui::Id {
+    egui::Id::unique("sketch-status-rect")
 }
 
 #[cfg(test)]

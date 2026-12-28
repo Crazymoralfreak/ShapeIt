@@ -9629,3 +9629,42 @@ fn a_sketch_gives_back_the_view_it_turned() {
     assert!((after.yaw - before.yaw).abs() < 1e-9);
     assert!((after.distance - before.distance).abs() < 1e-9);
 }
+
+#[test]
+fn regions_of_a_sketch_are_gathered_click_by_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.run_steps(40);
+    let step = h.state().sketch.as_ref().unwrap().step;
+    for corner in [0, 30] {
+        h.state_mut()
+            .sketch_action(crate::sketch_mode::SketchAction::Run(
+                "sketch.rectangle",
+                serde_json::json!({
+                    "sketch": format!("s{}", step.0),
+                    "corner": [corner, 0],
+                    "opposite": [corner + 20, 15]
+                }),
+            ));
+    }
+    h.key_press(egui::Key::S);
+    h.run_steps(3);
+    let chosen =
+        |h: &Harness<'static, ShapeItApp>| h.state().sketch.as_ref().unwrap().regions.len();
+    let left = on_screen(&h, [6.0, 4.0]);
+    let right = on_screen(&h, [36.0, 4.0]);
+    click_at(&mut h, left);
+    h.run_steps(30);
+    click_at(&mut h, right);
+    assert_eq!(chosen(&h), 2, "a second click adds, without Shift");
+    h.run_steps(30);
+    click_at(&mut h, left);
+    assert_eq!(chosen(&h), 1, "a click on a chosen one takes it back");
+    h.run_steps(30);
+    let away = on_screen(&h, [25.0, 27.0]);
+    click_at(&mut h, away);
+    assert_eq!(chosen(&h), 0, "a click beside them all lets them go");
+}
