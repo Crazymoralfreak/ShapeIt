@@ -76,6 +76,19 @@ fn axis_of(solid: &Solid, tolerance: f64) -> Option<Axis> {
     Some(axis)
 }
 
+/// A round tool turned about its own axis: the same shape with its seam
+/// elsewhere. `None` when it is not turned about one axis.
+pub(crate) fn about_own_axis(tool: &Body, degrees: f64) -> Option<Body> {
+    let Shape::Exact(solid) = &tool.shape else {
+        return None;
+    };
+    let (min, max) = tool.bounding_box();
+    let size = (0..3).map(|i| max[i] - min[i]).fold(0.0, f64::max);
+    let axis = axis_of(solid, size * 1e-6)?;
+    tool.rotated(axis.origin.into(), axis.direction.into(), degrees)
+        .ok()
+}
+
 /// Whether the origin of a plane lies in the triangle (or on its edge).
 fn covers_origin(t: [[f64; 2]; 3], tolerance: f64) -> bool {
     let side = |a: [f64; 2], b: [f64; 2]| {

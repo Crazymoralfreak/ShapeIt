@@ -297,6 +297,11 @@ impl Body {
                 Ok(body) => return Ok(body),
                 Err(e) => exact_error = Some(e),
             }
+            if operation != Boolean::Intersection
+                && let Some(body) = self.with_seam_elsewhere(other, operation)
+            {
+                return Ok(body);
+            }
         }
         // Meshes that are apart are simply put together, or one is left as
         // it is: a boolean would go over every triangle of both.
@@ -456,6 +461,56 @@ impl Body {
                 }
                 _ => None,
             })
+    }
+
+    /// The kernel may give up on a round tool only because of where its
+    /// seam falls on this body; the same tool turned about its own axis is
+    /// then cut or joined exactly.
+    fn with_seam_elsewhere(&self, tool: &Body, operation: Boolean) -> Option<Body> {
+        let Shape::Exact(a) = &self.shape else {
+            return None;
+        };
+        // Only worth it for a large body, which stays slow to work on as a
+        // mesh; a small one is meshed cheaply and reliably.
+        if !tool.is_drill() || self.is_simple() {
+            return None;
+        }
+        [180.0, 107.0, 253.0, 17.0, 73.0, 197.0, 300.0]
+            .into_iter()
+            .find_map(|degrees| {
+                let turned = crate::coaxial::about_own_axis(tool, degrees)?;
+                let Shape::Exact(b) = &turned.shape else {
+                    return None;
+                };
+                exact_boolean(a, b, operation)
+                    .ok()
+                    .filter(|result| self.sound(&turned, operation, result))
+            })
+    }
+
+    /// Whether `result` can be what `tool` made of this body: closed all
+    /// round, with no more gone or added than the tool holds. The kernel
+    /// may answer with a shell that is neither.
+    fn sound(&self, tool: &Body, operation: Boolean, result: &Body) -> bool {
+        // The next boolean or thread meshes it at its own fineness, so it
+        // must close at that one too.
+        let (min, max) = result.bounding_box();
+        let across = (0..3)
+            .map(|i| (max[i] - min[i]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        let own = (across * RELATIVE_TOLERANCE).max(MIN_TOLERANCE);
+        let closed = [SOUND_TOLERANCE, own]
+            .into_iter()
+            .all(|tolerance| result.facets(tolerance).is_ok());
+        let volume = |body: &Body| body.mass_properties(SOUND_TOLERANCE).volume;
+        let (before, size) = (volume(self), volume(tool));
+        let change = match operation {
+            Boolean::Union => volume(result) - before,
+            _ => before - volume(result),
+        };
+        let slack = size * 0.01;
+        closed && change >= -slack && change <= size + slack
     }
 
     /// Few enough faces for one more try at the kernel to cost little; a
@@ -885,6 +940,9 @@ impl Body {
     }
 }
 
+/// How finely a result is meshed to see that it holds together.
+const SOUND_TOLERANCE: f64 = 0.02;
+
 fn cylinder(radius: f64, height: f64) -> Result<Solid> {
     let v = builder::vertex(Point3::new(radius, 0.0, 0.0));
     let circle = builder::revolve(
@@ -1006,5 +1064,28 @@ mod tessellation_tests {
         let (short, long) = (triangles(90.0), triangles(1300.0));
 
         assert!(long < 600 && long == short, "{short} {long}");
+    }
+}
+
+#[cfg(test)]
+mod sound_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_result_with_more_gone_than_the_tool_holds_is_refused() {
+        let block = |size: [f64; 3]| Primitive::Box { size }.build([0.0; 3]).unwrap();
+        let body = block([40.0, 40.0, 20.0]);
+        let drill = Primitive::Cylinder {
+            radius: 5.0,
+            height: 30.0,
+        }
+        .build([20.0, 20.0, -5.0])
+        .unwrap();
+        let drilled = body.boolean(Boolean::Difference, &drill).unwrap();
+        assert!(body.sound(&drill, Boolean::Difference, &drilled));
+        // Far more gone than a drill takes, and material out of nowhere.
+        assert!(!body.sound(&drill, Boolean::Difference, &block([40.0, 40.0, 10.0])));
+        assert!(!body.sound(&drill, Boolean::Difference, &block([40.0, 40.0, 30.0])));
     }
 }
