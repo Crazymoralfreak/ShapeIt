@@ -9584,3 +9584,28 @@ fn clicking_the_name_of_a_body_lets_typing_replace_it() {
     settle(&mut h);
     assert_eq!(h.state().object_name(body), "Lid");
 }
+
+#[test]
+fn a_row_of_the_object_list_is_picked_right_of_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let body = *h.state().workspace.built.meshes.keys().next().unwrap();
+    h.state_mut().workspace.select(None, false);
+    settle(&mut h);
+    let name = h.state().object_name(body);
+    let row = h.get_by_label(&name).rect();
+    assert!(row.width() > 120.0, "the row is {} wide", row.width());
+    let at = egui::pos2(row.right() - 4.0, row.center().y);
+    for pressed in [true, false] {
+        h.hover_at(at);
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.step();
+    }
+    settle(&mut h);
+    assert_eq!(h.state().workspace.selection, vec![body]);
+}

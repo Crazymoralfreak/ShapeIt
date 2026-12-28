@@ -762,13 +762,15 @@ impl Document {
         id
     }
 
-    /// Gives each copy that has none the next number of its family.
+    /// Gives each copy that has none the next number of its family. A copy
+    /// with a name of its own shows no number, so it takes none up.
     pub fn number_copies(&mut self) {
         let copies: Vec<StepId> = self
             .steps
             .iter()
             .filter(|s| copied_from(&s.operation).is_some())
             .map(|s| s.id)
+            .filter(|id| self.looks.get(id).is_none_or(|l| l.name.is_empty()))
             .collect();
         let mut last: BTreeMap<StepId, u32> = BTreeMap::new();
         for &id in &copies {

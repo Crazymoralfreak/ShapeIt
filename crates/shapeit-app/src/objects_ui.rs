@@ -572,11 +572,20 @@ impl ShapeItApp {
                 text = text.color(palette.text_muted);
             }
             // A long name is cut: it must not push the panel wider and the
-            // drawing tools along with it.
+            // drawing tools along with it. The row is picked anywhere along
+            // its width, not on the letters alone.
+            let marks = f32::from(u8::from(frozen) + u8::from(pinned)) * 20.0;
+            let width = (ui.available_width() - marks).max(0.0);
             let row = egui::Button::selectable(selected, text)
+                .right_text("")
                 .truncate()
+                .min_size(egui::vec2(width, 0.0))
                 .sense(egui::Sense::click_and_drag());
             let response = ui.add(row);
+            // The space that widens the row is not part of its name.
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name)
+            });
             response.dnd_set_drag_payload(id);
             if kind == Kind::Body {
                 self.objects_ui.listed.push(id);
@@ -868,6 +877,17 @@ mod tests {
         let base = name(&tr, &d, bolt);
         assert_eq!(name(&tr, &d, mirrored), format!("{base} (2)"));
         assert_eq!(name(&tr, &d, copy), format!("{base} (3)"));
+        // A copy given its own name takes no number from the old family.
+        d.looks.entry(copy).or_default().name = "Spare".into();
+        let next = step(
+            &mut d,
+            "model.copy",
+            json!({"body": body, "offset": [120, 0, 0]}),
+        );
+        assert_eq!(name(&tr, &d, next), format!("{base} (3)"));
+        d.steps.retain(|s| s.id != next);
+        d.looks.remove(&next);
+        d.looks.entry(copy).or_default().name.clear();
         // A copy given its own name starts a family of its own.
         d.looks.entry(mirrored).or_default().name = "Left".into();
         let left = step(
