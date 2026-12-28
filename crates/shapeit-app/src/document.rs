@@ -540,6 +540,13 @@ impl Workspace {
                     if !self.parts.is_empty() && self.picked_in.is_none() {
                         self.picked_in = Some(self.built.meshes.clone());
                     }
+                    // A body made while some are shown alone is shown with
+                    // them: it would be built out of sight otherwise.
+                    if let Some(isolation) = &mut self.isolation {
+                        let new = built.meshes.keys();
+                        let new = new.filter(|id| !self.built.meshes.contains_key(id));
+                        isolation.keep.extend(new.copied());
+                    }
                     self.built = built;
                     self.content += 1;
                     changed = true;

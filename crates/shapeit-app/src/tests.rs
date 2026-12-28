@@ -9511,3 +9511,19 @@ fn a_face_an_edge_and_a_corner_are_moved_by_themselves() {
         h.state_mut().workspace.select(None, false);
     }
 }
+
+#[test]
+fn a_body_made_while_one_is_shown_alone_is_shown_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = with_a_box(dir.path());
+    let ctx = h.ctx.clone();
+    let first: Vec<_> = h.state().workspace.built.meshes.keys().copied().collect();
+    h.state_mut().workspace.selection = first.iter().copied().collect();
+    h.state_mut().isolate(false);
+    h.state_mut().run_command(&ctx, CommandId::AddBox);
+    h.state_mut().place(None);
+    settle(&mut h);
+    let w = &h.state().workspace;
+    assert_eq!(w.built.meshes.len(), 2);
+    assert!(w.built.meshes.keys().all(|&id| !w.left_out(id)));
+}
