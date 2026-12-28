@@ -21,6 +21,9 @@ pub struct Aim {
     sketch: Sketch,
     /// Points inside the chosen regions.
     inside: Vec<[f64; 2]>,
+    /// Points just within the edges of those regions: an overlap too thin
+    /// for the others to meet still shows there.
+    rim: Vec<[f64; 2]>,
     /// The regions' outlines and holes, for drawing.
     loops: Vec<Vec<[f64; 2]>>,
     /// Where the arrow starts, in the sketch.
@@ -84,6 +87,7 @@ impl Aim {
     pub fn new(sketch: Sketch, chosen: &[[f64; 2]], bodies: Vec<(StepId, Arc<Mesh>)>) -> Self {
         let mut inside = Vec::new();
         let mut loops = Vec::new();
+        let mut rim = Vec::new();
         for region in regions::regions(&sketch) {
             if !chosen.is_empty() && !chosen.iter().any(|p| region.contains(*p)) {
                 continue;
@@ -107,8 +111,23 @@ impl Aim {
                     }
                 }
             }
-            loops.push(outer);
-            loops.extend(region.holes.iter().map(|h| h.polygon()));
+            let around = std::iter::once(outer).chain(region.holes.iter().map(|h| h.polygon()));
+            for ring in around {
+                for (i, a) in ring.iter().enumerate() {
+                    let b = ring[(i + 1) % ring.len()];
+                    let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                    let long = dx.hypot(dy);
+                    if long < 1e-9 {
+                        continue;
+                    }
+                    let step = 0.02 / long;
+                    let near =
+                        [1.0, -1.0].map(|k| [middle[0] - dy * step * k, middle[1] + dx * step * k]);
+                    rim.extend(near.into_iter().find(|p| region.contains(*p)));
+                }
+                loops.push(ring);
+            }
         }
         let n = inside.len().max(1) as f64;
         let middle = inside
@@ -118,6 +137,7 @@ impl Aim {
             base: sketch.plane.origin,
             sketch,
             inside,
+            rim,
             loops,
             middle,
             bodies: bodies
@@ -161,11 +181,15 @@ impl Aim {
             Reach::Symmetric(d) => (Vec::new(), vec![d.abs() + JUST, -d.abs() - JUST]),
             Reach::Through { .. } => (Vec::new(), Vec::new()),
         };
-        let touched = || self.most_at(&start).filter(|_| join);
+        let touched = || self.most_at(&self.inside, &start).filter(|_| join);
         touched()
             .or_else(|| self.target(reach))
-            .or_else(|| self.most_at(&start))
-            .or_else(|| self.most_at(&end))
+            .or_else(|| self.most_at(&self.inside, &start))
+            .or_else(|| self.most_at(&self.inside, &end))
+            .or_else(|| {
+                let depths: Vec<f64> = [0.0].into_iter().chain(start).chain(end).collect();
+                self.most_at(&self.rim, &depths)
+            })
     }
 
     /// The body the swept volume goes most into, if it goes into any.
@@ -271,11 +295,11 @@ impl Aim {
             .sum()
     }
 
-    /// The body holding most of the samples at `depths`.
-    fn most_at(&self, depths: &[f64]) -> Option<StepId> {
+    /// The body holding most of the `samples` at `depths`.
+    fn most_at(&self, samples: &[[f64; 2]], depths: &[f64]) -> Option<StepId> {
         let points: Vec<DVec3> = depths
             .iter()
-            .flat_map(|d| self.inside.iter().map(|p| self.at(*p, *d)))
+            .flat_map(|d| samples.iter().map(|p| self.at(*p, *d)))
             .collect();
         self.bodies
             .iter()
@@ -551,5 +575,24 @@ mod tests {
         assert_eq!(aim.target(Reach::One(550.0)), Some(ids[0]));
         assert_eq!(aim.target(Reach::One(400.0)), None);
         assert_eq!(aim.target(Reach::One(-650.0)), None);
+    }
+
+    #[test]
+    fn a_join_finds_a_body_it_only_just_overlaps() {
+        // A bar 30 x 96 whose lower end laps 4 mm into a block: less than
+        // the spacing of the samples spread over it.
+        let block = shapeit_core::Primitive::Box {
+            size: [20.0, 60.0, 36.0],
+        }
+        .build([-10.0, -30.0, 0.0])
+        .unwrap()
+        .mesh(0.1);
+        let mut sketch = Sketch::new(shapeit_sketch::SketchPlane::yz());
+        let corners = [[-15.0, 32.0], [15.0, 32.0], [15.0, 128.0], [-15.0, 128.0]];
+        for i in 0..4 {
+            sketch.add_line(corners[i], corners[(i + 1) % 4]);
+        }
+        let aim = Aim::new(sketch, &[], vec![(StepId(1), Arc::new(block))]);
+        assert_eq!(aim.neighbour(Reach::Symmetric(9.0), true), Some(StepId(1)));
     }
 }
