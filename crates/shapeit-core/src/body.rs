@@ -300,6 +300,20 @@ impl Body {
             {
                 return Ok(body);
             }
+            // A slot whose ends lie flush with the body's own: a little
+            // longer there and nowhere else, it runs out of them. As drawn
+            // the kernel fails on it, or never comes back.
+            if operation == Boolean::Difference
+                && other.face_count() <= SLOT
+                && !other.is_drill()
+                && let Some(longer) = self.run_out(other, RUN_OUT)
+                && let Shape::Exact(b) = &longer.shape
+                && let Some(body) = [true, false]
+                    .into_iter()
+                    .find_map(|seams| exact_boolean(a, b, operation, seams).ok())
+            {
+                return Ok(body);
+            }
             match exact_boolean(a, b, operation, seams) {
                 Ok(body) => return Ok(body),
                 Err(e) => exact_error = Some(e),
@@ -1020,6 +1034,13 @@ fn taken_larger(a: &Solid, tool: &Body, operation: Boolean) -> Option<Body> {
 
 /// The faces a body may have for a second try at the kernel to be quick.
 const SIMPLE: usize = 120;
+
+/// The most faces of a tool taken for a slot: a drawn outline of a few
+/// lines and arcs.
+const SLOT: usize = 10;
+
+/// How far a slot is made to run out of the end it is flush with, mm.
+const RUN_OUT: f64 = 0.01;
 
 /// How far a tool that only touches is made to reach in, mm.
 const TOUCH: f64 = 1e-3;
