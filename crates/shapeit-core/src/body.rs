@@ -1649,3 +1649,64 @@ mod pin_tests {
         assert!(tube.plain_pin(0.0).is_none());
     }
 }
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    #[test]
+    fn a_line_of_a_cut_is_divided_on_itself() {
+        let block = Primitive::Box {
+            size: [40.0, 40.0, 10.0],
+        };
+        let pin = Primitive::Cylinder {
+            radius: 7.25,
+            height: 12.0,
+        };
+        let block = block.build([-20.0, -20.0, 0.0]).unwrap();
+        let pin = pin.build([0.0, 0.0, -1.0]).unwrap();
+        let (Shape::Exact(a), Shape::Exact(b)) = (&block.shape, &pin.shape) else {
+            panic!("both are exact");
+        };
+        let bored = exact_boolean(a, b, Boolean::Difference, false).unwrap();
+        let Shape::Exact(solid) = &bored.shape else {
+            panic!("the cut is exact");
+        };
+        let mut divided = 0;
+        for edge in solid.edge_iter() {
+            let mut curve = edge.curve();
+            if !matches!(curve, Curve::IntersectionCurve(_)) {
+                continue;
+            }
+            let (from, to) = curve.range_tuple();
+            let rest = curve.cut(from + (to - from) * 0.3);
+            for end in [curve.back(), rest.front()] {
+                assert!((end.x.hypot(end.y) - 7.25).abs() < 1e-6, "{end:?}");
+                divided += 1;
+            }
+        }
+        assert!(divided > 0);
+    }
+
+    #[test]
+    fn a_line_that_runs_past_its_corners_goes_one_way() {
+        // As the kernel left it at an oil hole of a rocker shaft.
+        let at = |x: f64| Point3::new(x, 0.0, 0.0);
+        let mut line: Vec<_> = [
+            174.0, 174.07, 174.058, 174.026, 173.996, 173.9, 173.2, 172.6, 172.47, 172.5,
+        ]
+        .map(at)
+        .to_vec();
+        one_way(&mut line);
+        assert!(line.windows(2).all(|w| w[1].x < w[0].x), "{line:?}");
+        assert_eq!((line[0], line[line.len() - 1]), (at(174.0), at(172.5)));
+        assert!(line.len() >= 5, "{line:?}");
+        // A ring of a few chords keeps every corner.
+        let mut ring: Vec<_> = (0..=3)
+            .map(|k| f64::from(k) * std::f64::consts::TAU / 3.0)
+            .map(|a| Point3::new(a.cos(), a.sin(), 0.0))
+            .collect();
+        one_way(&mut ring);
+        assert_eq!(ring.len(), 4);
+    }
+}
