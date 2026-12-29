@@ -44,8 +44,8 @@ in place of the steps that built the body and keeps the body's number.
 ## `cache.bin` (optional)
 
 What was built, so that the file opens without building it again. It is only a
-cache: a reader may ignore it, and ShapeIt does when the version or the steps do
-not match. It holds the bodies at the end of the history and at the point the
+cache: a reader may ignore it, and ShapeIt does when the version, the code that
+makes shapes (`application` holds a print of it) or the steps do not match. It holds the bodies at the end of the history and at the point the
 quick-history limit back, each different body once.
 
 Layout: `SIC1`, then parts, each a little-endian `u32` length and its bytes. The

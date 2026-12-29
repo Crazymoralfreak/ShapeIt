@@ -64,8 +64,11 @@ const KINDS: [ErrorKind; 8] = [
     ErrorKind::MissingFace,
 ];
 
+/// The version, and a print of the code that makes shapes (see `build.rs`):
+/// shapes made by other code are not taken for this one's, or a fix of the
+/// kernel would never reach the files that need it.
 fn application() -> String {
-    env!("CARGO_PKG_VERSION").to_owned()
+    concat!(env!("CARGO_PKG_VERSION"), "+", env!("SHAPEIT_SHAPES")).to_owned()
 }
 
 /// FNV-1a of the steps as they are written.
