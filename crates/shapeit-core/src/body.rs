@@ -21,11 +21,13 @@ use crate::facets::{CLEARANCE, Facets, MIN_TOLERANCE, RELATIVE_TOLERANCE};
 /// a 50 mm part is 0.05 mm, as fine as the display mesh.
 const BOOLEAN_TOLERANCES: [f64; 7] = [0.001, 0.002, 0.003, 0.005, 0.01, 0.02, 0.05];
 
-/// The tolerance tried before those when a body is cut by a tool narrower
+/// The tolerance tried before or next to the first of those when a body is cut by a tool narrower
 /// than `NARROW` of the two together: a screw hole in a long cover is lost
 /// at the others, and comes out rounder at this one.
 const FINE_TOLERANCE: f64 = 2e-4;
 const NARROW: f64 = 0.1;
+/// The most faces of a body where it is tried first.
+const PLAIN: usize = 40;
 
 /// The smallest size a body may have, in millimetres. Smaller sizes are
 /// below the kernel's tolerance and give broken geometry.
@@ -452,6 +454,7 @@ impl Body {
             return None;
         }
         let mut flush = false;
+        let mut mesh = None;
         let pieces: Vec<Body> = shells
             .iter()
             .map(|shell| {
@@ -459,7 +462,7 @@ impl Body {
                     shown: Default::default(),
                     shape: Shape::Exact(Solid::new(vec![shell.clone()])),
                 };
-                let longer = self.run_out(&piece, RUN_OUT);
+                let longer = self.run_out(&piece, RUN_OUT, &mut mesh);
                 flush |= longer.is_some();
                 longer.unwrap_or(piece)
             })
@@ -842,8 +845,14 @@ fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean, seams: bool) -> Resul
         let (low, high) = bounds([&b, &b]);
         let across = high - low;
         let narrow = across.x.min(across.y).min(across.z) < NARROW;
-        let fine = (operation == Boolean::Difference && narrow).then_some(FINE_TOLERANCE);
-        for tol in fine.into_iter().chain(BOOLEAN_TOLERANCES) {
+        let mut tolerances = BOOLEAN_TOLERANCES.to_vec();
+        if operation == Boolean::Difference && narrow {
+            // With many faces about, it takes long and seldom comes to
+            // anything: there only when the usual one fails.
+            let faces: usize = a.boundaries().iter().map(|s| s.len()).sum();
+            tolerances.insert(usize::from(faces > PLAIN), FINE_TOLERANCE);
+        }
+        for tol in tolerances {
             // A panic deep in the kernel is a failed try: the mesh path
             // after the loop still gets its turn.
             let run = || {

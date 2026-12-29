@@ -8,6 +8,7 @@ use monstertruck_modeling::*;
 use monstertruck_topology::compress::{CompressedEdge, CompressedEdgeIndex, CompressedShell};
 
 use crate::body::{Body, Shape};
+use crate::facets::Facets;
 
 /// A flat face: where it is and which way is out.
 struct Flat {
@@ -517,8 +518,14 @@ impl Body {
     /// `tool` longer by `reach` at each flat end that lies in the plane of a
     /// whole face of this body, as it was everywhere else; `None` when no
     /// end does. The faces are told by their outlines: a flat one that was
-    /// turned about an axis is not kept as a plane.
-    pub(crate) fn run_out(&self, tool: &Body, reach: f64) -> Option<Body> {
+    /// turned about an axis is not kept as a plane. `mesh` keeps this body's
+    /// own from one tool to the next.
+    pub(crate) fn run_out(
+        &self,
+        tool: &Body,
+        reach: f64,
+        mesh: &mut Option<Facets>,
+    ) -> Option<Body> {
         let (Shape::Exact(a), Shape::Exact(b)) = (&self.shape, &tool.shape) else {
             return None;
         };
@@ -536,7 +543,6 @@ impl Body {
             .map(|f| f.boundaries().iter().flat_map(samples).collect())
             .collect();
         let mut longer: Option<Solid> = None;
-        let mut solid = None;
         for end in theirs.iter().filter_map(flat) {
             let height = |p: &Point3| (p - end.origin).dot(end.normal);
             if !rims
@@ -547,9 +553,9 @@ impl Body {
             }
             // Not where the body goes on behind that end: the slot would
             // be deeper there than drawn.
-            let solid = match &solid {
+            let solid = match &*mesh {
                 Some(s) => s,
-                None => solid.insert(self.facets(0.05).ok()?),
+                None => mesh.insert(self.facets(0.05).ok()?),
             };
             if end.over(reach / 2.0).iter().any(|p| solid.holds(*p)) {
                 continue;
@@ -778,7 +784,7 @@ mod tests {
             )
             .unwrap();
         let pocket = block([10.0, 10.0, 10.0], [10.0, 10.0, 12.0]);
-        assert!(body.run_out(&pocket, 0.01).is_none());
+        assert!(body.run_out(&pocket, 0.01, &mut None).is_none());
         let cut = body.boolean(Boolean::Difference, &pocket).unwrap();
         let taken = body.mass_properties(1e-3).volume - cut.mass_properties(1e-3).volume;
         assert!((taken - 800.0).abs() < 1e-3, "{taken}");
