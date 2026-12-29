@@ -10067,3 +10067,34 @@ fn a_size_with_a_sign_is_drawn_its_way_wherever_the_pointer_is() {
         .fold([f64::MIN; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
     assert_eq!((low, high), ([-30.0, 0.0], [0.0, 20.0]));
 }
+
+#[test]
+fn the_name_of_a_new_group_is_asked_for_in_sight() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let names: Vec<String> = (1..=70).map(|n| format!("Part {n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    named_boxes(&mut h, &names);
+    let over = h.get_by_label("Part 3").rect().center();
+    h.event(egui::Event::PointerMoved(over));
+    h.step();
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -5000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    for _ in 0..30 {
+        h.step();
+    }
+    h.get_by_label("Part 70").click_secondary();
+    settle(&mut h);
+    h.get_by_label("Group together").click();
+    for _ in 0..60 {
+        h.step();
+    }
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Rename");
+    let screen = h.ctx.content_rect();
+    assert!(screen.contains_rect(field.rect()), "{:?}", field.rect());
+}

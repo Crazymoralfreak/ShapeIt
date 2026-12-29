@@ -353,6 +353,9 @@ fn kind_icon(ui: &mut egui::Ui, kind: Kind, ink: egui::Color32) {
 const INDENT: f32 = 14.0;
 const FOLD: f32 = 12.0;
 
+/// A group of more objects than this is folded until it is opened.
+const OPEN_AT_FIRST: usize = 25;
+
 /// The triangle that folds a branch; whether it was clicked.
 fn triangle(ui: &mut egui::Ui, open: bool, ink: egui::Color32, spoken: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(FOLD, 16.0), egui::Sense::click());
@@ -635,7 +638,7 @@ impl ShapeItApp {
             let title = format!("{group}  ·  {}", ids.len());
             let header = egui::CollapsingHeader::new(RichText::new(title).strong())
                 .id_salt(("group", group))
-                .default_open(true)
+                .default_open(ids.len() <= OPEN_AT_FIRST)
                 .show(ui, |ui| {
                     for &(id, kind) in members {
                         self.branch_rows(ui, palette, (id, kind), 0, tree, wanted);
@@ -689,6 +692,8 @@ impl ShapeItApp {
         field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &label));
         if !*focused {
             field.request_focus();
+            // A new group stands at the top, maybe far from where one is.
+            field.scroll_to_me(Some(egui::Align::Center));
             // What is typed takes the old name's place.
             let all = egui::text::CCursorRange::select_all(&shown.galley);
             shown.state.cursor.set_char_range(Some(all));
