@@ -810,6 +810,35 @@ mod shells {
         );
     }
 
+    /// A hole near the edges leaves long thin triangles on the flat faces:
+    /// they turn over as the outline moves, though it still fits.
+    #[test]
+    fn a_block_with_a_wide_hole_is_hollowed() {
+        let block = Primitive::Box {
+            size: [16.0, 30.0, 20.0],
+        }
+        .build([0.0; 3])
+        .unwrap();
+        let hole = Primitive::Cylinder {
+            radius: 6.5,
+            height: 40.0,
+        }
+        .build([8.0, 15.0, -10.0])
+        .unwrap();
+        let part = block.boolean(Boolean::Difference, &hole).unwrap();
+        let shell = part.shell(&[], 0.5, 0.5).unwrap();
+        let round = |r: f64| std::f64::consts::PI * r * r;
+        let expected = (16.0 * 30.0 - round(6.5)) * 20.0 - (15.0 * 29.0 - round(7.0)) * 19.0;
+        let volume = shell.mass_properties(0.01).volume;
+        assert!(
+            (volume - expected).abs() < 0.01 * expected,
+            "{volume} vs {expected}"
+        );
+        // Between the hole and the edge there is a millimetre and a half.
+        let why = part.shell(&[], 1.0, 0.5).unwrap_err();
+        assert_eq!(why.kind, crate::error::ErrorKind::WallTooThick);
+    }
+
     #[test]
     fn a_wall_too_thick_or_no_face_is_refused() {
         assert!(block().shell(&[], 6.0, 0.5).is_err());

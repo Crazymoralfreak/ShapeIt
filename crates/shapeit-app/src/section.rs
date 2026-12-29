@@ -81,6 +81,9 @@ impl Cut {
 pub struct Isolation {
     pub keep: BTreeSet<StepId>,
     pub ghost: bool,
+    /// The singled out are seen through themselves: to look at what is
+    /// inside them.
+    pub glass: bool,
 }
 
 /// The length of the arrow that carries the plane, in points.
@@ -185,7 +188,11 @@ impl ShapeItApp {
             self.notices.push(self.tr.tr("isolate-nothing"));
             return;
         }
-        self.workspace.isolation = Some(Isolation { keep, ghost });
+        self.workspace.isolation = Some(Isolation {
+            keep,
+            ghost,
+            glass: false,
+        });
     }
 
     /// The card of the cutting plane and the arrow that carries it, and the

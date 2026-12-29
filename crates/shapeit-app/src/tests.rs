@@ -4526,10 +4526,21 @@ fn parts_that_overlap_are_found_and_shown() {
     h.get_by_label_contains("200.0 mm³").click();
     h.run_steps(3);
     assert_eq!(h.state().workspace.selection.len(), 2);
+    // The two are shown alone and seen through, until the card closes.
+    assert!((h.state().workspace.isolation.as_ref()).is_some_and(|i| i.glass && i.keep.len() == 2));
+    // Hiding one part changes no shape: the list holds.
+    let first = *h.state().workspace.built.bodies.keys().next().unwrap();
+    h.state_mut().workspace.change("Hide", |d| {
+        d.looks.entry(first).or_default().hidden = true;
+    });
+    settle(&mut h);
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("has changed").is_none());
     // The other cards take its place.
     h.state_mut().run_command(&ctx, CommandId::Assembly);
     h.run_steps(3);
     assert!(h.query_by_label("Parts that overlap").is_none());
+    assert!(h.state().workspace.isolation.is_none());
 }
 
 #[test]
@@ -9771,6 +9782,7 @@ fn an_extrusion_does_not_cut_what_is_not_shown() {
     h.state_mut().workspace.isolation = Some(crate::section::Isolation {
         keep: Default::default(),
         ghost: false,
+        glass: false,
     });
     assert!(cuts(&mut h).is_none());
 }

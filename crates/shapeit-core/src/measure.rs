@@ -332,7 +332,7 @@ fn solve3(m: [[f64; 3]; 3], r: [f64; 3]) -> Option<[f64; 3]> {
 }
 
 /// The direction least along any of `normals`: the axis of a cylinder.
-fn least_direction(normals: &[Vector3]) -> Vector3 {
+pub(crate) fn least_direction(normals: &[Vector3]) -> Vector3 {
     // Power iteration on (tr·I − Σ n nᵀ), whose largest eigenvector is the
     // smallest of Σ n nᵀ.
     let mut m = [[0.0; 3]; 3];

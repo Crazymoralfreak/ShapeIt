@@ -7,14 +7,24 @@
 //! move outward instead, so the cavity cuts through them. The cavity is
 //! then subtracted from the body.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::TAU;
+
 use monstertruck_modeling::*;
+use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 
 use crate::body::{Body, Boolean, Shape};
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::facets::{Facets, MIN_TOLERANCE, RELATIVE_TOLERANCE};
+use crate::measure::{fit_triangles, least_direction};
+use crate::mesh::Mesh;
 
 /// Normals closer than this (cosine) are one plane at a vertex.
 const SAME_PLANE: f64 = 0.9999;
+
+/// A turned over triangle of a round wall with less than this (twice its
+/// area, mm²) is a needle, not a fold.
+const NEEDLE: f64 = 1e-3;
 
 /// A plane, as a point on it and the normal outwards.
 pub(crate) type Plane = ([f64; 3], [f64; 3]);
@@ -96,6 +106,270 @@ fn solve(m: [[f64; 3]; 3], r: [f64; 3]) -> Option<[f64; 3]> {
     Some(out)
 }
 
+/// A face that lies on a cylinder: a point on the axis and its direction,
+/// and whether the body is inside (a pin) or outside (a hole).
+struct Round {
+    base: [f64; 3],
+    axis: [f64; 3],
+    radius: f64,
+    pin: bool,
+}
+
+/// The step of the grid a rolled out wall is laid on, millimetres.
+const GRID: f64 = 1e-4;
+
+/// Two directions square to `n` and to each other, `n` towards the eye.
+fn across(n: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let aside = if n[0].abs() < 0.6 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let u = cross(aside, n);
+    let l = dot(u, u).sqrt();
+    let u = u.map(|c| c / l);
+    (u, cross(n, u))
+}
+
+impl Round {
+    /// The way out of the body at a point of the face.
+    fn facing(&self, p: [f64; 3]) -> Option<[f64; 3]> {
+        let d = sub(p, self.base);
+        let along = dot(d, self.axis);
+        let r = [0, 1, 2].map(|i| d[i] - self.axis[i] * along);
+        let l = dot(r, r).sqrt();
+        let l = if self.pin { l } else { -l };
+        (l.abs() > 1e-9).then(|| r.map(|v| v / l))
+    }
+
+    /// Where the points stand on the wall rolled out flat and seen from
+    /// outside the body. `None` when they go all the way round: there is
+    /// nowhere to cut the wall open.
+    fn rolled_out(&self, points: &[[f64; 3]]) -> Option<Vec<[f64; 2]>> {
+        let (u, v) = across(self.axis);
+        let mut out: Vec<[f64; 2]> = (points.iter())
+            .map(|p| {
+                let d = sub(*p, self.base);
+                [dot(d, v).atan2(dot(d, u)), dot(d, self.axis)]
+            })
+            .collect();
+        let mut turns: Vec<f64> = out.iter().map(|p| p[0]).collect();
+        turns.sort_by(f64::total_cmp);
+        turns.push(turns.first()? + TAU);
+        let (gap, from) = (turns.windows(2))
+            .map(|w| (w[1] - w[0], w[1]))
+            .max_by(|a, b| a.0.total_cmp(&b.0))?;
+        if gap < 0.2 {
+            return None;
+        }
+        // On a grid: the points of a rim are in one line and must not make
+        // slivers of their last digits.
+        let on_grid = |x: f64| (x / GRID).round() * GRID;
+        for p in &mut out {
+            let turn = (p[0] - from + GRID).rem_euclid(TAU) * self.radius;
+            *p = [on_grid(if self.pin { turn } else { -turn }), on_grid(p[1])];
+        }
+        Some(out)
+    }
+}
+
+/// The faces of the mesh that lie on cylinders.
+fn round_faces(facets: &Facets) -> BTreeMap<u32, Round> {
+    let mut mine: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (k, face) in facets.faces.iter().enumerate() {
+        mine.entry(*face).or_default().push(k);
+    }
+    let mesh = Mesh {
+        positions: (facets.positions.iter())
+            .map(|p| p.map(|v| v as f32))
+            .collect(),
+        indices: facets.triangles.iter().flatten().copied().collect(),
+        ..Mesh::default()
+    };
+    let mut out = BTreeMap::new();
+    for (face, mine) in mine {
+        // The axis is weighed by area: needles lean every way.
+        let normals: Vec<Vector3> = (mine.iter())
+            .map(|&k| Vector3::from(area_normal(&facets.positions, facets.triangles[k])))
+            .filter(|n| n.magnitude() > 1e-9)
+            .map(|n| n / n.magnitude().sqrt())
+            .collect();
+        let Some(first) = normals.first().map(|n| n.normalize()) else {
+            continue;
+        };
+        if normals
+            .iter()
+            .all(|n| n.normalize().dot(first) > SAME_PLANE)
+        {
+            continue;
+        }
+        let along = least_direction(&normals);
+        let Some(c) = fit_triangles(&mesh, mine.iter().copied(), Some(along)) else {
+            continue;
+        };
+        let mut round = Round {
+            base: [c.base.x, c.base.y, c.base.z],
+            axis: [c.axis.x, c.axis.y, c.axis.z],
+            radius: c.radius,
+            pin: true,
+        };
+        let outwards: f64 = (mine.iter())
+            .filter_map(|&k| {
+                let t = facets.triangles[k];
+                let n = area_normal(&facets.positions, t);
+                Some(dot(n, round.facing(facets.positions[t[0] as usize])?))
+            })
+            .sum();
+        round.pin = outwards > 0.0;
+        out.insert(face, round);
+    }
+    out
+}
+
+/// The triangles of `facets` once its points stand at `moved`. A flat face
+/// whose outline still holds may have triangles turned over inside it (the
+/// long ones between a hole and a corner): it is laid out anew. `None`
+/// when a face is really folded.
+fn relaid(
+    facets: &Facets,
+    normals: &[[f64; 3]],
+    round: &BTreeMap<u32, Round>,
+    moved: &[[f64; 3]],
+) -> Option<(Vec<[u32; 3]>, Vec<u32>)> {
+    let mut folded: BTreeMap<u32, Vec<usize>> = (facets.triangles.iter())
+        .zip(&facets.faces)
+        .zip(normals)
+        .filter(|((t, face), n)| {
+            let after = area_normal(moved, **t);
+            let Some(round) = round.get(face) else {
+                return dot(after, **n) <= 0.0;
+            };
+            // Seen along the way the wall faces; a needle may lean any way.
+            let middle = [0, 1, 2].map(|i| {
+                t.iter()
+                    .map(|&v| facets.positions[v as usize][i])
+                    .sum::<f64>()
+                    / 3.0
+            });
+            let facing = round.facing(middle).unwrap_or(**n);
+            dot(after, facing) < -NEEDLE
+        })
+        .map(|((_, face), _)| (*face, Vec::new()))
+        .collect();
+    let (mut triangles, mut faces) = (Vec::new(), Vec::new());
+    for (k, (t, face)) in facets.triangles.iter().zip(&facets.faces).enumerate() {
+        match folded.get_mut(face) {
+            Some(mine) => mine.push(k),
+            None => {
+                triangles.push(*t);
+                faces.push(*face);
+            }
+        }
+    }
+    for (face, mine) in &folded {
+        let old: Vec<[u32; 3]> = mine.iter().map(|&k| facets.triangles[k]).collect();
+        let new = if let Some(round) = round.get(face) {
+            laid_flat(&old, moved, |points| round.rolled_out(points))?
+        } else {
+            let n = normals[*mine.first()?];
+            if mine.iter().any(|&k| dot(normals[k], n) < SAME_PLANE) {
+                return None;
+            }
+            let (u, v) = across(n);
+            let flat = |p: &[f64; 3]| [dot(*p, u), dot(*p, v)];
+            laid_flat(&old, moved, |points| {
+                Some(points.iter().map(flat).collect())
+            })?
+        };
+        faces.resize(faces.len() + new.len(), *face);
+        triangles.extend(new);
+    }
+    Some((triangles, faces))
+}
+
+/// Triangles that fill the outline of `old`, with its points where `points`
+/// has them; `flat` puts them on a plane, seen from outside the body.
+/// Points inside the outline are left out. `None` when it crosses itself.
+fn laid_flat(
+    old: &[[u32; 3]],
+    points: &[[f64; 3]],
+    flat: impl Fn(&[[f64; 3]]) -> Option<Vec<[f64; 2]>>,
+) -> Option<Vec<[u32; 3]>> {
+    let edges: BTreeSet<(u32, u32)> = old
+        .iter()
+        .flat_map(|&[a, b, c]| [(a, b), (b, c), (c, a)])
+        .collect();
+    // The patch lies to the left of each of these.
+    let outline: Vec<(u32, u32)> = (edges.iter().copied())
+        .filter(|&(a, b)| !edges.contains(&(b, a)))
+        .collect();
+    let rim: BTreeSet<u32> = outline.iter().flat_map(|&(a, b)| [a, b]).collect();
+    let stand: Vec<[f64; 3]> = rim.iter().map(|&i| points[i as usize]).collect();
+    let mut net = ConstrainedDelaunayTriangulation::<Point2<f64>>::new();
+    let (mut place, mut name) = (BTreeMap::new(), BTreeMap::new());
+    for (i, [x, y]) in rim.into_iter().zip(flat(&stand)?) {
+        let at = net.insert(Point2::new(x, y)).ok()?;
+        // Two points in one place: the outline touches itself.
+        if name.insert(at, i).is_some() {
+            return None;
+        }
+        place.insert(i, at);
+    }
+    for (a, b) in &outline {
+        let (a, b) = (*place.get(a)?, *place.get(b)?);
+        if !net.can_add_constraint(a, b) {
+            return None;
+        }
+        net.add_constraint(a, b);
+        // One laid through a third point is no edge of its own.
+        net.get_edge_from_neighbors(a, b)?;
+    }
+    // Inside is what lies to the left of the outline, and all that is
+    // reached from there without crossing it.
+    let left: BTreeSet<(u32, u32)> = outline.iter().copied().collect();
+    let mut state = BTreeMap::new();
+    let mut open = Vec::new();
+    for face in net.inner_faces() {
+        for e in face.adjacent_edges() {
+            let ends = (*name.get(&e.from().fix())?, *name.get(&e.to().fix())?);
+            let inside = left.contains(&ends);
+            if !inside && !left.contains(&(ends.1, ends.0)) {
+                continue;
+            }
+            match state.insert(face.fix(), inside) {
+                Some(other) if other != inside => return None,
+                Some(_) => {}
+                None => open.push(face.fix()),
+            }
+        }
+    }
+    while let Some(at) = open.pop() {
+        let inside = *state.get(&at)?;
+        for e in net.face(at).adjacent_edges() {
+            let ends = (*name.get(&e.from().fix())?, *name.get(&e.to().fix())?);
+            if left.contains(&ends) || left.contains(&(ends.1, ends.0)) {
+                continue;
+            }
+            let Some(next) = e.rev().face().as_inner() else {
+                continue;
+            };
+            match state.insert(next.fix(), inside) {
+                Some(other) if other != inside => return None,
+                Some(_) => {}
+                None => open.push(next.fix()),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for face in net.inner_faces() {
+        if state.get(&face.fix()) == Some(&true) {
+            let [a, b, c] = face.vertices().map(|p| name.get(&p.fix()).copied());
+            out.push([a?, b?, c?]);
+        }
+    }
+    Some(out)
+}
+
 impl Body {
     /// The body hollowed to walls `thickness` millimetres thick, measured
     /// inward. The faces nearest `open` (each point within `reach` of a
@@ -116,7 +390,7 @@ impl Body {
             .fold(f64::INFINITY, f64::min);
         if 2.0 * thickness >= thinnest {
             return Err(CoreError::new(
-                ErrorKind::InvalidInput,
+                ErrorKind::WallTooThick,
                 format!("a wall of {thickness} mm does not fit inside the body"),
             ));
         }
@@ -163,6 +437,7 @@ impl Body {
             })
             .collect();
         let through = thickness * 1.5;
+        let round = round_faces(&facets);
         for ((t, face), n) in facets.triangles.iter().zip(&facets.faces).zip(&normals) {
             let shift = if opened[*face as usize] {
                 through
@@ -170,11 +445,16 @@ impl Body {
                 -thickness
             };
             for &v in t {
+                // On a cylinder the facets only come near the way it faces,
+                // and the needles at its rim not even that.
+                let n = (round.get(face))
+                    .and_then(|c| c.facing(points[v as usize]))
+                    .unwrap_or(*n);
                 let list = &mut planes[v as usize];
-                match list.iter_mut().find(|(m, _)| dot(*m, *n) > SAME_PLANE) {
+                match list.iter_mut().find(|(m, _)| dot(*m, n) > SAME_PLANE) {
                     // An open plane wins over a closed one at its corners.
                     Some(found) => found.1 = found.1.max(shift),
-                    None => list.push((*n, shift)),
+                    None => list.push((n, shift)),
                 }
             }
         }
@@ -212,20 +492,19 @@ impl Body {
             ];
         }
         // A wall thicker than the body folds the cavity inside out.
-        for (t, n) in facets.triangles.iter().zip(&normals) {
-            let after = area_normal(&moved, *t);
-            if dot(after, *n) <= 0.0 {
-                return Err(CoreError::new(
-                    ErrorKind::InvalidInput,
-                    format!("a wall of {thickness} mm does not fit inside the body"),
-                ));
-            }
-        }
+        let (triangles, faces) = relaid(&facets, &normals, &round, &moved).ok_or_else(|| {
+            CoreError::new(
+                ErrorKind::WallTooThick,
+                format!("a wall of {thickness} mm does not fit inside the body"),
+            )
+        })?;
         let cavity = Body {
             shown: Default::default(),
             shape: Shape::Faceted(Facets {
                 positions: moved,
-                ..facets.clone()
+                triangles,
+                faces,
+                face_count: facets.face_count,
             }),
         };
         let shelled = Body {

@@ -29,6 +29,8 @@ pub enum ErrorKind {
     /// The face a step was made on is not where the step says: a change
     /// further back has moved or removed it.
     MissingFace,
+    /// The walls asked for leave no room for the hollow between them.
+    WallTooThick,
 }
 
 impl ErrorKind {
@@ -44,6 +46,7 @@ impl ErrorKind {
             Self::NothingLeft => "core-error-nothing-left",
             Self::MissingBody => "core-error-missing-body",
             Self::MissingFace => "core-error-missing-face",
+            Self::WallTooThick => "core-error-wall-too-thick",
         }
     }
 
@@ -59,6 +62,7 @@ impl ErrorKind {
             Self::NothingLeft => "core-hint-nothing-left",
             Self::MissingBody => "core-hint-missing-body",
             Self::MissingFace => "core-hint-missing-face",
+            Self::WallTooThick => "core-hint-wall-too-thick",
         }
     }
 }

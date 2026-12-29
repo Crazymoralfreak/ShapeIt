@@ -292,6 +292,7 @@ impl ViewportPanel {
         if let Some(isolation) = &workspace.isolation {
             isolation.keep.hash(&mut key);
             isolation.ghost.hash(&mut key);
+            isolation.glass.hash(&mut key);
         }
         for id in workspace.built.meshes.keys() {
             hidden(id).hash(&mut key);
@@ -444,7 +445,14 @@ impl ViewportPanel {
             // it is seen through (plan Д-18).
             let helper = document.looks.get(&id).is_some_and(|l| !l.print.is_part());
             let opacity = if helper { opacity.min(0.35) } else { opacity };
-            let opacity = if left_out { 0.14 } else { opacity };
+            let glass = workspace.isolation.as_ref().is_some_and(|i| i.glass);
+            let opacity = if left_out {
+                0.14
+            } else if glass {
+                opacity.min(0.35)
+            } else {
+                opacity
+            };
             let glass = opacity < 0.999;
             let heat = workspace.heat.as_ref().filter(|h| h.body == id);
             out.push(Coat {

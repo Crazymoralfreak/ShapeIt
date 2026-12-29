@@ -2,7 +2,7 @@
 //! window, and a pair clicked in its list is selected, flown to and has
 //! what both parts fill drawn in the view.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -14,14 +14,16 @@ use shapeit_render::glam::DVec3;
 use shapeit_ui_kit::Palette;
 
 use crate::ShapeItApp;
+use crate::document::Workspace;
+use crate::section::Isolation;
 use crate::show_ui::{caption, card, title};
 
 /// More triangles than this are not drawn: the place is seen all the same.
 const DRAWN: usize = 6000;
 
 struct Checked {
-    /// The state of the model it was checked at.
-    revision: u64,
+    /// The shape of each body when it was checked.
+    shapes: Vec<Option<u64>>,
     bodies: Vec<StepId>,
     clashes: Clashes,
     /// Which of what was found is only a screw in its thread.
@@ -29,7 +31,7 @@ struct Checked {
 }
 
 struct Job {
-    revision: u64,
+    shapes: Vec<Option<u64>>,
     bodies: Vec<StepId>,
     answer: mpsc::Receiver<(Clashes, Vec<bool>)>,
     stop: Arc<AtomicBool>,
@@ -42,16 +44,39 @@ pub(crate) struct ClashUi {
     job: Option<Job>,
     /// The pair looked at, as a place in the list.
     chosen: Option<usize>,
+    /// What was singled out before a pair was looked at.
+    before: Option<Option<Isolation>>,
+    /// The list is new: it starts from its top, not where the last one was
+    /// left.
+    new_list: bool,
 }
 
 impl ClashUi {
-    fn close(&mut self) {
+    /// Shows again what was shown before a pair was looked at, unless the
+    /// user has chosen otherwise since.
+    fn look_away(&mut self, workspace: &mut Workspace) {
+        if let Some(before) = self.before.take()
+            && workspace.isolation.as_ref().is_some_and(|i| i.glass)
+        {
+            workspace.isolation = before;
+        }
+    }
+
+    fn close(&mut self, workspace: &mut Workspace) {
+        self.look_away(workspace);
         if let Some(job) = self.job.take() {
             job.stop.store(true, Ordering::Relaxed);
         }
         self.open = false;
         self.chosen = None;
     }
+}
+
+/// Neither of the two has changed since the check.
+fn as_checked(same: &[bool], clash: &Clash) -> bool {
+    [clash.a, clash.b]
+        .iter()
+        .all(|&k| same.get(k).copied().unwrap_or(false))
 }
 
 enum Ask {
@@ -76,9 +101,37 @@ impl ShapeItApp {
             })
     }
 
+    /// Tells a body from what it was before a change.
+    fn shape_key(&self, id: StepId) -> Option<u64> {
+        let m = self.workspace.built.mass.get(&id)?;
+        let numbers = [m.volume, m.area].into_iter();
+        let numbers = numbers.chain(m.centroid).chain(m.min).chain(m.max);
+        Some(numbers.fold(0, |key: u64, n| {
+            key.wrapping_mul(31).wrapping_add(n.to_bits())
+        }))
+    }
+
+    fn body_shown(&self, id: StepId) -> bool {
+        let looks = &self.workspace.document().looks;
+        !looks.get(&id).is_some_and(|l| l.hidden) && !self.workspace.left_out(id)
+    }
+
+    /// Which checked bodies are still what they were, and whether the list
+    /// answers for everything that is shown. Hiding a part to see another
+    /// takes nothing from it.
+    fn still_true(&self, checked: &Checked) -> (Vec<bool>, bool) {
+        let same: Vec<bool> = (checked.bodies.iter().zip(&checked.shapes))
+            .map(|(id, shape)| shape.is_some() && *shape == self.shape_key(*id))
+            .collect();
+        let whole = same.iter().all(|s| *s)
+            && (self.workspace.built.bodies.keys())
+                .all(|id| checked.bodies.binary_search(id).is_ok() || !self.body_shown(*id));
+        (same, whole)
+    }
+
     pub(crate) fn open_clashes(&mut self, ctx: &egui::Context) {
         if self.clash.open {
-            self.clash.close();
+            self.clash.close(&mut self.workspace);
             return;
         }
         // The cards share a corner of the view.
@@ -88,8 +141,7 @@ impl ShapeItApp {
         self.subd.open = false;
         self.strength.open = false;
         self.clash.open = true;
-        let revision = self.built_key();
-        if (self.clash.checked.as_ref()).is_none_or(|c| c.revision != revision) {
+        if (self.clash.checked.as_ref()).is_none_or(|c| !self.still_true(c).1) {
             self.check_clashes(ctx);
         }
     }
@@ -99,15 +151,13 @@ impl ShapeItApp {
         if let Some(job) = self.clash.job.take() {
             job.stop.store(true, Ordering::Relaxed);
         }
-        let looks = &self.workspace.document().looks;
+        self.clash.look_away(&mut self.workspace);
         let shown: BTreeMap<StepId, _> = (self.workspace.built.bodies.iter())
-            .filter(|(id, _)| {
-                !looks.get(id).is_some_and(|l| l.hidden) && !self.workspace.left_out(**id)
-            })
+            .filter(|(id, _)| self.body_shown(**id))
             .map(|(id, body)| (*id, body.clone()))
             .collect();
-        let revision = self.built_key();
         let bodies: Vec<StepId> = shown.keys().copied().collect();
+        let shapes = bodies.iter().map(|id| self.shape_key(*id)).collect();
         let (send, answer) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let (stopped, waker) = (stop.clone(), ctx.clone());
@@ -123,7 +173,7 @@ impl ShapeItApp {
         self.clash.checked = None;
         self.clash.chosen = None;
         self.clash.job = Some(Job {
-            revision,
+            shapes,
             bodies,
             answer,
             stop,
@@ -141,19 +191,20 @@ impl ShapeItApp {
             || self.subd.open
             || self.strength.open
         {
-            self.clash.close();
+            self.clash.close(&mut self.workspace);
             return;
         }
         if let Some(job) = &self.clash.job {
             match job.answer.try_recv() {
                 Ok((clashes, joints)) => {
                     let checked = Checked {
-                        revision: job.revision,
+                        shapes: job.shapes.clone(),
                         bodies: job.bodies.clone(),
                         clashes,
                         joints,
                     };
                     self.clash.checked = Some(checked);
+                    self.clash.new_list = true;
                     self.clash.job = None;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.clash.job = None,
@@ -161,12 +212,16 @@ impl ShapeItApp {
             }
         }
         let palette = self.palette(ctx);
-        let fresh = (self.clash.checked.as_ref()).is_some_and(|c| c.revision == self.built_key());
-        self.draw_clash(ctx, viewport, &palette, fresh);
-        match self.clash_contents(ctx, viewport, &palette, fresh) {
+        let (same, whole) = (self.clash.checked.as_ref())
+            .map(|c| self.still_true(c))
+            .unwrap_or_default();
+        self.draw_clash(ctx, viewport, &palette, &same);
+        let ask = self.clash_contents(ctx, viewport, &palette, &same, whole);
+        self.clash.new_list = false;
+        match ask {
             Some(Ask::Check) => self.check_clashes(ctx),
             Some(Ask::Look(k)) => self.look_at_clash(k),
-            Some(Ask::Close) => self.clash.close(),
+            Some(Ask::Close) => self.clash.close(&mut self.workspace),
             None => {}
         }
     }
@@ -176,7 +231,8 @@ impl ShapeItApp {
         ctx: &egui::Context,
         viewport: egui::Rect,
         palette: &Palette,
-        fresh: bool,
+        same: &[bool],
+        whole: bool,
     ) -> Option<Ask> {
         let tr = &self.tr;
         let document = self.workspace.document();
@@ -209,7 +265,7 @@ impl ShapeItApp {
                         .unwrap_or_default()
                 };
                 let found = &checked.clashes.found;
-                if !fresh {
+                if !whole {
                     caption(ui, palette, tr.tr("clash-stale"));
                 }
                 let joint = |k: usize| checked.joints.get(k).copied().unwrap_or(false);
@@ -238,12 +294,17 @@ impl ShapeItApp {
                     let row = egui::Button::selectable(self.clash.chosen == Some(k), text)
                         .wrap()
                         .min_size(egui::vec2(ui.available_width(), 0.0));
-                    if ui.add_enabled(fresh, row).clicked() {
+                    if ui.add_enabled(as_checked(same, clash), row).clicked() {
                         ask = Some(Ask::Look(k));
                     }
                 };
-                egui::ScrollArea::vertical()
-                    .max_height((viewport.height() - 190.0).max(80.0))
+                let mut list = egui::ScrollArea::vertical();
+                if self.clash.new_list {
+                    list = list.vertical_scroll_offset(0.0);
+                }
+                list
+                    // Below it go the button and two lines of small print.
+                    .max_height((viewport.bottom() - ui.cursor().top() - 125.0).max(80.0))
                     .show(ui, |ui| {
                         for k in (0..found.len()).filter(|&k| !joint(k)) {
                             row(ui, k);
@@ -291,6 +352,17 @@ impl ShapeItApp {
         let middle = (lo + hi) / 2.0;
         self.workspace.select(pair[0], false);
         self.workspace.select(pair[1], true);
+        // Whatever stands round the place would hide it.
+        let keep: BTreeSet<StepId> = pair.into_iter().flatten().collect();
+        let pair_alone = Isolation {
+            keep,
+            ghost: false,
+            glass: true,
+        };
+        let before = self.workspace.isolation.replace(pair_alone);
+        if self.clash.before.is_none() || before.as_ref().is_none_or(|i| !i.glass) {
+            self.clash.before = Some(before);
+        }
         self.viewport.frame_all(Some((
             middle - DVec3::splat(half),
             middle + DVec3::splat(half),
@@ -304,9 +376,9 @@ impl ShapeItApp {
         ctx: &egui::Context,
         viewport: egui::Rect,
         palette: &Palette,
-        fresh: bool,
+        same: &[bool],
     ) {
-        let Some(clash) = self.chosen_clash().filter(|_| fresh) else {
+        let Some(clash) = self.chosen_clash().filter(|c| as_checked(same, c)) else {
             return;
         };
         let Some((rect, _)) = self.viewport.last else {
