@@ -1815,10 +1815,14 @@ impl ShapeItApp {
             }
         }
         self.viewport.moved = self.live.as_ref().map(|(body, _, matrix)| {
-            (
-                canvas::key(*body, canvas::BODY),
-                matrix.as_mat4().to_cols_array_2d(),
-            )
+            // Its children go along, as they will in the step.
+            let family = self.workspace.document().family(&[*body]);
+            shapeit_render::viewport::Moved {
+                bodies: (family.into_iter())
+                    .map(|id| canvas::key(id, canvas::BODY))
+                    .collect(),
+                matrix: matrix.as_mat4().to_cols_array_2d(),
+            }
         });
         self.viewport.manipulator_free = self.feature.as_ref().is_none_or(|card| {
             use feature_card::Kind;

@@ -276,9 +276,22 @@ pub fn command(document: &Document, name: &str, args: &Value) -> Result<Command,
             source,
         });
     }
+    let mut operation = operation(document, name, args)?;
+    // Children go along with what is moved.
+    if let Some(bodies) = crate::family::carried(&mut operation) {
+        *bodies = document.family(bodies);
+    }
+    if let Operation::Mate { bodies, mates } = &operation
+        && mates.iter().any(|m| bodies.contains(&m.to))
+    {
+        return Err(CommandError::new(
+            "bad_argument",
+            "a part cannot be mated to one that moves with it",
+        ));
+    }
     Ok(Command {
         replaces: None,
-        operation: operation(document, name, args)?,
+        operation,
         details: Value::Null,
         source,
     })

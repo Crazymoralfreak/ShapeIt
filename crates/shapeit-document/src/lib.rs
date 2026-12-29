@@ -10,6 +10,7 @@ pub mod commands;
 pub mod datums;
 pub mod design_table;
 pub mod drawing;
+mod family;
 pub mod features;
 pub mod file;
 pub mod fix;

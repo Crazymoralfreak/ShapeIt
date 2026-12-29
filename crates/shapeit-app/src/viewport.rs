@@ -106,7 +106,7 @@ pub struct ViewportPanel {
     /// No card is open that the manipulator would cut across.
     pub manipulator_free: bool,
     /// The picture of a body dragged and where it is drawn meanwhile.
-    pub moved: Option<(u64, [[f32; 4]; 4])>,
+    pub moved: Option<shapeit_render::viewport::Moved>,
     /// Where the islands of buttons stand, from the settings.
     pub(crate) filter_slot: Slot,
     pub(crate) switch_slot: Slot,
@@ -1713,7 +1713,7 @@ impl ViewportPanel {
                 .set_environment(&render.device, &render.queue, &env.1);
             gpu.environment = env.0;
         }
-        gpu.viewport.set_moved(&render.queue, self.moved);
+        gpu.viewport.set_moved(&render.queue, self.moved.clone());
         gpu.viewport.render(&render.device, &render.queue, scene);
         let generation = gpu.viewport.generation();
         let view = gpu.viewport.view()?;

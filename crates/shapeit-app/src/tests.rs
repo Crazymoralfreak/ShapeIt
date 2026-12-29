@@ -4843,6 +4843,16 @@ fn a_join_from_the_ground_plane_takes_the_body_it_touches() {
     let want = 9000.0 + std::f64::consts::PI * 25.0 * 8.0;
     assert!((volume - want).abs() < 5.0, "{volume}");
 
+    // Escape closes the open list, not the card with it.
+    let at = field(&h);
+    click_at(&mut h, at);
+    settle(&mut h);
+    assert!(egui::Popup::is_any_open(&h.ctx));
+    h.key_press(egui::Key::Escape);
+    settle(&mut h);
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+    assert!(h.state().feature.is_some(), "the card went with the list");
+
     // Any other body it meets can be picked instead, and stays picked.
     let other = {
         let card = h.state().feature.as_ref().unwrap();
@@ -9874,4 +9884,186 @@ fn what_is_typed_right_after_a_click_waits_for_the_field_to_take_it() {
     h.input_mut().events.append(&mut input.events);
     h.run_steps(3);
     assert_eq!(h.state().feature.as_ref().unwrap().distance, "12");
+}
+
+fn drop_row(h: &mut Harness<'static, ShapeItApp>, what: &str, onto: &str) {
+    let at = |h: &Harness<'static, ShapeItApp>, label: &str| h.get_by_label(label).rect().center();
+    let (from, to) = (at(h, what), at(h, onto));
+    let press = |h: &mut Harness<'static, ShapeItApp>, pos: egui::Pos2, pressed: bool| {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    };
+    h.event(egui::Event::PointerMoved(from));
+    h.step();
+    press(h, from, true);
+    for k in 1..=4 {
+        h.event(egui::Event::PointerMoved(
+            from + (to - from) * (k as f32 / 4.0),
+        ));
+        h.step();
+    }
+    press(h, to, false);
+    settle(h);
+}
+
+/// Boxes "A", "B" and so on in a row.
+fn named_boxes(
+    h: &mut Harness<'static, ShapeItApp>,
+    names: &[&str],
+) -> Vec<shapeit_document::StepId> {
+    let mut ids = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let c = shapeit_document::commands::command(
+            h.state().workspace.document(),
+            "model.box",
+            &serde_json::json!({"size": [10, 10, 10], "at": [i * 20, 0, 0]}),
+        )
+        .unwrap();
+        ids.push(h.state_mut().workspace.change("box", |d| {
+            let id = shapeit_document::commands::apply(d, c);
+            d.look_mut(id).name = (*name).to_owned();
+            id
+        }));
+    }
+    settle(h);
+    ids
+}
+
+#[test]
+fn a_body_dropped_on_another_goes_along_with_it() {
+    use shapeit_document::Operation;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ids = named_boxes(&mut h, &["Block", "Head", "Valve"]);
+    drop_row(&mut h, "Head", "Block");
+    drop_row(&mut h, "Valve", "Head");
+    let parents = h.state().workspace.document().parents();
+    assert_eq!(parents.get(&ids[1]), Some(&ids[0]));
+    assert_eq!(parents.get(&ids[2]), Some(&ids[1]));
+    // The parent on its own child is refused.
+    drop_row(&mut h, "Block", "Valve");
+    assert_eq!(h.state().workspace.document().parents(), parents);
+    // The children stand further in, below it.
+    let left = |h: &Harness<'static, ShapeItApp>, n: &str| h.get_by_label(n).rect().left();
+    assert!(left(&h, "Block") < left(&h, "Head") && left(&h, "Head") < left(&h, "Valve"));
+
+    // Moved in the card, the block takes both along; one undo puts all back.
+    h.get_by_label("Block").click();
+    settle(&mut h);
+    let steps = h.state().workspace.document().steps.len();
+    h.state_mut().start_move();
+    settle(&mut h);
+    h.state_mut()
+        .feature_action(crate::feature_card::CardAction::Apply);
+    settle(&mut h);
+    let Operation::Move { bodies, .. } = &h.state().workspace.document().steps[steps].operation
+    else {
+        panic!()
+    };
+    assert_eq!(*bodies, ids);
+    h.state_mut().workspace.undo();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().steps.len(), steps);
+
+    // Folded, they are not in the list; parted, it stands by itself.
+    h.get_by_label("Fold: Block").click();
+    settle(&mut h);
+    assert!(h.query_by_label("Head").is_none());
+    h.get_by_label("Unfold: Block").click();
+    settle(&mut h);
+    h.get_by_label("Head").click_secondary();
+    settle(&mut h);
+    h.get_by_label("Part from its parent").click();
+    settle(&mut h);
+    let parents = h.state().workspace.document().parents();
+    assert_eq!(parents.len(), 1, "the valve stays under the head");
+    assert_eq!(parents.get(&ids[2]), Some(&ids[1]));
+}
+
+#[test]
+fn a_selection_is_put_under_a_body_and_in_a_group_from_the_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ids = named_boxes(&mut h, &["Block", "Bolt", "Nut", "Pump"]);
+    let pick = |h: &mut Harness<'static, ShapeItApp>, some: &[shapeit_document::StepId]| {
+        h.state_mut().workspace.select(None, false);
+        for id in some {
+            h.state_mut().workspace.select(Some(*id), true);
+        }
+        settle(h);
+    };
+    pick(&mut h, &ids[..3]);
+    h.get_by_label("Block").click_secondary();
+    settle(&mut h);
+    h.get_by_label_contains("Make the selected children of")
+        .click();
+    settle(&mut h);
+    assert_eq!(h.state().workspace.document().parents().len(), 2);
+    // A new group asks for its name at once; the children come with the
+    // block.
+    pick(&mut h, &ids[..1]);
+    h.get_by_label("Block").click_secondary();
+    settle(&mut h);
+    h.get_by_label("Group together").click();
+    settle(&mut h);
+    assert!(h.state().objects_ui.renaming());
+    for c in "Body group".chars() {
+        h.event(egui::Event::Text(c.to_string()));
+    }
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    h.get_by_label("Body group").click_secondary();
+    settle(&mut h);
+    h.get_by_label("Select the whole group").click();
+    settle(&mut h);
+    let mut picked = h.state().workspace.selection.to_vec();
+    picked.sort();
+    assert_eq!(picked, ids[..3]);
+    assert_eq!(h.state().workspace.document().parents().len(), 2);
+    // Grouped by itself, a child leaves its parent.
+    pick(&mut h, &[]);
+    drop_row(&mut h, "Nut", "Body group");
+    assert_eq!(h.state().workspace.document().parents().len(), 1);
+}
+
+#[test]
+fn a_size_with_a_sign_is_drawn_its_way_wherever_the_pointer_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(&ctx, CommandId::NewSketch);
+    settle(&mut h);
+    h.run();
+    h.key_press(egui::Key::R);
+    h.step();
+    let centre = h.state().viewport.last.as_ref().unwrap().0.center();
+    // The pointer is to the lower right of the zero point.
+    h.event(egui::Event::PointerMoved(centre + egui::vec2(200.0, 150.0)));
+    h.step();
+    for text in ["0;0", "-30;+20"] {
+        for c in text.chars() {
+            h.event(egui::Event::Text(c.to_string()));
+        }
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+    }
+    let shapeit_document::Operation::Sketch { sketch } =
+        &h.state().workspace.document().steps[0].operation
+    else {
+        panic!()
+    };
+    assert_eq!(sketch.curves.len(), 4);
+    let all: Vec<[f64; 2]> = sketch.points.iter().map(|p| p.at).collect();
+    let low = all
+        .iter()
+        .fold([f64::MAX; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+    let high = all
+        .iter()
+        .fold([f64::MIN; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
+    assert_eq!((low, high), ([-30.0, 0.0], [0.0, 20.0]));
 }

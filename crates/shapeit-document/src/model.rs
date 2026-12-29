@@ -457,6 +457,9 @@ pub struct BodyLook {
     /// Group in the list of objects; empty: none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,
+    /// The body this one goes along with when that is moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<StepId>,
     /// The material's id (plan phase 9); empty: the default one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub material: String,

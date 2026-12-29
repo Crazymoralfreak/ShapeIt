@@ -195,7 +195,14 @@ pub fn refresh(document: &mut Document) {
             continue;
         }
         match crate::commands::command(&snapshot, &source.command, &source.args) {
-            Ok(c) => {
+            Ok(mut c) => {
+                // The step takes along what it took when it was made, not
+                // what has been linked since.
+                if let Some(now) = crate::family::carried(&mut c.operation)
+                    && let Some(then) = crate::family::carried(&mut step.operation)
+                {
+                    now.clone_from(then);
+                }
                 step.operation = c.operation;
                 step.binding_error = None;
             }

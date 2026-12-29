@@ -185,6 +185,10 @@ impl ShapeItApp {
                 self.workspace.redo();
             }
             CommandId::Delete if self.sketch.is_some() => self.sketch_delete(),
+            // An open list is closed first, not the card it belongs to.
+            CommandId::Cancel if egui::Popup::is_any_open(ctx) => {
+                egui::Popup::close_all(ctx);
+            }
             CommandId::Cancel if self.ruler && self.sketch.is_none() => {
                 self.ruler = false;
             }
@@ -902,6 +906,9 @@ impl ShapeItApp {
                 self.take_name();
             }
         });
+        if let Some(links) = self.links_of(body) {
+            ui.label(egui::RichText::new(links).small());
+        }
         if self.workspace.built.faceted.contains(&body) {
             ui.label(egui::RichText::new(self.tr.tr("body-faceted")).small())
                 .on_hover_text(self.tr.tr("body-faceted-why"));
@@ -1003,7 +1010,9 @@ impl ShapeItApp {
             let delta = [0, 1, 2].map(|i| place[i] - was[i]);
             // Later steps know its faces by where they are: the body is
             // then moved after them, not built elsewhere.
-            let by_move = held_on && delta != [0.0; 3];
+            // So is one with children, which go along.
+            let family = self.workspace.document().family(&[body]);
+            let by_move = (held_on || family.len() > 1) && delta != [0.0; 3];
             let at = if by_move {
                 at
             } else {
@@ -1018,12 +1027,12 @@ impl ShapeItApp {
                 }
                 if let Some(Operation::Move { bodies, offset }) =
                     d.steps.last_mut().map(|s| &mut s.operation)
-                    && *bodies == [body]
+                    && *bodies == family
                 {
                     *offset = [0, 1, 2].map(|i| offset[i] + delta[i]);
                 } else {
                     d.push(Operation::Move {
-                        bodies: vec![body],
+                        bodies: family,
                         offset: delta,
                     });
                 }

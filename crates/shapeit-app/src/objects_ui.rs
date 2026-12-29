@@ -1,8 +1,10 @@
 //! The "Objects" tree: bodies, sketches and construction geometry, in
-//! groups. A row is picked by a click, renamed by a double click or F2,
-//! carried into a group by dragging, and has the rest in its menu.
+//! groups. Under a body stand the bodies that go along with it and the
+//! sketches it was made of. A row is picked by a click, renamed by a double
+//! click or F2, carried into a group or onto its parent by dragging, and
+//! has the rest in its menu.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{self, RichText};
 use shapeit_document::{Document, Operation, StepId};
@@ -21,6 +23,73 @@ pub struct ObjectsUi {
     /// The bodies as the list showed them this frame, top to bottom: what a
     /// click with Shift takes a run of.
     listed: Vec<StepId>,
+    /// Who stands under whom, and the revision of the document it was
+    /// found for.
+    tree: (Option<u64>, Tree),
+    /// How many bodies there were then.
+    bodies: usize,
+    /// The branches not as they are at first: those of bodies are open, of
+    /// sketches alone folded.
+    turned: BTreeSet<Branch>,
+}
+
+/// What stands under each body.
+#[derive(Clone, Default)]
+struct Tree {
+    parents: BTreeMap<StepId, StepId>,
+    children: BTreeMap<StepId, Vec<StepId>>,
+    sketches: BTreeMap<StepId, Vec<StepId>>,
+}
+
+impl Tree {
+    /// `shown`: the bodies there are rows for.
+    fn of(document: &Document, shown: &[(StepId, Kind)]) -> Self {
+        let mut tree = Tree::default();
+        let bodies: BTreeSet<StepId> = (shown.iter())
+            .filter(|(_, k)| *k == Kind::Body)
+            .map(|r| r.0)
+            .collect();
+        for (child, parent) in document.parents() {
+            if bodies.contains(&child) && bodies.contains(&parent) {
+                tree.parents.insert(child, parent);
+                tree.children.entry(parent).or_default().push(child);
+            }
+        }
+        for (id, _) in shown.iter().filter(|(_, k)| *k == Kind::Sketch) {
+            let own = document.looks.get(id).is_some_and(|l| !l.folder.is_empty());
+            if let Some((_, body)) = made_of(document, *id).filter(|_| !own)
+                && bodies.contains(&body)
+            {
+                tree.sketches.entry(body).or_default().push(*id);
+            }
+        }
+        tree
+    }
+
+    /// The body `id` stands under at the top.
+    fn root(&self, mut id: StepId) -> StepId {
+        while let Some(parent) = self.parents.get(&id) {
+            id = *parent;
+        }
+        id
+    }
+
+    /// `id` and every body under it, as they are listed.
+    fn branch(&self, id: StepId) -> Vec<StepId> {
+        let mut all = vec![id];
+        for child in self.children.get(&id).into_iter().flatten() {
+            all.extend(self.branch(*child));
+        }
+        all
+    }
+}
+
+/// A part of the tree that folds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Branch {
+    Body(StepId),
+    /// The sketches of a body that has children too.
+    Sketches(StepId),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +117,10 @@ enum Do {
     Pinned(Vec<StepId>, bool),
     SeeThrough(Vec<StepId>, bool),
     Group(Vec<StepId>, String),
+    /// Bodies put under another, or parted from theirs.
+    Parent(Vec<StepId>, Option<StepId>),
+    Select(Vec<StepId>),
+    Turn(Branch),
     Sketch(StepId),
     Delete(Vec<StepId>),
 }
@@ -214,6 +287,10 @@ fn eye_key(hidden: bool) -> &'static str {
     if hidden { "body-show" } else { "body-hide" }
 }
 
+fn fold_key(open: bool) -> &'static str {
+    if open { "object-fold" } else { "object-unfold" }
+}
+
 fn freeze_key(frozen: bool) -> &'static str {
     match frozen {
         true => "object-unfreeze",
@@ -269,6 +346,32 @@ fn kind_icon(ui: &mut egui::Ui, kind: Kind, ink: egui::Color32) {
         ]),
         Kind::Axis => line(&[(0.05, 0.95), (0.95, 0.05)]),
     }
+}
+
+/// How far each level of the tree stands in from the one above, and the
+/// width of the triangle that folds a branch.
+const INDENT: f32 = 14.0;
+const FOLD: f32 = 12.0;
+
+/// The triangle that folds a branch; whether it was clicked.
+fn triangle(ui: &mut egui::Ui, open: bool, ink: egui::Color32, spoken: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(FOLD, 16.0), egui::Sense::click());
+    let ink = if response.hovered() {
+        ui.visuals().strong_text_color()
+    } else {
+        ink
+    };
+    let turn = egui::emath::Rot2::from_angle(if open {
+        std::f32::consts::FRAC_PI_2
+    } else {
+        0.0
+    });
+    let points = [(-2.0, -4.0), (3.0, 0.0), (-2.0, 4.0)]
+        .map(|(x, y)| rect.center() + turn * egui::vec2(x, y));
+    let fill = egui::Shape::convex_polygon(points.to_vec(), ink, egui::Stroke::NONE);
+    ui.painter().add(fill);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, spoken));
+    response.on_hover_text(spoken).clicked()
 }
 
 /// A flag of a row: a lock for fixed in place, a flake for frozen.
@@ -334,6 +437,22 @@ impl ShapeItApp {
         rows
     }
 
+    /// What the body picked goes along with, and how many go along with it.
+    pub(crate) fn links_of(&self, id: StepId) -> Option<String> {
+        let tree = &self.objects_ui.tree.1;
+        let under = tree.branch(id).len() - 1;
+        let parent = tree.parents.get(&id).map(|p| {
+            let name = self.object_name(*p);
+            self.tr.tr_args("object-parent-is", &[("name", &name)])
+        });
+        let children = (under > 0).then(|| {
+            let count = under.to_string();
+            self.tr.tr_args("object-children", &[("count", &count)])
+        });
+        let lines: Vec<String> = parent.into_iter().chain(children).collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
     /// Starts renaming the object last picked (F2).
     pub(crate) fn rename_picked(&mut self) {
         let id = self
@@ -355,9 +474,22 @@ impl ShapeItApp {
         }
         self.objects_ui.listed.clear();
         let mut wanted = Vec::new();
+        let revision = Some(self.workspace.editor.revision());
+        let bodies = self.workspace.built.meshes.len();
+        if self.objects_ui.tree.0 != revision || self.objects_ui.bodies != bodies {
+            let tree = Tree::of(self.workspace.document(), &rows);
+            self.objects_ui.tree = (revision, tree);
+            self.objects_ui.bodies = bodies;
+        }
+        let tree = std::mem::take(&mut self.objects_ui.tree.1);
+        let placed: BTreeSet<StepId> = tree.sketches.values().flatten().copied().collect();
         let mut groups: BTreeMap<String, Vec<(StepId, Kind)>> = BTreeMap::new();
         let mut loose = Vec::new();
         for (id, kind) in rows {
+            // These are listed under their body.
+            if tree.parents.contains_key(&id) || placed.contains(&id) {
+                continue;
+            }
             let folder = self
                 .workspace
                 .document()
@@ -372,7 +504,7 @@ impl ShapeItApp {
             }
         }
         for (group, members) in &groups {
-            self.group_rows(ui, palette, group, members, &mut wanted);
+            self.group_rows(ui, palette, group, members, &tree, &mut wanted);
         }
         // Dropping among the loose rows takes an object out of its group.
         let loose_rows = ui.scope(|ui| {
@@ -397,16 +529,87 @@ impl ShapeItApp {
                     .default_open(true)
                     .show(ui, |ui| {
                         for &(id, kind) in of_kind {
-                            self.object_row(ui, palette, id, kind, &mut wanted);
+                            self.branch_rows(ui, palette, (id, kind), 0, &tree, &mut wanted);
                         }
                     });
             }
         });
         if let Some(id) = loose_rows.response.dnd_release_payload::<StepId>() {
-            wanted.push(Do::Group(vec![*id], String::new()));
+            wanted.push(Do::Group(self.dragged(*id), String::new()));
         }
+        self.objects_ui.tree.1 = tree;
         for action in wanted {
             self.object_action(action);
+        }
+    }
+
+    /// What a drag of the row `id` carries: the whole selection when the
+    /// row is in it.
+    fn dragged(&self, id: StepId) -> Vec<StepId> {
+        if self.workspace.selection.contains(&id) {
+            self.workspace.selection.clone()
+        } else {
+            vec![id]
+        }
+    }
+
+    /// Whether a branch is unfolded; `open`: whether it is at first.
+    fn unfolded(&self, branch: Branch, open: bool) -> bool {
+        self.objects_ui.turned.contains(&branch) != open
+    }
+
+    /// A row and all that stands under it.
+    fn branch_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        (id, kind): (StepId, Kind),
+        depth: usize,
+        tree: &Tree,
+        wanted: &mut Vec<Do>,
+    ) {
+        let children = tree.children.get(&id).map_or(&[][..], Vec::as_slice);
+        let sketches = tree.sketches.get(&id).map_or(&[][..], Vec::as_slice);
+        let whole = Branch::Body(id);
+        // The sketch being drawn is in sight whatever is folded.
+        let drawn = (self.sketch.as_ref()).is_some_and(|m| sketches.contains(&m.step));
+        let open = self.unfolded(whole, !children.is_empty()) || drawn;
+        let fold = (!children.is_empty() || !sketches.is_empty()).then_some((whole, open));
+        self.object_row(ui, palette, (id, kind), (depth, fold), tree, wanted);
+        if !open {
+            return;
+        }
+        for &child in children {
+            self.branch_rows(ui, palette, (child, Kind::Body), depth + 1, tree, wanted);
+        }
+        let mut below = depth + 1;
+        if !children.is_empty() && !sketches.is_empty() {
+            let own = Branch::Sketches(id);
+            let open = self.unfolded(own, false) || drawn;
+            let title = self
+                .tr
+                .tr_args("object-sketches", &[("count", &sketches.len().to_string())]);
+            let spoken = format!("{title}: {}", self.object_name(id));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.add_space(INDENT * below as f32);
+                let mut turned = triangle(ui, open, palette.text_muted, &spoken);
+                let text = RichText::new(title).small().color(palette.text_muted);
+                turned |= ui
+                    .add(egui::Label::new(text).sense(egui::Sense::click()))
+                    .clicked();
+                if turned {
+                    wanted.push(Do::Turn(own));
+                }
+            });
+            if !open {
+                return;
+            }
+            below += 1;
+        }
+        for &sketch in sketches {
+            let row = (sketch, Kind::Sketch);
+            self.object_row(ui, palette, row, (below, None), tree, wanted);
         }
     }
 
@@ -416,23 +619,37 @@ impl ShapeItApp {
         palette: &Palette,
         group: &str,
         members: &[(StepId, Kind)],
+        tree: &Tree,
         wanted: &mut Vec<Do>,
     ) {
-        let ids: Vec<StepId> = members.iter().map(|m| m.0).collect();
+        let ids: Vec<StepId> = members.iter().flat_map(|m| tree.branch(m.0)).collect();
+        let bodies: Vec<StepId> = (members.iter())
+            .filter(|(_, k)| *k == Kind::Body)
+            .flat_map(|m| tree.branch(m.0))
+            .collect();
         if matches!(&self.objects_ui.rename, Some((Renamed::Group(g), ..)) if g == group) {
             self.rename_field(ui, wanted);
         }
         let rows = ui.scope(|ui| {
             ui.set_width(ui.available_width());
-            let header = egui::CollapsingHeader::new(RichText::new(group).strong())
+            let title = format!("{group}  ·  {}", ids.len());
+            let header = egui::CollapsingHeader::new(RichText::new(title).strong())
                 .id_salt(("group", group))
                 .default_open(true)
                 .show(ui, |ui| {
                     for &(id, kind) in members {
-                        self.object_row(ui, palette, id, kind, wanted);
+                        self.branch_rows(ui, palette, (id, kind), 0, tree, wanted);
                     }
                 });
+            let spoken = group.to_owned();
+            header.header_response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, spoken.clone())
+            });
             header.header_response.context_menu(|ui| {
+                if !bodies.is_empty() && ui.button(self.tr.tr("group-select")).clicked() {
+                    wanted.push(Do::Select(bodies.clone()));
+                    ui.close();
+                }
                 if ui.button(self.tr.tr("body-rename")).clicked() {
                     wanted.push(Do::Rename(
                         Renamed::Group(group.to_owned()),
@@ -449,13 +666,14 @@ impl ShapeItApp {
                     ui.close();
                 }
                 if ui.button(self.tr.tr("group-dissolve")).clicked() {
-                    wanted.push(Do::Group(ids.clone(), String::new()));
+                    let own = members.iter().map(|m| m.0).collect();
+                    wanted.push(Do::Group(own, String::new()));
                     ui.close();
                 }
             });
         });
         if let Some(id) = rows.response.dnd_release_payload::<StepId>() {
-            wanted.push(Do::Group(vec![*id], group.to_owned()));
+            wanted.push(Do::Group(self.dragged(*id), group.to_owned()));
         }
     }
 
@@ -514,8 +732,9 @@ impl ShapeItApp {
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
-        id: StepId,
-        kind: Kind,
+        (id, kind): (StepId, Kind),
+        (depth, fold): (usize, Option<(Branch, bool)>),
+        tree: &Tree,
         wanted: &mut Vec<Do>,
     ) {
         if matches!(&self.objects_ui.rename, Some((Renamed::Object(o), ..)) if *o == id) {
@@ -523,12 +742,18 @@ impl ShapeItApp {
             return;
         }
         let name = self.object_name(id);
+        // Under its body a sketch does without that one's name.
+        let short = (kind == Kind::Sketch && depth > 0)
+            .then(|| name.split_once(": ").map(|(_, rest)| rest.to_owned()))
+            .flatten()
+            .unwrap_or_else(|| name.clone());
         let look = self.workspace.document().looks.get(&id);
         let hidden = look.is_some_and(|l| l.hidden);
         let frozen = look.is_some_and(|l| l.frozen);
         let pinned = look.is_some_and(|l| l.pinned);
         let clear = look.is_some_and(|l| l.see_through);
         let grouped = look.is_some_and(|l| !l.folder.is_empty());
+        let parent = tree.parents.get(&id).copied();
         let selected = match kind {
             Kind::Body => self.workspace.selection.contains(&id),
             Kind::Sketch => {
@@ -539,6 +764,18 @@ impl ShapeItApp {
         };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add_space(INDENT * depth as f32);
+            match fold {
+                Some((branch, open)) => {
+                    let spoken = format!("{}: {name}", self.tr.tr(fold_key(open)));
+                    if triangle(ui, open, palette.text_muted, &spoken) {
+                        wanted.push(Do::Turn(branch));
+                    }
+                }
+                None => {
+                    ui.add_space(FOLD);
+                }
+            }
             // Sketches are not drawn in the view, so they have no eye.
             if kind == Kind::Sketch {
                 ui.add_space(22.0);
@@ -567,7 +804,7 @@ impl ShapeItApp {
                     palette.text
                 },
             );
-            let mut text = RichText::new(&name);
+            let mut text = RichText::new(&short);
             if hidden {
                 text = text.color(palette.text_muted);
             }
@@ -587,6 +824,24 @@ impl ShapeItApp {
                 egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name)
             });
             response.dnd_set_drag_payload(id);
+            // Dropped on a body, another one goes along with it.
+            if kind == Kind::Body {
+                if response
+                    .dnd_hover_payload::<StepId>()
+                    .is_some_and(|from| !tree.branch(*from).contains(&id))
+                {
+                    let ring = egui::Stroke::new(1.5, palette.accent);
+                    let inside = egui::StrokeKind::Inside;
+                    ui.painter().rect_stroke(response.rect, 4.0, ring, inside);
+                    let tip = self.tr.tr_args("object-drop-child", &[("name", &name)]);
+                    response.show_tooltip_text(tip);
+                }
+                if let Some(from) = response.dnd_release_payload::<StepId>()
+                    && *from != id
+                {
+                    wanted.push(Do::Parent(self.dragged(*from), Some(id)));
+                }
+            }
             if kind == Kind::Body {
                 self.objects_ui.listed.push(id);
             }
@@ -613,6 +868,7 @@ impl ShapeItApp {
             response.context_menu(|ui| {
                 let tr = &self.tr;
                 let group = self.new_group_name();
+                let groups = self.group_names();
                 let mut item = |ui: &mut egui::Ui, text: String, action: Do| {
                     if ui.button(text).clicked() {
                         wanted.push(action);
@@ -648,7 +904,37 @@ impl ShapeItApp {
                     };
                     item(ui, text, Do::SeeThrough(those.clone(), !clear));
                 }
+                if kind == Kind::Body {
+                    let branch = tree.branch(id);
+                    if branch.len() > 1 {
+                        item(ui, tr.tr("object-select-branch"), Do::Select(branch));
+                    }
+                    let others: Vec<StepId> = those.iter().copied().filter(|b| *b != id).collect();
+                    if !others.is_empty() {
+                        let text = tr.tr_args("object-make-children", &[("name", &name)]);
+                        item(ui, text, Do::Parent(others, Some(id)));
+                    }
+                    if parent.is_some() {
+                        item(ui, tr.tr("object-part"), Do::Parent(those.clone(), None));
+                    }
+                }
                 item(ui, tr.tr("object-group"), Do::Group(those.clone(), group));
+                if !groups.is_empty() {
+                    ui.menu_button(tr.tr("object-to-group"), |ui| {
+                        for group in groups {
+                            if ui.button(&group).clicked() {
+                                wanted.push(Do::Group(those.clone(), group));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+                let mut item = |ui: &mut egui::Ui, text: String, action: Do| {
+                    if ui.button(text).clicked() {
+                        wanted.push(action);
+                        ui.close();
+                    }
+                };
                 if grouped {
                     let out = Do::Group(those.clone(), String::new());
                     item(ui, tr.tr("object-ungroup"), out);
@@ -663,6 +949,14 @@ impl ShapeItApp {
                 flag(ui, false, palette.text_muted, &self.tr.tr("object-pinned"));
             }
         });
+    }
+
+    fn group_names(&self) -> BTreeSet<String> {
+        let looks = self.workspace.document().looks.values();
+        looks
+            .map(|l| l.folder.clone())
+            .filter(|f| !f.is_empty())
+            .collect()
     }
 
     fn new_group_name(&self) -> String {
@@ -725,11 +1019,35 @@ impl ShapeItApp {
                     return;
                 }
                 let label = self.tr.tr("object-group");
+                // Its name is asked for at once.
+                if !folder.is_empty() && !self.group_names().contains(&folder) {
+                    let what = Renamed::Group(folder.clone());
+                    self.objects_ui.rename = Some((what, folder.clone(), false));
+                }
+                let parents = self.objects_ui.tree.1.parents.clone();
                 self.workspace.change(&label, |d| {
-                    for id in ids {
+                    for &id in &ids {
                         d.look_mut(id).folder = folder.clone();
+                        // Out of its parent's branch, unless that one is
+                        // carried over as well.
+                        if parents.get(&id).is_some_and(|p| !ids.contains(p)) {
+                            d.set_parent(id, None);
+                        }
                     }
                 });
+            }
+            Do::Parent(ids, parent) => self.link_bodies(ids, parent),
+            Do::Select(ids) => {
+                self.workspace.select(None, false);
+                for id in ids {
+                    self.workspace.select(Some(id), true);
+                }
+            }
+            Do::Turn(branch) => {
+                let turned = &mut self.objects_ui.turned;
+                if !turned.remove(&branch) {
+                    turned.insert(branch);
+                }
             }
             Do::Sketch(id) => {
                 let plane = self
@@ -746,6 +1064,59 @@ impl ShapeItApp {
             }
             Do::Delete(ids) => self.delete_objects(ids),
         }
+    }
+
+    /// Puts bodies under `parent`, or parts them from theirs.
+    fn link_bodies(&mut self, ids: Vec<StepId>, parent: Option<StepId>) {
+        if self.refuse_read_only() {
+            return;
+        }
+        let tree = &self.objects_ui.tree.1;
+        // Sketches and planes do not move, so they go under nothing; a body
+        // whose own parent is carried over stays under that one.
+        let bodies: Vec<StepId> = (ids.iter().copied())
+            .filter(|id| self.workspace.built.meshes.contains_key(id) && Some(*id) != parent)
+            .filter(|id| !tree.parents.get(id).is_some_and(|p| ids.contains(p)))
+            .collect();
+        if bodies.is_empty() {
+            self.notices.push(self.tr.tr("object-only-bodies-link"));
+            return;
+        }
+        if let Some(parent) = parent
+            && bodies.iter().any(|id| tree.branch(*id).contains(&parent))
+        {
+            self.notices.push(self.tr.tr("object-own-child"));
+            return;
+        }
+        // Parted, a body stays in the group it was seen in.
+        let folder = |id: StepId| {
+            let root = tree.root(id);
+            let looks = &self.workspace.document().looks;
+            looks.get(&root).map_or(String::new(), |l| l.folder.clone())
+        };
+        let folders: Vec<String> = bodies.iter().map(|id| folder(*id)).collect();
+        let (label, note) = match parent {
+            Some(p) => (
+                self.tr.tr("object-link"),
+                self.tr.tr_args(
+                    "object-linked",
+                    &[
+                        ("count", &bodies.len().to_string()),
+                        ("name", &self.object_name(p)),
+                    ],
+                ),
+            ),
+            None => (self.tr.tr("object-part"), self.tr.tr("object-parted")),
+        };
+        self.workspace.change(&label, |d| {
+            for (id, folder) in bodies.iter().zip(folders) {
+                d.set_parent(*id, parent);
+                if parent.is_none() {
+                    d.look_mut(*id).folder = folder;
+                }
+            }
+        });
+        self.offer_undo(note);
     }
 
     fn apply_name(&mut self, what: Renamed, name: &str) {

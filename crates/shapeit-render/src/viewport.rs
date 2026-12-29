@@ -131,6 +131,14 @@ pub struct Paint {
     pub edges: Vec<(Range<u32>, Option<[f32; 4]>)>,
 }
 
+/// Bodies shown moved by one matrix (columns), by the ids they were
+/// uploaded with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moved {
+    pub bodies: Vec<u64>,
+    pub matrix: [[f32; 4]; 4],
+}
+
 /// How a face is filled besides its colour: comparisons tell new from
 /// changed and removed by pattern too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -377,7 +385,7 @@ pub struct Viewport {
     bodies: HashMap<u64, GpuBody>,
     plan: Option<Plan>,
     /// The body shown elsewhere than it was built, and where.
-    moved: Option<(u64, [[f32; 4]; 4])>,
+    moved: Option<Moved>,
     stay: wgpu::Buffer,
     go: wgpu::Buffer,
     uniforms: wgpu::Buffer,
@@ -732,15 +740,14 @@ impl Viewport {
         self.drawn = None;
     }
 
-    /// Shows the body uploaded as `body` moved by `matrix` (columns), for a
-    /// drag to be seen before the model is made anew; `None` puts every
-    /// body where it was built.
-    pub fn set_moved(&mut self, queue: &wgpu::Queue, moved: Option<(u64, [[f32; 4]; 4])>) {
+    /// Shows some bodies moved, for a drag to be seen before the model is
+    /// made anew; `None` puts every body where it was built.
+    pub fn set_moved(&mut self, queue: &wgpu::Queue, moved: Option<Moved>) {
         if self.moved == moved {
             return;
         }
-        if let Some((_, matrix)) = &moved {
-            queue.write_buffer(&self.go, 0, bytemuck::cast_slice(matrix));
+        if let Some(moved) = &moved {
+            queue.write_buffer(&self.go, 0, bytemuck::cast_slice(&moved.matrix));
         }
         self.moved = moved;
         self.drawn = None;
@@ -748,8 +755,8 @@ impl Viewport {
 
     /// The matrix `body` is drawn with.
     fn place(&self, body: u64) -> wgpu::BufferSlice<'_> {
-        match self.moved {
-            Some((moved, _)) if moved == body => self.go.slice(..),
+        match &self.moved {
+            Some(moved) if moved.bodies.contains(&body) => self.go.slice(..),
             _ => self.stay.slice(..),
         }
     }

@@ -1009,13 +1009,15 @@ impl SketchMode {
 
     /// Numbers typed and Enter: the next spot, as far along the pointer's
     /// direction as typed (a length, a radius, `width;height`), or at the
-    /// coordinates typed (`x;y`).
+    /// coordinates typed (`x;y`). A sign before a width or a height says
+    /// the way itself, wherever the pointer is.
     fn apply_typed(&mut self, sketch: &Sketch, pointer: Option<[f64; 2]>) -> Option<SketchAction> {
         let scale = self.units.millimetres();
         let numbers: Vec<f64> = read_typed(&self.typed)?
             .into_iter()
             .map(|n| n * scale)
             .collect();
+        let signed = (self.typed.split(';')).any(|part| part.trim_start().starts_with(['+', '-']));
         self.typed.clear();
         if self.tool == Tool::Text {
             if let [x, y] = numbers.as_slice() {
@@ -1027,6 +1029,7 @@ impl SketchMode {
         let spot = match (numbers.as_slice(), last) {
             ([x, y], None) => [*x, *y],
             ([x, y], Some(_)) if self.tool != Tool::Rectangle => [*x, *y],
+            ([w, h], Some(from)) if signed => [from[0] + w, from[1] + h],
             ([w, h], Some(from)) => {
                 let toward = pointer.map_or([1.0, 1.0], |p| sub(p, from));
                 [
