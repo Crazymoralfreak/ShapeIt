@@ -7430,6 +7430,18 @@ fn a_thread_can_be_put_on_every_hole_like_the_picked_one() {
             .map(|s| &s.operation)
             .collect::<Vec<_>>()
     );
+    // Both have it now: neither is offered again beside the other.
+    let mesh = h.state().workspace.built.meshes[&plate].clone();
+    let wall = mesh
+        .face_roots()
+        .find(|&k| !mesh.face_info(k).flat)
+        .unwrap();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((plate, Part::Face(wall))), false);
+    h.state_mut().run_command(&ctx, CommandId::Thread);
+    settle(&mut h);
+    assert!(h.state().feature.as_ref().unwrap().like.is_empty());
 }
 
 #[test]

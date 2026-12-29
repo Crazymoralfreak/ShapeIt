@@ -55,6 +55,50 @@ impl Found {
     }
 }
 
+/// Where the point `at` of `body`, given at step `i`, is after the moves and
+/// turns that follow.
+fn carried(steps: &[crate::model::Step], i: usize, body: StepId, at: [f64; 3]) -> DVec3 {
+    let mut at = DVec3::from(at);
+    for later in steps.iter().skip(i + 1).filter(|s| !s.suppressed) {
+        match &later.operation {
+            Operation::Move { bodies, offset } if bodies.contains(&body) => {
+                at += DVec3::from(*offset);
+            }
+            Operation::Rotate {
+                bodies,
+                degrees,
+                axis,
+                about,
+            } if bodies.contains(&body) => {
+                let turn = DQuat::from_axis_angle(
+                    DVec3::from(*axis).normalize_or_zero(),
+                    degrees.to_radians(),
+                );
+                let about = DVec3::from(*about);
+                at = about + turn * (at - about);
+            }
+            _ => {}
+        }
+    }
+    at
+}
+
+/// A point on each wall of `body` that has a thread already, cut or noted.
+pub fn threaded(document: &Document, body: StepId) -> Vec<[f64; 3]> {
+    let steps = &document.steps;
+    steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| !step.suppressed)
+        .filter_map(|(i, step)| match step.operation {
+            Operation::Thread { body: b, face, .. } if b == body => {
+                Some(carried(steps, i, body, face).to_array())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// [`noted`], with the meshes at [`DISPLAY_TOLERANCE`] that there already
 /// are (what is not among them is made here) and what was found before.
 pub fn noted_on<M: std::borrow::Borrow<Mesh>>(
@@ -83,28 +127,7 @@ pub fn noted_on<M: std::borrow::Borrow<Mesh>>(
         if step.suppressed {
             continue;
         }
-        let mut at = DVec3::from(face);
-        for later in steps.iter().skip(i + 1).filter(|s| !s.suppressed) {
-            match &later.operation {
-                Operation::Move { bodies, offset } if bodies.contains(&body) => {
-                    at += DVec3::from(*offset);
-                }
-                Operation::Rotate {
-                    bodies,
-                    degrees,
-                    axis,
-                    about,
-                } if bodies.contains(&body) => {
-                    let turn = DQuat::from_axis_angle(
-                        DVec3::from(*axis).normalize_or_zero(),
-                        degrees.to_radians(),
-                    );
-                    let about = DVec3::from(*about);
-                    at = about + turn * (at - about);
-                }
-                _ => {}
-            }
-        }
+        let at = carried(steps, i, body, face);
         let thread = Thread {
             diameter,
             pitch,

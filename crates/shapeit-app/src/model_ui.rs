@@ -53,6 +53,16 @@ fn default_primitive(id: CommandId) -> Option<Primitive> {
     })
 }
 
+/// Is `p` on the round wall given: as far from its axis as the wall is, up to
+/// the flats it is drawn with, and between its ends.
+fn on_wall(p: [f64; 3], base: [f64; 3], axis: [f64; 3], radius: f64, height: f64) -> bool {
+    let from = DVec3::from(p) - DVec3::from(base);
+    let axis = DVec3::from(axis).normalize_or_zero();
+    let along = from.dot(axis);
+    let out = (from - axis * along).length();
+    (out - radius).abs() < radius * 0.15 && along > -0.01 && along < height + 0.01
+}
+
 fn label_key(primitive: &Primitive) -> &'static str {
     match primitive {
         Primitive::Box { .. } => "cmd-add-box",
@@ -3108,6 +3118,8 @@ impl ShapeItApp {
             });
         // The other faces as wide and as deep as this one: the rest of a ring
         // or a row of holes.
+        // Those that have a thread already are left out: it would be cut twice.
+        let threaded = shapeit_document::threads::threaded(self.workspace.document(), body);
         let mut like = Vec::new();
         if let Some(mesh) = self.workspace.built.meshes.get(&body) {
             // A body that is a mesh is measured from it right here: a
@@ -3139,9 +3151,11 @@ impl ShapeItApp {
                 let same = matches!(
                     measure,
                     Some(Measure::Face {
-                        shape: FaceShape::Cylinder { radius, height, .. },
+                        shape: FaceShape::Cylinder { base, axis, radius, height },
                         ..
-                    }) if (2.0 * radius - across).abs() < 0.01 && (height - deep).abs() < 0.01
+                    }) if (2.0 * radius - across).abs() < 0.01
+                        && (height - deep).abs() < 0.01
+                        && !threaded.iter().any(|p| on_wall(*p, base, axis, radius, height))
                 );
                 if same && let Some(at) = crate::picking::face_point(mesh, k) {
                     like.push(at);
