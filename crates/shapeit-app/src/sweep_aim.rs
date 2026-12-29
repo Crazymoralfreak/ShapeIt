@@ -200,16 +200,34 @@ impl Aim {
             })
     }
 
-    /// The body the swept volume goes most into, if it goes into any.
-    pub fn target(&self, reach: Reach) -> Option<StepId> {
-        let (from, to) = match reach {
+    /// The bodies the swept volume meets or lies against, by their boxes:
+    /// those a join or a cut can be given instead of the one found.
+    pub fn around(&self, reach: Reach) -> Vec<StepId> {
+        const NEAR: f64 = 0.05;
+        let (from, to) = self.span(reach);
+        let points: Vec<[f64; 2]> = self.inside.iter().chain(&self.rim).copied().collect();
+        self.bodies
+            .iter()
+            .filter(|body| self.may_reach(body, &points, from - NEAR, to + NEAR))
+            .map(|body| body.id)
+            .collect()
+    }
+
+    /// From where to where along the normal the sweep goes.
+    fn span(&self, reach: Reach) -> (f64, f64) {
+        match reach {
             Reach::One(d) => (d.min(0.0), d.max(0.0)),
             Reach::Symmetric(d) => (-d.abs(), d.abs()),
             Reach::Through { forward } => {
                 let far = self.farthest() + 1.0;
                 if forward { (0.0, far) } else { (-far, 0.0) }
             }
-        };
+        }
+    }
+
+    /// The body the swept volume goes most into, if it goes into any.
+    pub fn target(&self, reach: Reach) -> Option<StepId> {
+        let (from, to) = self.span(reach);
         // Moved a hair, so that no line runs along an edge of a mesh, and
         // in order, so that a triangle finds the few it can cover.
         let mut points: Vec<[f64; 2]> = self

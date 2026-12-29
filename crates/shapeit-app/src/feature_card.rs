@@ -358,8 +358,12 @@ pub struct FeatureCard {
     pub aim: Option<crate::sweep_aim::Aim>,
     /// The body `Auto` cuts now.
     pub cuts: Option<StepId>,
-    /// The name of the body a join or cut from a free sketch was given.
-    pub with: Option<String>,
+    /// The body a join or cut from a free sketch was given.
+    pub with: Option<StepId>,
+    /// The one picked for it by hand, instead of the one found.
+    pub chosen_with: Option<StepId>,
+    /// The bodies it can be given, with their names.
+    pub with_any: Vec<(StepId, String)>,
 }
 
 impl FeatureCard {
@@ -479,6 +483,8 @@ impl FeatureCard {
             aim: None,
             cuts: None,
             with: None,
+            chosen_with: None,
+            with_any: Vec::new(),
             base: match &kind {
                 Kind::Plane { face: Some(_), .. } => "face".into(),
                 _ => "xy".into(),
@@ -1122,8 +1128,10 @@ impl FeatureCard {
                     if self.combine == Combine::Auto && self.cuts.is_some() {
                         ui.weak(tr.tr("feature-auto-cuts"));
                     }
-                    if let Some(name) = &self.with {
-                        ui.weak(tr.tr_args("feature-with-body", &[("name", name)]));
+                    if let Some(body) = self.with
+                        && self.body_field(ui, body, tr)
+                    {
+                        action = Some(CardAction::Changed);
                     }
                     if self.combine != before {
                         action = Some(CardAction::Changed);
@@ -1245,6 +1253,33 @@ impl FeatureCard {
             .response
             .labelled_by(label.id);
         self.world_axis != before
+    }
+
+    /// Which body the sweep is joined to or cuts: `now`, until another is
+    /// picked.
+    fn body_field(&mut self, ui: &mut egui::Ui, now: StepId, tr: &Localizer) -> bool {
+        let mut picked = now;
+        let name = self
+            .with_any
+            .iter()
+            .find(|(id, _)| *id == now)
+            .map_or("", |(_, name)| name);
+        let label = ui.label(tr.tr("feature-with-body"));
+        egui::ComboBox::from_id_salt("feature-with-body")
+            .width(ui.available_width())
+            .truncate()
+            .selected_text(name)
+            .show_ui(ui, |ui| {
+                for (id, name) in &self.with_any {
+                    ui.selectable_value(&mut picked, *id, name);
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        if picked != now {
+            self.chosen_with = Some(picked);
+        }
+        picked != now
     }
 
     /// A choice of the world axis, labelled `label`.

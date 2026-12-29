@@ -2123,7 +2123,7 @@ impl ShapeItApp {
                 // body is the one in the way, or the one touched.
                 let mut no_target = false;
                 card.with = None;
-                let mut with = None;
+                let mut with = Vec::new();
                 if matches!(
                     card.combine,
                     shapeit_document::features::Combine::Join
@@ -2134,20 +2134,25 @@ impl ShapeItApp {
                     && let Some(reach) = card.reach()
                 {
                     let join = card.combine == shapeit_document::features::Combine::Join;
-                    match aim.neighbour(reach, join) {
+                    let mut near = aim.around(reach);
+                    let chosen = card.chosen_with.filter(|b| near.contains(b));
+                    match chosen.or_else(|| aim.neighbour(reach, join)) {
                         Some(body) => {
                             args["target"] = serde_json::json!(format!("b{}", body.0));
-                            with = Some(body);
+                            card.with = Some(body);
+                            if !near.contains(&body) {
+                                near.push(body);
+                            }
+                            with = near;
                         }
                         None => no_target = true,
                     }
                 }
                 let label = self.tr.tr(card.kind.label_key());
-                if let Some(body) = with {
-                    let name = self.object_name(body);
-                    if let Some(card) = &mut self.feature {
-                        card.with = Some(name);
-                    }
+                let with = with.into_iter().map(|b| (b, self.object_name(b)));
+                let with: Vec<_> = with.collect();
+                if let Some(card) = &mut self.feature {
+                    card.with_any = with;
                 }
                 let Some(card) = &mut self.feature else {
                     return;

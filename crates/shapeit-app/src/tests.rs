@@ -4833,11 +4833,38 @@ fn a_join_from_the_ground_plane_takes_the_body_it_touches() {
     settle(&mut h);
     assert_eq!(h.state().feature.as_ref().unwrap().error, None);
     // The box took it, and the card says so.
-    h.get_by_label("Body: Body 1");
+    let field = |h: &Harness<'static, ShapeItApp>| {
+        let combo = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Body");
+        combo.rect().center()
+    };
+    assert_eq!(h.state().feature.as_ref().unwrap().with, Some(block));
     assert_eq!(h.state().workspace.built.meshes.len(), 2);
     let volume = h.state().workspace.built.mass[&block].volume;
     let want = 9000.0 + std::f64::consts::PI * 25.0 * 8.0;
     assert!((volume - want).abs() < 5.0, "{volume}");
+
+    // Any other body it meets can be picked instead, and stays picked.
+    let other = {
+        let card = h.state().feature.as_ref().unwrap();
+        let others: Vec<_> = card.with_any.iter().filter(|b| b.0 != block).collect();
+        assert_eq!(others.len(), 1, "{others:?}");
+        others[0].clone()
+    };
+    let at = field(&h);
+    click_at(&mut h, at);
+    settle(&mut h);
+    h.get_all_by_label(&other.1).last().unwrap().click();
+    settle(&mut h);
+    for distance in ["-8", "-9"] {
+        h.state_mut().feature.as_mut().unwrap().distance = distance.into();
+        h.state_mut()
+            .feature_action(crate::feature_card::CardAction::Changed);
+        settle(&mut h);
+        let card = h.state().feature.as_ref().unwrap();
+        assert_eq!((card.with, &card.error), (Some(other.0), &None));
+        let volume = h.state().workspace.built.mass[&block].volume;
+        assert!((volume - 9000.0).abs() < 1.0, "{volume}");
+    }
 }
 
 #[test]
