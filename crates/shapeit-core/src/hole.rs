@@ -110,24 +110,29 @@ impl Hole {
     /// The cutter with its axis along +Z through the origin, the face at
     /// height 0.
     fn cutter(&self, above: f64, through: f64) -> Result<Body> {
-        let section = self.section(above, through)?;
-        let vertices: Vec<Vertex> = section
-            .iter()
-            .map(|p| builder::vertex(Point3::new(p[0], 0.0, p[1])))
-            .collect();
-        let wire: Wire = vertices
-            .windows(2)
-            .map(|w| builder::line(&w[0], &w[1]))
-            .collect();
-        let shell = builder::revolve_wire(
-            &wire,
-            Point3::origin(),
-            Vector3::unit_z(),
-            builder::SweepAngle::Closed,
-            4,
-        );
-        Body::checked(Solid::new(vec![shell]))
+        turned(&self.section(above, through)?)
     }
+}
+
+/// The body of revolution about Z whose section, points (radius, height),
+/// goes from the axis at the top to the axis at the bottom.
+pub(crate) fn turned(section: &[[f64; 2]]) -> Result<Body> {
+    let vertices: Vec<Vertex> = section
+        .iter()
+        .map(|p| builder::vertex(Point3::new(p[0], 0.0, p[1])))
+        .collect();
+    let wire: Wire = vertices
+        .windows(2)
+        .map(|w| builder::line(&w[0], &w[1]))
+        .collect();
+    let shell = builder::revolve_wire(
+        &wire,
+        Point3::origin(),
+        Vector3::unit_z(),
+        builder::SweepAngle::Closed,
+        4,
+    );
+    Body::checked(Solid::new(vec![shell]))
 }
 
 impl Body {

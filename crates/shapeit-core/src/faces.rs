@@ -55,6 +55,9 @@ struct Unholed {
     body: Body,
     /// Whether the hole was open at its lower end and at its upper one.
     open: [bool; 2],
+    /// How far the point of the drill goes beyond the wall at each end, in
+    /// radii of the hole.
+    point: [f64; 2],
 }
 
 impl Unholed {
@@ -63,6 +66,25 @@ impl Unholed {
     fn tool(&self, base: [f64; 3], axis: [f64; 3], height: f64, radius: f64) -> Result<Body> {
         let spare = 0.05 + radius * 0.05;
         let [low, high] = self.open.map(|open| if open { spare } else { 0.0 });
+        if self.point.iter().any(|p| *p > 1e-3) {
+            let [down, up] = self.point.map(|p| p * radius);
+            let mut section = vec![
+                [0.0, height + high + up],
+                [radius, height + high],
+                [radius, -low],
+                [0.0, -low - down],
+            ];
+            // An end without a point is flat.
+            if up <= 1e-3 * radius {
+                section[0][1] = height + high;
+            }
+            if down <= 1e-3 * radius {
+                section[3][1] = -low;
+            }
+            return Ok(crate::hole::turned(&section)?
+                .z_onto(Vector3::new(axis[0], axis[1], axis[2]))?
+                .translated(base));
+        }
         Body::tube(
             add(base, axis, -low),
             axis,
@@ -71,6 +93,16 @@ impl Unholed {
             radius,
         )
     }
+}
+
+/// The corners of the triangles of face `k`.
+fn mesh_points(mesh: &crate::Mesh, k: usize) -> impl Iterator<Item = [f64; 3]> + '_ {
+    let (start, end) = mesh.faces.get(k).copied().unwrap_or((0, 0));
+    (mesh.indices)
+        .get(3 * start as usize..3 * end as usize)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|&i| Some(mesh.positions.get(i as usize)?.map(f64::from)))
 }
 
 /// Whether the outward normal of face `k` points away from its axis.
@@ -121,13 +153,14 @@ impl Body {
             Shape::Exact(solid) => solid,
             Shape::Faceted(facets) => {
                 let wall: Vec<u32> = mesh.face_members(k).into_iter().map(|i| i as u32).collect();
-                let (facets, open) = facets.unholed(&wall, base, axis, height)?;
+                let (facets, open, point) = facets.unholed(&wall, base, axis, height)?;
                 return Some(Unholed {
                     body: Body {
                         shown: Default::default(),
                         shape: Shape::Faceted(facets),
                     },
                     open,
+                    point,
                 });
             }
         };
@@ -145,12 +178,43 @@ impl Body {
                 .collect::<Vec<_>>()
         };
         let mut gone: HashSet<_> = wall.iter().flat_map(|&i| edges_of(i)).collect();
-        // The bottom of a blind hole: a face with nothing but the wall
-        // round it.
-        for i in 0..faces.len() {
-            if !wall.contains(&i) && edges_of(i).iter().all(|e| gone.contains(e)) {
-                gone.extend(edges_of(i));
-                wall.push(i);
+        // The bottom of a blind hole: faces with nothing but the wall round
+        // them, no wider than it.
+        let mut reach = crate::facets::Reach::default();
+        for &i in &wall {
+            reach.wall(mesh_points(mesh, i), base, axis);
+        }
+        // Such a bottom may be of several faces, as the point of a drill is.
+        let edges: Vec<Vec<_>> = (0..faces.len()).map(edges_of).collect();
+        let sides: HashSet<_> = gone.clone();
+        let mut met: HashSet<usize> = wall.iter().copied().collect();
+        for start in 0..faces.len() {
+            if met.contains(&start) || !edges[start].iter().any(|e| sides.contains(e)) {
+                continue;
+            }
+            met.insert(start);
+            let mut piece = vec![start];
+            let mut at = 0;
+            while at < piece.len() {
+                let own = &edges[piece[at]];
+                at += 1;
+                for (i, theirs) in edges.iter().enumerate() {
+                    if !met.contains(&i)
+                        && theirs.iter().any(|e| !sides.contains(e) && own.contains(e))
+                    {
+                        met.insert(i);
+                        piece.push(i);
+                    }
+                }
+            }
+            let inside =
+                (piece.iter()).all(|&i| mesh_points(mesh, i).all(|p| reach.holds(p, base, axis)));
+            if inside {
+                for i in piece {
+                    gone.extend(edges[i].iter().copied());
+                    reach.bottom(mesh_points(mesh, i), base, axis);
+                    wall.push(i);
+                }
             }
         }
         let mut kept = Vec::new();
@@ -195,6 +259,7 @@ impl Body {
         Some(Unholed {
             body: Body::checked(solid).ok()?,
             open,
+            point: reach.point(height),
         })
     }
 
@@ -449,7 +514,7 @@ impl Body {
     }
 
     /// Fills each round hole whose face is at `points`, as long as its
-    /// round face; a drill point at the end of a blind hole stays.
+    /// round face, with the drill point at the end of a blind one.
     pub fn delete_faces(&self, points: &[[f64; 3]], reach: f64) -> Result<Body> {
         if points.is_empty() {
             return Err(bad("name at least one face"));
@@ -479,6 +544,9 @@ impl Body {
             };
             if let Some(solid) = body.unholed(k, base, axis, height) {
                 body = solid.body;
+                if let Shape::Faceted(facets) = &mut body.shape {
+                    facets.renumber();
+                }
                 continue;
             }
             // Longer by the radius each way, to take a drill point too, but

@@ -356,9 +356,15 @@ impl Body {
             .sqrt();
         let tolerance = (size * RELATIVE_TOLERANCE).max(MIN_TOLERANCE);
         let mut flat = self.is_exact() && other.is_exact();
+        // What is joined may go on a wall of the body: the two are drawn
+        // alike, or slivers are left between them.
+        let finer = match operation {
+            Boolean::Difference => other.tool_tolerance(tolerance),
+            _ => tolerance,
+        };
         let result = self
             .facets(tolerance)
-            .and_then(|a| Ok((a, other.facets(tolerance)?)))
+            .and_then(|a| Ok((a, other.facets(finer)?)))
             .and_then(|(a, b)| {
                 flat = flat && crate::exchange::all_flat(&a) && crate::exchange::all_flat(&b);
                 let b = if operation == Boolean::Difference {
@@ -727,6 +733,18 @@ impl Body {
             radius,
             height,
         })
+    }
+
+    /// How finely this body is drawn to cut another one drawn to
+    /// `tolerance`: a thin drill in a large block is to be round too.
+    fn tool_tolerance(&self, tolerance: f64) -> f64 {
+        let (min, max) = self.bounding_box();
+        let thin = (0..3)
+            .map(|i| max[i] - min[i])
+            .fold(f64::INFINITY, f64::min);
+        (thin * 0.001)
+            .clamp(tolerance / 12.0, tolerance)
+            .max(MIN_TOLERANCE)
     }
 
     /// A round tool of a few faces, as a drilled hole is.

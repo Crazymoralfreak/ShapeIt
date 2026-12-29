@@ -38,6 +38,64 @@ const T_JUNCTION: f64 = 1e-6;
 /// more.
 const WALL_LEAN: f64 = 0.45;
 
+/// How far a hole goes along its axis: the wall, and the bottom beyond it.
+#[derive(Default)]
+pub(crate) struct Reach {
+    /// The radius of the wall.
+    radius: f64,
+    /// The lowest and the highest place of the bottom along the axis.
+    ends: Option<(f64, f64)>,
+}
+
+impl Reach {
+    fn place(p: [f64; 3], base: [f64; 3], axis: [f64; 3]) -> (f64, f64) {
+        let d = [0, 1, 2].map(|k| p[k] - base[k]);
+        let along = (0..3).map(|k| d[k] * axis[k]).sum::<f64>();
+        let off = (0..3)
+            .map(|k| (d[k] - along * axis[k]).powi(2))
+            .sum::<f64>();
+        (along, off.sqrt())
+    }
+
+    pub(crate) fn wall(
+        &mut self,
+        points: impl Iterator<Item = [f64; 3]>,
+        base: [f64; 3],
+        axis: [f64; 3],
+    ) {
+        for p in points {
+            self.radius = self.radius.max(Self::place(p, base, axis).1);
+        }
+    }
+
+    /// Whether `p` is no farther from the axis than the wall.
+    pub(crate) fn holds(&self, p: [f64; 3], base: [f64; 3], axis: [f64; 3]) -> bool {
+        Self::place(p, base, axis).1 <= self.radius * 1.001 + 1e-4
+    }
+
+    pub(crate) fn bottom(
+        &mut self,
+        points: impl Iterator<Item = [f64; 3]>,
+        base: [f64; 3],
+        axis: [f64; 3],
+    ) {
+        for p in points {
+            let (at, _) = Self::place(p, base, axis);
+            let (low, high) = self.ends.unwrap_or((at, at));
+            self.ends = Some((low.min(at), high.max(at)));
+        }
+    }
+
+    /// How far the bottom goes beyond a wall `height` long at its two ends,
+    /// in radii.
+    pub(crate) fn point(&self, height: f64) -> [f64; 2] {
+        let Some((low, high)) = self.ends else {
+            return [0.0; 2];
+        };
+        [-low, high - height].map(|d| if d > 1e-3 { d / self.radius } else { 0.0 })
+    }
+}
+
 /// Points closer than this share a vertex, relative to the size of a mesh.
 const WELD: f64 = 1e-7;
 
@@ -249,14 +307,15 @@ impl Facets {
     /// faces (and of a bottom they alone surround) go, and each opening is
     /// closed flat. `None` unless every opening lies across `axis`, as it
     /// does when nothing else crosses the hole. Also says whether the hole
-    /// was open at its lower and at its upper end.
+    /// was open at its lower and at its upper end, and how far the point of
+    /// the drill went beyond the wall there ([`Reach::point`]).
     pub(crate) fn unholed(
         &self,
         wall: &[u32],
         base: [f64; 3],
         axis: [f64; 3],
         height: f64,
-    ) -> Option<(Facets, [bool; 2])> {
+    ) -> Option<(Facets, [bool; 2], [f64; 2])> {
         let sides = |t: &[u32; 3]| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
         let mut gone: Vec<bool> = self.faces.iter().map(|f| wall.contains(f)).collect();
         let rim: FxHashSet<(u32, u32)> = self
@@ -289,6 +348,65 @@ impl Facets {
                 for i in own {
                     gone[i] = true;
                 }
+            }
+        }
+        // A bottom of several faces: once the wall is gone nothing joins it
+        // to the rest, and it is no wider than the hole.
+        let corners = |i: usize| self.triangles[i].map(|c| self.positions[c as usize]);
+        let mut reach = Reach::default();
+        for (i, face) in self.faces.iter().enumerate() {
+            if wall.contains(face) {
+                reach.wall(corners(i).into_iter(), base, axis);
+            }
+        }
+        let mut owner: FxHashMap<(u32, u32), usize> = FxHashMap::default();
+        for (i, t) in self.triangles.iter().enumerate() {
+            if !gone[i] {
+                owner.extend(sides(t).map(|e| (e, i)));
+            }
+        }
+        let mut beside_wall: Vec<usize> = (owner.iter())
+            .filter(|((a, b), _)| within(*a, *b))
+            .map(|(_, i)| *i)
+            .collect();
+        beside_wall.sort_unstable();
+        // Which walk came to a triangle first.
+        let mut seen: FxHashMap<usize, usize> = FxHashMap::default();
+        for start in beside_wall {
+            if seen.contains_key(&start) {
+                continue;
+            }
+            seen.insert(start, start);
+            let mut piece = vec![start];
+            let mut at = 0;
+            let mut inside = true;
+            while inside && at < piece.len() {
+                let i = piece[at];
+                at += 1;
+                inside = corners(i).into_iter().all(|p| reach.holds(p, base, axis));
+                for (a, b) in sides(&self.triangles[i]) {
+                    let Some(&next) = owner.get(&(b, a)) else {
+                        continue;
+                    };
+                    match seen.get(&next) {
+                        None => {
+                            seen.insert(next, start);
+                            piece.push(next);
+                        }
+                        // Joined to what an earlier walk left as outside.
+                        Some(&by) => inside &= by == start,
+                    }
+                }
+            }
+            if inside {
+                for i in piece {
+                    gone[i] = true;
+                }
+            }
+        }
+        for (i, face) in self.faces.iter().enumerate() {
+            if gone[i] && !wall.contains(face) {
+                reach.bottom(corners(i).into_iter(), base, axis);
             }
         }
         let removed: FxHashMap<(u32, u32), ()> = self
@@ -375,7 +493,17 @@ impl Facets {
             open[usize::from(level > height / 2.0)] = true;
         }
         out.check().ok()?;
-        Some((out, open))
+        Some((out, open, reach.point(height)))
+    }
+
+    /// Numbers the faces anew, without those that have no triangle left.
+    pub(crate) fn renumber(&mut self) {
+        let mut numbers: FxHashMap<u32, u32> = FxHashMap::default();
+        for face in &mut self.faces {
+            let next = numbers.len() as u32;
+            *face = *numbers.entry(*face).or_insert(next);
+        }
+        self.face_count = numbers.len() as u32;
     }
 
     /// Splits triangles whose edge has open vertices of the other side on

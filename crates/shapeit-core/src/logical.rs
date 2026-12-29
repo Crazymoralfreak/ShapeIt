@@ -626,6 +626,40 @@ mod tests {
         assert!((volume(&filled) - 8000.0).abs() < 1e-3);
     }
 
+    /// A drilled blind hole goes with its point, on an exact body and on a
+    /// mesh one, and nothing of it stays inside where it was.
+    #[test]
+    fn a_drilled_hole_is_moved_with_its_point() {
+        let cube = cuboid([200.0, 20.0, 20.0], [0.0; 3]);
+        let hole = crate::hole::Hole {
+            diameter: 8.0,
+            depth: Some(10.0),
+            flat: false,
+            head: None,
+        };
+        let drilled = cube.hole([10.0, 10.0, 20.0], &hole, 0.1).unwrap();
+        let meshed = Body {
+            shown: Default::default(),
+            shape: crate::body::Shape::Faceted(drilled.facets(0.01).unwrap()),
+        };
+        for body in [drilled, meshed] {
+            let volume = |b: &Body| b.mass_properties(0.005).volume;
+            let before = volume(&body);
+            assert!(80_000.0 - before > std::f64::consts::PI * 16.0 * 10.0 + 30.0);
+            let moved = body.move_hole([14.0, 10.0, 15.0], [25.0, 0.0, 0.0], 0.1);
+            let moved = moved.unwrap();
+            assert!((volume(&moved) - before).abs() < 3.0, "{}", volume(&moved));
+            assert_eq!(counts(&moved).0, counts(&body).0);
+            assert_eq!(moved.is_exact(), body.is_exact());
+            // It is a hole still, and can be taken on.
+            let back = moved.move_hole([39.0, 10.0, 15.0], [-25.0, 0.0, 0.0], 0.1);
+            assert!((volume(&back.unwrap()) - before).abs() < 3.0);
+            let filled = moved.delete_faces(&[[39.0, 10.0, 15.0]], 0.1).unwrap();
+            assert!((volume(&filled) - 80_000.0).abs() < 1e-2);
+            assert_eq!(counts(&filled).0, 6);
+        }
+    }
+
     #[test]
     fn a_blind_hole_is_moved_and_filled() {
         let cube = cuboid([20.0, 20.0, 20.0], [0.0; 3]);

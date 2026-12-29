@@ -932,7 +932,52 @@ fn whole_edge(pieces: &[Measure], mesh: &Mesh, k: usize) -> Option<Measure> {
 
 /// The circle or arc through the points of a drawn line, if they all lie
 /// on one; a line of few points is taken for a polygon, not a circle.
+///
+/// A cut may leave points in the middle of the chords: they say nothing of
+/// the circle, so only the corners are asked.
 fn drawn_circle(line: &[Point3]) -> Option<EdgeShape> {
+    let mut corners: Vec<Point3> = Vec::with_capacity(line.len());
+    for (i, p) in line.iter().enumerate() {
+        let straight = corners.last().zip(line.get(i + 1)).is_some_and(|(a, b)| {
+            let (u, v) = (*p - *a, *b - *p);
+            u.dot(v) > 0.0 && u.cross(v).magnitude() <= 1e-3 * u.magnitude() * v.magnitude()
+        });
+        if !straight {
+            corners.push(*p);
+        }
+    }
+    circle_of(&corners).or_else(|| {
+        // Cut through the facets of a wall, the line has points a little
+        // inside the circle between those on it: the outer ones are the
+        // circle, when none of the others is far from it.
+        let closed = corners.first()?.distance(*corners.last()?) < 1e-3;
+        if !closed || corners.len() < 13 {
+            return None;
+        }
+        let count = (corners.len() - 1) as f64;
+        let middle = Point3::origin()
+            + corners[1..]
+                .iter()
+                .fold(Vector3::zero(), |sum, p| sum + p.to_vec())
+                / count;
+        let far = corners.iter().map(|p| middle.distance(*p));
+        let radius = far.fold(0.0, f64::max);
+        if corners.iter().any(|p| middle.distance(*p) < radius * 0.985) {
+            return None;
+        }
+        let mut outer: Vec<Point3> = (corners.iter())
+            .filter(|p| middle.distance(**p) >= radius * 0.999)
+            .copied()
+            .collect();
+        let first = *outer.first()?;
+        if first.distance(*outer.last()?) >= 1e-3 {
+            outer.push(first);
+        }
+        circle_of(&outer)
+    })
+}
+
+fn circle_of(line: &[Point3]) -> Option<EdgeShape> {
     let n = line.len();
     if n < 7 {
         return None;
