@@ -5592,6 +5592,10 @@ fn only_the_selection_is_shown_or_the_rest_seen_through() {
     h.run();
     assert!(h.state().workspace.left_out(second));
     assert!(!h.state().workspace.left_out(first));
+    // What is left out does not count when the view is fitted.
+    h.state_mut().workspace.selection.clear();
+    let (lo, hi) = h.state().workspace.frame_bounds().unwrap();
+    assert!((hi.x - lo.x - 20.0).abs() < 1e-3, "{lo} {hi}");
     let palette =
         shapeit_ui_kit::Palette::resolve(&shapeit_ui_kit::builtin_themes()[0], "blue").unwrap();
     let shown = |h: &Harness<'_, ShapeItApp>, palette: &shapeit_ui_kit::Palette| {

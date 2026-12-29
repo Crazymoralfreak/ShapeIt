@@ -57,7 +57,7 @@ impl Found {
 
 /// Where the point `at` of `body`, given at step `i`, is after the moves and
 /// turns that follow.
-fn carried(steps: &[crate::model::Step], i: usize, body: StepId, at: [f64; 3]) -> DVec3 {
+pub(crate) fn carried(steps: &[crate::model::Step], i: usize, body: StepId, at: [f64; 3]) -> DVec3 {
     let mut at = DVec3::from(at);
     for later in steps.iter().skip(i + 1).filter(|s| !s.suppressed) {
         match &later.operation {

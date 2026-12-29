@@ -45,6 +45,8 @@ pub struct ViewportPanel {
     pub(crate) canvas: Canvas,
     /// The user's saved scripts, offered in the context menu (plan Д-15).
     pub scripts: Vec<(String, std::path::PathBuf)>,
+    /// How much wider than high the view was drawn last.
+    aspect: f64,
     /// A standard view was chosen since the app last looked.
     pub view_chosen: bool,
     /// Which drags turn and move the view.
@@ -216,7 +218,9 @@ impl ViewportPanel {
     pub fn frame_all(&mut self, bounds: Option<(DVec3, DVec3)>) {
         let mut to = self.destination();
         match bounds {
-            Some((lo, hi)) => to.frame((lo + hi) / 2.0, ((hi - lo).length() / 2.0).max(1.0)),
+            Some((lo, hi)) => {
+                to.frame_box(lo, hi, if self.aspect > 0.0 { self.aspect } else { 1.0 })
+            }
             None => to.frame(DVec3::ZERO, EMPTY_RADIUS),
         }
         self.fly(to);
@@ -523,6 +527,9 @@ impl ViewportPanel {
         sizes: Option<&crate::units::Sizes<'_>>,
     ) -> Vec<ViewportAction> {
         let rect = ui.available_rect_before_wrap();
+        if rect.height() > 1.0 {
+            self.aspect = f64::from(rect.width() / rect.height());
+        }
         let response = ui
             .allocate_rect(rect, egui::Sense::click_and_drag())
             .on_hover_cursor(egui::CursorIcon::Default);

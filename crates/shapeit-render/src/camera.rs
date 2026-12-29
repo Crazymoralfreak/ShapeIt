@@ -71,6 +71,8 @@ pub struct Camera {
 
 /// Pitch stays a hair off the poles so "up" is always defined.
 const PITCH_LIMIT: f64 = std::f64::consts::FRAC_PI_2 - 1e-6;
+/// The room left round what is fitted into the view.
+const FRAME_ROOM: f64 = 1.15;
 pub const MIN_DISTANCE: f64 = 1e-3;
 pub const MAX_DISTANCE: f64 = 1e7;
 
@@ -218,6 +220,28 @@ impl Camera {
             Projection::Orthographic => radius / (20f64.to_radians()).tan(),
         }
         .clamp(MIN_DISTANCE, MAX_DISTANCE);
+    }
+
+    /// Fits the box from `lo` to `hi` into a view `aspect` times wider than
+    /// high as it is seen from here, with a little room round it.
+    pub fn frame_box(&mut self, lo: DVec3, hi: DVec3, aspect: f64) {
+        let half = ((hi - lo) / 2.0).max(DVec3::splat(0.5));
+        let (right, up) = self.right_up();
+        let back = self.back();
+        let (tan, deep) = match self.projection {
+            Projection::Perspective { fov_y } => ((fov_y / 2.0).tan(), 1.0),
+            Projection::Orthographic => (20f64.to_radians().tan(), 0.0),
+        };
+        let aspect = aspect.max(0.1);
+        let mut distance = 0.0f64;
+        for k in 0..8 {
+            let side = |bit: i32| if k & bit == 0 { -1.0 } else { 1.0 };
+            let p = half * DVec3::new(side(1), side(2), side(4));
+            let seen = p.dot(up).abs().max(p.dot(right).abs() / aspect);
+            distance = distance.max(seen * FRAME_ROOM / tan + deep * p.dot(back));
+        }
+        self.target = (lo + hi) / 2.0;
+        self.distance = distance.clamp(MIN_DISTANCE, MAX_DISTANCE);
     }
 
     pub fn toggle_projection(&mut self) {
@@ -402,6 +426,40 @@ mod tests {
         let edge = camera.target + camera.right_up().1 * 50.0;
         let p = camera.project(edge, W, H).unwrap();
         assert!(p.y.abs() <= H / 2.0 + 1.0, "{p:?}");
+    }
+
+    #[test]
+    fn a_long_box_fills_the_view_and_stays_inside() {
+        let (lo, hi) = (
+            DVec3::new(0.0, -20.0, 300.0),
+            DVec3::new(600.0, 20.0, 340.0),
+        );
+        for ortho in [false, true] {
+            for view in [
+                StandardView::Front,
+                StandardView::Top,
+                StandardView::Isometric,
+            ] {
+                let mut camera = Camera::default();
+                if ortho {
+                    camera.toggle_projection();
+                }
+                camera.set_view(view);
+                camera.frame_box(lo, hi, W / H);
+                let mut most = 0.0f64;
+                for k in 0..8 {
+                    let pick = |bit: i32, a: f64, b: f64| if k & bit == 0 { a } else { b };
+                    let p = DVec3::new(
+                        pick(1, lo.x, hi.x),
+                        pick(2, lo.y, hi.y),
+                        pick(4, lo.z, hi.z),
+                    );
+                    let at = camera.project(p, W, H).unwrap();
+                    most = most.max(at.x.abs() / (W / 2.0)).max(at.y.abs() / (H / 2.0));
+                }
+                assert!((0.6..1.0).contains(&most), "{view:?} {ortho}: {most}");
+            }
+        }
     }
 
     #[test]

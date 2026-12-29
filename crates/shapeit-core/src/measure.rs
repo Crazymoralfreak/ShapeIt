@@ -731,6 +731,26 @@ impl Cylinder {
                 })
     }
 
+    /// The same cylinder as long as all the face pieces `faces` on it.
+    fn along(&self, mesh: &Mesh, faces: &[usize]) -> Cylinder {
+        let (mut lo, mut hi) = (0.0_f64, self.height);
+        for &(start, end) in faces.iter().filter_map(|&f| <[_]>::get(&mesh.faces, f)) {
+            let corners = <[_]>::get(&mesh.indices, start as usize * 3..end as usize * 3);
+            for p in corners.into_iter().flatten() {
+                if let Some(p) = <[_]>::get(&mesh.positions, *p as usize) {
+                    let at = (pt(p.map(f64::from)) - self.base).dot(self.axis);
+                    lo = lo.min(at);
+                    hi = hi.max(at);
+                }
+            }
+        }
+        Cylinder {
+            base: self.base + self.axis * lo,
+            height: hi - lo,
+            ..*self
+        }
+    }
+
     pub(crate) fn shape(&self) -> FaceShape {
         FaceShape::Cylinder {
             base: arr(self.base),
@@ -1230,6 +1250,7 @@ pub fn measure_mesh(mesh: &Mesh, element: Element) -> Option<Measure> {
                                 .iter()
                                 .filter_map(|&m| fit_cylinder(mesh, &[m]))
                                 .find(|c| members.iter().all(|&m| c.holds(mesh, m)))
+                                .map(|c| c.along(mesh, &members))
                         })
                         .map_or(FaceShape::Other, |c| c.shape())
                 },

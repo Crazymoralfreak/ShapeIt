@@ -1113,11 +1113,18 @@ impl Workspace {
             .collect()
     }
 
-    /// The bounds of all visible bodies and scans, for "Fit to view".
+    /// The bounds of all visible bodies and scans.
     pub fn bounds(&self) -> Option<(DVec3, DVec3)> {
+        self.bounds_where(|_| true)
+    }
+
+    fn bounds_where(&self, counts: impl Fn(StepId) -> bool) -> Option<(DVec3, DVec3)> {
         let document = self.editor.document();
         let mut out: Option<(DVec3, DVec3)> = None;
-        for (_, points) in self.scans() {
+        for (id, points) in self.scans() {
+            if !counts(id) {
+                continue;
+            }
             for p in points.iter().step_by((points.len() / 4096).max(1)) {
                 let p = DVec3::from(*p);
                 out = Some(match out {
@@ -1127,7 +1134,7 @@ impl Workspace {
             }
         }
         for (id, mass) in &self.built.mass {
-            if document.looks.get(id).is_some_and(|l| l.hidden) {
+            if document.looks.get(id).is_some_and(|l| l.hidden) || !counts(*id) {
                 continue;
             }
             let (lo, hi) = (DVec3::from(mass.min), DVec3::from(mass.max));
@@ -1140,7 +1147,7 @@ impl Workspace {
     }
 
     /// The bounds of the selected bodies, or of everything shown when
-    /// nothing is selected.
+    /// nothing is selected: what isolation leaves out does not count.
     pub fn frame_bounds(&self) -> Option<(DVec3, DVec3)> {
         let mut out: Option<(DVec3, DVec3)> = None;
         for id in &self.selection {
@@ -1153,7 +1160,8 @@ impl Workspace {
                 None => (lo, hi),
             });
         }
-        out.or_else(|| self.bounds())
+        out.or_else(|| self.bounds_where(|id| !self.left_out(id)))
+            .or_else(|| self.bounds())
     }
 
     /// The distance along a ray from the camera to the nearest face shown,
