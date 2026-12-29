@@ -812,11 +812,25 @@ impl Body {
 
     /// [`Body::facets`], with cracks up to `crack` wide sewn up.
     pub(crate) fn facets_sewn(&self, tolerance: f64, crack: f64) -> Result<Facets> {
-        use monstertruck_meshing::prelude::*;
         let solid = match &self.shape {
             Shape::Faceted(f) => return Ok(f.clone()),
             Shape::Exact(solid) => solid,
         };
+        // Two faces seldom divide the line between them differently, and
+        // then only at that very tolerance: one beside it does as well.
+        meshed_closed(solid, tolerance, crack).or_else(|why| {
+            [0.8, 1.2]
+                .iter()
+                .find_map(|k| meshed_closed(solid, tolerance * k, crack).ok())
+                .ok_or(why)
+        })
+    }
+}
+
+/// `solid` as a closed mesh, with cracks up to `crack` wide sewn up.
+fn meshed_closed(solid: &Solid, tolerance: f64, crack: f64) -> Result<Facets> {
+    {
+        use monstertruck_meshing::prelude::*;
         let meshed = solid.robust_triangulation(tolerance);
         let mut points = Vec::new();
         let mut triangles = Vec::new();
@@ -903,6 +917,58 @@ fn with_outside(cut: Body, a: &Solid, b: &Solid) -> Result<Body> {
     ))
 }
 
+/// The kernel follows an intersection by the chords of two meshes. Next to a
+/// corner such a line can run past it and come back, and the mesh of a face
+/// with that edge overlaps itself: every line is made to end in its corners
+/// and to go one way.
+fn straighten(solid: &Solid) {
+    let mut seen = std::collections::HashSet::new();
+    for edge in solid.edge_iter() {
+        if !seen.insert(edge.id()) {
+            continue;
+        }
+        let Curve::IntersectionCurve(mut curve) = edge.curve() else {
+            continue;
+        };
+        let Curve::BsplineCurve(lead) = curve.leader().as_ref() else {
+            continue;
+        };
+        if lead.degree() != 1 || !lead.is_clamped() {
+            continue;
+        }
+        let mut points = lead.control_points().clone();
+        let ends = [edge.absolute_front().point(), edge.absolute_back().point()];
+        let count = points.len();
+        if let [first, .., last] = points.as_mut_slice() {
+            [*first, *last] = ends;
+        }
+        one_way(&mut points);
+        if points.len() == count && points == *lead.control_points() {
+            continue;
+        }
+        let knots = KnotVector::uniform_knot(1, points.len() - 1);
+        **curve.leader_mut() = Curve::BsplineCurve(BsplineCurve::new(knots, points));
+        edge.set_curve(Curve::IntersectionCurve(curve));
+    }
+}
+
+/// Drops the points between the ends at which `line` turns back by a step
+/// that is short beside the whole.
+fn one_way(line: &mut Vec<Point3>) {
+    let length: f64 = line.windows(2).map(|w| (w[1] - w[0]).magnitude()).sum();
+    let mut k = 1;
+    while k + 1 < line.len() {
+        let (before, after) = (line[k] - line[k - 1], line[k + 1] - line[k]);
+        let short = before.magnitude().min(after.magnitude()) < 0.1 * length;
+        if short && before.dot(after) <= 0.0 {
+            line.remove(k);
+            k = k.saturating_sub(1).max(1);
+        } else {
+            k += 1;
+        }
+    }
+}
+
 /// `seams`: with the kernel's rules for faces that go round.
 fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean, seams: bool) -> Result<Body> {
     exact_within(a, b, operation, seams, usize::MAX)
@@ -966,6 +1032,7 @@ fn exact_within(
                     shape: Shape::Exact(solid),
                     ..
                 }) => {
+                    straighten(&solid);
                     let back =
                         builder::scaled(&solid, Point3::origin(), Vector3::new(size, size, size));
                     let body = Body::checked(builder::translated(&back, centre.to_vec()))?;

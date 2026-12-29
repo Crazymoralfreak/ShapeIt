@@ -432,6 +432,12 @@ impl SnapCurveEndpoints for Curve {
                 }
             }
             Curve::ParameterCurve(curve) => snap_parameter_curve_endpoints(curve, front, back),
+            Curve::Line(line) => *line = Line(front, back),
+            Curve::BsplineCurve(curve) if curve.degree() == 1 && curve.is_clamped() => {
+                let last = curve.control_points().len() - 1;
+                *curve.control_point_mut(0) = front;
+                *curve.control_point_mut(last) = back;
+            }
             _ => {}
         }
     }

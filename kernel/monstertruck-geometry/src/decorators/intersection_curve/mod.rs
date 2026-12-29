@@ -691,18 +691,27 @@ where
 
 impl<C, S0, S1, T0, T1> Cut for SurfaceCurve<C, S0, S1, T0, T1>
 where
-    C: Cut<Point = Point3, Vector = Vector3>,
+    C: Cut<Point = Point3, Vector = Vector3> + SnapCurveEndpoints,
     T0: Cut,
     T1: Cut,
     S0: ParametricSurface3D + SearchNearestParameter<SurfaceParameter, Point = Point3> + Clone,
     S1: ParametricSurface3D + SearchNearestParameter<SurfaceParameter, Point = Point3> + Clone,
 {
-    #[inline(always)]
     fn cut(&mut self, t: f64) -> Self {
+        // The ends of a leader are taken for points of the curve, and a cut
+        // in the middle of a chord is not one.
+        let split = self.search_triple(t, 100).map(|(point, _, _)| point);
+        let front = self.leader.front();
+        let mut leader = self.leader.cut(t);
+        let back = leader.back();
+        if let Some(point) = split {
+            self.leader.snap_endpoints(front, point);
+            leader.snap_endpoints(point, back);
+        }
         Self {
             surface0: self.surface0.clone(),
             surface1: self.surface1.clone(),
-            leader: self.leader.cut(t),
+            leader,
             boundary0: self.boundary0.as_mut().map(|boundary| boundary.cut(t)),
             boundary1: self.boundary1.as_mut().map(|boundary| boundary.cut(t)),
         }

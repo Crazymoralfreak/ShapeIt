@@ -750,6 +750,45 @@ mod tests {
     }
 
     #[test]
+    fn a_sleeve_put_on_a_bored_end_stays_closed() {
+        // The bores meet in one circle, divided at other places on each.
+        let bored = |height: f64, turn: f64| {
+            let rod = cylinder(20.0, height, [0.0; 3]);
+            let bore = cylinder(7.25, height + 2.0, [0.0, 0.0, -1.0]);
+            (rod.boolean(Boolean::Difference, &bore).unwrap())
+                .rotated([0.0; 3], [0.0, 0.0, 1.0], turn)
+                .unwrap()
+        };
+        let nose = bored(40.0, 30.0);
+        let sleeve = bored(20.0, 0.0).translated([0.0, 0.0, 40.0]);
+        let whole = nose.boolean(Boolean::Union, &sleeve).unwrap();
+        for tolerance in [0.2, 0.05, 0.01] {
+            whole.facets(tolerance).unwrap();
+        }
+        let volume = std::f64::consts::PI * (400.0 - 7.25 * 7.25) * 60.0;
+        let found = whole.mass_properties(0.005).volume;
+        assert!((found - volume).abs() < 2e-3 * volume, "{found} {volume}");
+    }
+
+    #[test]
+    fn small_holes_through_the_wall_of_a_tube_leave_it_closed() {
+        let tube = cylinder(9.5, 100.0, [0.0; 3])
+            .boolean(Boolean::Difference, &cylinder(6.0, 102.0, [0.0, 0.0, -1.0]))
+            .unwrap();
+        let mut drilled = tube;
+        for z in [20.0, 50.0, 80.0] {
+            let pin = cylinder(1.5, 20.0, [0.0; 3])
+                .rotated([0.0; 3], [0.0, 1.0, 0.0], 90.0)
+                .unwrap()
+                .translated([0.0, 0.0, z]);
+            drilled = drilled.boolean(Boolean::Difference, &pin).unwrap();
+        }
+        for tolerance in [0.2, 0.05, 0.02, 0.01] {
+            drilled.facets(tolerance).unwrap();
+        }
+    }
+
+    #[test]
     fn a_blind_hole_is_moved_and_filled() {
         let cube = cuboid([20.0, 20.0, 20.0], [0.0; 3]);
         let pin = cylinder(4.0, 20.0, [10.0, 10.0, 12.0]);
