@@ -249,6 +249,7 @@ pub enum CommandId {
     Drawing,
     FromDrawing,
     Assembly,
+    Clashes,
     Building,
     Machining,
     Smooth,
@@ -375,6 +376,7 @@ impl CommandId {
             CommandId::Drawing => "drawing.sheet",
             CommandId::FromDrawing => "drawing.from",
             CommandId::Assembly => "assembly.open",
+            CommandId::Clashes => "assembly.clashes",
             CommandId::Building => "building.open",
             CommandId::Machining => "cam.open",
             CommandId::Smooth => "subd.open",
@@ -544,6 +546,12 @@ pub const COMMANDS: &[Command] = &[
         id: CommandId::Assembly,
         menu: Menu::Model,
         label_key: "cmd-assembly",
+        shortcut: None,
+    },
+    Command {
+        id: CommandId::Clashes,
+        menu: Menu::Model,
+        label_key: "cmd-clashes",
         shortcut: None,
     },
     Command {

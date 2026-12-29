@@ -306,6 +306,7 @@ fn file_name(name: &str) -> String {
 fn also_key(id: CommandId) -> Option<&'static str> {
     match id {
         CommandId::Pattern => Some("cmd-pattern-also"),
+        CommandId::Clashes => Some("cmd-clashes-also"),
         _ => None,
     }
 }

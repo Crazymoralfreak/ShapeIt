@@ -50,6 +50,8 @@ impl ShapeItApp {
             Some("hint-space-line")
         } else if self.viewport.fitting {
             Some("hint-fit")
+        } else if self.shelling() {
+            Some("hint-shell")
         } else if self.feature.is_some() {
             Some("hint-card")
         } else if self.ruler {

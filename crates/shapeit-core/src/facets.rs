@@ -1114,3 +1114,34 @@ fn unit(a: [f64; 3]) -> [f64; 3] {
     let l = dot(a, a).sqrt();
     if l > 0.0 { a.map(|v| v / l) } else { a }
 }
+/// A mesh made ready once to be compared with many others.
+pub(crate) struct Solidified(Manifold<f64>);
+
+impl Solidified {
+    pub(crate) fn new(facets: &Facets) -> Result<Self> {
+        facets.manifold(0).map(Self)
+    }
+
+    /// What both fill, as it comes: empty when there is nothing.
+    pub(crate) fn shared(&self, other: &Self) -> Result<Facets> {
+        let result = match compute_boolean(&self.0, &other.0, OpType::Intersect) {
+            Ok(result) => result,
+            // This is how it says that nothing is left.
+            Err(e) if e.contains("empty") => return Ok(Facets::default()),
+            Err(e) => {
+                let why = format!("mesh boolean: {e}");
+                return Err(CoreError::new(ErrorKind::Unsupported, why));
+            }
+        };
+        let positions: Vec<[f64; 3]> = result.ps.iter().map(|p| [p.x, p.y, p.z]).collect();
+        let triangles: Vec<_> = result
+            .hs
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|h| h.iter().all(|h| h.tail < positions.len()))
+            .map(|h| ([h[0].tail, h[1].tail, h[2].tail], 0))
+            .collect();
+        Ok(Facets::indexed(positions, &triangles))
+    }
+}

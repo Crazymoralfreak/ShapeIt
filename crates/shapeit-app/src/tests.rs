@@ -1459,6 +1459,59 @@ fn a_body_is_shelled_and_patterned_from_the_card() {
     assert_eq!(h.state().workspace.document().steps.len(), 3);
 }
 
+/// The faces a shell leaves open are clicked with its card up; a click into
+/// an opening closes it again.
+#[test]
+fn a_shell_takes_its_open_faces_by_clicks() {
+    use shapeit_render::glam::DVec3;
+
+    let (mut h, _dir, _camera) = picking_scene();
+    let ctx = h.ctx.clone();
+    let &body = h.state().workspace.built.meshes.keys().next().unwrap();
+    h.state_mut()
+        .workspace
+        .pick_part(Some((body, shapeit_document::commands::Part::Body)), false);
+    h.state_mut().run_command(&ctx, CommandId::Shell);
+    settle(&mut h);
+    let volume = |h: &Harness<'static, ShapeItApp>| h.state().workspace.built.mass[&body].volume;
+    let near = |a: f64, b: f64| (a - b).abs() < 0.02 * b;
+    let full = 40.0 * 30.0 * 10.0;
+    assert!(near(volume(&h), full - 36.0 * 26.0 * 6.0), "closed cavity");
+    assert!(h.query_by_label("Open faces: 0").is_some());
+
+    let mesh = h.state().workspace.built.meshes[&body].clone();
+    let (mut lo, mut hi) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
+    for p in &mesh.positions {
+        let p = DVec3::from(p.map(f64::from));
+        (lo, hi) = (lo.min(p), hi.max(p));
+    }
+    let middle = (lo + hi) / 2.0;
+    let from_above = middle + DVec3::Z * 100.0;
+    let click = |h: &mut Harness<'static, ShapeItApp>, from: DVec3, way: DVec3| {
+        h.state_mut().toggle_opening_along(from, way);
+        settle(h);
+    };
+    click(&mut h, from_above, -DVec3::Z);
+    let cup = full - 36.0 * 26.0 * 8.0;
+    assert!(near(volume(&h), cup), "{}", volume(&h));
+    assert!(h.query_by_label("Open faces: 1").is_some());
+    // The bottom too: a frame, seen through.
+    click(&mut h, middle - DVec3::Z * 100.0, DVec3::Z);
+    let frame = full - 36.0 * 26.0 * 10.0;
+    assert!(near(volume(&h), frame), "{}", volume(&h));
+    // Into the opening: the top is closed again.
+    click(&mut h, from_above, -DVec3::Z);
+    assert!(near(volume(&h), cup), "{}", volume(&h));
+    h.get_by_label("Close all").click();
+    settle(&mut h);
+    assert!(near(volume(&h), full - 36.0 * 26.0 * 6.0));
+    click(&mut h, from_above, -DVec3::Z);
+    h.get_by_label("Done").click();
+    settle(&mut h);
+    assert!(near(volume(&h), cup));
+    assert_eq!(h.state().workspace.document().steps.len(), 2);
+}
+
 #[test]
 fn sizes_follow_the_units_and_show_the_gap_between_faces() {
     use shapeit_document::commands::Part;
@@ -4432,6 +4485,51 @@ fn the_assembly_card_offers_a_screw_for_a_picked_hole() {
     settle(&mut h);
     assert_eq!(h.state().workspace.built.bodies.len(), 2);
     assert_eq!(h.state().workspace.document().steps.len(), 4);
+}
+
+/// The parts that run into one another are listed; a click on a pair
+/// selects it, and a change of the model is said to need a new check.
+#[test]
+fn parts_that_overlap_are_found_and_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let ctx = h.ctx.clone();
+    let block = |h: &mut Harness<'static, ShapeItApp>, x: f64| {
+        h.state_mut().workspace.change("Box", |d| {
+            d.push(shapeit_document::Operation::Primitive {
+                primitive: shapeit_core::Primitive::Box { size: [10.0; 3] },
+                at: [x, 0.0, 0.0],
+            })
+        });
+        settle(h);
+    };
+    let wait = |h: &mut Harness<'static, ShapeItApp>, label: &str| {
+        for _ in 0..200 {
+            h.run_steps(2);
+            if h.query_by_label_contains(label).is_some() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("no {label}");
+    };
+    block(&mut h, 0.0);
+    block(&mut h, 10.0);
+    h.state_mut().run_command(&ctx, CommandId::Clashes);
+    wait(&mut h, "No overlaps");
+    // Two millimetres into the second.
+    block(&mut h, 18.0);
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("has changed").is_some());
+    h.get_by_label("Check again").click();
+    wait(&mut h, "Overlapping pairs: 1");
+    h.get_by_label_contains("200.0 mm³").click();
+    h.run_steps(3);
+    assert_eq!(h.state().workspace.selection.len(), 2);
+    // The other cards take its place.
+    h.state_mut().run_command(&ctx, CommandId::Assembly);
+    h.run_steps(3);
+    assert!(h.query_by_label("Parts that overlap").is_none());
 }
 
 #[test]

@@ -99,6 +99,68 @@ pub fn threaded(document: &Document, body: StepId) -> Vec<[f64; 3]> {
         .collect()
 }
 
+/// Which of the `clashes` between `bodies` are nothing but a screw in its
+/// thread: noted turns are not cut, and cut ones seldom meet in phase. A
+/// copy of such a joint is one too.
+pub fn joints(
+    document: &Document,
+    bodies: &[StepId],
+    clashes: &[shapeit_core::clash::Clash],
+) -> Vec<bool> {
+    let steps = &document.steps;
+    let mut walls: HashMap<StepId, Vec<(DVec3, f64, f64)>> = HashMap::new();
+    for (i, step) in steps.iter().enumerate().filter(|(_, s)| !s.suppressed) {
+        if let Operation::Thread {
+            body,
+            face,
+            diameter,
+            pitch,
+            ..
+        } = step.operation
+        {
+            let at = carried(steps, i, body, face);
+            walls.entry(body).or_default().push((at, diameter, pitch));
+        }
+    }
+    let mut out: Vec<bool> = clashes
+        .iter()
+        .map(|clash| {
+            let near: Vec<_> = [clash.a, clash.b]
+                .iter()
+                .filter_map(|&k| walls.get(bodies.get(k)?))
+                .flatten()
+                .collect();
+            !clash.pieces.is_empty()
+                && clash.pieces.iter().all(|piece| {
+                    let (lo, hi) = (DVec3::from(piece.min), DVec3::from(piece.max));
+                    near.iter().any(|&&(at, diameter, pitch)| {
+                        let room = DVec3::splat(diameter);
+                        let mut sides = (hi - lo).to_array();
+                        sides.sort_by(f64::total_cmp);
+                        // No thicker than a turn is high and no wider than
+                        // the screw, beside the wall that has the thread.
+                        piece.depth < 0.65 * pitch
+                            && sides[1] < 1.1 * diameter
+                            && at.cmpge(lo - room).all()
+                            && at.cmple(hi + room).all()
+                    })
+                })
+        })
+        .collect();
+    let alike = |a: f64, b: f64| (a - b).abs() < 0.01 * a.max(b);
+    let known: Vec<_> = (clashes.iter().zip(&out))
+        .filter(|(_, joint)| **joint)
+        .map(|(c, _)| (c.volume, c.depth))
+        .collect();
+    for (clash, joint) in clashes.iter().zip(&mut out) {
+        *joint = *joint
+            || known
+                .iter()
+                .any(|&(v, d)| alike(v, clash.volume) && alike(d, clash.depth));
+    }
+    out
+}
+
 /// [`noted`], with the meshes at [`DISPLAY_TOLERANCE`] that there already
 /// are (what is not among them is made here) and what was found before.
 pub fn noted_on<M: std::borrow::Borrow<Mesh>>(

@@ -58,6 +58,7 @@
 | Чертёж | `drawing.sheet` | `the_drawing_window_shows_fixes_exports_and_keeps_the_sheet` |
 | Деталь по чертежу | `drawing.from` | открывает системный диалог, в тестах не запускается |
 | Сборка | `assembly.open` | `the_assembly_card_offers_a_screw_for_a_picked_hole` |
+| Проверить пересечения | `assembly.clashes` | `parts_that_overlap_are_found_and_shown` |
 | Здание | `building.open` | `a_house_is_built_from_the_card` |
 | Обработка на станке | `cam.open` | `a_part_is_machined_from_the_card` |
 | Сглаженные формы | `subd.open` | `a_smooth_body_is_shaped_from_the_card` |

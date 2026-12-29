@@ -131,6 +131,7 @@ impl ShapeItApp {
             CommandId::CompareFiles => self.ask_compare(),
             CommandId::Drawing => self.open_drawing(),
             CommandId::FromDrawing => self.ask_from_drawing(),
+            CommandId::Clashes => self.open_clashes(ctx),
             CommandId::Assembly => {
                 self.assembly.open = !self.assembly.open;
                 // The cards share a corner of the view.
@@ -2610,6 +2611,7 @@ impl ShapeItApp {
             self.extrude_arrow(ui, rect, palette);
             self.path_curves();
             self.copy_arrows();
+            self.draw_openings(ui, rect, palette);
         }
         if self.feature.is_none() {
             return;
@@ -3051,7 +3053,12 @@ impl ShapeItApp {
                     .collect()
             })
             .unwrap_or_default();
+        // The body as it is now: the card's own preview changes it.
+        let before = self.workspace.built.meshes.get(&body).cloned();
         self.open_body_card(crate::feature_card::Kind::Shell { body, faces }, &[]);
+        if let Some(card) = &mut self.feature {
+            card.openings = before.map(crate::shell_ui::Openings::new);
+        }
     }
 
     /// A hole at the middle of the selected flat face.

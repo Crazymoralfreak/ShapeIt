@@ -19,6 +19,7 @@ mod bridge;
 mod building_ui;
 mod canvas;
 mod chat;
+mod clash_ui;
 mod clipboard;
 mod diagnostics;
 mod document;
@@ -56,6 +57,7 @@ mod scripts_ui;
 mod section;
 pub mod serve;
 mod sheet_ui;
+mod shell_ui;
 mod show_ui;
 mod sidebar;
 mod similar;
@@ -365,6 +367,7 @@ struct ShapeItApp {
     drawing: Option<drawing_ui::DrawingUi>,
     from_drawing: Option<from_drawing_ui::FromDrawingUi>,
     assembly: assembly_ui::AssemblyUi,
+    clash: clash_ui::ClashUi,
     building: building_ui::BuildingUi,
     machining: machining_ui::MachiningUi,
     subd: subd_ui::SubdUi,
@@ -413,7 +416,7 @@ fn submenu_key(id: CommandId) -> Option<&'static str> {
         C::PrintOrientation | C::PrintEstimate | C::Lattice | C::Relief | C::Mold => {
             Some("menu-group-print")
         }
-        C::Assembly | C::Building | C::Machining | C::Smooth | C::Strength => {
+        C::Assembly | C::Clashes | C::Building | C::Machining | C::Smooth | C::Strength => {
             Some("menu-group-engineering")
         }
         C::Import
@@ -567,6 +570,7 @@ impl ShapeItApp {
             drawing: None,
             from_drawing: None,
             assembly: assembly_ui::AssemblyUi::default(),
+            clash: clash_ui::ClashUi::default(),
             building: building_ui::BuildingUi::default(),
             machining: machining_ui::MachiningUi::default(),
             subd: subd_ui::SubdUi::default(),
@@ -904,7 +908,14 @@ impl ShapeItApp {
     pub(crate) fn viewport_action(&mut self, ctx: &egui::Context, action: ViewportAction) {
         match action {
             ViewportAction::Help => self.open_help("viewport"),
+            ViewportAction::Pick { .. } if self.shelling() => {
+                if let Some(at) = ctx.input(|i| i.pointer.interact_pos()) {
+                    self.toggle_opening(at);
+                }
+            }
             ViewportAction::Pick { hit, add } => self.pick(hit, add),
+            // Faces of the shell are opened one by one.
+            ViewportAction::PickMany { .. } if self.shelling() => {}
             ViewportAction::ListUnder { at, hits } => self.list_under(at, hits),
             ViewportAction::PickMany { hits, add } => self.workspace.pick_many(&hits, add),
             ViewportAction::Command(id) => self.run_command(ctx, id),
@@ -2022,6 +2033,7 @@ impl ShapeItApp {
         self.show_frame(&ctx, viewport_rect);
         self.make_frame(&ctx, viewport_rect);
         self.assembly_card(&ctx, viewport_rect);
+        self.clash_card(&ctx, viewport_rect);
         self.building_card(&ctx, viewport_rect);
         self.machining_card(&ctx, viewport_rect);
         self.subd_card(&ctx, viewport_rect);

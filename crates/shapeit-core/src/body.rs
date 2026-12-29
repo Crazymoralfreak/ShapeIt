@@ -785,6 +785,11 @@ impl Body {
 
     /// The body as a closed mesh at `tolerance` millimetres.
     pub(crate) fn facets(&self, tolerance: f64) -> Result<Facets> {
+        self.facets_sewn(tolerance, tolerance)
+    }
+
+    /// [`Body::facets`], with cracks up to `crack` wide sewn up.
+    pub(crate) fn facets_sewn(&self, tolerance: f64, crack: f64) -> Result<Facets> {
         use monstertruck_meshing::prelude::*;
         let solid = match &self.shape {
             Shape::Faceted(f) => return Ok(f.clone()),
@@ -811,10 +816,16 @@ impl Body {
         // Faces meshed one by one can meet with a vertex of one lying on
         // an edge of the other.
         facets.close_t_junctions();
-        facets.check()?;
+        if let Err(why) = facets.check() {
+            facets = facets.mended(crack).ok_or(why)?;
+        }
+        let whole = facets.clone();
         facets.thin();
-        facets.check()?;
-        Ok(facets)
+        Ok(if facets.check().is_ok() {
+            facets
+        } else {
+            whole
+        })
     }
 }
 

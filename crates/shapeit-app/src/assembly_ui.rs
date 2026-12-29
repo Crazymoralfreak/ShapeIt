@@ -280,16 +280,7 @@ impl ShapeItApp {
             }
         }
         let palette = self.palette(ctx);
-        // The model is rebuilt after the document changes, so the key is
-        // what was built, not the document's revision.
-        let revision = self.workspace.built.mass.iter().fold(
-            self.workspace.editor.revision(),
-            |key, (id, m)| {
-                key.wrapping_mul(31)
-                    .wrapping_add(id.0)
-                    .wrapping_add(m.volume.to_bits())
-            },
-        );
+        let revision = self.built_key();
         if self
             .assembly
             .bom

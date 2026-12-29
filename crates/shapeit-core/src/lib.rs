@@ -5,6 +5,7 @@
 
 pub mod body;
 mod boss;
+pub mod clash;
 mod coaxial;
 pub mod compare;
 pub mod error;
@@ -18,6 +19,7 @@ pub mod loft;
 mod logical;
 pub mod mate;
 pub mod measure;
+mod mend;
 pub mod mesh;
 mod mesh_fillet;
 pub mod mold;

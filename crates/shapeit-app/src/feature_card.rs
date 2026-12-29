@@ -320,6 +320,8 @@ pub struct FeatureCard {
     /// picked, and whether they get the thread too.
     pub like: Vec<[f64; 3]>,
     pub all_like: bool,
+    /// The body before a shell, for the faces it leaves open.
+    pub openings: Option<crate::shell_ui::Openings>,
     /// How wide the round face of a thread is, and whether it is a hole.
     pub round: Option<(f64, bool)>,
     /// Why the values give no body.
@@ -512,6 +514,7 @@ impl FeatureCard {
             also: Vec::new(),
             like: Vec::new(),
             all_like: false,
+            openings: None,
             round: None,
             error: None,
             left_sharp: 0,
@@ -990,12 +993,7 @@ impl FeatureCard {
                         &mut self.distance,
                         &crate::units::unit_name(tr, self.units),
                     ),
-                    Kind::Shell { .. } => Self::length_field(
-                        ui,
-                        &tr.tr("feature-thickness"),
-                        &mut self.distance,
-                        &crate::units::unit_name(tr, self.units),
-                    ),
+                    Kind::Shell { .. } => self.shell_fields(ui, tr),
                     Kind::Mirror { .. } => self.mirror_fields(ui, tr),
                     Kind::Scale { .. } => {
                         let typed =
@@ -1189,6 +1187,32 @@ impl FeatureCard {
         let before = text.clone();
         field(ui, egui::TextEdit::singleline(text).desired_width(120.0)).labelled_by(label.id);
         *text != before && shapeit_numbers::evaluate_plain(text).is_ok()
+    }
+
+    /// The wall of a shell and the faces it leaves open.
+    fn shell_fields(&mut self, ui: &mut egui::Ui, tr: &Localizer) -> bool {
+        let mut changed = Self::length_field(
+            ui,
+            &tr.tr("feature-thickness"),
+            &mut self.distance,
+            &crate::units::unit_name(tr, self.units),
+        );
+        if let Kind::Shell { faces, .. } = &mut self.kind {
+            ui.horizontal(|ui| {
+                ui.label(tr.tr_args("feature-open-faces", &[("count", &faces.len().to_string())]));
+                if !faces.is_empty() && ui.button(tr.tr("feature-open-faces-clear")).clicked() {
+                    faces.clear();
+                    changed = true;
+                }
+            });
+            let hint = if faces.is_empty() {
+                tr.tr("feature-open-faces-none")
+            } else {
+                tr.tr("feature-open-faces-hint")
+            };
+            ui.add(egui::Label::new(egui::RichText::new(hint).weak().small()).wrap());
+        }
+        changed
     }
 
     /// A construction plane's base, offset and turn.

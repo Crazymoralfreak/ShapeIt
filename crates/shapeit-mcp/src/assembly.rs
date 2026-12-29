@@ -12,7 +12,8 @@ use crate::{Server, ToolResult};
 pub fn assembly_schema() -> Value {
     schema(
         json!({
-            "path": { "type": "string", "description": "A .csv or .xlsx for the bill, or a .pdf for the instruction. Existing files are not written over." }
+            "path": { "type": "string", "description": "A .csv or .xlsx for the bill, or a .pdf for the instruction. Existing files are not written over." },
+            "overlaps": { "type": "boolean", "description": "Also find the parts that run into one another, with the volume both fill (mm³), how thick it is (mm) and where. `thread` marks a screw in its thread, which is usually no mistake." }
         }),
         &[],
     )
@@ -71,11 +72,34 @@ impl Server {
                 return ToolResult::error("file_error", &why);
             }
         }
+        let mut overlapping = Value::Null;
+        if arguments.get("overlaps").and_then(Value::as_bool) == Some(true) {
+            let ids: Vec<_> = list.iter().map(|(id, _)| **id).collect();
+            let checked = shapeit_core::clash::clashes(&shapes, || true);
+            let joints = shapeit_document::threads::joints(document, &ids, &checked.found);
+            overlapping = json!({
+                "found": checked.found.iter().zip(joints).map(|(c, thread)| json!({
+                    "a": body_id(ids[c.a]),
+                    "b": body_id(ids[c.b]),
+                    "volume_mm3": c.volume,
+                    "thickness_mm": c.depth,
+                    "min": c.min,
+                    "max": c.max,
+                    "thread": thread,
+                })).collect::<Vec<_>>(),
+                "not_compared": checked.unsure.iter()
+                    .map(|&(a, b)| [body_id(ids[a]), body_id(ids[b])])
+                    .collect::<Vec<_>>(),
+            });
+        }
         let summary = format!(
             "{} positions in the bill, {} close pairs",
             lines.len(),
             close.len()
         );
-        ToolResult::ok(summary, json!({ "bill": lines, "closer_than_1mm": close }))
+        ToolResult::ok(
+            summary,
+            json!({ "bill": lines, "closer_than_1mm": close, "overlaps": overlapping }),
+        )
     }
 }

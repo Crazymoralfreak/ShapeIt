@@ -2800,3 +2800,49 @@ fn a_rebuild_cut_short_lets_no_body_go() {
     assert_eq!(model.runs(), built);
     assert_eq!(model.bodies().len(), 30);
 }
+
+/// A screw in the thread of its hole is told from parts that are simply in
+/// each other's way.
+#[test]
+fn a_screw_in_its_thread_is_no_mistake() {
+    let mut doc = Document::default();
+    let mut push = |name: &str, args: serde_json::Value| {
+        let command = crate::commands::command(&doc, name, &args).unwrap();
+        crate::commands::apply(&mut doc, command);
+        doc.steps.last().unwrap().id
+    };
+    let plate = push("model.box", serde_json::json!({ "size": [40, 40, 12] }));
+    let body = format!("b{}", plate.0);
+    push(
+        "model.hole",
+        serde_json::json!({ "body": body, "at": [10, 10, 12], "diameter": 5 }),
+    );
+    push(
+        "model.thread",
+        serde_json::json!({
+            "body": body, "face": [12.5, 10, 6], "diameter": 6, "pitch": 1, "real": false
+        }),
+    );
+    // Wall to wall with the hole, and one with no thread anywhere near.
+    let screw = push(
+        "model.cylinder",
+        serde_json::json!({ "radius": 3, "height": 20, "at": [10, 10, 0] }),
+    );
+    let pin = push(
+        "model.cylinder",
+        serde_json::json!({ "radius": 3, "height": 20, "at": [30, 30, 0] }),
+    );
+    let mut model = Model::new();
+    model.rebuild_all(&doc);
+    assert!(model.errors().is_empty(), "{:?}", model.errors());
+    let bodies = model.bodies();
+    let ids: Vec<_> = bodies.keys().copied().collect();
+    let shapes: Vec<_> = bodies.values().collect();
+    let checked = shapeit_core::clash::clashes(&shapes, || true);
+    let joints = crate::threads::joints(&doc, &ids, &checked.found);
+    assert_eq!(checked.found.len(), 2);
+    for (clash, joint) in checked.found.iter().zip(joints) {
+        let pair = [ids[clash.a], ids[clash.b]];
+        assert_eq!(joint, pair.contains(&screw), "{pair:?}, the pin is {pin:?}");
+    }
+}
