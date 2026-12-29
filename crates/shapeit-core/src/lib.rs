@@ -22,6 +22,7 @@ pub mod mesh;
 mod mesh_fillet;
 pub mod mold;
 mod patches;
+mod plates;
 pub mod profile;
 pub mod push_pull;
 mod rays;

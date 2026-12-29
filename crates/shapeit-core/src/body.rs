@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::Mesh;
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::facets::{CLEARANCE, Facets, MIN_TOLERANCE, RELATIVE_TOLERANCE};
+use crate::plates::Pin;
 
 /// Tolerances the boolean operations try, finest first, relative to the
 /// size of the two bodies. The kernel's booleans work only in a window of
@@ -303,6 +304,11 @@ impl Body {
             {
                 return Ok(body);
             }
+            if operation == Boolean::Union
+                && let Some(body) = self.with_lugs(other).or_else(|| other.with_lugs(self))
+            {
+                return Ok(body);
+            }
             if operation == Boolean::Difference
                 && let Some(body) = self.cut_running_out(other)
             {
@@ -319,6 +325,13 @@ impl Body {
             }
             if operation != Boolean::Intersection
                 && let Some(body) = self.with_seam_elsewhere(other, operation)
+            {
+                return Ok(body);
+            }
+            // A hole round the same centre as the wall about it, as in a lug,
+            // is one the kernel gives up on; in a plate it needs no kernel.
+            if operation == Boolean::Difference
+                && let Some(body) = self.drilled(other)
             {
                 return Ok(body);
             }
@@ -411,6 +424,9 @@ impl Body {
                 // one trips over.
                 b.boundaries().iter().try_fold(self.clone(), |body, shell| {
                     let drawn = Body::checked(Solid::new(vec![shell.clone()])).ok()?;
+                    if let Some(next) = body.quickly(operation, &drawn, &[0.0, LONGER]) {
+                        return Some(next);
+                    }
                     let one = match over {
                         Some(over) => drawn.plain_pin(over)?,
                         None => drawn,
@@ -476,9 +492,42 @@ impl Body {
             };
             // Round holes come out nearer to the circle without the rules.
             let seams = !piece.is_drill();
+            // A circle drawn round the same centre as the wall about it is
+            // seldom taken; built as a primitive the pin is.
+            if !seams && let Some(cut) = body.quickly(Boolean::Difference, piece, &[0.0]) {
+                return Some(cut);
+            }
             [seams, !seams]
                 .into_iter()
                 .find_map(|seams| exact_boolean(a, b, Boolean::Difference, seams).ok())
+        })
+    }
+
+    /// Combined with a round pin at the first tolerances alone: as drawn,
+    /// then built as a primitive and longer by each of `over`, then that one
+    /// with its seams turned elsewhere. Quick to give up.
+    fn quickly(&self, operation: Boolean, pin: &Body, over: &[f64]) -> Option<Body> {
+        let Shape::Exact(a) = &self.shape else {
+            return None;
+        };
+        let take = |tool: &Body| {
+            let Shape::Exact(b) = &tool.shape else {
+                return None;
+            };
+            exact_within(a, b, operation, false, 2).ok()
+        };
+        if let Some(body) = take(pin) {
+            return Some(body);
+        }
+        let round = pin.round_pin()?;
+        let plain: Vec<Body> = over.iter().filter_map(|o| pin_of(round, *o)).collect();
+        plain.iter().find_map(&take).or_else(|| {
+            plain.iter().find_map(|p| {
+                [17.0, 73.0, 45.0].into_iter().find_map(|degrees| {
+                    let turned = crate::coaxial::about_own_axis(p, degrees)?;
+                    take(&turned).filter(|result| self.sound(&turned, operation, result))
+                })
+            })
         })
     }
 
@@ -617,7 +666,7 @@ impl Body {
     /// Whether `result` can be what `tool` made of this body: closed all
     /// round, with no more gone or added than the tool holds. The kernel
     /// may answer with a shell that is neither.
-    fn sound(&self, tool: &Body, operation: Boolean, result: &Body) -> bool {
+    pub(crate) fn sound(&self, tool: &Body, operation: Boolean, result: &Body) -> bool {
         // The next boolean or thread meshes it at its own fineness, so it
         // must close at that one too.
         let (min, max) = result.bounding_box();
@@ -648,6 +697,11 @@ impl Body {
     /// The same round pin built as a primitive, when this body is one: the
     /// kernel takes that where it gives up on a circle drawn and extruded.
     fn plain_pin(&self, over: f64) -> Option<Body> {
+        pin_of(self.round_pin()?, over)
+    }
+
+    /// What round pin this body is.
+    pub(crate) fn round_pin(&self) -> Option<Pin> {
         use crate::measure::{Element, FaceShape, Measure};
         let mesh = self.mesh(crate::mesh::DISPLAY_TOLERANCE);
         let (base, axis, radius, height) = mesh.face_roots().find_map(|k| {
@@ -667,24 +721,12 @@ impl Body {
         })?;
         let meant = std::f64::consts::PI * radius * radius * height;
         let volume = self.mass_properties(radius * 1e-3).volume;
-        if (volume / meant - 1.0).abs() > 0.01 {
-            return None;
-        }
-        // Turned from +Z to the pin's axis.
-        let angle = axis[2].clamp(-1.0, 1.0).acos().to_degrees();
-        let about = if axis[0].hypot(axis[1]) > 1e-9 {
-            [-axis[1], axis[0], 0.0]
-        } else {
-            [1.0, 0.0, 0.0]
-        };
-        let pin = crate::Primitive::Cylinder {
+        ((volume / meant - 1.0).abs() <= 0.01).then(|| Pin {
+            base: base.into(),
+            axis: axis.into(),
             radius,
-            height: height + 2.0 * over,
-        }
-        .build([0.0; 3])
-        .ok()?;
-        let start = [0, 1, 2].map(|i| base[i] - axis[i] * over);
-        Some(pin.rotated([0.0; 3], about, angle).ok()?.translated(start))
+            height,
+        })
     }
 
     /// A round tool of a few faces, as a drilled hole is.
@@ -830,6 +872,18 @@ fn with_outside(cut: Body, a: &Solid, b: &Solid) -> Result<Body> {
 
 /// `seams`: with the kernel's rules for faces that go round.
 fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean, seams: bool) -> Result<Body> {
+    exact_within(a, b, operation, seams, usize::MAX)
+}
+
+/// [`exact_boolean`] with only the first `tries` tolerances: one that is to
+/// succeed mostly does so there.
+fn exact_within(
+    a: &Solid,
+    b: &Solid,
+    operation: Boolean,
+    seams: bool,
+    tries: usize,
+) -> Result<Body> {
     {
         // Unit size around the common centre.
         let (min, max) = bounds([a, b]);
@@ -852,7 +906,7 @@ fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean, seams: bool) -> Resul
             let faces: usize = a.boundaries().iter().map(|s| s.len()).sum();
             tolerances.insert(usize::from(faces > PLAIN), FINE_TOLERANCE);
         }
-        for tol in tolerances {
+        for tol in tolerances.into_iter().take(tries) {
             // A panic deep in the kernel is a failed try: the mesh path
             // after the loop still gets its turn.
             let run = || {
@@ -1069,6 +1123,30 @@ impl Body {
             shown: Default::default(),
         })
     }
+}
+
+/// A pin as the primitive it is, longer by `over` at each end.
+fn pin_of(pin: Pin, over: f64) -> Option<Body> {
+    // Turned from +Z to the pin's axis.
+    let axis = pin.axis;
+    let angle = axis.z.clamp(-1.0, 1.0).acos().to_degrees();
+    let about = if axis.x.hypot(axis.y) > 1e-9 {
+        [-axis.y, axis.x, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let made = crate::Primitive::Cylinder {
+        radius: pin.radius,
+        height: pin.height + 2.0 * over,
+    }
+    .build([0.0; 3])
+    .ok()?;
+    let start = pin.base - axis * over;
+    Some(
+        made.rotated([0.0; 3], about, angle)
+            .ok()?
+            .translated(start.into()),
+    )
 }
 
 /// `tool` applied a hair larger than it is, when the kernel takes that.

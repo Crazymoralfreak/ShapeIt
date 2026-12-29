@@ -1860,3 +1860,79 @@ fn flush_pins_of_one_sketch_stay_exact() {
         assert!(out.is_exact(), "{operation:?}");
     }
 }
+
+/// A plate 14 thick of six sides, and five lugs of its own thickness over
+/// its edges: the kernel gave up on the fourth, and the plate was a mesh.
+#[test]
+fn lugs_flush_with_both_faces_of_a_plate_stay_exact() {
+    use crate::profile::{Extent, Profile, Segment};
+    let profile = |outer: Vec<Segment>| Profile {
+        origin: [0.0; 3],
+        x_axis: [0.0, 1.0, 0.0],
+        y_axis: [0.0, 0.0, 1.0],
+        outer,
+        holes: Vec::new(),
+    };
+    let corners = [
+        [-96.0, 220.0],
+        [122.0, 220.0],
+        [122.0, 385.0],
+        [78.0, 455.0],
+        [-78.0, 455.0],
+        [-96.0, 400.0],
+    ];
+    let sides = (0..6).map(|i| Segment::Line {
+        a: corners[i],
+        b: corners[(i + 1) % 6],
+    });
+    let thick = Extent::Distance { distance: 14.0 };
+    let mut plate = profile(sides.collect()).extrude(thick).unwrap();
+    let before = plate.mass_properties(1e-3).volume;
+    let mut added = 0.0;
+    for centre in [
+        [-102.0, 250.0],
+        [-102.0, 380.0],
+        [128.0, 250.0],
+        [128.0, 370.0],
+        [0.0, 461.0],
+    ] {
+        let lug = profile(vec![Segment::Arc {
+            center: centre,
+            radius: 9.0,
+            start: 0.0,
+            sweep: std::f64::consts::TAU,
+        }]);
+        let lug = lug.extrude(thick).unwrap();
+        plate = plate.boolean(Boolean::Union, &lug).unwrap();
+        assert!(plate.is_exact(), "{centre:?}");
+        // The part of a circle of 9 beyond a line 6 from its middle.
+        let half = (6.0f64 / 9.0).acos();
+        added += 14.0 * (std::f64::consts::PI * 81.0 - 81.0 * half + 6.0 * 9.0 * half.sin());
+    }
+    let volume = plate.mass_properties(1e-3).volume;
+    assert!(
+        (volume - before - added).abs() < 10.0,
+        "{}",
+        volume - before - added
+    );
+    let (low, high) = plate.bounding_box();
+    assert!(
+        low[0].abs() < 2.0 && (high[0] - 14.0).abs() < 2.0,
+        "{low:?} {high:?}"
+    );
+    // A hole in a lug is drilled as in any plate.
+    let hole = Primitive::Cylinder {
+        radius: 2.5,
+        height: 30.0,
+    }
+    .build([0.0; 3])
+    .unwrap()
+    .rotated([0.0; 3], [0.0, 1.0, 0.0], 90.0)
+    .unwrap()
+    .translated([-5.0, 128.0, 370.0]);
+    let drilled = plate.boolean(Boolean::Difference, &hole).unwrap();
+    assert!(drilled.is_exact());
+    let gone = volume - drilled.mass_properties(1e-3).volume;
+    let meant = 14.0 * std::f64::consts::PI * 2.5 * 2.5;
+    assert!((gone - meant).abs() < 1.0, "{gone} {meant}");
+}

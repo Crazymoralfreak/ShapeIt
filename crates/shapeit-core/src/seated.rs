@@ -11,14 +11,14 @@ use crate::body::{Body, Shape};
 use crate::facets::Facets;
 
 /// A flat face: where it is and which way is out.
-struct Flat {
-    origin: Point3,
+pub(crate) struct Flat {
+    pub(crate) origin: Point3,
     normal: Vector3,
     /// Two directions of the plane.
-    u: Vector3,
-    v: Vector3,
+    pub(crate) u: Vector3,
+    pub(crate) v: Vector3,
     /// Its outlines as points of the plane, the outer one first.
-    wires: Vec<Vec<[f64; 2]>>,
+    pub(crate) wires: Vec<Vec<[f64; 2]>>,
 }
 
 fn samples(wire: &Wire) -> Vec<Point3> {
@@ -42,7 +42,7 @@ fn area(polygon: &[[f64; 2]]) -> f64 {
         / 2.0
 }
 
-fn flat(face: &Face) -> Option<Flat> {
+pub(crate) fn flat(face: &Face) -> Option<Flat> {
     let Surface::Plane(plane) = face.surface() else {
         return None;
     };
@@ -78,7 +78,7 @@ fn flat(face: &Face) -> Option<Flat> {
     })
 }
 
-fn inside(polygon: &[[f64; 2]], p: [f64; 2]) -> bool {
+pub(crate) fn inside(polygon: &[[f64; 2]], p: [f64; 2]) -> bool {
     let n = polygon.len();
     let mut inside = false;
     for i in 0..n {
@@ -270,7 +270,7 @@ fn cut_at(shell: &mut Packed, wire: &[usize], at: &[Point3], near: f64) {
 }
 
 /// The parameter of the point of `curve` nearest to `p`, and how far it is.
-fn nearest(curve: &Curve, p: Point3) -> (f64, f64) {
+pub(crate) fn nearest(curve: &Curve, p: Point3) -> (f64, f64) {
     const PIECES: u32 = 64;
     let (a, b) = curve.range_tuple();
     let step = (b - a) / f64::from(PIECES);
