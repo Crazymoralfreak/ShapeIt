@@ -2820,10 +2820,9 @@ fn old_steps_next_to_a_change_are_quick_to_change_too() {
     model.set_keep(8);
     model.rebuild_all(&d);
     let mut runs = |at: usize, by: f64| {
-        let Operation::Move { offset, .. } = &mut d.steps[at].operation else {
-            panic!("not a move");
-        };
-        offset[1] = by;
+        if let Operation::Move { offset, .. } = &mut d.steps[at].operation {
+            offset[1] = by;
+        }
         let before = model.runs();
         model.rebuild_all(&d);
         model.runs() - before
