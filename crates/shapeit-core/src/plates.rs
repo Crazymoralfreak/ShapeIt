@@ -9,10 +9,13 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use monstertruck_modeling::*;
 
 use crate::body::{Body, Boolean, Shape};
-use crate::seated::{flat, inside, nearest};
+use crate::seated::flat;
 
 /// How far apart two points may be and still be one, mm.
 const NEAR: f64 = 1e-6;
+
+/// How far from every edge of a plate a hole in it must be, mm.
+const CLEAR: f64 = 0.05;
 
 /// Where a crossing is looked for along each piece of the outline.
 const STEPS: u32 = 64;
@@ -65,8 +68,27 @@ fn faces_of(plate: &Shell, axis: Vector3) -> Option<(Face, Face)> {
     straight.then_some((upper, lower))
 }
 
+/// An edge left by a boolean as a line, when it is straight. The kernel
+/// keeps it as where two surfaces cross and cannot draw that along.
+fn plain(curve: &Curve) -> Option<Curve> {
+    let Curve::IntersectionCurve(_) = curve else {
+        return Some(curve.clone());
+    };
+    let (from, to) = curve.range_tuple();
+    let (a, b) = (curve.subs(from), curve.subs(to));
+    let along = (b - a).normalize();
+    let straight = (0..=STEPS).all(|k| {
+        let way = curve.subs(from + (to - from) * f64::from(k) / f64::from(STEPS)) - a;
+        (way - along * way.dot(along)).magnitude() < NEAR
+    });
+    straight.then_some(Curve::Line(Line(a, b)))
+}
+
 /// The plate of these outlines of its upper face.
 fn drawn_down(wires: Vec<Wire>, axis: Vector3, height: f64) -> Option<Solid> {
+    let wires = (wires.iter())
+        .map(|w| w.try_mapped(|p| Some(*p), plain))
+        .collect::<Option<Vec<Wire>>>()?;
     let face: Face = builder::try_attach_plane(wires).ok()?;
     let face = if face.oriented_surface().normal(0.0, 0.0).dot(axis) < 0.0 {
         face.inverse()
@@ -84,38 +106,38 @@ fn level(face: &Face, pin: Pin) -> Option<f64> {
     Some((p - pin.base).dot(pin.axis))
 }
 
-/// The plate with a hole where the pin goes through it, clear of every edge.
-fn with_hole(plate: &Solid, pin: Pin) -> Option<Solid> {
+/// The plate with the outline of `tool`, a plate the same way round that
+/// goes right through it, as one more hole.
+fn with_hole(plate: &Solid, tool: &Shell) -> Option<Solid> {
     let [shell] = plate.boundaries().as_slice() else {
         return None;
     };
-    let (upper, lower) = faces_of(shell, pin.axis)?;
-    let (top, bottom) = (level(&upper, pin)?, level(&lower, pin)?);
-    if bottom < -NEAR || top > pin.height + NEAR {
+    let (axis, (upper, lower), (above, below)) =
+        tool.face_iter()
+            .find_map(|face| match face.oriented_surface() {
+                Surface::Plane(plane) => {
+                    let axis = plane.normal();
+                    Some((axis, faces_of(shell, axis)?, faces_of(tool, axis)?))
+                }
+                _ => None,
+            })?;
+    let level = |face: &Face| {
+        let wires = face.boundaries();
+        let p = wires.first()?.front_vertex()?.point();
+        Some(p.to_vec().dot(axis))
+    };
+    let (top, bottom) = (level(&upper)?, level(&lower)?);
+    let from = level(&above)?;
+    if from < top - NEAR || level(&below)? > bottom + NEAR {
         return None;
     }
-    let centre = pin.base + pin.axis * top;
+    let cap = builder::translated(&above, axis * (top - from));
+    if !flat(&upper)?.holds(&flat(&cap)?, CLEAR) {
+        return None;
+    }
     let mut wires = upper.boundaries();
-    let clear = (wires.iter().flat_map(|w| w.edge_iter()))
-        .all(|e| nearest(&e.oriented_curve(), centre).1 > pin.radius + NEAR);
-    let face = flat(&upper)?;
-    let at = centre - face.origin;
-    let at = [at.dot(face.u), at.dot(face.v)];
-    let (outline, holes) = face.wires.split_first()?;
-    if !clear || !inside(outline, at) || holes.iter().any(|h| inside(h, at)) {
-        return None;
-    }
-    // Clockwise about the upper face's normal, as a hole goes.
-    let (u, v) = (face.u, -pin.axis.cross(face.u));
-    let on = |angle: f64| centre + (u * angle.cos() + v * angle.sin()) * pin.radius;
-    let corners = [0.0, 1.0, 2.0, 3.0].map(|k| builder::vertex(on(FRAC_PI_2 * k)));
-    let mut hole = Wire::new();
-    for (k, angle) in [0.5, 1.5, 2.5, 3.5].into_iter().enumerate() {
-        let to = &corners[(k + 1) % 4];
-        hole.push_back(builder::try_circle_arc(&corners[k], to, on(FRAC_PI_2 * angle)).ok()?);
-    }
-    wires.push(hole);
-    drawn_down(wires, pin.axis, top - bottom)
+    wires.extend(cap.boundaries().iter().map(Wire::inverse));
+    drawn_down(wires, axis, top - bottom)
 }
 
 /// The plate with the pin at its edge.
@@ -235,21 +257,6 @@ impl Body {
     /// This plate united with round pins of its own thickness over its edge;
     /// `None` when that is not what the two are.
     pub(crate) fn with_lugs(&self, pins: &Body) -> Option<Body> {
-        self.with_pins(pins, Boolean::Union, with_lug)
-    }
-
-    /// This plate with holes where round pins go right through it; `None`
-    /// when that is not what the two are.
-    pub(crate) fn drilled(&self, pins: &Body) -> Option<Body> {
-        self.with_pins(pins, Boolean::Difference, with_hole)
-    }
-
-    fn with_pins(
-        &self,
-        pins: &Body,
-        operation: Boolean,
-        apply: fn(&Solid, Pin) -> Option<Solid>,
-    ) -> Option<Body> {
         let (Shape::Exact(_), Shape::Exact(tool)) = (&self.shape, &pins.shape) else {
             return None;
         };
@@ -267,8 +274,20 @@ impl Body {
             };
             faces_of(only, end)?;
             let pin = Body::checked(Solid::new(vec![shell.clone()])).ok()?;
-            let made = Body::checked(apply(plate, pin.round_pin()?)?).ok()?;
-            body.sound(&pin, operation, &made).then_some(made)
+            let joined = Body::checked(with_lug(plate, pin.round_pin()?)?).ok()?;
+            body.sound(&pin, Boolean::Union, &joined).then_some(joined)
         })
+    }
+
+    /// This plate with holes where the parts of `tool` go right through it,
+    /// each clear of the edges; `None` when that is not what the two are.
+    pub(crate) fn pierced(&self, tool: &Body) -> Option<Body> {
+        let (Shape::Exact(plate), Shape::Exact(cutter)) = (&self.shape, &tool.shape) else {
+            return None;
+        };
+        let mut parts = cutter.boundaries().iter();
+        let made = parts.try_fold(plate.clone(), |plate, part| with_hole(&plate, part))?;
+        let made = Body::checked(made).ok()?;
+        self.sound(tool, Boolean::Difference, &made).then_some(made)
     }
 }

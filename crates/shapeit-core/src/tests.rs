@@ -1935,4 +1935,28 @@ fn lugs_flush_with_both_faces_of_a_plate_stay_exact() {
     let gone = volume - drilled.mass_properties(1e-3).volume;
     let meant = 14.0 * std::f64::consts::PI * 2.5 * 2.5;
     assert!((gone - meant).abs() < 1.0, "{gone} {meant}");
+    // A window as deep as the plate, and a round hole in one step with it.
+    let c = [[-42.0, 336.0], [42.0, 336.0], [42.0, 420.0], [-42.0, 420.0]];
+    let window = profile(
+        (0..4)
+            .map(|i| Segment::Line {
+                a: c[i],
+                b: c[(i + 1) % 4],
+            })
+            .collect(),
+    );
+    let window = window.extrude(thick).unwrap();
+    let round = profile(vec![Segment::Arc {
+        center: [-102.0, 250.0],
+        radius: 2.5,
+        start: 0.0,
+        sweep: std::f64::consts::TAU,
+    }]);
+    let tool = round.extrude(thick).unwrap();
+    let tool = tool.boolean(Boolean::Union, &window).unwrap();
+    let pierced = drilled.boolean(Boolean::Difference, &tool).unwrap();
+    assert!(pierced.is_exact());
+    let gone = drilled.mass_properties(1e-3).volume - pierced.mass_properties(1e-3).volume;
+    let meant = meant + 14.0 * 84.0 * 84.0;
+    assert!((gone - meant).abs() < 1.0, "{gone} {meant}");
 }

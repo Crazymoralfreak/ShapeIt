@@ -309,6 +309,13 @@ impl Body {
             {
                 return Ok(body);
             }
+            // Holes through a plate need no kernel, which gives up on those
+            // whose ends are flush or whose wall goes round another's centre.
+            if operation == Boolean::Difference
+                && let Some(body) = self.pierced(other)
+            {
+                return Ok(body);
+            }
             if operation == Boolean::Difference
                 && let Some(body) = self.cut_running_out(other)
             {
@@ -325,13 +332,6 @@ impl Body {
             }
             if operation != Boolean::Intersection
                 && let Some(body) = self.with_seam_elsewhere(other, operation)
-            {
-                return Ok(body);
-            }
-            // A hole round the same centre as the wall about it, as in a lug,
-            // is one the kernel gives up on; in a plate it needs no kernel.
-            if operation == Boolean::Difference
-                && let Some(body) = self.drilled(other)
             {
                 return Ok(body);
             }

@@ -78,7 +78,7 @@ pub(crate) fn flat(face: &Face) -> Option<Flat> {
     })
 }
 
-pub(crate) fn inside(polygon: &[[f64; 2]], p: [f64; 2]) -> bool {
+fn inside(polygon: &[[f64; 2]], p: [f64; 2]) -> bool {
     let n = polygon.len();
     let mut inside = false;
     for i in 0..n {
@@ -136,7 +136,7 @@ impl Flat {
 
     /// Whether the whole of `small`, a face of one outline lying in the same
     /// plane, is within this face, clear of its outlines and holes.
-    fn holds(&self, small: &Flat, margin: f64) -> bool {
+    pub(crate) fn holds(&self, small: &Flat, margin: f64) -> bool {
         let [outline] = small.wires.as_slice() else {
             return false;
         };
@@ -270,7 +270,7 @@ fn cut_at(shell: &mut Packed, wire: &[usize], at: &[Point3], near: f64) {
 }
 
 /// The parameter of the point of `curve` nearest to `p`, and how far it is.
-pub(crate) fn nearest(curve: &Curve, p: Point3) -> (f64, f64) {
+fn nearest(curve: &Curve, p: Point3) -> (f64, f64) {
     const PIECES: u32 = 64;
     let (a, b) = curve.range_tuple();
     let step = (b - a) / f64::from(PIECES);
