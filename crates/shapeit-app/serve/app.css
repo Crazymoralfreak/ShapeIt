@@ -1,0 +1,13 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #202020; }
+#screen { position: fixed; inset: 0; outline: none; }
+#frame { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+/* The mirror lies over the picture: what assistive technologies and tests
+   find, at the place the window draws it. It is invisible itself. */
+#mirror { position: absolute; inset: 0; }
+#mirror > * {
+  position: absolute; box-sizing: border-box; margin: 0; padding: 0;
+  border: 0; background: transparent; color: transparent; opacity: 0;
+  font-size: 1px; overflow: hidden; white-space: nowrap; resize: none;
+}
+#status { position: fixed; left: 8px; bottom: 4px; margin: 0; color: #e0e0e0;
+  font: 12px system-ui, sans-serif; }

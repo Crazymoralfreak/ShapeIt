@@ -1,0 +1,30 @@
+id = "light"
+name_en = "Light"
+name_ru = "Светлая"
+dark = false
+high_contrast = false
+
+[colors]
+surface = "#F6F7F9"
+surface_sunken = "#FFFFFF"
+surface_raised = "#FFFFFF"
+border = "#808792"
+text = "#1B1F24"
+text_muted = "#555D68"
+danger = "#B42318"
+warning = "#8A4B00"
+success = "#1E6B34"
+diff_added = "#1F5FD1"
+diff_removed = "#B85500"
+diff_changed = "#602858"
+
+[viewport]
+background_top = "#F5F7FA"
+background_bottom = "#DCE1E8"
+grid_minor = "#C9CFD8"
+grid_major = "#9AA3AF"
+axis_x = "#C8312A"
+axis_y = "#2A7F36"
+axis_z = "#2860C8"
+edges = "#23262B"
+faces = "#B9C3CF"

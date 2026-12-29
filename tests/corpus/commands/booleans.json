@@ -1,0 +1,15 @@
+{
+  "about": "Booleans on bodies that are not there, or on one body twice.",
+  "steps": [
+    { "command": "model.box", "args": { "size": [10, 10, 10] }, "expect": "ok" },
+    { "command": "model.box", "args": { "size": [10, 10, 10], "at": [5, 5, 5] }, "expect": "ok" },
+    { "command": "model.union", "args": { "target": "b1", "tools": ["b99"] }, "expect": "refused" },
+    { "command": "model.union", "args": { "target": "b1", "tools": ["b1"] }, "expect": "refused" },
+    { "command": "model.subtract", "args": { "target": "b1", "tools": [] }, "expect": "refused" },
+    { "command": "model.intersect", "args": { "target": "x1", "tools": ["b2"] }, "expect": "refused" },
+    { "command": "model.subtract", "args": { "target": "b1", "tools": ["b2"] }, "expect": "ok" },
+    { "command": "model.union", "args": { "target": "b1", "tools": ["b2"] }, "expect": "fails" },
+    { "command": "edit.delete", "args": { "bodies": ["b1"] }, "expect": "ok" },
+    { "command": "model.move", "args": { "bodies": ["b1"], "offset": [1, 0, 0] }, "expect": "fails" }
+  ]
+}

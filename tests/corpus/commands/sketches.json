@@ -1,0 +1,17 @@
+{
+  "about": "Sketches and the features made of them, with wrong input.",
+  "steps": [
+    { "command": "sketch.new", "args": { "plane": "top" }, "expect": "refused" },
+    { "command": "sketch.new", "args": { "plane": "custom" }, "expect": "refused" },
+    { "command": "sketch.new", "args": { "normal": [0, 0, 0] }, "expect": "refused" },
+    { "command": "sketch.new", "args": {}, "expect": "ok" },
+    { "command": "sketch.circle", "args": { "sketch": "s1", "center": [0, 0], "radius": -3 }, "expect": "refused" },
+    { "command": "sketch.polygon", "args": { "sketch": "s1", "center": [0, 0], "corner": [5, 0], "sides": 2 }, "expect": "refused" },
+    { "command": "sketch.line", "args": { "sketch": "s9", "from": [0, 0], "to": [1, 1] }, "expect": "refused" },
+    { "command": "model.extrude", "args": { "sketch": "s1", "distance": 5 }, "expect": "refused" },
+    { "command": "sketch.rectangle", "args": { "sketch": "s1", "corner": [0, 0], "opposite": [10, 10] }, "expect": "ok" },
+    { "command": "model.extrude", "args": { "sketch": "s1", "distance": "ten" }, "expect": "refused" },
+    { "command": "model.extrude", "args": { "sketch": "s1", "distance": 5 }, "expect": "ok" },
+    { "command": "model.revolve", "args": { "sketch": "s1", "axis": "c99" }, "expect": "refused" }
+  ]
+}

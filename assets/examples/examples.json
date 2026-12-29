@@ -1,0 +1,122 @@
+[
+  {
+    "file": "bushing.shapeit",
+    "title": {
+      "en": "Flanged bushing",
+      "ru": "Втулка с фланцем"
+    },
+    "about": {
+      "en": "Cylinders joined and bored: union and difference.",
+      "ru": "Цилиндры, объединение и расточка: сложение и вычитание тел."
+    },
+    "volume": 9044.13
+  },
+  {
+    "file": "bracket.shapeit",
+    "title": {
+      "en": "Angle bracket",
+      "ru": "Уголковый кронштейн"
+    },
+    "about": {
+      "en": "Two plates and three holes, one of them turned to go through the wall.",
+      "ru": "Две пластины и три отверстия, одно повёрнуто сквозь стенку."
+    },
+    "volume": 16279.374
+  },
+  {
+    "file": "die.shapeit",
+    "title": {
+      "en": "Game die",
+      "ru": "Игральный кубик"
+    },
+    "about": {
+      "en": "Spherical pips cut into a cube: curved faces crossing flat ones.",
+      "ru": "Сферические лунки в кубе: кривые поверхности пересекают плоские."
+    },
+    "volume": 4044.575
+  },
+  {
+    "file": "dumbbell.shapeit",
+    "title": {
+      "en": "Dumbbell",
+      "ru": "Гантель"
+    },
+    "about": {
+      "en": "A bar turned on its side and two balls joined to it.",
+      "ru": "Стержень, повёрнутый набок, и два шара на его концах."
+    },
+    "volume": 7302.829
+  },
+  {
+    "file": "plate.shapeit",
+    "title": {
+      "en": "Plate from variables",
+      "ru": "Пластина на переменных"
+    },
+    "about": {
+      "en": "Change width, thickness or hole in the Variables tab: the part follows.",
+      "ru": "Меняйте width, thickness или hole во вкладке «Переменные»: деталь следует за ними."
+    },
+    "volume": 18789.641
+  },
+  {
+    "file": "organiser.shapeit",
+    "title": {
+      "en": "Desk organiser",
+      "ru": "Органайзер"
+    },
+    "about": {
+      "en": "A block with blind holes for pens, ready to print.",
+      "ru": "Брусок с глухими отверстиями под ручки, готовый к печати."
+    },
+    "volume": 174680.726
+  },
+  {
+    "file": "lidded-box.shapeit",
+    "title": {
+      "en": "Box with a lid",
+      "ru": "Коробка с крышкой"
+    },
+    "about": {
+      "en": "A shelled box and a lid with a lip that fits inside with 0.2 mm to spare.",
+      "ru": "Оболочка и крышка с буртиком, который входит внутрь с зазором 0,2 мм."
+    },
+    "volume": 37141.169
+  },
+  {
+    "file": "sheet-corner.shapeit",
+    "title": {
+      "en": "Sheet corner",
+      "ru": "Уголок из листа"
+    },
+    "about": {
+      "en": "A base wall and a flange with the flat pattern to cut.",
+      "ru": "Основание и полка из листа с развёрткой под резку."
+    },
+    "volume": 9176.889
+  },
+  {
+    "file": "gear-pair.shapeit",
+    "title": {
+      "en": "Pair of gears",
+      "ru": "Пара шестерён"
+    },
+    "about": {
+      "en": "Two spur gears of module 2 at their centre distance, from the parts library.",
+      "ru": "Две прямозубые шестерни модуля 2 на межосевом расстоянии, из библиотеки деталей."
+    },
+    "volume": 49345.146
+  },
+  {
+    "file": "shelf.shapeit",
+    "title": {
+      "en": "Bookshelf",
+      "ru": "Полка"
+    },
+    "about": {
+      "en": "Five boards of 18 mm: a cutting list and a bill of materials come from it.",
+      "ru": "Пять досок по 18 мм: из них получаются карта раскроя и спецификация."
+    },
+    "volume": 7891200.0
+  }
+]

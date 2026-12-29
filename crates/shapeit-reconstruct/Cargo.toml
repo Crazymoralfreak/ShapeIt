@@ -1,0 +1,21 @@
+[package]
+name = "shapeit-reconstruct"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "A part made from a flat drawing: views, sizes and the history that builds it."
+
+[lints]
+workspace = true
+
+[dependencies]
+shapeit-core.workspace = true
+shapeit-document.workspace = true
+shapeit-io.workspace = true
+shapeit-sketch.workspace = true
+
+[dev-dependencies]

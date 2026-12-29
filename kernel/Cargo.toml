@@ -1,0 +1,99 @@
+# The geometry kernel of ShapeIt: a fork of monstertruck
+# (https://github.com/virtualritz/monstertruck, Apache-2.0), itself a fork of
+# truck (https://github.com/ricosjp/truck). See README.md here for the
+# upstream commit and what ShapeIt changed. A workspace of its own, so its
+# crates keep their upstream manifests and lints; ShapeIt depends on them by
+# path.
+
+[workspace]
+resolver = "2"
+# ShapeIt: a dependency copied in for a fix, not built or tested as ours.
+exclude = ["step-p21"]
+members = [
+    "monstertruck-assembly",
+    "monstertruck-core",
+    "monstertruck-derive",
+    "monstertruck-fillet",
+    "monstertruck-geometry",
+    "monstertruck-healing",
+    "monstertruck-io",
+    "monstertruck-mesh",
+    "monstertruck-meshing",
+    "monstertruck-modeling",
+    "monstertruck-solid",
+    "monstertruck-topology",
+    "monstertruck-traits",
+]
+
+[workspace.dependencies]
+
+# External dependencies
+ahash = "0.8"
+anyhow = "1"
+array-macro = "2"
+bytemuck = { version = "1", features = ["derive"] }
+cgmath = { version = "0.18", features = ["serde"] }
+chrono = { version = "0.4", features = ["wasmbind"] }
+clap = { version = "4", features = ["derive"] }
+criterion = { version = "0.8", features = ["html_reports"] }
+derive_more = { version = "2", features = ["full"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
+image = "0.25"
+itertools = "0.14"
+log = "0.4"
+matext4cgmath = "0.1"
+num-traits = "0.2"
+parking_lot = "0.12"
+proc-macro-error = "1"
+proc-macro2 = "1"
+proptest = "1"
+quote = "1"
+rand = "0.10"
+rayon = "1"
+rkyv = { version = "0.8", features = ["alloc"] }
+# 0.4.2 floor: rclite <= 0.4.1 pulls branches 0.4.x (no-std), whose nightly
+# path calls `core::intrinsics::abort`, gone from current nightlies. 0.4.2
+# requires branches ^0.5; 0.5.1 is the first to use `abort_immediate`.
+rclite = "0.4.2"
+rustc-hash = "2"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+step-p21 = { path = "step-p21" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smallvec = "1"
+spade = "2"
+syn = { version = "2", features = ["derive", "printing"] }
+thiserror = { version = "2", default-features = false }
+ttf-parser = "0.25"
+# `default-features = false` drops vtkio's compression feature, which is the
+# only thing pulling `lz4_flex` (RUSTSEC-2026-0041). Ported from upstream truck
+# d6625230. Gating `vtk` off by default hid the advisory from the default
+# feature set but not from anyone who turned the feature on; this removes it.
+vtkio = { version = "0.6", default-features = false, features = ["xml"] }
+web-time = "1"
+
+# Internal crates
+monstertruck-assembly = { version = "0.4.3", path = "monstertruck-assembly" }
+monstertruck-core = { version = "0.4.3", path = "monstertruck-core" }
+monstertruck-derive = { version = "0.4.3", path = "monstertruck-derive" }
+monstertruck-fillet = { version = "0.4.3", path = "monstertruck-fillet" }
+monstertruck-geometry = { version = "0.4.3", path = "monstertruck-geometry" }
+monstertruck-healing = { version = "0.4.3", path = "monstertruck-healing" }
+# `default-features = false` here so each consumer names the formats it wants;
+# a workspace-inherited dependency cannot have this overridden downstream.
+monstertruck-mesh = { version = "0.4.3", path = "monstertruck-mesh" }
+monstertruck-meshing = { version = "0.4.3", path = "monstertruck-meshing" }
+monstertruck-modeling = { version = "0.4.3", path = "monstertruck-modeling" }
+monstertruck-topology = { version = "0.4.3", path = "monstertruck-topology" }
+monstertruck-traits = { version = "0.4.3", path = "monstertruck-traits" }
+
+
+# Build scripts and proc-macro crates otherwise compile with full debug info,
+# and cargo NEVER garbage-collects the old ones: every fingerprint change writes
+# a new `target/debug/build/<crate>/<hash>/` and leaves each earlier hash in
+# place, so the directory grows without bound across ordinary builds and CI runs.
+#
+# Nobody debugs a build script, so this costs nothing.
+[profile.dev.build-override]
+debug = false
+

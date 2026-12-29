@@ -1,0 +1,28 @@
+[package]
+name = "shapeit-showcase"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "Showing a model: pictures, animations, a viewer in one HTML file and AR files"
+
+[lints]
+workspace = true
+
+[dependencies]
+shapeit-core.workspace = true
+shapeit-document.workspace = true
+shapeit-materials.workspace = true
+shapeit-render = { path = "../shapeit-render" }
+shapeit-ui-kit.workspace = true
+png = "0.18.1"
+image = { version = "0.25.10", default-features = false, features = ["gif"] }
+serde_json = "1.0.157"
+base64 = "0.23.1"
+egui = { version = "0.38.1", default-features = false }
+rav1e = { version = "0.8.1", default-features = false }
+miniz_oxide = "0.8.9"
+serde = { version = "1.0.230", features = ["derive"] }

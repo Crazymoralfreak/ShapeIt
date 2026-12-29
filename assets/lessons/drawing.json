@@ -1,0 +1,53 @@
+{
+  "id": "drawing",
+  "title": {
+    "en": "Drawing",
+    "ru": "Чертёж"
+  },
+  "about": {
+    "en": "A sheet of the part with a filled title block, saved as PDF.",
+    "ru": "Лист с деталью и заполненной основной надписью, сохранённый в PDF."
+  },
+  "steps": [
+    {
+      "text": {
+        "en": "Place a box (B), any size.",
+        "ru": "Поставьте куб (B) любого размера."
+      },
+      "highlight": "model.box",
+      "done": {
+        "kind": "step",
+        "op": "primitive"
+      },
+      "solution": [
+        {
+          "command": "model.box",
+          "args": {
+            "size": [
+              60,
+              40,
+              10
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": {
+        "en": "Open File ▸ Drawing and type the name of the part in the title block. Then save it with the PDF button.",
+        "ru": "Откройте «Файл ▸ Чертёж» и впишите название детали в основную надпись. Затем сохраните лист кнопкой PDF."
+      },
+      "done": {
+        "kind": "drawing"
+      },
+      "solution": [
+        {
+          "command": "drawing.title",
+          "args": {
+            "name": "Plate"
+          }
+        }
+      ]
+    }
+  ]
+}

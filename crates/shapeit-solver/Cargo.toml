@@ -1,0 +1,19 @@
+[package]
+name = "shapeit-solver"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "Solves systems of geometric equations: Levenberg-Marquardt by connected parts, with degrees of freedom and conflicts."
+
+[lints]
+workspace = true
+
+[dependencies]
+nalgebra = { version = "0.35.0", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+proptest = "1.12.0"

@@ -1,0 +1,39 @@
+[package]
+name = "shapeit-mcp"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+shapeit-commands.workspace = true
+serde_json = "1.0.157"
+shapeit-analysis.workspace = true
+shapeit-mesh.workspace = true
+shapeit-cam.workspace = true
+shapeit-topopt.workspace = true
+shapeit-document.workspace = true
+shapeit-drawing.workspace = true
+shapeit-table.workspace = true
+shapeit-reconstruct.workspace = true
+shapeit-io.workspace = true
+shapeit-sheetmetal.workspace = true
+shapeit-library.workspace = true
+shapeit-core.workspace = true
+shapeit-render = { path = "../shapeit-render" }
+shapeit-ui-kit.workspace = true
+shapeit-showcase.workspace = true
+shapeit-materials.workspace = true
+shapeit-settings.workspace = true
+base64 = "0.23.1"
+serde = { version = "1.0.230", features = ["derive"] }
+getrandom = "0.3"
+
+[dev-dependencies]
+tempfile = "3.27.0"

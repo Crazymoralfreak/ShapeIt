@@ -1,0 +1,22 @@
+[package]
+name = "shapeit-sketch"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "Sketches: points, curves, constraints and dimensions on a plane or in space, solved; closed regions; snaps and editing tools."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+shapeit-numbers.workspace = true
+shapeit-solver.workspace = true
+
+[dev-dependencies]
+proptest = "1.12.0"
+serde_json = "1.0.157"

@@ -1,0 +1,31 @@
+{
+  "id": "history-variables",
+  "title": { "en": "History and variables", "ru": "История и переменные" },
+  "about": { "en": "Name a size once, let the part follow it, and try a second variant.", "ru": "Задайте размер один раз, пусть деталь следует за ним, и попробуйте второй вариант." },
+  "steps": [
+    {
+      "text": { "en": "Open the Variables tab on the left and press + Add. Name the variable size and give it 20.", "ru": "Откройте слева вкладку «Переменные» и нажмите «+ Добавить». Назовите переменную size и задайте 20." },
+      "done": { "kind": "variable", "name": "size", "min": 0.001, "max": 100000 },
+      "solution": [{ "command": "var.set", "args": { "name": "size", "expression": "20" } }]
+    },
+    {
+      "text": { "en": "Place a box (B), and in its card type size instead of a number for its sides.", "ru": "Поставьте куб (B) и в его карточке вместо числа введите size для сторон." },
+      "highlight": "model.box",
+      "done": { "kind": "follows", "op": "primitive" },
+      "solution": [{ "command": "model.box", "args": { "size": ["size", "size", "size"] } }]
+    },
+    {
+      "text": { "en": "Change size to 30 in the Variables tab. The box follows it: the history is built again.", "ru": "Измените size на 30 во вкладке «Переменные». Куб следует за ней: история строится заново." },
+      "done": { "kind": "all", "of": [
+        { "kind": "variable", "name": "size", "min": 25, "max": 100000 },
+        { "kind": "volume", "min": 15000, "max": 1000000000 }
+      ] },
+      "solution": [{ "command": "var.set", "args": { "name": "size", "expression": "30" } }]
+    },
+    {
+      "text": { "en": "Press + Variant at the left of the history strip. Now try another size here: variant A keeps its own.", "ru": "Нажмите «+ Вариант» слева на ленте истории. Теперь попробуйте здесь другой размер: вариант А останется прежним." },
+      "done": { "kind": "variants", "min": 2 },
+      "solution": [{ "command": "variant.create", "args": {} }]
+    }
+  ]
+}

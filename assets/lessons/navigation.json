@@ -1,0 +1,28 @@
+{
+  "id": "navigation",
+  "title": { "en": "Moving around the view", "ru": "Перемещение по виду" },
+  "about": { "en": "Turn, zoom and pan the view, and jump to a standard view.", "ru": "Поворот, приближение и сдвиг вида, стандартные виды." },
+  "steps": [
+    {
+      "text": { "en": "Drag in the view with the right mouse button to turn it.", "ru": "Потяните в виде правой кнопкой мыши, чтобы повернуть его." },
+      "done": { "kind": "event", "name": "orbit" },
+      "solution": [{ "event": "orbit" }]
+    },
+    {
+      "text": { "en": "Roll the wheel to zoom in towards the pointer, or pinch on a touchpad.", "ru": "Покрутите колесо, чтобы приблизить вид к указателю, или сведите пальцы на тачпаде." },
+      "done": { "kind": "event", "name": "zoom" },
+      "solution": [{ "event": "zoom" }]
+    },
+    {
+      "text": { "en": "Drag with the middle button, or with Shift and the right button, to slide the view.", "ru": "Потяните средней кнопкой или правой с зажатым Shift, чтобы сдвинуть вид." },
+      "done": { "kind": "event", "name": "pan" },
+      "solution": [{ "event": "pan" }]
+    },
+    {
+      "text": { "en": "Click a face of the cube in the top right corner, or choose View ▸ Top (key 7).", "ru": "Щёлкните грань куба в правом верхнем углу или выберите Вид ▸ Сверху (клавиша 7)." },
+      "highlight": "view.top",
+      "done": { "kind": "event", "name": "view" },
+      "solution": [{ "event": "view" }]
+    }
+  ]
+}

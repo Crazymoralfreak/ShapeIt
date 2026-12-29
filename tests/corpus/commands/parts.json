@@ -1,0 +1,17 @@
+{
+  "about": "Standard parts with sizes that are not in their tables, or out of range.",
+  "steps": [
+    { "command": "part.bolt_socket", "args": { "size": "M8", "length": 30 }, "expect": "ok" },
+    { "command": "part.bolt_socket", "args": { "size": "M7" }, "expect": "refused" },
+    { "command": "part.bolt_socket", "args": { "size": "M8", "length": -5 }, "expect": "refused" },
+    { "command": "part.bolt_socket", "args": { "size": 8 }, "expect": "refused" },
+    { "command": "part.nut_hex", "args": { "size": "M10", "standard": "gost" }, "expect": "ok" },
+    { "command": "part.spur_gear", "args": { "teeth": 2 }, "expect": "refused" },
+    { "command": "part.spur_gear", "args": { "teeth": 24, "module": 1.5, "at": [60, 0, 0] }, "expect": "ok" },
+    { "command": "part.spring_compression", "args": { "free_length": 5, "coils": 20 }, "expect": "fails" },
+    { "command": "part.bearing", "args": { "designation": "608", "at": [0, 60, 0] }, "expect": "ok" },
+    { "command": "part.bearing", "args": { "designation": "9999" }, "expect": "refused" },
+    { "command": "part.nothing", "args": {}, "expect": "refused" },
+    { "command": "part.washer", "args": { "size": "M6", "at": [1e300, 0, 0] }, "expect": "fails" }
+  ]
+}

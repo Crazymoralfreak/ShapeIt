@@ -1,0 +1,119 @@
+{
+  "id": "sketch",
+  "title": {
+    "en": "Sketch and constraints",
+    "ru": "Эскиз и ограничения"
+  },
+  "about": {
+    "en": "Draw on a plane, hold the shape with constraints and pull it into a body.",
+    "ru": "Начертите контур, удержите его ограничениями и вытяните в тело."
+  },
+  "steps": [
+    {
+      "text": {
+        "en": "Start a sketch: Model ▸ Sketch (S).",
+        "ru": "Начните эскиз: Модель ▸ Эскиз (S)."
+      },
+      "highlight": "sketch.new",
+      "done": {
+        "kind": "step",
+        "op": "sketch"
+      },
+      "solution": [
+        {
+          "command": "sketch.new",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "text": {
+        "en": "Draw a rectangle 50 by 30 with the Rectangle tool. Its sides already hold horizontal and vertical.",
+        "ru": "Начертите прямоугольник 50 на 30 инструментом «Прямоугольник». Его стороны уже держатся горизонтально и вертикально."
+      },
+      "done": {
+        "kind": "count",
+        "op": "sketch",
+        "pointer": "/sketch/curves",
+        "min": 4
+      },
+      "solution": [
+        {
+          "command": "sketch.rectangle",
+          "args": {
+            "sketch": "s1",
+            "corner": [
+              0,
+              0
+            ],
+            "opposite": [
+              50,
+              30
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": {
+        "en": "Add a circle of radius 6 inside it: it will become a hole.",
+        "ru": "Добавьте внутри окружность радиусом 6: она станет отверстием."
+      },
+      "done": {
+        "kind": "count",
+        "op": "sketch",
+        "pointer": "/sketch/curves",
+        "min": 5
+      },
+      "solution": [
+        {
+          "command": "sketch.circle",
+          "args": {
+            "sketch": "s1",
+            "center": [
+              25,
+              15
+            ],
+            "radius": 6
+          }
+        }
+      ]
+    },
+    {
+      "text": {
+        "en": "Click between the rectangle and the circle and press Extrude (E). Give it 8 mm.",
+        "ru": "Щёлкните между прямоугольником и окружностью и нажмите «Выдавить» (E). Задайте 8 мм."
+      },
+      "highlight": "model.extrude",
+      "done": {
+        "kind": "all",
+        "of": [
+          {
+            "kind": "step",
+            "op": "extrude"
+          },
+          {
+            "kind": "volume",
+            "min": 9000,
+            "max": 11500
+          }
+        ]
+      },
+      "solution": [
+        {
+          "command": "model.extrude",
+          "args": {
+            "sketch": "s1",
+            "distance": 8,
+            "regions": [
+              [
+                5,
+                5
+              ]
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

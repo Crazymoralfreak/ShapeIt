@@ -1,0 +1,101 @@
+{
+  "id": "assembly",
+  "title": {
+    "en": "Assembly",
+    "ru": "Сборка"
+  },
+  "about": {
+    "en": "Two parts held together by a mate.",
+    "ru": "Две детали, соединённые сопряжением."
+  },
+  "steps": [
+    {
+      "text": {
+        "en": "Place a plate 40 × 40 × 10 mm.",
+        "ru": "Поставьте пластину 40 × 40 × 10 мм."
+      },
+      "highlight": "model.box",
+      "done": {
+        "kind": "step",
+        "op": "primitive"
+      },
+      "solution": [
+        {
+          "command": "model.box",
+          "args": {
+            "size": [
+              40,
+              40,
+              10
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": {
+        "en": "Place a block 10 × 10 × 10 mm beside it, at x = 70.",
+        "ru": "Поставьте рядом брусок 10 × 10 × 10 мм, по x = 70."
+      },
+      "highlight": "model.box",
+      "done": {
+        "kind": "step",
+        "op": "primitive",
+        "count": 2
+      },
+      "solution": [
+        {
+          "command": "model.box",
+          "args": {
+            "size": [
+              10,
+              10,
+              10
+            ],
+            "at": [
+              70,
+              0,
+              0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": {
+        "en": "Open Assembly, pick the block's bottom face and the plate's top face, choose Coincident and press Mate.",
+        "ru": "Откройте «Сборку», выберите нижнюю грань бруска и верхнюю грань пластины, выберите «Совпадение» и нажмите «Сопрячь»."
+      },
+      "done": {
+        "kind": "step",
+        "op": "mate"
+      },
+      "solution": [
+        {
+          "command": "assembly.mate",
+          "args": {
+            "bodies": [
+              "b2"
+            ],
+            "mates": [
+              {
+                "kind": "coincident",
+                "at": [
+                  75,
+                  5,
+                  0
+                ],
+                "to": "b1",
+                "to_at": [
+                  20,
+                  20,
+                  10
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

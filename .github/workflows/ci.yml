@@ -1,0 +1,415 @@
+name: CI
+
+# Checks of every push and pull request. Nothing is released from here.
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  repository:
+    name: Repository rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # MY-82 rule 37.
+      - name: Required files
+        run: |
+          missing=0
+          for f in README.md README.ru.md LICENSE NOTICE PRIVACY.md SECURITY.md CHANGELOG.md SMOKE.md BUDGET.toml ARCHITECTURE.md; do
+            [ -f "$f" ] || { echo "::error::$f is missing"; missing=1; }
+          done
+          exit $missing
+
+      # MY-82 rule 34: the squash commit takes the title of the pull request.
+      - name: Conventional Commits title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if ! printf '%s' "$TITLE" | grep -Eq '^(feat|fix|chore|docs|refactor|perf|test|build|ci|style|revert)(\([a-z0-9-]+\))?!?: .+'; then
+            echo "::error::The title \"$TITLE\" is not a Conventional Commit, e.g. \"feat(app): start screen\""
+            exit 1
+          fi
+
+  rust:
+    name: Rust (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+          - name: Windows ARM64
+            os: windows-11-arm
+          - name: macOS
+            os: macos-latest
+          - name: Linux
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux libraries of the window and a software Vulkan
+        if: runner.os == 'Linux'
+        # A third-party package list of the runner image sometimes answers
+        # 403; the Ubuntu lists are enough. `serve` tests draw with lavapipe.
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev mesa-vulkan-drivers
+
+      - name: Install the Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      # MY-82 rule 31 and plan §2.9: every text in both languages, no text
+      # or colour literals in the interface code.
+      - name: Interface text
+        run: cargo xtask i18n-check
+
+      - name: Theme colours
+        run: cargo xtask theme-check
+
+      # ADR-001: every built-in asset is listed with licence and SHA-256.
+      - name: Built-in assets
+        run: cargo xtask asset-check
+
+      - name: Release build
+        run: cargo build --release --locked -p shapeit
+
+  # The geometry kernel (kernel/, a workspace of its own): its own tests,
+  # with the test models of resources4truck fetched for the run only.
+  kernel:
+    name: Kernel tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test models
+        run: |
+          git clone --quiet https://github.com/ricosjp/resources4truck kernel/resources
+          git -C kernel/resources checkout --quiet 9bf9de1426c5fc2f2b8d63f501dca0d3c53ebd91
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: kernel
+
+      - name: Tests
+        run: cargo test --workspace --locked --manifest-path kernel/Cargo.toml
+
+  deny:
+    name: Dependencies (${{ matrix.checks }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        checks:
+          - advisories
+          - bans licenses sources
+    continue-on-error: ${{ matrix.checks == 'advisories' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check ${{ matrix.checks }}
+
+  # MY-82 rules 11 and 29: the installer installs into a path with spaces and
+  # Cyrillic letters, the program starts from there, and the uninstaller
+  # leaves nothing behind. Upgrade from the previous build is added once a
+  # release exists (plan §3.3).
+  installer:
+    name: Installer (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        run: |
+          rustup update stable
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: installer
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+
+      - name: Build the installer
+        run: |
+          cargo build --release --locked -p shapeit
+          cargo packager --release --formats nsis -p shapeit
+
+      - name: Installer size
+        shell: bash
+        run: |
+          mkdir -p budget
+          cargo xtask measure-size installer_size "$(find dist -name '*-setup.exe' | head -n1)" budget/installer.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: budget-installer
+          path: budget/
+
+      - name: Install, start, uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem dist -Recurse -Filter '*-setup.exe' | Select-Object -First 1
+          $dir = Join-Path $env:LOCALAPPDATA 'Тест ShapeIt'
+          Start-Process $setup.FullName -ArgumentList '/S', "/D=$dir" -Wait
+          foreach ($f in 'shapeit.exe', 'uninstall.exe', 'assets\catalog.json', 'NOTICE', 'LICENSE') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
+          }
+          $p = Start-Process (Join-Path $dir 'shapeit.exe') -ArgumentList '--version' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "shapeit --version exited with $($p.ExitCode)" }
+          # The window must start and stay up.
+          $w = Start-Process (Join-Path $dir 'shapeit.exe') -PassThru
+          Start-Sleep -Seconds 8
+          if ($w.HasExited) { throw "the window exited with $($w.ExitCode)" }
+          Stop-Process -Id $w.Id
+          Start-Process (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
+          # The uninstaller copies itself away and finishes in the background.
+          for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $dir) {
+            Get-ChildItem $dir -Recurse | ForEach-Object { $_.FullName }
+            throw 'files left after uninstall'
+          }
+
+  # `shapeit serve` in a real browser: Playwright drives it by role and
+  # name through the accessibility mirror, axe checks the page.
+  browser:
+    name: Browser tests (serve)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux libraries and a software Vulkan
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-x11-0 mesa-vulkan-drivers
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: browser
+
+      - name: Build ShapeIt
+        run: cargo build --locked -p shapeit
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Playwright and its browser
+        working-directory: e2e
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Run them
+        working-directory: e2e
+        run: npx playwright test
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-tests
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+
+  # BUDGET.toml (MY-82 rule 22): start time, idle wake-ups and memory of the
+  # window, measured by the program itself (`--measure`), and its size. The
+  # runners have no graphics card, so the window draws in software
+  # everywhere; Windows gives the numbers, macOS and Linux must start, draw
+  # and stay idle too.
+  bench:
+    name: Start and idle (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+          - name: Linux
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux libraries and a software Vulkan
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bench
+
+      - name: Build
+        run: cargo build --release --locked -p shapeit
+
+      # Speed checks that mean something only in an optimised build.
+      - name: Timed tests
+        run: cargo test --release --locked -p shapeit-solver -p shapeit-sketch
+
+      # A portable copy in a folder with a space and Cyrillic letters, so the
+      # measurement leaves nothing in the runner's profile.
+      - name: Measure
+        shell: bash
+        run: |
+          dir="$RUNNER_TEMP/Тест ShapeIt"
+          mkdir -p "$dir" budget
+          exe=shapeit; [ "$RUNNER_OS" = Windows ] && exe=shapeit.exe
+          cp "target/release/$exe" "$dir/"
+          touch "$dir/portable"
+          run() { if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "$@"; else "$@"; fi; }
+          for i in 1 2 3; do
+            run "$dir/$exe" --software-render --measure "$dir/run-$i.json"
+            cat "$dir/run-$i.json"
+          done
+          # The best of three: the runners are shared and noisy.
+          py=python3; command -v python3 >/dev/null 2>&1 || py=python
+          $py - "$dir" budget/run.json <<'PY'
+          import json, sys, glob
+          runs = [json.load(open(f)) for f in sorted(glob.glob(sys.argv[1] + '/run-*.json'))]
+          best = {k: min(r[k] for r in runs) for k in runs[0]}
+          json.dump(best, open(sys.argv[2], 'w'))
+          print(best)
+          PY
+          cargo xtask measure-size binary_size "target/release/$exe" budget/size.json
+          test "$($py -c "import json; print(json.load(open('budget/run.json'))['idle_wakeups'])")" = "0.0"
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          name: budget-bench
+          path: budget/
+
+  budget:
+    name: Budgets
+    needs: [bench, installer]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: budget-*
+          path: budget
+          merge-multiple: true
+
+      # Rule 23: no more than regression_pct worse than master.
+      - name: Numbers of master
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list -R "$GITHUB_REPOSITORY" -w CI -b master -s success -L 1 --json databaseId -q '.[0].databaseId')
+          [ -n "$id" ] && gh run download "$id" -R "$GITHUB_REPOSITORY" -n budget -D budget/baseline
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: budget
+
+      - name: Check
+        run: cargo xtask budget budget
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: budget
+          path: |
+            budget/*.json
+
+  # MY-82 rule 25: everything works without a network. The tests run again
+  # in a network namespace with no interfaces but loopback.
+  offline:
+    name: Tests without network
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux libraries of the window and a software Vulkan
+        # `serve` draws offscreen; mesa's lavapipe is the GPU here.
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev mesa-vulkan-drivers
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: offline
+
+      - name: Build the tests
+        run: cargo test --workspace --locked --no-run
+
+      - name: Run them offline
+        run: |
+          # A new namespace has loopback down; bring it up, as on any
+          # computer: the window's MCP clients connect over 127.0.0.1.
+          sudo unshare --net -- sh -c 'ip link set lo up && exec sudo -u "$0" env "PATH=$1" HOME="$2" CARGO_HOME="$3" cargo test --workspace --locked --offline' \
+            "$USER" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}"

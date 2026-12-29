@@ -1,0 +1,16 @@
+[package]
+name = "shapeit-cam"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "2.5D machining: toolpaths from the part, simulation, G-code and the route card."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

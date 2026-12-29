@@ -1,0 +1,33 @@
+{
+  "id": "first-part",
+  "title": { "en": "Your first part", "ru": "Первая деталь" },
+  "about": { "en": "Sketch a rectangle, pull it into a plate and round an edge.", "ru": "Нарисуйте прямоугольник, вытяните его в пластину и скруглите ребро." },
+  "steps": [
+    {
+      "text": { "en": "Start a sketch: Model ▸ Sketch (S). It lies on the ground plane XY.", "ru": "Начните эскиз: Модель ▸ Эскиз (S). Он ляжет на плоскость земли XY." },
+      "highlight": "sketch.new",
+      "done": { "kind": "step", "op": "sketch" },
+      "solution": [{ "command": "sketch.new", "args": {} }]
+    },
+    {
+      "text": { "en": "Pick Rectangle on the sketch bar and click two opposite corners. Type 40 and 20 for its sides.", "ru": "Выберите «Прямоугольник» на панели эскиза и щёлкните два противоположных угла. Введите 40 и 20 для сторон." },
+      "done": { "kind": "count", "op": "sketch", "pointer": "/sketch/curves", "min": 4 },
+      "solution": [{ "command": "sketch.rectangle", "args": { "sketch": "s1", "corner": [0, 0], "opposite": [40, 20] } }]
+    },
+    {
+      "text": { "en": "Click inside the rectangle and press Extrude (E). Type 10 for the height and press Done.", "ru": "Щёлкните внутри прямоугольника и нажмите «Выдавить» (E). Введите высоту 10 и нажмите «Готово»." },
+      "highlight": "model.extrude",
+      "done": { "kind": "all", "of": [
+        { "kind": "step", "op": "extrude" },
+        { "kind": "volume", "min": 1000, "max": 1000000 }
+      ] },
+      "solution": [{ "command": "model.extrude", "args": { "sketch": "s1", "distance": 10 } }]
+    },
+    {
+      "text": { "en": "Choose the Edges filter at the bottom, click a top edge, then Model ▸ Fillet. Round it by 2 to 5 mm.", "ru": "Выберите внизу фильтр «Рёбра», щёлкните верхнее ребро, затем Модель ▸ Скругление. Скруглите на 2–5 мм." },
+      "highlight": "model.fillet",
+      "done": { "kind": "value", "op": "fillet", "pointer": "/radius", "min": 2, "max": 5 },
+      "solution": [{ "command": "model.fillet", "args": { "body": "b2", "edges": [[20, 0, 10]], "radius": 3 } }]
+    }
+  ]
+}

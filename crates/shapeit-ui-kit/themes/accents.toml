@@ -1,0 +1,36 @@
+# Accent colours. Each has a variant for light and for dark themes; the
+# ui-kit darkens or lightens it further when a theme needs more contrast.
+[[accent]]
+id = "blue"
+name_en = "Blue"
+name_ru = "Синий"
+light = "#1F5FD1"
+dark = "#6EA8FF"
+
+[[accent]]
+id = "purple"
+name_en = "Purple"
+name_ru = "Фиолетовый"
+light = "#6B3FC6"
+dark = "#B79BFF"
+
+[[accent]]
+id = "green"
+name_en = "Green"
+name_ru = "Зелёный"
+light = "#1D7A45"
+dark = "#6FD69A"
+
+[[accent]]
+id = "orange"
+name_en = "Orange"
+name_ru = "Оранжевый"
+light = "#B0560B"
+dark = "#FFB066"
+
+[[accent]]
+id = "pink"
+name_en = "Pink"
+name_ru = "Розовый"
+light = "#B5306E"
+dark = "#FF8CC1"

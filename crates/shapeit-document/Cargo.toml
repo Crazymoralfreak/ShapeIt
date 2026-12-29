@@ -1,0 +1,39 @@
+[package]
+name = "shapeit-document"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "The ShapeIt document: history of operations, undo and redo, .shapeit files"
+
+[lints]
+workspace = true
+
+[dependencies]
+glam = "0.34.3"
+rhai = { version = "1.27.0", features = ["sync", "no_module"] }
+base64 = "0.23.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+shapeit-core.workspace = true
+shapeit-drawing.workspace = true
+shapeit-cam.workspace = true
+shapeit-subd.workspace = true
+shapeit-topopt.workspace = true
+shapeit-io.workspace = true
+shapeit-library.workspace = true
+shapeit-sheetmetal.workspace = true
+shapeit-materials.workspace = true
+shapeit-analysis.workspace = true
+shapeit-mesh.workspace = true
+shapeit-numbers.workspace = true
+shapeit-sketch.workspace = true
+skrifa.workspace = true
+epaint_default_fonts.workspace = true
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

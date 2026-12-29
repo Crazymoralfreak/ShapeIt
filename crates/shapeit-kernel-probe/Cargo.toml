@@ -1,0 +1,21 @@
+[package]
+name = "shapeit-kernel-probe"
+description = "What the geometry kernel can do for ShapeIt: booleans, fillets, shells and STEP, measured"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+monstertruck-fillet = { path = "../../kernel/monstertruck-fillet" }
+monstertruck-io = { path = "../../kernel/monstertruck-io", default-features = false, features = ["step"] }
+monstertruck-meshing = { path = "../../kernel/monstertruck-meshing" }
+monstertruck-modeling = { path = "../../kernel/monstertruck-modeling", features = ["fillet"] }
+monstertruck-solid = { path = "../../kernel/monstertruck-solid" }
+monstertruck-topology = { path = "../../kernel/monstertruck-topology" }
+
+[lints]
+workspace = true

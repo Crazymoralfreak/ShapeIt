@@ -1,0 +1,53 @@
+# Rules of `cargo deny check` for the dependencies of ShapeIt, run by
+# .github/workflows/ci.yml. MY-82 rule 13: no GPL, AGPL, LGPL or SSPL code.
+
+[graph]
+# The systems a release is built for. A dependency that exists only on one of
+# them is still checked.
+targets = [
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-unknown-linux-gnu",
+]
+
+[advisories]
+version = 2
+yanked = "deny"
+unmaintained = "workspace"
+
+[licenses]
+version = 2
+# Everything else is refused until it is looked at and added here.
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "BSL-1.0",
+  "CC0-1.0",
+  "Unicode-3.0",
+  # Weak copyleft per file: changes to those files are published, the rest
+  # of the program keeps its own licence.
+  "MPL-2.0",
+]
+exceptions = [
+  # The fonts egui embeds by default. Font licences: OFL allows embedding
+  # the fonts in any program; the Ubuntu font licence likewise.
+  { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+  # Mozilla root certificates for HTTPS of the update check; permissive data licence.
+  { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

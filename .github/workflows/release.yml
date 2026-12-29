@@ -1,0 +1,238 @@
+# Builds the packages of a release and publishes them as a draft release
+# (plan §4.2, §5). One release for the whole plan: the tag v1.0.0 is made
+# from master after the single pull request is merged.
+#
+# - A tag v* builds, signs and publishes a draft release with latest.json.
+# - A pull request that touches packaging, and "Run workflow", build and
+#   sign the same files as artifacts only, to check packaging before the tag. Without the SHAPEIT_UPDATER_KEY secret
+#   it signs with a throwaway key, so the files do not update real copies.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Packaging is checked on the pull request whenever it changes.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - crates/shapeit/Cargo.toml
+      - crates/shapeit/build.rs
+      - crates/shapeit/icons/**
+      - xtask/src/main.rs
+      - packaging/**
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# A newer push to the pull request replaces a packaging run still going.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: Package (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+            formats: nsis
+          - name: Windows ARM64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            platform: windows-aarch64
+            formats: nsis
+          - name: macOS Apple silicon
+            os: macos-latest
+            target: aarch64-apple-darwin
+            platform: darwin-aarch64
+            formats: app,dmg
+          - name: macOS Intel
+            os: macos-latest
+            target: x86_64-apple-darwin
+            platform: darwin-x86_64
+            formats: app,dmg
+          - name: Linux x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x86_64
+            formats: appimage,deb
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libfuse2
+
+      - name: Rust
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Tools
+        run: cargo install cargo-packager --version 0.11.8 --locked
+
+      - name: Signing key
+        shell: bash
+        env:
+          KEY: ${{ secrets.SHAPEIT_UPDATER_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "SHAPEIT_UPDATER_KEY=$KEY" >> "$GITHUB_ENV"
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            echo "::error::The SHAPEIT_UPDATER_KEY secret is not set; a release must be signed with the real key."
+            exit 1
+          else
+            cargo xtask keygen "$RUNNER_TEMP/throwaway.key"
+            git checkout -- crates/shapeit-update/updater.pub
+            echo "::add-mask::$(cat "$RUNNER_TEMP/throwaway.key")"
+            echo "SHAPEIT_UPDATER_KEY=$(cat "$RUNNER_TEMP/throwaway.key")" >> "$GITHUB_ENV"
+            echo "::warning::Signed with a throwaway key: these files cannot update installed copies."
+          fi
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} -p shapeit
+
+      - name: Packages
+        shell: bash
+        run: |
+          packager() { cargo packager --release --target ${{ matrix.target }} --formats ${{ matrix.formats }} -p shapeit; }
+          if ! packager; then
+            # cargo-packager keeps the AppImage tools it downloads with mode
+            # 0744, and appimagetool refuses an AppRun others cannot run.
+            find "$HOME/.cache" -name 'AppRun-*' -exec chmod 755 {} + 2>/dev/null || true
+            packager
+          fi
+          cargo xtask portable ${{ matrix.target }}
+
+      - name: Name, archive and sign the update files
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          out="out"
+          mkdir -p "$out"
+          prefix="ShapeIt-$version-${{ matrix.platform }}"
+          # macOS has bash 3.2 without globstar: find does the search.
+          pick() { find dist -path dist/.cargo-packager -prune -o -name "$1" -print | head -n 1; }
+          f=$(pick '*-setup.exe'); [ -n "$f" ] && cp "$f" "$out/$prefix-setup.exe"
+          f=$(pick '*.dmg'); [ -n "$f" ] && cp "$f" "$out/$prefix.dmg"
+          f=$(pick '*.AppImage'); [ -n "$f" ] && cp "$f" "$out/$prefix.AppImage"
+          f=$(pick '*.deb'); [ -n "$f" ] && cp "$f" "$out/$prefix.deb"
+          f=$(pick '*-portable.zip'); [ -n "$f" ] && cp "$f" "$out/$prefix-portable.zip"
+          for app in $(find dist -path dist/.cargo-packager -prune -o -name '*.app' -type d -print); do
+            tar -czf "$out/$prefix.app.tar.gz" -C "$(dirname "$app")" "$(basename "$app")"
+          done
+          for f in "$out"/*-setup.exe "$out"/*.app.tar.gz "$out"/*.AppImage; do
+            [ -f "$f" ] && cargo xtask sign "$f"
+          done
+          ls -la "$out"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.platform }}
+          path: out/*
+          if-no-files-found: error
+
+  # The "Local AI" component (plan Д-29): llama-server and a small model,
+  # an archive of its own next to each platform's packages.
+  local-ai:
+    name: Local AI (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: windows-x86_64 }
+          - { os: ubuntu-latest, platform: windows-aarch64 }
+          - { os: ubuntu-latest, platform: darwin-aarch64 }
+          - { os: macos-latest, platform: darwin-x86_64 }
+          - { os: ubuntu-latest, platform: linux-x86_64 }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Archive
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          mkdir -p out
+          bash packaging/local-ai.sh ${{ matrix.platform }} "out/ShapeIt-$version-${{ matrix.platform }}-local-ai.zip"
+      - uses: actions/upload-artifact@v7
+        # A pull request checks the archive builds; only a release keeps it.
+        if: github.event_name != 'pull_request'
+        with:
+          name: local-ai-${{ matrix.platform }}
+          path: out/*
+          compression-level: 0
+          if-no-files-found: error
+
+  sbom:
+    name: SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: CycloneDX SBOM
+        run: |
+          cargo install cargo-cyclonedx --locked
+          cargo cyclonedx --format json --spec-version 1.5 --target all
+          mkdir -p out
+          cp crates/shapeit/shapeit.cdx.json out/ShapeIt-sbom.cdx.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    name: Draft release
+    needs: [package, local-ai, sbom]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          path: release
+          merge-multiple: true
+      - name: Notes and latest.json
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          # The section of this version in CHANGELOG.md is the text of the
+          # release and of the update dialog.
+          awk -v v="$version" '
+            $0 ~ "^## \\[?"v"\\]?" {on=1; next}
+            on && /^## / {exit}
+            on {print}
+          ' CHANGELOG.md > release/notes.md
+          cargo xtask manifest release
+          ls -la release
+      - name: Draft release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "ShapeIt ${GITHUB_REF_NAME#v}" --notes-file release/notes.md \
+            release/ShapeIt-* release/latest.json
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'push'
+        with:
+          name: release-dry-run
+          path: release/*

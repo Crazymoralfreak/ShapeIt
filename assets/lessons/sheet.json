@@ -1,0 +1,90 @@
+{
+  "id": "sheet",
+  "title": {
+    "en": "Sheet metal",
+    "ru": "Листовой металл"
+  },
+  "about": {
+    "en": "A base wall, a flange and the flat pattern to cut.",
+    "ru": "Основание, полка и развёртка под резку."
+  },
+  "steps": [
+    {
+      "text": {
+        "en": "Start a sketch (S) and draw a rectangle 80 by 50.",
+        "ru": "Начните эскиз (S) и начертите прямоугольник 80 на 50."
+      },
+      "highlight": "sketch.new",
+      "done": {
+        "kind": "count",
+        "op": "sketch",
+        "pointer": "/sketch/curves",
+        "min": 4
+      },
+      "solution": [
+        {
+          "command": "sketch.new",
+          "args": {}
+        },
+        {
+          "command": "sketch.rectangle",
+          "args": {
+            "sketch": "s1",
+            "corner": [
+              0,
+              0
+            ],
+            "opposite": [
+              80,
+              50
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": {
+        "en": "Open Sheet metal and make the base wall 2 mm thick.",
+        "ru": "Откройте «Листовой металл» и сделайте основание толщиной 2 мм."
+      },
+      "done": {
+        "kind": "step",
+        "op": "sheet_base"
+      },
+      "solution": [
+        {
+          "command": "sheet.base",
+          "args": {
+            "sketch": "s1",
+            "thickness": 2
+          }
+        }
+      ]
+    },
+    {
+      "text": {
+        "en": "Pick a top edge and add a flange 15 mm long. The card shows the flat pattern with the bend table.",
+        "ru": "Выберите верхнее ребро и добавьте полку 15 мм. На карточке видны развёртка и таблица гибов."
+      },
+      "done": {
+        "kind": "step",
+        "op": "flange"
+      },
+      "solution": [
+        {
+          "command": "sheet.flange",
+          "args": {
+            "body": "b2",
+            "at": [
+              80,
+              25,
+              2
+            ],
+            "length": 15,
+            "angle": 90
+          }
+        }
+      ]
+    }
+  ]
+}

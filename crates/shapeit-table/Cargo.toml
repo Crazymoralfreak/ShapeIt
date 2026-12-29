@@ -1,0 +1,17 @@
+[package]
+name = "shapeit-table"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "Design tables of ShapeIt as CSV and XLSX: a grid of text cells in and out"
+
+[lints]
+workspace = true
+
+[dependencies]
+calamine = { version = "0.34", default-features = false }
+rust_xlsxwriter = { version = "0.94", default-features = false }

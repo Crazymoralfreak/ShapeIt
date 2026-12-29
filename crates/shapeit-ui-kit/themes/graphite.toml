@@ -1,0 +1,30 @@
+id = "graphite"
+name_en = "Graphite"
+name_ru = "Графит"
+dark = true
+high_contrast = false
+
+[colors]
+surface = "#242424"
+surface_sunken = "#1A1A1A"
+surface_raised = "#2F2F2F"
+border = "#808080"
+text = "#E6E6E6"
+text_muted = "#B0B0B0"
+danger = "#FF8A80"
+warning = "#F5C26B"
+success = "#7DD69B"
+diff_added = "#6EA8FF"
+diff_removed = "#FFA04D"
+diff_changed = "#E81070"
+
+[viewport]
+background_top = "#272727"
+background_bottom = "#151515"
+grid_minor = "#343434"
+grid_major = "#575757"
+axis_x = "#E8645E"
+axis_y = "#78C76B"
+axis_z = "#6FA2F5"
+edges = "#090909"
+faces = "#8C8C8C"
