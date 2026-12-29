@@ -31,7 +31,7 @@ pub(crate) struct Pin {
 
 /// The two faces of a plate square to `axis`, the upper one first; `None`
 /// when the body is anything but its outline drawn along `axis`.
-fn faces_of(plate: &Shell, axis: Vector3) -> Option<(Face, Face)> {
+pub(crate) fn faces_of(plate: &Shell, axis: Vector3) -> Option<(Face, Face)> {
     let (mut upper, mut lower) = (None, None);
     let mut walls = 0;
     for face in plate.face_iter() {

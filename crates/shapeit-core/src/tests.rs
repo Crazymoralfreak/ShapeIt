@@ -1960,3 +1960,57 @@ fn lugs_flush_with_both_faces_of_a_plate_stay_exact() {
     let meant = meant + 14.0 * 84.0 * 84.0;
     assert!((gone - meant).abs() < 1.0, "{gone} {meant}");
 }
+
+/// A counterbore starts flush with the face and goes round the centre of a
+/// hole in it: the kernel took seconds over each and left a mesh.
+#[test]
+fn counterbores_and_blind_holes_are_sunk_exactly() {
+    let block = Primitive::Box {
+        size: [60.0, 40.0, 14.0],
+    }
+    .build([0.0; 3])
+    .unwrap();
+    let pin = |radius: f64, height: f64, at: [f64; 3]| {
+        Primitive::Cylinder { radius, height }.build(at).unwrap()
+    };
+    let cut = |body: &Body, tool: &Body| {
+        let made = body.boolean(Boolean::Difference, tool).unwrap();
+        assert!(made.is_exact());
+        made
+    };
+    let volume = |b: &Body| b.mass_properties(1e-3).volume;
+    let (min, max) = block.bounding_box();
+    let middle = [0, 1].map(|i| (min[i] + max[i]) / 2.0);
+    let bottom = block.mass_properties(1e-3).min[2];
+    let top = bottom + 14.0;
+    let at = |dx: f64, z: f64| [middle[0] + dx, middle[1], z];
+    let round = |r: f64, h: f64| std::f64::consts::PI * r * r * h;
+
+    let holed = cut(&block, &pin(3.3, 20.0, at(-15.0, bottom - 3.0)));
+    // Flush with the top, and once more from above it.
+    for start in [0.0, 2.0] {
+        let bored = cut(&holed, &pin(5.5, 6.5 + start, at(-15.0, top - 6.5)));
+        let gone = volume(&holed) - volume(&bored);
+        let meant = round(5.5, 6.5) - round(3.3, 6.5);
+        assert!((gone - meant).abs() < 1.0, "{gone} {meant}");
+        // A blind hole beside it, then a wide recess that takes in both.
+        let blind = cut(&bored, &pin(2.5, 9.0, at(12.0, top - 9.0)));
+        let gone = volume(&bored) - volume(&blind);
+        assert!((gone - round(2.5, 9.0)).abs() < 1.0, "{gone}");
+        let recess = cut(&blind, &pin(4.0, 2.0, at(12.0, top - 2.0)));
+        let gone = volume(&blind) - volume(&recess);
+        let meant = round(4.0, 2.0) - round(2.5, 2.0);
+        assert!((gone - meant).abs() < 1.0, "{gone} {meant}");
+    }
+    // Across a hole that is there, it is not a pocket of its own.
+    let across = pin(3.0, 40.0, [0.0; 3])
+        .rotated([0.0; 3], [1.0, 0.0, 0.0], -90.0)
+        .unwrap();
+    let across = across.translated([middle[0], min[1], bottom + 7.0]);
+    let drilled = block.boolean(Boolean::Difference, &across).unwrap();
+    let sunk = drilled
+        .boolean(Boolean::Difference, &pin(2.0, 12.0, at(0.0, top - 12.0)))
+        .unwrap();
+    let gone = volume(&drilled) - volume(&sunk);
+    assert!(gone < round(2.0, 12.0) - 40.0, "{gone}");
+}

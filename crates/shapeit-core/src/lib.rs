@@ -23,6 +23,7 @@ mod mesh_fillet;
 pub mod mold;
 mod patches;
 mod plates;
+mod pockets;
 pub mod profile;
 pub mod push_pull;
 mod rays;

@@ -309,10 +309,10 @@ impl Body {
             {
                 return Ok(body);
             }
-            // Holes through a plate need no kernel, which gives up on those
+            // Holes through a plate and pockets need no kernel, which gives up on those
             // whose ends are flush or whose wall goes round another's centre.
             if operation == Boolean::Difference
-                && let Some(body) = self.pierced(other)
+                && let Some(body) = self.pierced(other).or_else(|| self.pocketed(other))
             {
                 return Ok(body);
             }

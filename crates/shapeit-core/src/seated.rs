@@ -13,7 +13,7 @@ use crate::facets::Facets;
 /// A flat face: where it is and which way is out.
 pub(crate) struct Flat {
     pub(crate) origin: Point3,
-    normal: Vector3,
+    pub(crate) normal: Vector3,
     /// Two directions of the plane.
     pub(crate) u: Vector3,
     pub(crate) v: Vector3,
@@ -21,7 +21,7 @@ pub(crate) struct Flat {
     pub(crate) wires: Vec<Vec<[f64; 2]>>,
 }
 
-fn samples(wire: &Wire) -> Vec<Point3> {
+pub(crate) fn samples(wire: &Wire) -> Vec<Point3> {
     let mut points = Vec::new();
     for edge in wire.edge_iter() {
         let curve = edge.oriented_curve();
@@ -78,7 +78,7 @@ pub(crate) fn flat(face: &Face) -> Option<Flat> {
     })
 }
 
-fn inside(polygon: &[[f64; 2]], p: [f64; 2]) -> bool {
+pub(crate) fn inside(polygon: &[[f64; 2]], p: [f64; 2]) -> bool {
     let n = polygon.len();
     let mut inside = false;
     for i in 0..n {
@@ -93,7 +93,7 @@ fn inside(polygon: &[[f64; 2]], p: [f64; 2]) -> bool {
 }
 
 /// The distance from `p` to the outline.
-fn clear(polygon: &[[f64; 2]], p: [f64; 2]) -> f64 {
+pub(crate) fn clear(polygon: &[[f64; 2]], p: [f64; 2]) -> f64 {
     let n = polygon.len();
     (0..n)
         .map(|i| {
