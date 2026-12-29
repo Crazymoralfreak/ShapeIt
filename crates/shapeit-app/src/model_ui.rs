@@ -1684,7 +1684,12 @@ impl ShapeItApp {
             self.workspace.selection.clear();
             self.workspace.parts.clear();
             self.face_plane(&sketch.plane);
-            self.sketch = Some(crate::sketch_mode::SketchMode::new(step));
+            let mut mode = crate::sketch_mode::SketchMode::new(step);
+            // An empty sketch is there to draw in, a drawn one to change.
+            if !sketch.curves.is_empty() {
+                mode.tool = crate::sketch_mode::Tool::Select;
+            }
+            self.sketch = Some(mode);
         }
     }
 

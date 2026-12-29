@@ -1396,7 +1396,17 @@ impl ShapeItApp {
             return;
         }
         // Below the bar of a sketch and the «show all» button.
-        let at = egui::pos2(view.center().x, view.top() + 56.0);
+        let mut at = egui::pos2(view.center().x, view.top() + 56.0);
+        // Under the card of a long rebuild, which stands in the same place.
+        let progress =
+            egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("progress-card"));
+        if let Some(rect) = ctx.memory(|m| {
+            (m.areas().visible_last_frame(&progress))
+                .then(|| m.area_rect(progress.id))
+                .flatten()
+        }) {
+            at.y = rect.bottom() + 8.0;
+        }
         egui::Area::new(egui::Id::unique("notices"))
             .pivot(egui::Align2::CENTER_TOP)
             .fixed_pos(at)

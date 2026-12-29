@@ -178,6 +178,9 @@ pub struct Model {
     at: Arc<AtomicUsize>,
     /// 0: [`KEPT_STEPS`].
     keep: usize,
+    /// The first step the last change had built again: the next change is
+    /// likely to be near it.
+    edited: Option<StepId>,
     /// The last rebuild was given up on: `state` holds only the bodies it
     /// got to.
     cut_short: bool,
@@ -222,6 +225,7 @@ impl Model {
             .unwrap_or(document.steps.len())
             .min(document.steps.len());
         self.remember_end();
+        let mut unchanged = !self.chain.is_empty();
         self.chain.clear();
         self.lost.clear();
         let mut pass = Pass {
@@ -266,6 +270,9 @@ impl Model {
             let made = match known {
                 Some(made) => made,
                 None => {
+                    if std::mem::take(&mut unchanged) {
+                        self.edited = Some(step.id);
+                    }
                     let asked = Built {
                         step: step.clone(),
                         meetings,
@@ -364,7 +371,6 @@ impl Model {
 
     /// Builds a step not met before; none when cancelled.
     fn build(&mut self, pass: &mut Pass<'_>, mut built: Built, state: &State) -> Option<Built> {
-        let started = Instant::now();
         for &(_, version) in &built.read {
             match self.materialize(pass, version) {
                 Ok(()) => {}
@@ -375,6 +381,8 @@ impl Model {
                 }
             }
         }
+        // What it took to bring back the bodies it reads is not its time.
+        let started = Instant::now();
         let step = built.step.clone();
         built.plane = match &step.operation {
             Operation::Sketch { sketch } if !step.suppressed => {
@@ -523,14 +531,19 @@ impl Model {
     }
 
     /// Lets go of bodies but those there are now, those of the last ends
-    /// and of the last steps, and one of every so many changes of a body, so
-    /// that an old step is not built from the very start.
+    /// and of the last steps, those round the last change, and one of every
+    /// so many changes of a body, so that an old step is not built from the
+    /// very start.
     fn trim(&mut self, state: &State) {
         let keep = self.keep();
         let mut held: HashSet<u64> = state.values().map(|o| o.version).collect();
         held.extend(self.past.iter().flatten());
         let recent = self.chain.len().saturating_sub(keep);
-        for built in self.chain.iter().skip(recent) {
+        let edited = (self.edited)
+            .and_then(|id| self.chain.iter().position(|b| b.step.id == id))
+            .unwrap_or(recent);
+        let near = self.chain.iter().skip(edited.saturating_sub(keep / 4));
+        for built in near.take(keep).chain(self.chain.iter().skip(recent)) {
             held.extend(built.read.iter().map(|r| r.1));
             held.extend(built.out.iter().filter_map(|o| o.1.map(|o| o.version)));
         }

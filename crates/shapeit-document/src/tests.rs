@@ -2801,6 +2801,39 @@ fn a_rebuild_cut_short_lets_no_body_go() {
     assert_eq!(model.bodies().len(), 30);
 }
 
+/// Going from one old step to the next builds nothing before them again:
+/// the bodies round the last change are still there.
+#[test]
+fn old_steps_next_to_a_change_are_quick_to_change_too() {
+    let mut d = crate::Document::new();
+    let body = d.push(Operation::Primitive {
+        primitive: shapeit_core::Primitive::Box { size: [2.0; 3] },
+        at: [0.0; 3],
+    });
+    for _ in 0..40 {
+        d.push(Operation::Move {
+            bodies: vec![body],
+            offset: [1.0, 0.0, 0.0],
+        });
+    }
+    let mut model = crate::Model::new();
+    model.set_keep(8);
+    model.rebuild_all(&d);
+    let mut runs = |at: usize, by: f64| {
+        let Operation::Move { offset, .. } = &mut d.steps[at].operation else {
+            panic!("not a move");
+        };
+        offset[1] = by;
+        let before = model.runs();
+        model.rebuild_all(&d);
+        model.runs() - before
+    };
+    assert!(runs(12, 1.0) >= 41 - 12);
+    assert_eq!(runs(13, 2.0), 41 - 13);
+    assert_eq!(runs(12, 3.0), 41 - 12);
+    assert_eq!(runs(16, 4.0), 41 - 16);
+}
+
 /// A screw in the thread of its hole is told from parts that are simply in
 /// each other's way.
 #[test]

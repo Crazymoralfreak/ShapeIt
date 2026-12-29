@@ -2278,7 +2278,7 @@ impl SketchMode {
                             }
                             // Last, so that what a selection adds moves
                             // nothing else.
-                            self.copy_menus(ui, tr, actions);
+                            self.copy_menus(ui, tr, palette, actions);
                         });
                     });
             });
@@ -2313,7 +2313,13 @@ impl SketchMode {
     }
 
     /// Array and mirror, for the chosen curves.
-    fn copy_menus(&mut self, ui: &mut egui::Ui, tr: &Localizer, actions: &mut Vec<SketchAction>) {
+    fn copy_menus(
+        &mut self,
+        ui: &mut egui::Ui,
+        tr: &Localizer,
+        palette: &Palette,
+        actions: &mut Vec<SketchAction>,
+    ) {
         let curves: Vec<String> = self
             .selected
             .iter()
@@ -2369,7 +2375,10 @@ impl SketchMode {
                     field(ui, tr.tr("sketch-array-rows-count"), "", &mut form.rows);
                     field(ui, tr.tr("sketch-array-step-y"), &unit, &mut form.row_step);
                 }
-                if ui.button(tr.tr("sketch-array-make")).clicked()
+                let make = egui::RichText::new(tr.tr("sketch-array-make")).color(palette.on_accent);
+                if ui
+                    .add(egui::Button::new(make).fill(palette.accent))
+                    .clicked()
                     && let Some(args) = self.pattern_args(&curves)
                 {
                     actions.push(self.run("sketch.pattern", args));

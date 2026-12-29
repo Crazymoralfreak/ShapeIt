@@ -490,6 +490,9 @@ fn apply_shape(ctx: &egui::Context) {
         // A label over a card must not take the card's click. Text that is
         // worth copying asks for it itself.
         style.interaction.selectable_labels = false;
+        // A strip that only goes sideways goes with the ordinary wheel: few
+        // mice have another.
+        style.always_scroll_the_only_direction = true;
         // The edge of a side panel is easy to take hold of.
         style.interaction.resize_grab_radius_side = 8.0;
         for (name, size) in [
