@@ -365,13 +365,46 @@ impl Body {
             && self.is_simple()
             && other.is_drill()
             && let Some(body) = taken_larger(a, other, operation).or_else(|| {
-                let pin = other.plain_pin()?;
-                let Shape::Exact(same) = &pin.shape else {
-                    return None;
-                };
-                exact_boolean(a, same, operation, false)
-                    .ok()
-                    .or_else(|| taken_larger(a, &pin, operation))
+                // The pin as drawn, then a little longer: its ends past
+                // the faces they were flush with, its width as it was.
+                [0.0, LONGER].into_iter().find_map(|over| {
+                    let pin = other.plain_pin(over)?;
+                    let Shape::Exact(same) = &pin.shape else {
+                        return None;
+                    };
+                    exact_boolean(a, same, operation, false)
+                        .ok()
+                        .or_else(|| taken_larger(a, &pin, operation))
+                })
+            })
+        {
+            return Ok(body);
+        }
+        // Several pins drawn in one sketch: one at a time, each gets the
+        // retries of its own.
+        if operation != Boolean::Intersection
+            && !meshed.as_ref().is_ok_and(Body::is_exact)
+            && self.is_exact()
+            && self.is_simple()
+            && let Shape::Exact(b) = &other.shape
+            && (2..=MOST_APART).contains(&b.boundaries().len())
+            // Only pins: a failed try on anything else costs seconds.
+            && b.boundaries().iter().all(|shell| {
+                Body::checked(Solid::new(vec![shell.clone()])).is_ok_and(|one| one.is_drill())
+            })
+            && let Some(body) = [None, Some(LONGER)].into_iter().find_map(|over| {
+                // The pins as drawn; failing that, all of them built as
+                // primitives, so no hole is left with seams the next
+                // one trips over.
+                b.boundaries().iter().try_fold(self.clone(), |body, shell| {
+                    let drawn = Body::checked(Solid::new(vec![shell.clone()])).ok()?;
+                    let one = match over {
+                        Some(over) => drawn.plain_pin(over)?,
+                        None => drawn,
+                    };
+                    let next = body.combined(operation, &one, seams).ok()?;
+                    next.is_exact().then_some(next)
+                })
             })
         {
             return Ok(body);
@@ -561,7 +594,7 @@ impl Body {
 
     /// The same round pin built as a primitive, when this body is one: the
     /// kernel takes that where it gives up on a circle drawn and extruded.
-    fn plain_pin(&self) -> Option<Body> {
+    fn plain_pin(&self, over: f64) -> Option<Body> {
         use crate::measure::{Element, FaceShape, Measure};
         let mesh = self.mesh(crate::mesh::DISPLAY_TOLERANCE);
         let (base, axis, radius, height) = mesh.face_roots().find_map(|k| {
@@ -591,10 +624,14 @@ impl Body {
         } else {
             [1.0, 0.0, 0.0]
         };
-        let pin = crate::Primitive::Cylinder { radius, height }
-            .build([0.0; 3])
-            .ok()?;
-        Some(pin.rotated([0.0; 3], about, angle).ok()?.translated(base))
+        let pin = crate::Primitive::Cylinder {
+            radius,
+            height: height + 2.0 * over,
+        }
+        .build([0.0; 3])
+        .ok()?;
+        let start = [0, 1, 2].map(|i| base[i] - axis[i] * over);
+        Some(pin.rotated([0.0; 3], about, angle).ok()?.translated(start))
     }
 
     /// A round tool of a few faces, as a drilled hole is.
@@ -987,6 +1024,12 @@ const SIMPLE: usize = 120;
 /// How far a tool that only touches is made to reach in, mm.
 const TOUCH: f64 = 1e-3;
 
+/// How much longer at each end a pin is made as the last try, mm.
+const LONGER: f64 = 2e-3;
+
+/// The most separate solids in a tool that are applied one by one.
+const MOST_APART: usize = 16;
+
 /// The second reach to try: the kernel now and then takes this one only, mm.
 const HAIR: f64 = 1e-6;
 
@@ -1335,7 +1378,7 @@ mod pin_tests {
         .rotated([0.0; 3], [0.0, 1.0, 0.0], 90.0)
         .unwrap()
         .translated([-56.0, 7.0, 3.0]);
-        let again = pin.plain_pin().unwrap();
+        let again = pin.plain_pin(0.0).unwrap();
         let (was, is) = (pin.bounding_box(), again.bounding_box());
         for i in 0..3 {
             assert!((was.0[i] - is.0[i]).abs() < 1e-3, "{was:?} {is:?}");
@@ -1355,6 +1398,6 @@ mod pin_tests {
         .unwrap()
         .boolean(Boolean::Difference, &core)
         .unwrap();
-        assert!(tube.plain_pin().is_none());
+        assert!(tube.plain_pin(0.0).is_none());
     }
 }

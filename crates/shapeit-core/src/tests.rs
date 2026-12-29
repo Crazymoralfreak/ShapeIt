@@ -1820,3 +1820,43 @@ fn a_bore_flush_with_both_faces_of_a_wall_stays_exact() {
         assert!((gone / meant - 1.0).abs() < 1e-3, "{gone} for {meant}");
     }
 }
+
+/// Several pins of one sketch, flush with a face, join and drill exactly:
+/// lugs round the mouth of a cover and the holes through them.
+#[test]
+#[allow(clippy::unwrap_used)]
+fn flush_pins_of_one_sketch_stay_exact() {
+    use crate::{Boolean, Primitive};
+    let outer = Primitive::Box {
+        size: [42.0, 218.0, 510.0],
+    }
+    .build([-56.0, -96.0, -55.0])
+    .unwrap();
+    let cavity = Primitive::Box {
+        size: [50.0, 180.0, 498.0],
+    }
+    .build([-50.0, -74.0, -49.0])
+    .unwrap();
+    let cover = outer.boolean(Boolean::Difference, &cavity).unwrap();
+    let lug = |y: f64, z: f64| {
+        Primitive::Cylinder {
+            radius: 9.0,
+            height: 8.0,
+        }
+        .build([0.0; 3])
+        .unwrap()
+        .rotated([0.0; 3], [0.0, 1.0, 0.0], 90.0)
+        .unwrap()
+        .translated([-22.0, y, z])
+    };
+    for (operation, other) in [
+        (Boolean::Union, (-100.0, 80.0)),
+        (Boolean::Difference, (126.0, 200.0)),
+    ] {
+        let pins = lug(126.0, 80.0)
+            .boolean(Boolean::Union, &lug(other.0, other.1))
+            .unwrap();
+        let out = cover.boolean(operation, &pins).unwrap();
+        assert!(out.is_exact(), "{operation:?}");
+    }
+}
