@@ -173,6 +173,59 @@ fn boxes(solid: &Solid) -> Option<Vec<([f64; 3], [f64; 3])>> {
         .collect()
 }
 
+/// `solid` with every flat face that is kept as some other surface kept as
+/// a plane. A line turned about an axis square to it sweeps a flat ring,
+/// and the kernel cuts and joins that far better when it knows.
+pub(crate) fn with_planes(solid: &Solid) -> Option<Solid> {
+    let mut packed = solid.compress();
+    let faces = packed.boundaries.iter_mut().flat_map(|s| &mut s.faces);
+    for face in faces {
+        if let Some(plane) = plane_of(&face.surface) {
+            face.surface = Surface::Plane(plane);
+        }
+    }
+    Solid::extract(packed).ok()
+}
+
+/// The plane `surface` lies in all over, looking the way it does.
+fn plane_of(surface: &Surface) -> Option<Plane> {
+    const GRID: u32 = 6;
+    if matches!(surface, Surface::Plane(_)) {
+        return None;
+    }
+    let (Some((u0, u1)), Some((v0, v1))) = surface.try_range_tuple() else {
+        return None;
+    };
+    let at = |i: u32, j: u32| {
+        let t = |k: u32, a: f64, b: f64| a + (b - a) * f64::from(k) / f64::from(GRID);
+        (t(i, u0, u1), t(j, v0, v1))
+    };
+    let (u, v) = at(GRID / 2, GRID / 2);
+    let (origin, normal) = (surface.subs(u, v), surface.normal(u, v));
+    if normal.magnitude2().is_nan() || normal.magnitude2() < 0.5 {
+        return None;
+    }
+    let mut size: f64 = 0.0;
+    let mut off: f64 = 0.0;
+    for k in 0..(GRID + 1).pow(2) {
+        let (u, v) = at(k % (GRID + 1), k / (GRID + 1));
+        let d = surface.subs(u, v) - origin;
+        size = size.max(d.magnitude());
+        off = off.max(d.dot(normal).abs());
+    }
+    if off > size * 1e-10 {
+        return None;
+    }
+    let other = if normal.x.abs() < 0.9 {
+        Vector3::unit_x()
+    } else {
+        Vector3::unit_y()
+    };
+    let x = (other - normal * other.dot(normal)).normalize() * size;
+    let plane = Plane::new(origin, origin + x, origin + normal.cross(x));
+    Some(plane)
+}
+
 type Packed = CompressedShell<Point3, Curve, Surface>;
 
 /// Every edge of `shell` a vertex of `at` lies within is cut there.
@@ -729,5 +782,91 @@ mod tests {
         let cut = body.boolean(Boolean::Difference, &pocket).unwrap();
         let taken = body.mass_properties(1e-3).volume - cut.mass_properties(1e-3).volume;
         assert!((taken - 800.0).abs() < 1e-3, "{taken}");
+    }
+
+    #[test]
+    fn a_turned_wheel_is_drilled_through_its_web_exactly() {
+        use crate::profile::{Extent, Profile, Segment};
+        // A hub, a web and a rim, turned about X.
+        let outline = [
+            [-40.0, 18.0],
+            [-40.0, 25.0],
+            [-66.0, 25.0],
+            [-66.0, 65.0],
+            [-60.0, 65.0],
+            [-60.0, 75.0],
+            [-86.0, 75.0],
+            [-86.0, 65.0],
+            [-76.0, 65.0],
+            [-76.0, 25.0],
+            [-84.0, 25.0],
+            [-84.0, 18.0],
+        ];
+        let n = outline.len();
+        let wheel = Profile {
+            origin: [0.0; 3],
+            x_axis: [1.0, 0.0, 0.0],
+            y_axis: [0.0, 0.0, 1.0],
+            outer: (0..n)
+                .map(|i| Segment::Line {
+                    a: outline[i],
+                    b: outline[(i + 1) % n],
+                })
+                .collect(),
+            holes: Vec::new(),
+        }
+        .revolve([0.0; 2], [1.0, 0.0], 360.0)
+        .unwrap();
+        // Two of the holes lie on the seams of the wheel.
+        let holes = (0..6)
+            .map(|k| {
+                let a = f64::from(k) * std::f64::consts::FRAC_PI_3;
+                Profile {
+                    origin: [-76.0, 0.0, 0.0],
+                    x_axis: [0.0, 1.0, 0.0],
+                    y_axis: [0.0, 0.0, 1.0],
+                    outer: vec![Segment::Arc {
+                        center: [45.0 * a.cos(), 45.0 * a.sin()],
+                        radius: 8.0,
+                        start: 0.0,
+                        sweep: std::f64::consts::TAU,
+                    }],
+                    holes: Vec::new(),
+                }
+                .extrude(Extent::Distance { distance: 10.0 })
+                .unwrap()
+            })
+            .reduce(|a, b| a.boolean(Boolean::Union, &b).unwrap())
+            .unwrap();
+        let drilled = wheel.boolean(Boolean::Difference, &holes).unwrap();
+        assert!(drilled.is_exact());
+        let taken = wheel.mass_properties(1e-3).volume - drilled.mass_properties(1e-3).volume;
+        let want = 6.0 * 640.0 * std::f64::consts::PI;
+        assert!((taken - want).abs() < want * 2e-3, "{taken} {want}");
+    }
+
+    #[test]
+    fn a_screw_hole_in_a_long_cover_is_cut_exactly() {
+        let wall = Primitive::Box {
+            size: [6.0, 218.0, 510.0],
+        }
+        .build([-56.0, -96.0, -55.0])
+        .unwrap();
+        for radius in [3.3, 5.0] {
+            let pin = Primitive::Cylinder {
+                radius,
+                height: 8.0,
+            }
+            .build([0.0; 3])
+            .unwrap()
+            .rotated([0.0; 3], [0.0, 1.0, 0.0], 90.0)
+            .unwrap()
+            .translated([-57.0, 0.0, 0.0]);
+            let cut = wall.boolean(Boolean::Difference, &pin).unwrap();
+            assert!(cut.is_exact(), "{radius}");
+            let taken = wall.mass_properties(1e-3).volume - cut.mass_properties(1e-3).volume;
+            let want = std::f64::consts::PI * radius * radius * 6.0;
+            assert!((taken / want - 1.0).abs() < 1e-3, "{taken} for {want}");
+        }
     }
 }

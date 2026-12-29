@@ -332,6 +332,6 @@ impl Profile {
         };
         let division = ((turn / 90.0).ceil() as usize).clamp(1, 4);
         let solid: Solid = builder::revolve(&face, origin, axis, sweep, division);
-        Body::checked(solid)
+        Body::checked(crate::seated::with_planes(&solid).unwrap_or(solid))
     }
 }

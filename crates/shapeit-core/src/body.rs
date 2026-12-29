@@ -21,6 +21,12 @@ use crate::facets::{CLEARANCE, Facets, MIN_TOLERANCE, RELATIVE_TOLERANCE};
 /// a 50 mm part is 0.05 mm, as fine as the display mesh.
 const BOOLEAN_TOLERANCES: [f64; 7] = [0.001, 0.002, 0.003, 0.005, 0.01, 0.02, 0.05];
 
+/// The tolerance tried before those when a body is cut by a tool narrower
+/// than `NARROW` of the two together: a screw hole in a long cover is lost
+/// at the others, and comes out rounder at this one.
+const FINE_TOLERANCE: f64 = 2e-4;
+const NARROW: f64 = 0.1;
+
 /// The smallest size a body may have, in millimetres. Smaller sizes are
 /// below the kernel's tolerance and give broken geometry.
 pub const MIN_SIZE: f64 = 0.001;
@@ -296,21 +302,12 @@ impl Body {
                 return Ok(body);
             }
             if operation == Boolean::Difference
-                && let Some(body) = self.cut_apart(other)
+                && let Some(body) = self.cut_running_out(other)
             {
                 return Ok(body);
             }
-            // A slot whose ends lie flush with the body's own: a little
-            // longer there and nowhere else, it runs out of them. As drawn
-            // the kernel fails on it, or never comes back.
             if operation == Boolean::Difference
-                && other.face_count() <= SLOT
-                && !other.is_drill()
-                && let Some(longer) = self.run_out(other, RUN_OUT)
-                && let Shape::Exact(b) = &longer.shape
-                && let Some(body) = [true, false]
-                    .into_iter()
-                    .find_map(|seams| exact_boolean(a, b, operation, seams).ok())
+                && let Some(body) = self.cut_apart(other)
             {
                 return Ok(body);
             }
@@ -441,6 +438,45 @@ impl Body {
             }
             (Err(e), _) => Err(e),
         }
+    }
+
+    /// Slots and holes whose ends lie flush with the body's own: a little
+    /// longer there and nowhere else, they run out of them. As drawn the
+    /// kernel fails on them, or never comes back. One at a time.
+    fn cut_running_out(&self, tools: &Body) -> Option<Body> {
+        let Shape::Exact(b) = &tools.shape else {
+            return None;
+        };
+        let shells = b.boundaries();
+        if shells.len() > MOST_APART || shells.iter().any(|s| s.len() > SLOT) {
+            return None;
+        }
+        let mut flush = false;
+        let pieces: Vec<Body> = shells
+            .iter()
+            .map(|shell| {
+                let piece = Body {
+                    shown: Default::default(),
+                    shape: Shape::Exact(Solid::new(vec![shell.clone()])),
+                };
+                let longer = self.run_out(&piece, RUN_OUT);
+                flush |= longer.is_some();
+                longer.unwrap_or(piece)
+            })
+            .collect();
+        if !flush {
+            return None;
+        }
+        pieces.iter().try_fold(self.clone(), |body, piece| {
+            let (Shape::Exact(a), Shape::Exact(b)) = (&body.shape, &piece.shape) else {
+                return None;
+            };
+            // Round holes come out nearer to the circle without the rules.
+            let seams = !piece.is_drill();
+            [seams, !seams]
+                .into_iter()
+                .find_map(|seams| exact_boolean(a, b, Boolean::Difference, seams).ok())
+        })
     }
 
     /// Whether every corner of this body is inside `other`. Asked only when
@@ -803,7 +839,11 @@ fn exact_boolean(a: &Solid, b: &Solid, operation: Boolean, seams: bool) -> Resul
         let original = (a.clone(), b.clone());
         let (a, b) = (to_unit(a), to_unit(b));
         let mut last = String::new();
-        for tol in BOOLEAN_TOLERANCES {
+        let (low, high) = bounds([&b, &b]);
+        let across = high - low;
+        let narrow = across.x.min(across.y).min(across.z) < NARROW;
+        let fine = (operation == Boolean::Difference && narrow).then_some(FINE_TOLERANCE);
+        for tol in fine.into_iter().chain(BOOLEAN_TOLERANCES) {
             // A panic deep in the kernel is a failed try: the mesh path
             // after the loop still gets its turn.
             let run = || {
