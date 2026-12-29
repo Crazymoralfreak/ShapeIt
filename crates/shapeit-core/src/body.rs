@@ -738,10 +738,14 @@ impl Body {
     /// How finely this body is drawn to cut another one drawn to
     /// `tolerance`: a thin drill in a large block is to be round too.
     fn tool_tolerance(&self, tolerance: f64) -> f64 {
-        let (min, max) = self.bounding_box();
-        let thin = (0..3)
-            .map(|i| max[i] - min[i])
-            .fold(f64::INFINITY, f64::min);
+        // Of several tools at once, the thinnest says how finely.
+        let thin = |body: &Body| {
+            let (min, max) = body.bounding_box();
+            (0..3)
+                .map(|i| max[i] - min[i])
+                .fold(f64::INFINITY, f64::min)
+        };
+        let thin = self.lumps().iter().map(thin).fold(f64::INFINITY, f64::min);
         (thin * 0.001)
             .clamp(tolerance / 12.0, tolerance)
             .max(MIN_TOLERANCE)

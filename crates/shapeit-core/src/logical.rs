@@ -225,6 +225,39 @@ impl Mesh {
                 }
             }
         }
+        // A boolean may leave a speck of another face at a rim. The stretch
+        // along it is too short to see, and must not break the rim in two.
+        let speck = |line: &[[f32; 3]]| {
+            line.iter()
+                .all(|p| (0..3).all(|k| f64::from((p[k] - line[0][k]).abs()) < cell * 3.0))
+        };
+        let mut at: HashMap<Key, Vec<usize>> = HashMap::new();
+        for (i, line) in self.edges.iter().enumerate() {
+            if between[i].as_ref().is_some_and(|p| !p.is_empty()) && !speck(line) {
+                for p in [line.first(), line.last()].into_iter().flatten() {
+                    at.entry(key(*p)).or_default().push(i);
+                }
+            }
+        }
+        for (i, line) in self.edges.iter().enumerate() {
+            let (Some(a), Some(b)) = (line.first(), line.last()) else {
+                continue;
+            };
+            if between[i].is_none() || !speck(line) {
+                continue;
+            }
+            let (Some(from), Some(to)) = (at.get(&key(*a)), at.get(&key(*b))) else {
+                continue;
+            };
+            let same = from
+                .iter()
+                .flat_map(|&x| to.iter().map(move |&y| (x, y)))
+                .find(|&(x, y)| x != y && between[x] == between[y]);
+            if let Some((x, y)) = same {
+                edges.join(i, x);
+                edges.join(i, y);
+            }
+        }
         let mut group = edges.roots();
         for (g, b) in group.iter_mut().zip(&between) {
             if b.is_none() {
@@ -658,6 +691,62 @@ mod tests {
             assert!((volume(&filled) - 80_000.0).abs() < 1e-2);
             assert_eq!(counts(&filled).0, 6);
         }
+    }
+
+    #[test]
+    fn a_hole_crossed_by_another_leaves_no_outline_when_moved() {
+        let cube = cuboid([60.0, 20.0, 20.0], [0.0; 3]);
+        let down = cylinder(4.0, 20.0, [10.0, 10.0, 6.0]);
+        let across = cylinder(2.0, 40.0, [0.0; 3])
+            .rotated([0.0; 3], [1.0, 0.0, 0.0], 90.0)
+            .unwrap()
+            .translated([10.0, 30.0, 12.0]);
+        let drilled = cube.boolean(Boolean::Difference, &down).unwrap();
+        let drilled = drilled.boolean(Boolean::Difference, &across).unwrap();
+        let meshed = Body {
+            shown: Default::default(),
+            shape: crate::body::Shape::Faceted(drilled.facets(0.01).unwrap()),
+        };
+        // Nothing but the ends of the narrow hole is left empty.
+        let filled = meshed.delete_faces(&[[14.0, 10.0, 18.0]], 0.1).unwrap();
+        let left = 24_000.0 - filled.mass_properties(0.005).volume;
+        assert!((130.0..160.0).contains(&left), "{left}");
+        let moved = meshed.move_hole([14.0, 10.0, 18.0], [25.0, 0.0, 0.0], 0.1);
+        let mesh = moved.unwrap().mesh(DISPLAY_TOLERANCE);
+        // On the top: the four sides and the rim of the hole.
+        let on_top = |k: &usize| {
+            mesh.edge_line(*k)
+                .iter()
+                .all(|p| (p[2] - 20.0).abs() < 1e-3)
+        };
+        assert_eq!(mesh.edge_roots().filter(on_top).count(), 5);
+    }
+
+    #[test]
+    fn a_hole_run_into_a_channel_beside_it_is_moved_without_a_trace() {
+        let cube = cuboid([60.0, 40.0, 40.0], [0.0; 3]);
+        let lying = |radius: f64, height: f64, at: [f64; 3]| {
+            cylinder(radius, height, [0.0; 3])
+                .rotated([0.0; 3], [0.0, 1.0, 0.0], 90.0)
+                .unwrap()
+                .translated(at)
+        };
+        let channel = lying(6.0, 100.0, [-20.0, 19.0, 20.0]);
+        let body = cube.boolean(Boolean::Difference, &channel).unwrap();
+        let body = Body {
+            shown: Default::default(),
+            shape: crate::body::Shape::Faceted(body.facets(0.01).unwrap()),
+        };
+        let hole = lying(6.0, 25.0, [-10.0, 22.0, 20.0]);
+        let body = body.boolean(Boolean::Difference, &hole).unwrap();
+        let moved = body.move_hole([5.0, 28.0, 20.0], [0.0, -3.0, 0.0], 0.1);
+        let mesh = moved.unwrap().mesh(DISPLAY_TOLERANCE);
+        let near = |k: &usize| {
+            let line = mesh.edge_line(*k);
+            line.iter()
+                .all(|p| p[0] < 1.0 && (p[1] - 20.0).hypot(p[2] - 20.0) < 12.0)
+        };
+        assert_eq!(mesh.edge_roots().filter(near).count(), 1);
     }
 
     #[test]

@@ -812,12 +812,70 @@ pub(crate) fn fit_triangles(
     if normals.len() < 2 || corners.len() < 6 {
         return None;
     }
-    let axis = along.unwrap_or_else(|| least_direction(&normals));
+    let Some(axis) = along else {
+        let axis = least_direction(&normals);
+        let found = around(&corners, &normals, &areas, axis)?;
+        return Some(straightened(found, &corners, &normals, &areas));
+    };
+    around(&corners, &normals, &areas, axis)
+}
+
+/// The same cylinder with its axis as true as the corners tell. Needles on
+/// the wall tilt an axis found by the normals alone, and what is then built
+/// along it stands askew to the faces next to it.
+fn straightened(
+    found: Cylinder,
+    corners: &[Point3],
+    normals: &[Vector3],
+    areas: &[f64],
+) -> Cylinder {
+    let main = [
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    ]
+    .into_iter()
+    .find(|m| m.dot(found.axis).abs() > 0.9999)
+    .map(|m| m * m.dot(found.axis).signum());
+    if main.is_some_and(|m| (m - found.axis).magnitude() < 1e-7) {
+        return found;
+    }
+    let spread = |c: &Cylinder| {
+        let off = corners.iter().map(|p| (c.off_axis(*p) - c.radius).abs());
+        off.sum::<f64>() / corners.len() as f64
+    };
+    let weighed: Vec<Vector3> = normals
+        .iter()
+        .zip(areas)
+        .map(|(n, a)| *n * a.sqrt())
+        .collect();
+    let by_area = least_direction(&weighed);
+    let by_area = by_area * by_area.dot(found.axis).signum();
+    let mut best = (spread(&found), found);
+    for (axis, slack) in [(Some(by_area), 0.0), (main, found.radius * 1e-5 + 1e-5)] {
+        let Some(c) = axis.and_then(|axis| around(corners, normals, areas, axis)) else {
+            continue;
+        };
+        let off = spread(&c);
+        if off <= best.0 + slack {
+            best = (off, c);
+        }
+    }
+    best.1
+}
+
+/// The cylinder about `axis` that the corners lie on, if they do.
+fn around(
+    corners: &[Point3],
+    normals: &[Vector3],
+    areas: &[f64],
+    axis: Vector3,
+) -> Option<Cylinder> {
     // A cut leaves needles whose corners are on the wall but which lean
     // across it; only a real share of the area speaks against the fit.
     let leaning: f64 = normals
         .iter()
-        .zip(&areas)
+        .zip(areas)
         .filter(|(n, _)| n.dot(axis).abs() > 2e-2)
         .map(|(_, a)| a)
         .sum();

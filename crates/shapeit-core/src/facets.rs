@@ -99,6 +99,18 @@ impl Reach {
 /// Points closer than this share a vertex, relative to the size of a mesh.
 const WELD: f64 = 1e-7;
 
+/// What there is at an end of a hole.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum End {
+    /// It opens in a flat face across it; `whole` when the rim there is a
+    /// full circle.
+    Open { whole: bool },
+    /// It is closed, with a point that goes `point` radii further.
+    Bottom { point: f64 },
+    /// It runs out into another face.
+    Other,
+}
+
 /// A closed, manifold triangle mesh with a face id per triangle.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Facets {
@@ -494,6 +506,188 @@ impl Facets {
         }
         out.check().ok()?;
         Some((out, open, reach.point(height)))
+    }
+
+    /// The mesh with what ends less than a `hair` from the plane through
+    /// `at` across `axis`, within `radius` of `at`, drawn onto that plane
+    /// and made one with the face there. `None` when it does not close.
+    pub(crate) fn levelled(
+        &self,
+        at: [f64; 3],
+        axis: [f64; 3],
+        radius: f64,
+        hair: f64,
+    ) -> Option<Facets> {
+        let mut out = self.clone();
+        let mut level = vec![false; out.positions.len()];
+        let mut near: Vec<u32> = Vec::new();
+        for (i, p) in out.positions.iter_mut().enumerate() {
+            let d = sub(*p, at);
+            let along = dot(d, axis);
+            let across = [0, 1, 2].map(|k| d[k] - along * axis[k]);
+            if along.abs() > hair * 1.5 {
+                continue;
+            }
+            level[i] = true;
+            if dot(across, across).sqrt() <= radius * 1.01 {
+                *p = [0, 1, 2].map(|k| p[k] - along * axis[k]);
+                near.push(i as u32);
+            }
+        }
+        let mut to: Vec<u32> = (0..out.positions.len() as u32).collect();
+        for (n, &i) in near.iter().enumerate() {
+            let p = out.positions[i as usize];
+            let twin = near[..n].iter().find(|&&j| {
+                let d = sub(out.positions[j as usize], p);
+                to[j as usize] == j && dot(d, d) <= hair * hair
+            });
+            if let Some(&j) = twin {
+                to[i as usize] = j;
+            }
+        }
+        // The face the end belongs to: the one in the plane that goes on
+        // past the hole.
+        let facing = |t: &[u32; 3]| {
+            t.iter().all(|&v| level[v as usize])
+                && out
+                    .unit_normal(t)
+                    .is_some_and(|n| dot(n, axis).abs() > 0.999)
+        };
+        let past = |t: &[u32; 3]| {
+            t.iter().any(|&v| {
+                let d = sub(out.positions[v as usize], at);
+                dot(d, d).sqrt() > radius * 1.01
+            })
+        };
+        let face = out
+            .triangles
+            .iter()
+            .zip(&out.faces)
+            .find(|(t, _)| facing(t) && past(t))
+            .map(|(_, f)| *f)?;
+        let triangles: Vec<([usize; 3], u32)> = out
+            .triangles
+            .iter()
+            .zip(&out.faces)
+            .map(|(t, &f)| {
+                let own = if facing(t) { face } else { f };
+                (t.map(|v| to[v as usize] as usize), own)
+            })
+            .collect();
+        let joined = Facets::indexed(out.positions, &triangles);
+        let joined = joined.without_sheets().unwrap_or(joined);
+        joined.check().ok()?;
+        let mut thinned = joined.clone();
+        thinned.thin();
+        let result = match thinned.check() {
+            Ok(()) => thinned,
+            Err(_) => joined,
+        };
+        result.manifold(0).ok()?;
+        Some(result)
+    }
+
+    /// How far along `axis` from `base` the corners of the faces `wall` go.
+    pub(crate) fn reach_along(&self, wall: &[u32], base: [f64; 3], axis: [f64; 3]) -> [f64; 2] {
+        let mut reach = [f64::INFINITY, f64::NEG_INFINITY];
+        for (t, face) in self.triangles.iter().zip(&self.faces) {
+            if wall.contains(face) {
+                for i in *t {
+                    let p = self.positions[i as usize];
+                    let along = (0..3).map(|k| (p[k] - base[k]) * axis[k]).sum::<f64>();
+                    reach = [reach[0].min(along), reach[1].max(along)];
+                }
+            }
+        }
+        reach
+    }
+
+    /// What there is at the lower and at the upper end of a hole.
+    pub(crate) fn ends(
+        &self,
+        wall: &[u32],
+        base: [f64; 3],
+        axis: [f64; 3],
+        radius: f64,
+        height: f64,
+    ) -> [End; 2] {
+        let mut open: FxHashSet<(u32, u32)> = FxHashSet::default();
+        for (t, face) in self.triangles.iter().zip(&self.faces) {
+            if wall.contains(face) {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    if !open.remove(&(b, a)) {
+                        open.insert((a, b));
+                    }
+                }
+            }
+        }
+        let flat = (height * 1e-3).max(1e-3);
+        let off = |i: u32| {
+            let p = self.positions[i as usize];
+            let d = [0, 1, 2].map(|k| p[k] - base[k]);
+            let along = (0..3).map(|k| d[k] * axis[k]).sum::<f64>();
+            (along, [0, 1, 2].map(|k| d[k] - along * axis[k]))
+        };
+        let mut turned = [0.0_f64; 2];
+        let rim = open;
+        for &(a, b) in &rim {
+            let ((at, u), (to, v)) = (off(a), off(b));
+            for (end, level) in [0.0, height].into_iter().enumerate() {
+                if (at - level).abs() <= flat && (to - level).abs() <= flat {
+                    let cross = [
+                        u[1] * v[2] - u[2] * v[1],
+                        u[2] * v[0] - u[0] * v[2],
+                        u[0] * v[1] - u[1] * v[0],
+                    ];
+                    let sin = (0..3).map(|k| cross[k] * axis[k]).sum::<f64>();
+                    let cos = (0..3).map(|k| u[k] * v[k]).sum::<f64>();
+                    turned[end] += sin.atan2(cos);
+                }
+            }
+        }
+        // The faces that go on from the wall there: across the axis and
+        // outside the hole, or inside it.
+        let mut flat_round = [false; 2];
+        let mut bottom: [Option<f64>; 2] = [None; 2];
+        for (t, face) in self.triangles.iter().zip(&self.faces) {
+            let edge = [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]
+                .into_iter()
+                .find(|&(a, b)| rim.contains(&(b, a)));
+            let Some((a, b)) = edge.filter(|_| !wall.contains(face)) else {
+                continue;
+            };
+            let placed = t.map(off);
+            let middle = [0, 1, 2].map(|k| placed.iter().map(|p| p.1[k]).sum::<f64>() / 3.0);
+            let inside = dot(middle, middle).sqrt() < radius;
+            for (end, level) in [0.0, height].into_iter().enumerate() {
+                if [a, b].iter().any(|&v| (off(v).0 - level).abs() > flat) {
+                    continue;
+                }
+                let out = if end == 0 { -1.0 } else { 1.0 };
+                let beyond = placed
+                    .iter()
+                    .map(|p| (p.0 - level) * out)
+                    .fold(0.0, f64::max);
+                let across = self
+                    .unit_normal(t)
+                    .is_some_and(|n| dot(n, axis).abs() > 0.999);
+                if inside && beyond < radius * 1.2 {
+                    let deepest = bottom[end].unwrap_or(0.0).max(beyond / radius);
+                    bottom[end] = Some(deepest);
+                } else if !inside && across {
+                    flat_round[end] = true;
+                }
+            }
+        }
+        [0, 1].map(|end| match bottom[end] {
+            Some(point) => End::Bottom {
+                point: if point > 0.1 { point } else { 0.0 },
+            },
+            None if flat_round[end] => End::Open {
+                whole: (turned[end].abs() - std::f64::consts::TAU).abs() < 1e-3,
+            },
+            None => End::Other,
+        })
     }
 
     /// Numbers the faces anew, without those that have no triangle left.

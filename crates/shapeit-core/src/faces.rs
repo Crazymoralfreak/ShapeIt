@@ -9,6 +9,7 @@ use monstertruck_modeling::*;
 
 use crate::body::{Body, Boolean, Primitive, Shape};
 use crate::error::{CoreError, ErrorKind, Result};
+use crate::facets::End;
 use crate::measure::{Element, FaceShape, Measure};
 use crate::mesh::DISPLAY_TOLERANCE;
 
@@ -58,6 +59,9 @@ struct Unholed {
     /// How far the point of the drill goes beyond the wall at each end, in
     /// radii of the hole.
     point: [f64; 2],
+    /// How much deeper than its bottom at each end the hole is to be cut
+    /// again, to go through all that filled it.
+    deeper: [f64; 2],
 }
 
 impl Unholed {
@@ -65,34 +69,47 @@ impl Unholed {
     /// old one at its open ends so that no cap lies on a face.
     fn tool(&self, base: [f64; 3], axis: [f64; 3], height: f64, radius: f64) -> Result<Body> {
         let spare = 0.05 + radius * 0.05;
-        let [low, high] = self.open.map(|open| if open { spare } else { 0.0 });
-        if self.point.iter().any(|p| *p > 1e-3) {
-            let [down, up] = self.point.map(|p| p * radius);
-            let mut section = vec![
-                [0.0, height + high + up],
-                [radius, height + high],
-                [radius, -low],
-                [0.0, -low - down],
-            ];
-            // An end without a point is flat.
-            if up <= 1e-3 * radius {
-                section[0][1] = height + high;
+        let more = [0, 1].map(|end| {
+            if self.open[end] {
+                spare
+            } else {
+                self.deeper[end]
             }
-            if down <= 1e-3 * radius {
-                section[3][1] = -low;
-            }
-            return Ok(crate::hole::turned(&section)?
-                .z_onto(Vector3::new(axis[0], axis[1], axis[2]))?
-                .translated(base));
-        }
-        Body::tube(
+        });
+        pin(base, axis, height, radius, more, self.point)
+    }
+}
+
+/// A round pin from `base`, `height` long and `more` at each end, with
+/// points that go `point` radii further.
+fn pin(
+    base: [f64; 3],
+    axis: [f64; 3],
+    height: f64,
+    radius: f64,
+    [low, high]: [f64; 2],
+    point: [f64; 2],
+) -> Result<Body> {
+    if point.iter().all(|p| *p <= 1e-3) {
+        return Body::tube(
             add(base, axis, -low),
             axis,
             height + low + high,
             0.0,
             radius,
-        )
+        );
     }
+    // An end without a point is flat.
+    let [down, up] = point.map(|p| if p > 1e-3 { p * radius } else { 0.0 });
+    let section = [
+        [0.0, height + high + up],
+        [radius, height + high],
+        [radius, -low],
+        [0.0, -low - down],
+    ];
+    Ok(crate::hole::turned(&section)?
+        .z_onto(Vector3::new(axis[0], axis[1], axis[2]))?
+        .translated(base))
 }
 
 /// The corners of the triangles of face `k`.
@@ -155,6 +172,7 @@ impl Body {
                 let wall: Vec<u32> = mesh.face_members(k).into_iter().map(|i| i as u32).collect();
                 let (facets, open, point) = facets.unholed(&wall, base, axis, height)?;
                 return Some(Unholed {
+                    deeper: [0.0; 2],
                     body: Body {
                         shown: Default::default(),
                         shape: Shape::Faceted(facets),
@@ -260,6 +278,7 @@ impl Body {
             body: Body::checked(solid).ok()?,
             open,
             point: reach.point(height),
+            deeper: [0.0; 2],
         })
     }
 
@@ -449,12 +468,10 @@ impl Body {
                         // A hole: filled, then cut again at the new radius.
                         numbered = false;
                         body = body.cut_all(&mut tools)?;
-                        let plug = Self::tube(base, axis, height, 0.0, radius * 1.02 + 0.01)?;
-                        let filled = body.boolean(Boolean::Union, &plug)?;
-                        filled.boolean(
-                            Boolean::Difference,
-                            &Self::tube(base, axis, height, 0.0, new)?,
-                        )?
+                        let k = body.face_kind(at_of(base, axis, radius, height), reach)?.0;
+                        let filled = body.plugged(k, base, axis, radius, height)?;
+                        let cut = filled.tool(base, axis, height, new)?;
+                        filled.body.boolean(Boolean::Difference, &cut)?
                     }
                 }
             };
@@ -507,10 +524,123 @@ impl Body {
                 .body
                 .boolean(Boolean::Difference, &solid.tool(to, axis, height, radius)?);
         }
-        let plug = Self::tube(base, axis, height, 0.0, radius * 1.02 + 0.01)?;
-        let filled = self.boolean(Boolean::Union, &plug)?;
-        let cut = Self::tube(to, axis, height, 0.0, radius)?;
-        filled.boolean(Boolean::Difference, &cut)
+        let filled = self.plugged(k, base, axis, radius, height)?;
+        let cut = filled.tool(to, axis, height, radius)?;
+        filled.body.boolean(Boolean::Difference, &cut)
+    }
+
+    /// The hole whose wall is face `k` filled along its wall, when another
+    /// hole crosses it or it cannot be taken out otherwise.
+    fn plugged(
+        &self,
+        k: usize,
+        base: [f64; 3],
+        axis: [f64; 3],
+        radius: f64,
+        height: f64,
+    ) -> Result<Unholed> {
+        let (ends, base, height) = match &self.shape {
+            Shape::Faceted(facets) => {
+                let mesh = self.mesh(DISPLAY_TOLERANCE);
+                let wall: Vec<u32> = mesh.face_members(k).into_iter().map(|i| i as u32).collect();
+                // The mesh shown is in single precision: a plug that ends
+                // where it does would leave a step too small to see but
+                // drawn as a line.
+                let [low, high] = facets.reach_along(&wall, base, axis);
+                let (base, height) = if low.abs() < 1e-3 && (high - height).abs() < 1e-3 {
+                    (add(base, axis, low), high - low)
+                } else {
+                    (base, height)
+                };
+                let ends = facets.ends(&wall, base, axis, radius, height);
+                (ends, base, height)
+            }
+            Shape::Exact(_) => ([End::Other; 2], base, height),
+        };
+        // An end that opens in a flat face is closed with that very face: a
+        // plug level with it would leave its outline there. When another
+        // hole is too near for it, the end is drawn up to the face.
+        let near = ends.map(|end| match end {
+            End::Open { .. } => End::Open { whole: false },
+            other => other,
+        });
+        match self.plugged_to(ends, base, axis, radius, height) {
+            Ok(Some(done)) => Ok(done),
+            Err(e) if near == ends => Err(e),
+            _ => self
+                .plugged_to(near, base, axis, radius, height)?
+                .ok_or_else(lost),
+        }
+    }
+
+    /// One way to fill a hole with a plug: at a whole rim it stops short
+    /// and the shallow pocket left is closed. At another opening it stops a
+    /// hair short, as two faces in one plane are what a boolean is worst
+    /// at, and is then drawn up to the face; into a bottom it goes a hair
+    /// deep. `None` when a pocket cannot be closed.
+    fn plugged_to(
+        &self,
+        ends: [End; 2],
+        base: [f64; 3],
+        axis: [f64; 3],
+        radius: f64,
+        height: f64,
+    ) -> Result<Option<Unholed>> {
+        // A little wider than the hole, so it reaches into the material
+        // round it.
+        let wide = radius * 1.02 + 0.01;
+        let short = (height * 0.1).min(0.5);
+        let hair = (height * 1e-5).min(1e-4);
+        let more = ends.map(|end| match end {
+            End::Open { whole: true } => -short,
+            End::Open { whole: false } => -hair,
+            End::Bottom { .. } => hair,
+            End::Other => 0.0,
+        });
+        let point = ends.map(|end| match end {
+            End::Bottom { point } => point,
+            _ => 0.0,
+        });
+        let mut body =
+            self.boolean(Boolean::Union, &pin(base, axis, height, wide, more, point)?)?;
+        let starts = [base, add(base, axis, height - short)];
+        let levels = [base, add(base, axis, height)];
+        for ((end, start), level) in ends.into_iter().zip(starts).zip(levels) {
+            match end {
+                End::Open { whole: true } => {
+                    let closed = body
+                        .face_near(at_of(start, axis, radius, short))
+                        .and_then(|(k, _)| body.unholed(k, start, axis, short));
+                    match closed {
+                        Some(closed) => body = closed.body,
+                        None => return Ok(None),
+                    }
+                }
+                End::Open { whole: false } => {
+                    if let Shape::Faceted(facets) = &body.shape
+                        && let Some(flat) = facets.levelled(level, axis, wide, hair)
+                    {
+                        body = Body {
+                            shown: Default::default(),
+                            shape: Shape::Faceted(flat),
+                        };
+                    }
+                }
+                End::Bottom { .. } | End::Other => {}
+            }
+        }
+        if let Shape::Faceted(facets) = &mut body.shape {
+            facets.renumber();
+        }
+        Ok(Some(Unholed {
+            body,
+            open: ends.map(|end| matches!(end, End::Open { .. })),
+            point,
+            deeper: ends.map(|end| match end {
+                End::Bottom { .. } => hair * 2.0,
+                _ => 0.0,
+            }),
+        }))
     }
 
     /// Fills each round hole whose face is at `points`, as long as its
@@ -549,12 +679,7 @@ impl Body {
                 }
                 continue;
             }
-            // Longer by the radius each way, to take a drill point too, but
-            // kept inside the body's box so nothing is added outside.
-            // As long as the round face, a little wider than the hole so
-            // it reaches into the material round it.
-            let plug = Self::tube(base, axis, height, 0.0, radius * 1.02 + 0.01)?;
-            body = body.boolean(Boolean::Union, &plug)?;
+            body = body.plugged(k, base, axis, radius, height)?.body;
         }
         Ok(body)
     }
