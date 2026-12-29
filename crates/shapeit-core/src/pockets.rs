@@ -3,6 +3,7 @@
 //! starts flush with the face, or goes round the centre of a hole in it, is
 //! one the kernel gives up on. Only what is about the pocket changes here:
 //! the face gets the pocket's outline, the holes in its floor get shorter.
+//! One that comes out of a flat face across, as through a flange, ends there.
 
 use std::collections::HashMap;
 
@@ -29,6 +30,40 @@ struct Pocket {
 }
 
 impl Pocket {
+    /// The outlines of a face square to the pocket that stay in it, and the
+    /// holes that are within the pocket; `None` when the pocket is not
+    /// wholly on the face or touches an edge.
+    fn sorted(&self, face: &Face, plan: &dyn Fn(&Wire) -> Plan) -> Option<(Vec<Wire>, Vec<Wire>)> {
+        let mut wires: Vec<(Wire, Plan)> = (face.boundaries().into_iter())
+            .map(|w| {
+                let points = plan(&w);
+                (w, points)
+            })
+            .collect();
+        let size = |points: &Plan| {
+            let x = span(points.iter().map(|p| p[0]));
+            let y = span(points.iter().map(|p| p[1]));
+            (x.1 - x.0) * (y.1 - y.0)
+        };
+        // The outer one first.
+        wires.sort_by(|a, b| size(&b.1).total_cmp(&size(&a.1)));
+        let (mut kept, mut holes) = (Vec::new(), Vec::new());
+        for (k, (wire, points)) in wires.into_iter().enumerate() {
+            let apart = points.iter().all(|p| clear(&self.plan, *p) > CLEAR)
+                && self.plan.iter().all(|p| clear(&points, *p) > CLEAR);
+            let around = inside(&points, *self.plan.first()?);
+            if !apart || around != (k == 0) {
+                return None;
+            }
+            if k > 0 && inside(&self.plan, *points.first()?) {
+                holes.push(wire);
+            } else {
+                kept.push(wire);
+            }
+        }
+        Some((kept, holes))
+    }
+
     /// Whether `face` surely has nothing in the pocket or in the way to it.
     fn misses(&self, face: &Face, on: &Flat) -> bool {
         let at = |p: Point3| {
@@ -214,43 +249,34 @@ fn sunk_in(
     if pocket.top < -NEAR || pocket.floor > -CLEAR {
         return None;
     }
-    let apart = |a: &Plan, b: &Plan| {
-        a.iter().all(|p| clear(b, *p) > CLEAR) && b.iter().all(|p| clear(a, *p) > CLEAR)
-    };
-    // Which outlines of the face stay, and which holes end in the floor.
-    let wires = face.boundaries();
-    let outer = (0..wires.len()).max_by(|&a, &b| {
-        let size = |k: usize| {
-            let points = plan(&wires[k]);
-            let (x, y) = (
-                span(points.iter().map(|p| p[0])),
-                span(points.iter().map(|p| p[1])),
-            );
-            (x.1 - x.0) * (y.1 - y.0)
-        };
-        size(a).total_cmp(&size(b))
-    })?;
-    let (mut kept, mut holes) = (Vec::new(), Vec::new());
-    for (k, wire) in wires.into_iter().enumerate() {
-        let points = plan(&wire);
-        if !apart(&points, &pocket.plan) {
-            return None;
-        }
-        let within = inside(&points, pocket.plan[0]);
-        if k == outer {
-            within.then_some(())?;
-            kept.push(wire);
-        } else if inside(&pocket.plan, points[0]) {
-            holes.push(wire);
-        } else if within {
-            return None;
-        } else {
-            kept.push(wire);
+    let (mut kept, holes) = pocket.sorted(face, &plan)?;
+    // The flat face across that it comes out of, and how deep that is.
+    let mut exit: Option<(usize, usize, f64, Vec<Wire>)> = None;
+    if holes.is_empty() {
+        for (k, other) in shells.iter().enumerate() {
+            for (i, f) in other.face_iter().enumerate() {
+                let across = matches!(f.oriented_surface(), Surface::Plane(p)
+                    if p.normal().dot(on.normal) < -1.0 + 1e-9);
+                let Some(deep) = across.then(|| level(f)).flatten() else {
+                    continue;
+                };
+                if deep < pocket.floor - NEAR || deep > -CLEAR {
+                    continue;
+                }
+                if let Some((rest, none)) = pocket.sorted(f, &plan)
+                    && none.is_empty()
+                    && exit.replace((k, i, deep, rest)).is_some()
+                {
+                    // Out of one wall and through another.
+                    return None;
+                }
+            }
         }
     }
+    let depth = exit.as_ref().map_or(pocket.floor, |e| e.2);
 
     let mut lowered = Lowered {
-        by: on.normal * pocket.floor,
+        by: on.normal * depth,
         corners: HashMap::new(),
         rims: HashMap::new(),
         sides: HashMap::new(),
@@ -263,7 +289,8 @@ fn sunk_in(
     for (k, other) in shells.iter().enumerate() {
         let mut faces = Vec::new();
         for (i, f) in other.face_iter().enumerate() {
-            if (k, i) == (shell, index) {
+            let out = exit.as_ref().is_some_and(|e| (e.0, e.1) == (k, i));
+            if out || (k, i) == (shell, index) {
                 continue;
             }
             let wires = f.boundaries();
@@ -285,7 +312,7 @@ fn sunk_in(
 
     // The wall of the pocket, from the face down.
     let rim = builder::translated(&outline, on.normal * -pocket.top);
-    let side: Shell = builder::extrude(&rim, on.normal * pocket.floor);
+    let side: Shell = builder::extrude(&rim, on.normal * depth);
     let ends = side.extract_boundaries();
     let [a, b] = ends.as_slice() else {
         return None;
@@ -318,15 +345,21 @@ fn sunk_in(
     );
     kept.push(mouth.inverse());
     faces.push(with_outlines(face, kept)?);
-    // The floor: the foot of the wall round it, the holes in it.
-    let mut floor = vec![foot.inverse()];
-    for hole in &holes {
-        let lowered: Option<Vec<Edge>> = hole.edge_iter().map(|e| lowered.rim(e)).collect();
-        floor.push(lowered?.into_iter().collect());
+    if let Some((k, i, _, mut rest)) = exit {
+        rest.push(foot.inverse());
+        let across = with_outlines(&shells[k][i], rest)?;
+        made.get_mut(k)?.push(across);
+    } else {
+        // The floor: the foot of the wall round it, the holes in it.
+        let mut floor = vec![foot.inverse()];
+        for hole in &holes {
+            let lowered: Option<Vec<Edge>> = hole.edge_iter().map(|e| lowered.rim(e)).collect();
+            floor.push(lowered?.into_iter().collect());
+        }
+        let floor: Face = builder::try_attach_plane(floor).ok()?;
+        let up = floor.oriented_surface().normal(0.0, 0.0).dot(on.normal);
+        (up > 0.0).then(|| faces.push(floor))?;
     }
-    let floor: Face = builder::try_attach_plane(floor).ok()?;
-    let up = floor.oriented_surface().normal(0.0, 0.0).dot(on.normal);
-    (up > 0.0).then(|| faces.push(floor))?;
     let made: Vec<Shell> = (made.into_iter())
         .map(|faces| faces.into_iter().collect())
         .collect();

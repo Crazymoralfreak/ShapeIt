@@ -2014,3 +2014,39 @@ fn counterbores_and_blind_holes_are_sunk_exactly() {
     let gone = volume(&drilled) - volume(&sunk);
     assert!(gone < round(2.0, 12.0) - 40.0, "{gone}");
 }
+
+/// Bolt holes in the flanges of a cover, as deep as the flange: twelve took
+/// the kernel six seconds.
+#[test]
+fn a_flange_is_drilled_through_exactly() {
+    let brick = |size: [f64; 3], at: [f64; 3]| Primitive::Box { size }.build(at).unwrap();
+    let corner = |b: &Body| b.mass_properties(1e-3).min;
+    let block = brick([60.0, 30.0, 30.0], [0.0; 3]);
+    let away = brick([80.0, 30.0, 30.0], [0.0; 3]);
+    // An angle: a flange 8 thick beside a wall 10 thick.
+    let (from, off) = (corner(&block), corner(&away));
+    let away = away.translated([
+        from[0] - off[0] - 10.0,
+        from[1] - off[1] + 10.0,
+        from[2] - off[2] + 8.0,
+    ]);
+    let angle = block.boolean(Boolean::Difference, &away).unwrap();
+    assert!(angle.is_exact());
+    let volume = |b: &Body| b.mass_properties(1e-3).volume;
+    for reach in [0.0, 3.0] {
+        let mut drilled = angle.clone();
+        for x in [10.0, 30.0, 50.0] {
+            let pin = Primitive::Cylinder {
+                radius: 3.3,
+                height: 8.0 + 2.0 * reach,
+            };
+            let at = [from[0] + x, from[1] + 20.0, from[2] - reach];
+            let pin = pin.build(at).unwrap();
+            drilled = drilled.boolean(Boolean::Difference, &pin).unwrap();
+            assert!(drilled.is_exact());
+        }
+        let gone = volume(&angle) - volume(&drilled);
+        let meant = 3.0 * std::f64::consts::PI * 3.3 * 3.3 * 8.0;
+        assert!((gone - meant).abs() < 1.5, "{gone} {meant}");
+    }
+}
