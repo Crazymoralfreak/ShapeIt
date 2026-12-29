@@ -1651,6 +1651,7 @@ mod pin_tests {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod line_tests {
     use super::*;
 
