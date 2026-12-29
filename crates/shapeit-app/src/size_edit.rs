@@ -1,7 +1,7 @@
 //! Sizes that can be changed where they are shown (plan Д-40): a double
 //! click on the label of a box's edge, a cylinder's or sphere's diameter,
 //! or a fillet's radius opens a field, and the new value changes the step
-//! that made that size. The same changes are what the handles of Д-39
+//! that made that size. Any other round wall is offset by a new step. The same changes are what the handles of Д-39
 //! make.
 
 use shapeit_core::Primitive;
@@ -19,6 +19,14 @@ pub enum Target {
     Radius { step: StepId },
     /// A fillet's radius.
     Fillet { step: StepId },
+    /// The diameter of a round wall of `body` at the point `at`, now of
+    /// `radius`; `hole`: the material is round it.
+    Wall {
+        body: StepId,
+        at: [f64; 3],
+        radius: f64,
+        hole: bool,
+    },
 }
 
 /// A size that can be changed.
@@ -142,6 +150,23 @@ pub fn apply(document: &mut Document, target: Target, value: f64) -> bool {
         return false;
     }
     let step = match target {
+        Target::Wall {
+            body,
+            at,
+            radius,
+            hole,
+        } => {
+            let wider = value / 2.0 - radius;
+            if close(wider, 0.0) {
+                return false;
+            }
+            document.push(Operation::OffsetFaces {
+                body,
+                faces: vec![at],
+                distance: if hole { -wider } else { wider },
+            });
+            return true;
+        }
         Target::BoxSize { step, .. } | Target::Radius { step } | Target::Fillet { step } => step,
     };
     let Some(step) = document.steps.iter_mut().find(|s| s.id == step) else {

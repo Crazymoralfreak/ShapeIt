@@ -548,6 +548,38 @@ fn face_handle(workspace: &Workspace, body: StepId, part: Part) -> Option<Handle
     })
 }
 
+/// The diameter of a round wall, to be typed in by its label.
+pub fn wall_size(
+    workspace: &Workspace,
+    body: StepId,
+    part: Part,
+) -> Option<crate::size_edit::Editable> {
+    let handle = radius_handle(workspace, body, part)?;
+    let Grip::Radius { at, .. } = handle.grip else {
+        return None;
+    };
+    let Measure::Face {
+        shape: FaceShape::Cylinder {
+            base, axis, radius, ..
+        },
+        ..
+    } = workspace.measure(body, part)?.measure
+    else {
+        return None;
+    };
+    let (off, axis) = (DVec3::from(at) - DVec3::from(base), DVec3::from(axis));
+    let hole = handle.direction.dot(off - axis * off.dot(axis)) < 0.0;
+    Some(crate::size_edit::Editable {
+        target: crate::size_edit::Target::Wall {
+            body,
+            at,
+            radius,
+            hole,
+        },
+        value: 2.0 * radius,
+    })
+}
+
 /// An arrow on a round face, across its wall along its outward normal:
 /// out of a boss, into a hole.
 fn radius_handle(workspace: &Workspace, body: StepId, part: Part) -> Option<Handle> {

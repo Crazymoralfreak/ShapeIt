@@ -152,7 +152,7 @@ pub fn draw(
     let mut selected = measured(workspace, &workspace.parts);
     selected.retain(|((body, _), _)| seen(body));
     let together = (selected.len() > APART).then(|| counted(sizes, &selected));
-    for ((body, _), m) in &selected {
+    for ((body, part), m) in &selected {
         marks(&painter, m, palette, &screen);
         if together.is_some() {
             continue;
@@ -162,7 +162,8 @@ pub fn draw(
                 anchor,
                 lines: sizes.of(m),
                 kind: Kind::Selected,
-                editable: size_edit::editable(document, *body, m),
+                editable: size_edit::editable(document, *body, m)
+                    .or_else(|| crate::handles::wall_size(workspace, *body, *part)),
             });
         }
     }

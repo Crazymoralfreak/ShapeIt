@@ -1623,6 +1623,54 @@ fn a_size_is_changed_and_pinned_where_it_is_shown() {
     assert!(h.state().workspace.document().pins.is_empty());
 }
 
+/// The diameter of a hole cut by hand is typed in by its label too.
+#[test]
+fn the_diameter_of_any_round_wall_is_typed_by_its_label() {
+    use crate::viewport::ViewportAction;
+    use shapeit_core::measure::{FaceShape, Measure};
+    use shapeit_document::commands::Part;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(app_in(dir.path()));
+    let block = serde_json::json!({"size": [40, 40, 10]});
+    add_step(&mut h, "model.box", block);
+    let pin = serde_json::json!({"radius": 5, "height": 20, "at": [20, 20, -5]});
+    add_step(&mut h, "model.cylinder", pin);
+    let steps = h.state().workspace.document().steps.clone();
+    let (body, pin) = (steps[0].id, steps[1].id);
+    h.state_mut().workspace.change("cut", |d| {
+        d.push(shapeit_document::Operation::Boolean {
+            operation: shapeit_core::Boolean::Difference,
+            target: body,
+            tools: vec![pin],
+            keep_tools: false,
+        });
+    });
+    settle(&mut h);
+    let wall = |h: &Harness<'_, ShapeItApp>| {
+        let workspace = &h.state().workspace;
+        let mesh = &workspace.built.meshes[&body];
+        (0..mesh.faces.len())
+            .find_map(|k| match workspace.measure(body, Part::Face(k))?.measure {
+                Measure::Face {
+                    shape: FaceShape::Cylinder { radius, .. },
+                    ..
+                } => Some((Part::Face(k), radius)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (part, radius) = wall(&h);
+    assert!((radius - 5.0).abs() < 1e-6);
+    let found = crate::handles::wall_size(&h.state().workspace, body, part).unwrap();
+    assert!((found.value - 10.0).abs() < 1e-6);
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .viewport_action(&ctx, ViewportAction::SetSize(found.target, 14.0));
+    settle(&mut h);
+    assert!((wall(&h).1 - 7.0).abs() < 1e-3, "{}", wall(&h).1);
+}
+
 /// Plan Д-39: dragging a face's arrow 10 mm makes the same document as the
 /// command; Esc leaves no step; undo removes the one step.
 #[test]
