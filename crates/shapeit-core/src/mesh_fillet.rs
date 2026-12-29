@@ -11,8 +11,10 @@ use crate::fillet::EdgeProfile;
 use crate::measure::{EdgeShape, Element, Measure, measure_mesh};
 use crate::mesh::Mesh;
 
-/// Pieces of the arc of a rounding's cross-section.
-const ARC: usize = 16;
+/// The widest piece of the arc of a rounding's cross-section, radians.
+const ARC: f64 = 0.11;
+/// The first piece beside a face is at most this wide, radians.
+const FIRST: f64 = 0.03;
 /// The fewest steps of a tool round a whole circle.
 const ROUND: usize = 96;
 /// How far off a chord a point may be and still lie on it, mm.
@@ -71,6 +73,45 @@ enum Path {
         sweep: f64,
         steps: usize,
     },
+}
+
+/// Where the arc of a rounding is cut into pieces, as shares of its `turn`.
+///
+/// Beside a face the arc is nearly flush with it, and so is that of another
+/// rounding of the face. Where the two meet, a hair's difference between
+/// their pieces moves the line far, to and fro. So the pieces end at depths
+/// below the face that are the same for every radius, each twice the one
+/// before: there the arcs truly are, and the line runs from one such depth
+/// to the next. Wide pieces are halved, at depths that are again the same.
+/// From both faces alike, up to the middle.
+fn arc_stops(radius: f64, turn: f64) -> Vec<f64> {
+    let angle = |depth: f64| (1.0 - depth / radius).clamp(-1.0, 1.0).acos();
+    let mut half: Vec<f64> = Vec::new();
+    let mut depth = 2f64.powf((radius * (1.0 - FIRST.cos())).log2().floor());
+    let middle = turn / 2.0;
+    'depths: while depth < radius * 2.0 {
+        let wide = angle(depth * 2.0) - angle(depth);
+        let parts = (wide / ARC).ceil().max(1.0);
+        // A power of two, so the finer depths hold the coarser ones.
+        let parts = 2f64.powf(parts.log2().ceil());
+        let mut k = 0.0;
+        while k < parts {
+            let at = angle(depth * 2f64.powf(k / parts));
+            if at > middle - ARC / 4.0 {
+                break 'depths;
+            }
+            half.push(at);
+            k += 1.0;
+        }
+        depth *= 2.0;
+    }
+    let last = half.last().copied().unwrap_or(0.0);
+    let gap = turn - 2.0 * last;
+    let parts = (gap / ARC).ceil().max(1.0) as usize;
+    let mut out = half.clone();
+    out.extend((1..parts).map(|i| last + gap * i as f64 / parts as f64));
+    out.extend(half.iter().rev().map(|a| turn - a));
+    out.iter().map(|a| a / turn).collect()
 }
 
 struct Edge {
@@ -287,8 +328,7 @@ impl Edge {
             let centre = c + (one.into + two.into).normalize() * (size / (theta / 2.0).sin());
             let (u, v) = (a - centre, b - centre);
             let turn = u.angle(v).0;
-            for i in 1..ARC {
-                let t = i as f64 / ARC as f64;
+            for t in arc_stops(size, turn) {
                 let w = (u * ((1.0 - t) * turn).sin() + v * (t * turn).sin()) / turn.sin();
                 out.push(centre + w);
             }
@@ -357,7 +397,7 @@ impl Edge {
             for i in 0..n {
                 let j = (i + 1) % n;
                 // The pieces of an arc are one face.
-                let face = if profile == EdgeProfile::Round && (1..=ARC).contains(&i) {
+                let face = if profile == EdgeProfile::Round && (1..=n - 4).contains(&i) {
                     1
                 } else {
                     i as u32
@@ -692,5 +732,81 @@ mod tests {
         let lost = 4.0 * (4.0 - std::f64::consts::PI) * 30.0;
         let volume = rounded.mass_properties(0.01).volume;
         assert!((6000.0 - volume - lost).abs() < 2.0, "{volume}");
+    }
+
+    /// A plate whose outline has a corner of 115 degrees, as a mesh.
+    fn slanted_plate() -> Body {
+        let slope = 115f64.to_radians();
+        let far = [40.0 + 40.0 * -slope.cos(), 0.0];
+        let low = [-40.0 * slope.sin(); 2];
+        let outline = [[-20.0, 0.0], [40.0, 0.0], [far[0], low[0]], [-20.0, low[1]]];
+        let mut points = Vec::new();
+        for z in [-16.0, 0.0] {
+            points.extend(outline.map(|p| [p[0], p[1], z]));
+        }
+        let mut t = vec![
+            ([0, 1, 2], 0),
+            ([0, 2, 3], 0),
+            ([4, 6, 5], 1),
+            ([4, 7, 6], 1),
+        ];
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            t.push(([i, i + 4, j + 4], 2 + i as u32));
+            t.push(([i, j + 4, j], 2 + i as u32));
+        }
+        Body::from_triangles(&points, &t).unwrap()
+    }
+
+    /// The most a point of the lines between the roundings is pushed out to
+    /// the side the line does not bend to, mm.
+    fn jag(body: &Body) -> f64 {
+        let mesh = body.mesh(1e-3);
+        let mut worst: f64 = 0.0;
+        for k in mesh.edge_roots() {
+            let mut line: Vec<Point3> = mesh.edge_line(k).iter().map(|p| point(*p)).collect();
+            line.dedup_by(|a, b| a.distance(*b) < 1e-5);
+            let near = |p: &Point3| p.z > -3.5 && p.x > 30.0 && p.x < 45.0 && p.y > -8.0;
+            if line.len() < 3 || !line.iter().all(near) {
+                continue;
+            }
+            let bends: Vec<Vector3> = line
+                .windows(3)
+                .map(|w| {
+                    let along = (w[2] - w[0]).normalize();
+                    let d = w[1] - w[0];
+                    d - along * d.dot(along)
+                })
+                .collect();
+            let whole = bends.iter().fold(Vector3::zero(), |a, b| a + b);
+            for b in &bends {
+                if b.dot(whole) < 0.0 {
+                    worst = worst.max(b.magnitude());
+                }
+            }
+        }
+        worst
+    }
+
+    #[test]
+    fn roundings_that_meet_at_a_corner_meet_in_a_smooth_line() {
+        for (one, two) in [
+            (2.0, 3.0),
+            (3.0, 3.0),
+            (3.0, 2.0),
+            (1.5, 3.5),
+            (6.0, 4.0),
+            (3.0, 5.0),
+            (1.0, 5.0),
+            (0.8, 3.0),
+        ] {
+            let body = slanted_plate()
+                .mesh_fillet(&[[10.0, 0.0, 0.0]], one, EdgeProfile::Round, 0.5)
+                .unwrap()
+                .mesh_fillet(&[[48.45, -18.13, 0.0]], two, EdgeProfile::Round, 0.5)
+                .unwrap();
+            let jag = jag(&body);
+            assert!(jag < 0.003 * f64::max(one, two), "{one} and {two}: {jag}");
+        }
     }
 }
